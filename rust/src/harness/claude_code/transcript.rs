@@ -201,8 +201,28 @@ const OUTPUT: &str = "<local-command-stdout>";
 /// How a command that is a prompt of its own begins, such as a skill.
 const COMMAND: &str = "<command-message>";
 const INTERRUPTED: &str = "[Request interrupted by user";
+/// What the editor and the program put before a prompt: the file that is open, the lines that are
+/// marked, a reminder.
+const ADDED: [&str; 4] = [
+    "ide_opened_file",
+    "ide_selection",
+    "ide_diagnostics",
+    "system-reminder",
+];
+
+/// A prompt without what was put before it.
+fn typed(words: &str) -> &str {
+    let start = words.trim_start();
+    let after = ADDED.iter().find_map(|tag| {
+        let added = start.strip_prefix(&format!("<{tag}>"))?;
+        Some(added.split_once(&format!("</{tag}>"))?.1.trim_start())
+    });
+    after.map_or(words, typed)
+}
 
 fn said(line: &Value, words: Vec<&str>) -> Option<Body> {
+    let words = words.into_iter().map(typed);
+    let words: Vec<&str> = words.filter(|w| !w.is_empty()).collect();
     if words.is_empty()
         || words.iter().any(|w| w.starts_with(INTERRUPTED))
         || LOCAL
@@ -251,10 +271,12 @@ fn handed_over(queued: &Value) -> Option<Body> {
         return None;
     }
     let content: Vec<Block> = match queued.get("prompt")? {
-        Value::String(words) => vec![Block::text(words)],
+        Value::String(words) => vec![Block::text(typed(words))],
         Value::Array(blocks) => blocks
             .iter()
             .filter_map(|b| text(b, "text"))
+            .map(typed)
+            .filter(|words| !words.is_empty())
             .map(Block::text)
             .collect(),
         _ => return None,
@@ -615,6 +637,37 @@ mod tests {
             &json!({"type":"user","message":{"content":[
             {"type":"text","text":"[Request interrupted by user for tool use]"}]}})
         )));
+    }
+
+    #[test]
+    fn what_the_editor_puts_before_a_prompt_is_not_what_was_said() {
+        let said = |content: &Value| {
+            let line = line(&json!({"type":"user","message":{"content":content}}));
+            meaning(&line).map(|body| match body {
+                Body::Said { content, .. } => content,
+                other => panic!("{other:?}"),
+            })
+        };
+        let open = "<ide_opened_file>The user opened a.rs.</ide_opened_file>";
+        let marked = "<ide_selection>lines 1 to 2:\nlet a;</ide_selection>\n";
+        let text = |words: &str| json!({"type":"text","text":words});
+        let whole = Some(vec![Block::text("fix it")]);
+        assert_eq!(said(&json!([text(open), text("fix it")])), whole);
+        assert_eq!(said(&json!(format!("{open}\n{marked}fix it"))), whole);
+        assert_eq!(said(&json!([text(open)])), None);
+        for own in [
+            "what is <ide_selection>?",
+            "<ide_selection> never ends",
+            " a",
+        ] {
+            assert_eq!(said(&json!(own)), Some(vec![Block::text(own)]));
+        }
+        let queued =
+            json!({"type":"queued_command","prompt":format!("{open}and blue"),"source_uuid":"s1"});
+        let Some(Body::Said { content, .. }) = meaning(&json!({"attachment":queued})) else {
+            panic!("a prompt");
+        };
+        assert_eq!(content, [Block::text("and blue")]);
     }
 
     #[test]

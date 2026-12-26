@@ -569,3 +569,23 @@ async fn what_the_project_taught_is_handed_over_as_it_starts_and_when_its_subjec
         .await;
     assert!(events.iter().any(|e| e["key"] == "taught"), "{events:?}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tool_does_not_wait_for_what_the_seat_is_reading() {
+    let world = World::new(Place::Editor).await;
+    world.hook(UUID, "SessionStart", json!({})).await;
+    world.prompt(UUID, "u1", "hello");
+    world.shown(UUID, state("working")).await;
+    // The seat looks two seconds for these words, which the record never gets.
+    let ends = json!({"last_assistant_message": "not there"});
+    let begun = std::time::Instant::now();
+    world.hook(UUID, "Stop", ends).await;
+    let input = json!({"command": "ls"});
+    let runs = json!({"tool_name": "Bash", "tool_input": input});
+    world.hook(UUID, "PreToolUse", runs).await;
+    assert!(begun.elapsed() < Duration::from_secs(1), "{begun:?}");
+    // And it did read on: the turn ends when it has looked.
+    let ended = world.shown(UUID, |shown| shown["now"]["state"] != "working");
+    ended.await;
+    assert!(begun.elapsed() > Duration::from_secs(1));
+}

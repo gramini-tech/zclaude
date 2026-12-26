@@ -3,17 +3,88 @@
 //! ours hand it over, and nothing of Claude Code's own text or memory is touched.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
+use tokio::sync::mpsc;
+
+use super::Heard;
 use crate::harness::claude_code::text;
+use crate::model::env::Env;
+use crate::model::paths::Home;
 use crate::native::boot::Places;
 use crate::native::boot::taught::{Entry, Taught};
 use crate::native::opinion::rules::Book;
 use crate::session::event::{Body, Call};
 
-pub struct Handed {
+/// Hears the hooks. What Claude Code waits for is answered here, on the thread that the call came
+/// in on, however long the clerk has to read; the clerk is told of it.
+pub struct Ear {
+    home: Home,
+    env: Env,
+    clerk: mpsc::UnboundedSender<Heard>,
+    /// What the project taught, for the session that is open.
+    handed: Mutex<Option<Handed>>,
+}
+
+impl Ear {
+    #[must_use]
+    pub const fn new(home: Home, env: Env, clerk: mpsc::UnboundedSender<Heard>) -> Self {
+        Self {
+            home,
+            env,
+            clerk,
+            handed: Mutex::new(None),
+        }
+    }
+
+    pub fn hear(&self, event: Value, stream: TcpStream) {
+        let kind = text(&event, "hook_event_name").to_owned();
+        let told = self.hand_over(&kind, &event);
+        let answer = answer(&kind, &told);
+        // Only a permission waits, for a person.
+        let (asks, answers) = if kind == "PermissionRequest" {
+            (Some(stream), None)
+        } else {
+            (None, Some(stream))
+        };
+        // The clerk first: what this hook lets go on must not be heard before it.
+        let _ = self.clerk.send(Heard { event, told, asks });
+        if let Some(mut stream) = answers {
+            // Whoever does not listen any more goes on without it.
+            let _ = stream.write_all(&answer);
+        }
+    }
+
+    /// What the project taught that the model is to know now.
+    fn hand_over(&self, kind: &str, event: &Value) -> Vec<Body> {
+        let mut handed = self.handed.lock().unwrap_or_else(PoisonError::into_inner);
+        if kind == "SessionStart" {
+            let cwd = PathBuf::from(text(event, "cwd"));
+            let mut at = Places::of(&cwd, &self.home, &self.env);
+            // The person agreed to the project in the profile that this session runs on, whose
+            // folder is the one its record is in: `<folder>/projects/<project>/<id>.jsonl`.
+            let folder = Path::new(text(event, "transcript_path")).ancestors().nth(3);
+            let logins = folder.map(|folder| folder.join(".claude.json"));
+            if let Some(logins) = logins.filter(|file| file.is_file()) {
+                at.login_file = logins;
+            }
+            *handed = Handed::read(&at);
+            return handed.as_mut().map_or(vec![], Handed::begin);
+        }
+        if kind != "PreToolUse" {
+            return vec![];
+        }
+        let handed = handed.as_mut();
+        handed.map_or(vec![], |handed| handed.before(event))
+    }
+}
+
+struct Handed {
     /// Said as a session starts, and again when it was folded up.
     first: Option<Body>,
     book: Book,
@@ -25,8 +96,7 @@ pub struct Handed {
 impl Handed {
     /// `None` where there is nothing to hand over, or nobody has agreed to what the project
     /// brings along.
-    #[must_use]
-    pub fn read(at: &Places) -> Option<Self> {
+    fn read(at: &Places) -> Option<Self> {
         let mut taught = Taught::read(&at.own());
         // Nobody looks for a rule's sign there, so its text is told.
         taught.rules.append(&mut taught.silent);
@@ -56,13 +126,13 @@ impl Handed {
     }
 
     /// As a session starts, or goes on with a new window: nothing was told yet.
-    pub fn begin(&mut self) -> Vec<Body> {
+    fn begin(&mut self) -> Vec<Body> {
         self.told.clear();
         self.first.iter().cloned().collect()
     }
 
     /// Before a tool runs.
-    pub fn before(&mut self, event: &Value) -> Vec<Body> {
+    fn before(&mut self, event: &Value) -> Vec<Body> {
         let Some(call) = call_of(event) else {
             return vec![];
         };
@@ -96,8 +166,7 @@ fn call_of(event: &Value) -> Option<Call> {
 }
 
 /// What the hook prints for the model to read; nothing when there is nothing to say.
-#[must_use]
-pub fn answer(event: &str, bodies: &[Body]) -> Vec<u8> {
+fn answer(event: &str, bodies: &[Body]) -> Vec<u8> {
     let words: Vec<&str> = bodies
         .iter()
         .filter_map(|body| match body {

@@ -316,6 +316,7 @@ gone). Words of a reply on the way come as `event: live` with `{"item","text"}`,
 `cdeck <profile>` and the editor extensions start the installed Claude Code as before, and the session is on the deck
 beside every other. Its id is Claude Code's own. The process that started it reads the record Claude Code keeps
 (`seen` events point into it) and adds a plugin with six hooks by `--plugin-dir`, so no settings file changes.
+Only a permission's hook waits, for a person; every other is answered as it comes in, also while a long record is read.
 
 - `say` is typed into the input box and sent (terminal), or given as a line of the extension's protocol (editor).
   It is refused while the box holds words or a question is open in the window. In a terminal, pictures are refused and a

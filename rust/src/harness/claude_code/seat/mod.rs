@@ -20,10 +20,13 @@ use crate::model::door::{self, Door};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::store;
+use crate::session::event::Body;
 
 mod clerk;
 mod handed;
 mod sitting;
+
+use handed::Ear;
 
 pub use super::screen::input;
 
@@ -84,13 +87,19 @@ pub trait Hands: Send + Sync {
     fn settle(&self, on: &Dialog, keys: &'static [u8]) -> bool;
 }
 
-/// What its hooks say, with the way to answer.
-type Hooked = (Value, TcpStream);
+/// What a hook said.
+struct Heard {
+    event: Value,
+    /// What the model was told in answer.
+    told: Vec<Body>,
+    /// The way to answer, where that waits for a person.
+    asks: Option<TcpStream>,
+}
 
 /// A place at the deck, made before Claude Code is started and taken when it runs.
 pub struct Seat {
     door: Door,
-    hooked: mpsc::UnboundedReceiver<Hooked>,
+    hooked: mpsc::UnboundedReceiver<Heard>,
     plugin: PathBuf,
     home: Home,
     env: Env,
@@ -103,9 +112,8 @@ impl Seat {
         let plugin = home.root().join("harness").join("claude-code");
         write_plugin(&plugin, program)?;
         let (tell, hooked) = mpsc::unbounded_channel();
-        let door = Door::open(move |what, stream| {
-            let _ = tell.send((what, stream));
-        })?;
+        let ear = Ear::new(home.clone(), env.clone(), tell);
+        let door = Door::open(move |what, stream| ear.hear(what, stream))?;
         Ok(Self {
             door,
             hooked,

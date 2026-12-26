@@ -36,6 +36,9 @@ The program, its folder, its variables, its services and its extension are calle
   to the deck in the window's own words.
 - A permission to change a file shows the file's new text or the lines that change, with its path from the project's
   folder; a plan starts on "Go ahead".
+- Claude Code no longer says that a cdeck hook did not answer in time after a window with a very long session is loaded
+  again. Hooks are answered at once, however long the history is that cdeck is still reading.
+- A team is named by what you wrote; the file that was open or the lines that were marked in the editor used to come first.
 - A turn of Claude Code without a window ends when it ends; it could be shown as working for four more seconds.
 - A team's page opens at the end of its history and reads what came before as you scroll up. A session of 100,000 events
   used to take seconds and hundreds of thousands of page elements.
