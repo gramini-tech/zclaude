@@ -299,7 +299,8 @@ fn off(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     Ok(exit::OK)
 }
 
-fn approve(home: &Home, env: &Env, wanted: Option<&str>, yes: bool) -> Outcome {
+/// The requests to join that stand in the vault now.
+pub fn requests(home: &Home, env: &Env) -> Result<Vec<Value>, CliError> {
     let listed = via(
         home,
         |c| c.get("sync/requests"),
@@ -308,7 +309,42 @@ fn approve(home: &Home, env: &Env, wanted: Option<&str>, yes: bool) -> Outcome {
                 .map(|r| Value::Array(r.iter().map(request_json).collect()))
         },
     )?;
-    let waiting = listed.as_array().cloned().unwrap_or_default();
+    Ok(listed.as_array().cloned().unwrap_or_default())
+}
+
+/// Give the machine behind one request the vault key: `granted`, or why not in one word.
+pub fn grant(home: &Home, env: &Env, machine: &str, request_id: &str) -> Result<String, CliError> {
+    let body = json!({ "name": machine, "requestId": request_id });
+    let answer = via(
+        home,
+        |c| c.post("sync/approve", &body),
+        || {
+            crate::sync::ops::approve_request(home, env, Some(machine), Some(request_id))
+                .map(|a| approved_json(&a))
+        },
+    )?;
+    Ok(answer
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or("gone")
+        .to_owned())
+}
+
+/// Refuse a machine's request: whether there was one.
+pub fn refuse(home: &Home, env: &Env, machine: &str) -> Result<bool, CliError> {
+    let result = via(
+        home,
+        |c| c.post("sync/deny", &json!({ "name": machine })),
+        || {
+            crate::sync::ops::deny_request(home, env, machine)
+                .map(|removed| json!({ "removed": removed }))
+        },
+    )?;
+    Ok(result.get("removed").and_then(Value::as_bool) == Some(true))
+}
+
+fn approve(home: &Home, env: &Env, wanted: Option<&str>, yes: bool) -> Outcome {
+    let waiting = requests(home, env)?;
     let text = |one: &Value, n: &str| {
         one.get(n)
             .and_then(Value::as_str)
@@ -357,29 +393,22 @@ fn approve(home: &Home, env: &Env, wanted: Option<&str>, yes: bool) -> Outcome {
             return Ok(exit::OK);
         }
     }
-    let body = json!({ "name": text(request, "machine"), "requestId": text(request, "requestId") });
-    let answer = via(
+    match grant(
         home,
-        |c| c.post("sync/approve", &body),
-        || {
-            crate::sync::ops::approve_request(
-                home,
-                env,
-                Some(&text(request, "machine")),
-                Some(&text(request, "requestId")),
-            )
-            .map(|a| approved_json(&a))
-        },
-    )?;
-    match answer.get("result").and_then(Value::as_str) {
-        Some("granted") => success(&format!(
+        env,
+        &text(request, "machine"),
+        &text(request, "requestId"),
+    )?
+    .as_str()
+    {
+        "granted" => success(&format!(
             "{label} is approved; it syncs within a few seconds."
         )),
-        Some("already") => warn(&format!("{label} was already approved.")),
-        Some("changed") => warn(&format!(
+        "already" => warn(&format!("{label} was already approved.")),
+        "changed" => warn(&format!(
             "{label} asked again with another key; run `cdeck sync status` and compare the new code."
         )),
-        Some("expired") => warn(&format!(
+        "expired" => warn(&format!(
             "{label}'s request ran out of time (15 minutes); it can ask again."
         )),
         _ => warn(&format!(
@@ -418,21 +447,11 @@ fn deny(home: &Home, env: &Env, machine: Option<&str>) -> Outcome {
     let Some(machine) = machine else {
         return Err(CliError::usage("Which machine?").with_hint("cdeck sync deny <machine>"));
     };
-    let result = via(
-        home,
-        |c| c.post("sync/deny", &json!({ "name": machine })),
-        || {
-            crate::sync::ops::deny_request(home, env, machine)
-                .map(|removed| json!({ "removed": removed }))
-        },
-    )?;
-    info(
-        &if result.get("removed").and_then(Value::as_bool) == Some(true) {
-            format!("{machine}'s request was refused.")
-        } else {
-            format!("No request from {machine} is waiting.")
-        },
-    );
+    info(&if refuse(home, env, machine)? {
+        format!("{machine}'s request was refused.")
+    } else {
+        format!("No request from {machine} is waiting.")
+    });
     Ok(exit::OK)
 }
 

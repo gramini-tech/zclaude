@@ -241,41 +241,10 @@ impl Terminal {
         Self::take(tail, bytes.get(..read).unwrap_or_default())
     }
 
-    /// Read stdin for up to `till`. Windows has no `poll` on the console: a thread reads stdin
-    /// and hands each read over, and this waits for one. An incomplete character waits for
-    /// the next read, and a closed input is the end, as above.
+    /// Read stdin for up to `till`; a closed input is the end, as above.
     #[cfg(not(unix))]
     fn read(till: Option<Duration>, tail: &mut Vec<u8>) -> Option<String> {
-        use std::io::Read as _;
-        use std::sync::mpsc::{Receiver, channel};
-        use std::sync::{Mutex, OnceLock};
-        static INPUT: OnceLock<Mutex<Receiver<Vec<u8>>>> = OnceLock::new();
-        let input = INPUT.get_or_init(|| {
-            let (tx, rx) = channel();
-            std::thread::spawn(move || {
-                let mut stdin = std::io::stdin().lock();
-                let mut bytes = [0u8; 1024];
-                loop {
-                    let n = stdin.read(&mut bytes).unwrap_or(0);
-                    if tx
-                        .send(bytes.get(..n).unwrap_or_default().to_vec())
-                        .is_err()
-                        || n == 0
-                    {
-                        break;
-                    }
-                }
-            });
-            Mutex::new(rx)
-        });
-        let input = input
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let bytes = match till {
-            Some(wait) => input.recv_timeout(wait).ok()?,
-            None => input.recv().unwrap_or_default(),
-        };
-        // A closed input reads nothing; the engine ends the prompt on it.
+        let bytes = super::terminal::typed(till)?;
         if bytes.is_empty() {
             return Some(String::new());
         }

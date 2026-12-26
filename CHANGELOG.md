@@ -14,6 +14,11 @@ The program, its folder, its variables, its services and its extension are calle
 - Nothing needs Node any more, neither the program nor its development. The Node version that stood in `legacy/` is gone
   from the tree (tag `node-0.6.7` has it), and with it the `cdeck api` verbs that its extension spoke. A machine that
   still runs it moves with the installer, which removes the old command and its app.
+- `cdeck sync add <host>` joins a machine that you reach over SSH, from here: its Google sign-in opens in this browser, its
+  request is approved when its code matches, and its Claude accounts are signed in next. A machine that syncs already
+  goes straight to its accounts.
+- On Windows a sign-in page opens with its whole address; the terminal used to cut it at the first `&`. A machine that
+  waits to join goes on as soon as it is approved, and the recovery passphrase is no longer shown as it is typed.
 - `cdeck self restore-home` gives the machine back to 0.7.0. Accounts of a kind that 0.7.0 does not know, which it would
   delete, are set aside and come back with the next move.
 - For this one release the daemon also reads the variables, headers and paths that a session opened by 0.7.0 sends.

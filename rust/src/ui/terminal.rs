@@ -63,6 +63,43 @@ impl Drop for RawMode {
     }
 }
 
+/// What was typed or piped in within `till`: `None` when nothing came, empty once the input is
+/// closed. Windows has no `poll` on the console, so one thread reads stdin for the whole process and
+/// hands each read over; a caller that stops waiting loses nothing, the next one gets it.
+#[cfg(not(unix))]
+pub fn typed(till: Option<std::time::Duration>) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+    use std::sync::{Mutex, OnceLock};
+    static INPUT: OnceLock<Mutex<Receiver<Vec<u8>>>> = OnceLock::new();
+    let input = INPUT.get_or_init(|| {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut stdin = std::io::stdin().lock();
+            let mut bytes = [0u8; 1024];
+            loop {
+                let n = stdin.read(&mut bytes).unwrap_or(0);
+                let read = bytes.get(..n).unwrap_or_default().to_vec();
+                if tx.send(read).is_err() || n == 0 {
+                    break;
+                }
+            }
+        });
+        Mutex::new(rx)
+    });
+    let input = input
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match till {
+        Some(wait) => match input.recv_timeout(wait) {
+            Ok(bytes) => Some(bytes),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => Some(Vec::new()),
+        },
+        None => Some(input.recv().unwrap_or_default()),
+    }
+}
+
 /// Turn output processing (OPOST) and newline-to-CR-NL (ONLCR) back on for the terminal.
 #[cfg(unix)]
 fn keep_output_processing(fd: &impl std::os::fd::AsFd) -> std::io::Result<()> {

@@ -14,7 +14,8 @@ pub fn open(url: &str, program: Option<&str>) -> std::io::Result<Child> {
     let (program, args): (&str, &[&str]) = match program {
         Some(named) => (named, &[]),
         None if cfg!(target_os = "macos") => ("/usr/bin/open", &[]),
-        None if cfg!(windows) => ("cmd", &["/C", "start", ""]),
+        // `cmd /C start` would cut the address at its first `&`.
+        None if cfg!(windows) => ("rundll32", &["url.dll,FileProtocolHandler"]),
         None => ("xdg-open", &[]),
     };
     Command::new(program)

@@ -99,30 +99,37 @@ mod platform {
 
 #[cfg(not(unix))]
 mod platform {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     use super::Input;
+    use crate::ui::terminal::{RawMode, typed};
 
-    pub fn read_some(input: &mut Input, _abort: &AtomicBool) -> Option<Vec<u8>> {
-        let mut line = String::new();
-        match std::io::stdin().read_line(&mut line) {
-            Ok(n) if n > 0 => Some(line.into_bytes()),
-            _ => {
-                input.ended = true;
-                None
+    /// Wait for input in short steps, so that `abort` ends the wait.
+    pub fn read_some(input: &mut Input, abort: &AtomicBool) -> Option<Vec<u8>> {
+        while !abort.load(Ordering::Relaxed) {
+            match typed(Some(Duration::from_millis(100))) {
+                None => {}
+                Some(bytes) if bytes.is_empty() => {
+                    input.ended = true;
+                    return None;
+                }
+                Some(bytes) => return Some(bytes),
             }
         }
+        None
     }
 
-    pub const fn is_tty() -> bool {
-        false
+    pub fn is_tty() -> bool {
+        RawMode::is_terminal()
     }
 
-    pub struct Quiet;
+    /// The console without echo, put back when this drops.
+    pub struct Quiet(#[allow(dead_code)] Option<RawMode>);
 
     impl Quiet {
-        pub const fn start() -> Self {
-            Self
+        pub fn start() -> Self {
+            Self(RawMode::for_prompt().ok())
         }
     }
 
