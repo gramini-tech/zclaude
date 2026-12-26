@@ -407,3 +407,18 @@ async fn going_back_undoes_what_a_child_changed() {
         "it is no prompt of the person's"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_project_brings_along_is_asked_once_and_not_by_a_child() {
+    let settings = json!({ "env": { "A": "1" } });
+    let files = [("work/.claude/settings.json", &settings)];
+    let is_asked = |brief: Option<&Brief>| {
+        let rig = Rig::born(&files, vec![], brief);
+        let bodies = rig.bodies();
+        bodies
+            .iter()
+            .any(|b| matches!(b, Body::Asked(ask) if ask.title.contains("brings along")))
+    };
+    assert!(is_asked(None));
+    assert!(!is_asked(Some(&brief(&[], None))));
+}

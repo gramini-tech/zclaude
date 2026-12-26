@@ -223,6 +223,9 @@ The program, its folder, its variables, its services and its extension are calle
   that listens on all, and the running one then got no more calls from here.
 - A routed session no longer sends its requests for this machine's daemon through your proxy: with `HTTPS_PROXY` or its
   like set, in the environment or in Claude Code's settings, the daemon's address is excepted.
+- The check at the end of a turn asks your own model server last: nobody knows how fast it answers, and the turn waits. A
+  slow one cost each turn 30 seconds and gave nothing. A session started on that server still asks it first.
+- What a project brings along is asked about once: a child no longer repeats the question that its session has asked.
 
 ## 0.7.0: zclaude in Rust
 

@@ -696,6 +696,23 @@ struct Choosing<'a> {
     /// The conversation, and where its cache was (looked up once, before the first pick, as Node does).
     conversation: String,
     prefer: Option<String>,
+    /// Somebody waits for this answer and goes on without it.
+    waited_for: bool,
+}
+
+/// The owner's own servers after everyone else: how fast one answers is not known, and a plan
+/// takes a small question in seconds. One that the session was started on keeps its place.
+fn own_servers_last(targets: &mut [Resolved], ask: &Ask<'_>) {
+    targets.sort_by_key(|target| {
+        let is_server = matches!(
+            target,
+            Resolved::Account {
+                provider: ProviderId::Local,
+                ..
+            }
+        );
+        is_server && target.owner() != ask.session_profile
+    });
 }
 
 impl Choosing<'_> {
@@ -797,7 +814,11 @@ impl Selector for Choosing<'_> {
             penalties,
             now_ms: crate::model::time::now_ms().unsigned_abs(),
         };
-        picker.choose(ask, excluded, self.prefer.as_deref())
+        let mut targets = picker.choose(ask, excluded, self.prefer.as_deref());
+        if self.waited_for {
+            own_servers_last(&mut targets, ask);
+        }
+        targets
     }
 
     fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, tiers: &[Tier]) {
@@ -1095,12 +1116,14 @@ async fn relay(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .affinity
         .get(&conversation, crate::model::time::now_ms().unsigned_abs());
+    let is_side = request.why.as_deref() == Some(crate::native::opinion::claims::WHY);
     let mut selector = Choosing {
         rerank: &router.rerank,
         routing: &router.routing,
         own_login_only: !admitted || request.command_check,
         conversation: conversation.clone(),
         prefer,
+        waited_for: is_side,
     };
     let burst = burst_of(router);
     let attempts = Attempts {
@@ -1117,7 +1140,6 @@ async fn relay(
         request: &request,
         harness: router.harness.as_deref(),
     };
-    let is_side = request.why.as_deref() == Some(crate::native::opinion::claims::WHY);
     let hold = Hold::of(router, started_at, !is_side);
     let answer = match answered(router, &attempts, &mut selector, &ask, &hold).await {
         Ok(answer) => answer,

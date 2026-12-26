@@ -5,8 +5,9 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
+use crate::model::tiers::Tier;
 use crate::router::attempt::Logins;
-use crate::router::select::{Account, Snapshot};
+use crate::router::select::{Account, LocalServer, Snapshot};
 use crate::router::server::{self, Router};
 use bytes::Bytes;
 use http::{Request, Response};
@@ -386,6 +387,42 @@ async fn the_check_at_a_turns_end_waits_for_no_account() {
     let reply = to(&url).header("x-cdeck-why", "claim check").send().await;
     assert_eq!(reply.unwrap().status(), 503);
     assert!(started.elapsed().as_millis() < 1_000, "said at once");
+}
+
+#[tokio::test]
+async fn a_check_that_a_turn_waits_for_goes_to_the_owners_server_last() {
+    let ok: Script = |_, _| (200, vec![("content-type", "text/event-stream")], OK_STREAM);
+    let (base, plan) = fake(ok).await;
+    let (own, server) = fake(ok).await;
+    let (url, router) = only_roomy(&base, Arc::new(Fixed)).await;
+    let mine = LocalServer {
+        name: "own".into(),
+        url: own,
+        model: "m".into(),
+        context_window: None,
+        tools: true,
+        serves: Tier::T4,
+    };
+    {
+        let snapshot = &mut router.routing.lock().unwrap().snapshot;
+        snapshot.local = vec![mine];
+        snapshot.accounts[1].eligible.push(Tier::T4);
+    }
+    let small =
+        r#"{"model":"claude-haiku-4-5","stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
+    let asked = || (server.lock().unwrap().len(), plan.lock().unwrap().len());
+    let reply = to(&url).body(small).send().await.unwrap();
+    assert_eq!((reply.status().as_u16(), asked()), (200, (1, 0)));
+    let check = to(&url).body(small).header("x-cdeck-why", "claim check");
+    let reply = check.send().await.unwrap();
+    assert_eq!((reply.status().as_u16(), asked()), (200, (1, 1)));
+    // Started on it: it is the one that was chosen.
+    let mut own = to(&url).body(small).build().unwrap();
+    let headers = own.headers_mut();
+    headers.insert("x-cdeck-why", "claim check".parse().unwrap());
+    headers.insert("x-cdeck-profile", "own".parse().unwrap());
+    let reply = reqwest::Client::new().execute(own).await.unwrap();
+    assert_eq!((reply.status().as_u16(), asked()), (200, (2, 1)));
 }
 
 #[tokio::test]

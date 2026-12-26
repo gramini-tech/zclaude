@@ -201,7 +201,9 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         team: Arc::new(Team::new(start.models.clone())),
         cleared: tools::Cleared::default(),
     };
-    if let Some(ask) = gate::trust::question(&boot, &opened.id)
+    // A child leaves this question to the session that started it.
+    if opened.parent.is_none()
+        && let Some(ask) = gate::trust::question(&boot, &opened.id)
         && !start.journal.knows(&ask.id)
     {
         start.journal.append(Body::Asked(ask)).map_err(fault)?;
