@@ -639,7 +639,7 @@ fn uninstall(
     if keep {
         remove_binary(home);
         info(&format!("Kept {} (settings, logs).", home.root().display()));
-    } else if let Err(e) = std::fs::remove_dir_all(home.root()) {
+    } else if let Err(e) = adopt::remove_folder(home) {
         warn(&format!("Could not remove {}: {e}", home.root().display()));
     } else {
         info(&format!("Removed {}.", home.root().display()));

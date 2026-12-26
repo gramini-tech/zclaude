@@ -9,6 +9,8 @@ The program, its folder, its variables, its services and its extension are calle
   entry and the VS Code item move to the new name. Over SSH, where the Keychain is shut, the services move the secrets
   when they start. An interrupted move is finished by running it again. An open editor
   window gets the new item at once and its Claude Code sessions go on; the old item leaves at the window's next reload.
+- On Windows, where a folder in use cannot be renamed, `~/.zclaude` keeps its place and `~/.cdeck` is the link. `cdeck self
+  uninstall` removes both names.
 - `cdeck self restore-home` gives the machine back to 0.7.0. Accounts of a kind that 0.7.0 does not know, which it would
   delete, are set aside and come back with the next move.
 - For this one release the daemon also reads the variables, headers and paths that a session opened by 0.7.0 sends.

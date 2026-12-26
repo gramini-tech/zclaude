@@ -6,6 +6,9 @@
 //! where it always did. Nothing is copied: a login that exists twice is refreshed twice, and
 //! the second refresh ends both.
 //!
+//! Windows renames no folder in which a file is open, and an open session and this program's own
+//! log are such files. There the folder keeps its place and the new path is the link.
+//!
 //! Each step looks at what is there and does what is left, so an interrupted move is finished
 //! by running `self install` again.
 
@@ -24,6 +27,7 @@ use crate::model::jsonc;
 use crate::model::keychain::{self, Keychain};
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
+use crate::model::spelling::real;
 use crate::model::store;
 use crate::providers::ProviderId;
 use crate::service::defs::{self, Def, Schedule};
@@ -153,9 +157,19 @@ fn is_real_dir(path: &Path) -> bool {
 /// Whether this machine still holds something of the old version to move to `home`.
 #[must_use]
 pub fn pending(home: &Home) -> bool {
-    sibling(home).is_some_and(|old| is_real_dir(&old))
+    to_move(home).is_some()
         || home.root().join("bin").join(binary(&OLD)).exists()
         || home.root().join(SECRETS_LEFT).exists()
+}
+
+/// The old version's folder where it is still a place of its own.
+fn to_move(home: &Home) -> Option<PathBuf> {
+    sibling(home).filter(|old| is_real_dir(old) && !same_place(old, home.root()))
+}
+
+/// Whether both paths lead to one folder: one is the link to the other.
+fn same_place(a: &Path, b: &Path) -> bool {
+    matches!((real(a), real(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn binary(name: &Name) -> String {
@@ -173,7 +187,7 @@ fn binary(name: &Name) -> String {
 ///
 /// The folder could not be moved. Everything else that fails is listed in [`Moved::left`].
 pub fn adopt<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result<Moved> {
-    let old = sibling(home).filter(|old| is_real_dir(old));
+    let old = to_move(home);
     let old_home = old.as_deref().map_or_else(|| home.clone(), Home::at);
     let mut moved = Moved::default();
     end_services(&OLD, home, &old_home, machine, &mut moved);
@@ -212,17 +226,44 @@ pub fn restore<K: Keychain>(home: &Home, machine: &Machine<'_, K>) -> io::Result
     let _ = fs::remove_file(home.root().join(SECRETS_LEFT));
     moved.left.extend(set_aside(home)?);
     if let Some(old) = sibling(home).filter(|_| home.root().is_dir()) {
-        if is_real_dir(&old) {
-            return Err(io::Error::other(format!(
-                "{} is a folder of its own, not the link to {}; move it away first",
-                old.display(),
-                home.root().display()
-            )));
-        }
-        remove_link(&old)?;
-        fs::rename(home.root(), &old)?;
+        return_folder(home.root(), &old)?;
     }
     Ok(moved)
+}
+
+/// The folder under its old path alone.
+fn return_folder(new: &Path, old: &Path) -> io::Result<()> {
+    if !is_real_dir(new) {
+        return remove_link(new);
+    }
+    if is_real_dir(old) {
+        return Err(io::Error::other(format!(
+            "{} is a folder of its own, not the link to {}; move it away first",
+            old.display(),
+            new.display()
+        )));
+    }
+    remove_link(old)?;
+    fs::rename(new, old)
+}
+
+/// Remove the folder and the link that leads to it.
+///
+/// # Errors
+///
+/// Something in the folder could not be removed.
+pub fn remove_folder(home: &Home) -> io::Result<()> {
+    let root = home.root();
+    let Some(old) = sibling(home).filter(|old| same_place(old, root)) else {
+        return fs::remove_dir_all(root);
+    };
+    let (real, link) = if is_real_dir(root) {
+        (root, old.as_path())
+    } else {
+        (old.as_path(), root)
+    };
+    fs::remove_dir_all(real)?;
+    remove_link(link)
 }
 
 /// What a program in the desktop session does before it reads a secret of cdeck's: move those
@@ -328,8 +369,9 @@ fn end_services<K: Keychain>(
     moved.renewal = !manager.remove_schedule(name.renewal).is_empty();
 }
 
-/// One rename, then the link. What a running process puts at the old path between the two is
-/// folded into the new folder.
+/// The link alone where the system keeps a folder in use from being renamed; elsewhere one rename,
+/// then the link. What a running process puts at the old path between the two is folded into the
+/// new folder.
 fn move_folder(old: &Path, new: &Path) -> io::Result<()> {
     if is_real_dir(new) {
         if Home::at(new).registry().is_file() && Home::at(old).registry().is_file() {
@@ -341,6 +383,9 @@ fn move_folder(old: &Path, new: &Path) -> io::Result<()> {
         }
         // The installer has put the new binary there already; it joins the old folder's.
         fold(new, old)?;
+    }
+    if cfg!(windows) {
+        return link(old, new);
     }
     fs::rename(old, new)?;
     for _ in 0..20 {
@@ -614,3 +659,7 @@ fn move_secret(
 #[cfg(unix)]
 #[path = "adopt_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "folder_tests.rs"]
+mod folder_tests;
