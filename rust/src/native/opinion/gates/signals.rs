@@ -26,6 +26,7 @@ pub(super) fn signals(work: &Work<'_>, command: &str) -> Option<Held> {
         };
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let targets = match program.as_str() {
+            "pkill" if of_its_own_child(command, &args) => continue,
             "pkill" | "killall" => named(program, &args),
             "kill" => Some(numbered(work, &args)),
             _ => continue,
@@ -108,6 +109,15 @@ fn named(program: &str, args: &[&str]) -> Option<Vec<u32>> {
     Some(found)
 }
 
+/// `pkill -P $NAME` where the command itself has set `NAME=$!`: the children of what it started.
+fn of_its_own_child(command: &str, args: &[&str]) -> bool {
+    let parent = args.iter().skip_while(|a| **a != "-P").nth(1);
+    let name = parent.map(|p| p.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_')));
+    let mut words = command.split(|c: char| c.is_whitespace() || ";&|()".contains(c));
+    let is_kept = |name: &str| words.any(|w| w.strip_prefix(name) == Some("=$!"));
+    parent.is_some_and(|p| p.starts_with('$')) && name.is_some_and(is_kept)
+}
+
 /// Whether the shell puts something else in this word's place. A `$` with no name or bracket after it
 /// stands for itself: in a pattern it is the end of the line.
 fn expands(word: &str) -> bool {
@@ -169,12 +179,13 @@ fn started(work: &Work<'_>) -> Vec<String> {
 }
 
 /// What runs now: number, parent, and the command with its environment where the system shows it.
+/// Not what has ended and waits to be collected: no signal changes that.
 struct Processes(Vec<(u32, u32, String)>);
 
 impl Processes {
     fn now() -> Option<Self> {
         let mut ask = Command::new("ps");
-        ask.args(["axeww", "-o", "pid=,ppid=,command="]);
+        ask.args(["axeww", "-o", "pid=,ppid=,stat=,command="]);
         let all = Self::read(&String::from_utf8_lossy(
             &proc::output(&mut ask, LIMIT).ok()??,
         ));
@@ -184,8 +195,10 @@ impl Processes {
     fn read(said: &str) -> Self {
         let row = |line: &str| {
             let (pid, rest) = line.trim_start().split_once(' ')?;
-            let (parent, command) = rest.trim_start().split_once(' ')?;
-            Some((pid.parse().ok()?, parent.parse().ok()?, command.to_owned()))
+            let (parent, rest) = rest.trim_start().split_once(' ')?;
+            let (state, command) = rest.trim_start().split_once(' ')?;
+            let row = (pid.parse().ok()?, parent.parse().ok()?, command.to_owned());
+            (!state.starts_with('Z')).then_some(row)
         };
         Self(said.lines().filter_map(row).collect())
     }
@@ -245,6 +258,10 @@ mod tests {
             "pkill -f \"$(cat name)$\"",
             "killall -u me",
             "pkill",
+            "pkill -P $NP",
+            "NP=$!; pkill -P $NPX",
+            "NP=$!; pkill -f $NP",
+            "NP=17; pkill -P $NP",
             "kill 1",
             "ls && kill -9 4242 1",
             "kill -9 -1",
@@ -258,6 +275,8 @@ mod tests {
             "kill %1",
             "kill $PID",
             "echo pkill",
+            "(npx next dev) & NP=$!; sleep 5; kill $NP; pkill -P $NP; ls",
+            "npx next dev & NP=$!\npkill -TERM -P \"${NP}\"",
         ] {
             assert_eq!(signals(&log.work(), lawful), None, "{lawful}");
         }
@@ -297,9 +316,9 @@ mod tests {
     #[test]
     fn a_process_is_the_sessions_by_descent_or_by_its_environment() {
         let all = Processes::read(
-            "    1     0 /sbin/init\n  50     1 cdeck session s\n  60    50 bash -c x\n   70    60 node a.js\n\
-             80     1 node b.js HOME=/h PATH=/v/bin:/s/bin:/usr/bin KEY=secret\n   90     1 /usr/bin/node c.js PATH=/usr/bin KEY=secret\n\
-             91     1 tail -f /s/bin PATH=/usr/bin\n",
+            "    1     0 Ss   /sbin/init\n  50     1 S    cdeck session s\n  60    50 S    bash -c x\n   70    60 Sl+  node a.js\n\
+             80     1 S node b.js HOME=/h PATH=/v/bin:/s/bin:/usr/bin KEY=secret\n   90     1 R /usr/bin/node c.js PATH=/usr/bin KEY=secret\n\
+             91     1 S tail -f /s/bin PATH=/usr/bin\n   92     1 Zl [next-server (v] <defunct>\n",
         );
         let other = |pid: u32| all.not_ours(&[pid], 50, Some(Path::new("/s/bin")));
         for ours in [60, 70, 80] {
@@ -309,6 +328,7 @@ mod tests {
         assert_eq!(other(91).as_deref(), Some("91 (`tail`)"));
         assert_eq!(other(50).as_deref(), Some("50 (`cdeck`)"), "the worker");
         assert_eq!(other(4), None, "it does not run");
+        assert_eq!(other(92), None, "it has ended, and only its number is left");
         assert!(all.not_ours(&[60, 90], 50, None).is_some());
     }
 }

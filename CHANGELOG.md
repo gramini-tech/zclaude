@@ -28,6 +28,8 @@ The program, its folder, its variables, its services and its extension are calle
   sleep or without a network is made up for within five minutes.
 - The tools of a request are written for OpenAI, Gemini and compatible servers by one translator. An empty list of tools
   is left out, and a tool that a provider cannot run is refused in the same words everywhere.
+- Native no longer asks before `pkill` where nothing foreign can be hit: a process that has already ended, and the
+  children of what the same command started. With nobody there to answer, such a question ended the work.
 - On Windows the daemon knows its user's home folder. Windows starts it without `HOME`, so a new profile was refused with
   "Access is denied". A profile that could not be made leaves no folder behind.
 - On Windows the background sync that a join starts is registered without administrator's rights, and a background job
