@@ -54,8 +54,8 @@ For comparison, the Node router cdeck replaced held about 155 MB resident.
   stripped symbols. The request path (hyper, h2, http, tokio, rustls) is built a step faster, and serde_json at full
   speed, because a whole conversation passes through it. The console's files and the provider table are carried packed,
   and TLS's own cipher library does the rest of the encryption too. On macOS that is 12.3 MB, 1.2 MB of it the built-in
-  skills (26 Dec 2026); for Windows the same code is a quarter larger, by the way it handles errors. A search uses the plain `regex` engine with the tables that code needs: ripgrep's own crates
-  cost another 0.5 MB.
+  skills (26 Dec 2026); for Windows the same code is a quarter larger, by the way it handles errors. A search uses
+  the plain `regex` engine with the tables that code needs: ripgrep's own crates cost another 0.5 MB.
 
 ## The gates
 
