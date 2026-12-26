@@ -171,7 +171,7 @@ const HTML: &str = "text/html; charset=utf-8";
 /// no files and nothing from outside the crate at run time. `/app` is the
 /// management app (assets/app: the shell and, under `pages/`, one module per
 /// page). The favicon is drawn once by Node's logo code
-/// (rust/goldens/node-writers.mjs).
+/// (rust/goldens/router).
 const PAGE: &[(&str, &str, Carried)] = &[
     ("/app", HTML, carried!("app/index.html")),
     ("/app/app.css", CSS, carried!("app/app.css")),

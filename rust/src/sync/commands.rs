@@ -13,8 +13,7 @@
 //! | `sync watch`, `sync keys` | what the background jobs run |
 //!
 //! State changes go through the daemon's API; where the daemon is not running the same functions
-//! run here (sync is among the commands that must work while the daemon is down). The legacy
-//! `cdeck api sync-on|sync-login` the extension speaks arrive as `api` with the editor flag.
+//! run here (sync is among the commands that must work while the daemon is down).
 
 use crate::model::api::{Client, Reply};
 use crate::model::cli::{
@@ -58,25 +57,6 @@ struct Words<'a> {
 }
 
 fn words(parsed: &Parsed) -> Result<Words<'_>, CliError> {
-    if parsed.command == "api" {
-        let verb = parsed.arg(0).unwrap_or_default();
-        let names: Vec<String> = parsed.args.iter().skip(1).cloned().collect();
-        return match verb {
-            "sync-on" => Ok(Words {
-                sub: "on",
-                names,
-                editor: true,
-            }),
-            "sync-login" => Ok(Words {
-                sub: "login",
-                names,
-                editor: true,
-            }),
-            other => Err(CliError::usage(format!(
-                "`cdeck api {other}` is not a sync verb."
-            ))),
-        };
-    }
     let sub = parsed.arg(0).unwrap_or("status");
     if !SUBCOMMANDS.contains(&sub) {
         return Err(
@@ -91,7 +71,7 @@ fn words(parsed: &Parsed) -> Result<Words<'_>, CliError> {
     })
 }
 
-/// The `cdeck sync` command (and the legacy editor verbs).
+/// The `cdeck sync` command.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     let words = words(parsed)?;
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;

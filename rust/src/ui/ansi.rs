@@ -388,7 +388,7 @@ mod tests {
 
     #[test]
     fn a_long_line_breaks_as_fast_wrap_ansi_breaks_it() {
-        // Each case is what Node's wrapAnsi answers with trim and wordWrap off (see tmp/ui-lane/wrap2.mjs).
+        // Each case is what Node's wrapAnsi answers with trim and wordWrap off.
         let cases: [(&str, usize, &[&str]); 7] = [
             (
                 "\u{1b}[1mabcde\u{1b}[22m fghi",

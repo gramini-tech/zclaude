@@ -87,20 +87,16 @@ pub struct Options {
 }
 
 impl Options {
-    /// The options Node's `main` derives from a command line: `self log` reads the
-    /// previous run's log and `self uninstall` deletes the logs directory, so neither writes one; the editor's polling `api` calls write
-    /// none unless `CDECK_LOG` or `--log-file` names a file.
+    /// The options of a command line: `self log` reads the previous run's log and `self uninstall` deletes the
+    /// logs directory, so neither writes one.
     #[must_use]
-    pub fn for_command(parsed: &Parsed, env: &Env, argv: &[String], version: &str) -> Self {
+    pub fn for_command(parsed: &Parsed, argv: &[String], version: &str) -> Self {
         let reading_log =
             parsed.command == "self" && matches!(parsed.arg(0), Some("log" | "uninstall"));
-        let editor_call = parsed.command == "api"
-            && env.pick("CDECK_LOG").is_none()
-            && parsed.value("logFile").is_none();
         Self {
             level: parsed.value("logLevel").map(str::to_owned),
             file: parsed.value("logFile").map(PathBuf::from),
-            disabled: parsed.flag("noLog") || reading_log || editor_call,
+            disabled: parsed.flag("noLog") || reading_log,
             argv: argv.to_vec(),
             version: version.to_owned(),
             stderr: None,

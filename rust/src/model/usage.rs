@@ -240,7 +240,7 @@ pub fn iso_ms(iso: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
-    /// Inputs and Node's outputs from observeUsage (rust/goldens/node-writers.mjs), but for the
+    /// Inputs and the outputs of version 0.6.7's observeUsage, but for the
     /// reset time: epoch ms since 22 Dec 2026, where Node wrote an ISO string.
     const SEED: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -259,7 +259,7 @@ mod tests {
         "/goldens/model/usage/from-v1.out.json"
     ));
 
-    /// The reading node-writers.mjs gives Node: readQuotaHeaders' shape.
+    /// The reading as version 0.6.7's readQuotaHeaders gave it.
     fn reading(at: f64) -> Observed {
         Observed {
             five_hour: Some(ObservedWindow {

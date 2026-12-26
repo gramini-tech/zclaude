@@ -1,9 +1,8 @@
-//! `setup editor`: the cdeck item in VS Code-shaped editors (Node's
-//! vscode/index.js). Anything that speaks the `code` CLI takes
+//! `setup editor`: the cdeck item in VS Code-shaped editors. Anything that speaks the `code` CLI takes
 //! `--install-extension <vsix>`: VS Code, Insiders, Cursor, Windsurf and
 //! `VSCodium`. They are separate installs with separate extension directories,
-//! so each is asked and installed separately. The packaged extension is
-//! embedded in this binary.
+//! so each is asked and installed separately. `build.rs` packs the extension
+//! and this binary carries it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,10 +16,7 @@ use crate::model::proc::Ran;
 
 /// `publisher.name` from extension/package.json: what `code` calls it.
 pub const EXTENSION_ID: &str = "gramini-labs.cdeck";
-const VSIX: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../extension/cdeck.vsix"
-));
+const VSIX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cdeck.vsix"));
 const MANIFEST: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../extension/package.json"

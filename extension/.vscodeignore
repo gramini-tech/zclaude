@@ -1,5 +1,0 @@
-.vscode/**
-.gitignore
-**/*.vsix
-**/tsconfig.json
-**/.eslintrc.json

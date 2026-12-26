@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn rewrites_a_record_node_wrote_to_the_same_bytes() {
-        // Written by Node's recordSession (rust/goldens/node-writers.mjs), host aside.
+        // Written by version 0.6.7's recordSession, host aside.
         let node = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/goldens/model/sessions/record.json"

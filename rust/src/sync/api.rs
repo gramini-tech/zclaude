@@ -2,7 +2,7 @@
 //!
 //! | call | does |
 //! |---|---|
-//! | `GET sync` | the sync record, shaped as Node's `cdeck api sync` |
+//! | `GET sync` | the sync record |
 //! | `GET sync/requests` | the join requests standing in the vault now |
 //! | `POST sync/on {email?}` | finish turning sync on: new session, first round, the watch job |
 //! | `POST sync/off {erase?, forget?, yes?}` | leave the vault |

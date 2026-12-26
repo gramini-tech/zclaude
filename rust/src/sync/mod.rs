@@ -2,7 +2,7 @@
 //!
 //! Interop with Node machines on the same vault is byte for byte: the crypto, the journal, the hash that
 //! decides what changed and the state file are Node's, proved by goldens Node's own writers made
-//! (rust/goldens/sync-writers.mjs).
+//! (rust/goldens/sync).
 // Test code reads plainly rather than by the pedantic style lints that guard the product code.
 #![cfg_attr(
     test,
@@ -32,8 +32,6 @@ pub mod drive;
 pub mod engine;
 pub mod error;
 pub mod google;
-#[cfg(test)]
-mod interop_tests;
 pub mod journal;
 pub mod keys_agent;
 #[cfg(test)]

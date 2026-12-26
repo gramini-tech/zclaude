@@ -154,21 +154,16 @@ fn a_command_line_decides_whether_its_run_logs() {
         )
         .unwrap()
     };
-    let env = Env::from_pairs([]);
-    let for_line = |line: &str| Options::for_command(&parse(line), &env, &[], "1").disabled;
+    let for_line = |line: &str| Options::for_command(&parse(line), &[], "1").disabled;
     assert!(for_line("self log"));
     assert!(for_line("usage --no-log"));
-    assert!(for_line("api state"));
     assert!(!for_line("usage"));
-    assert!(!for_line("api state --log-file /x.log"));
-    let named = Env::from_pairs([("CDECK_LOG", "/x.log")]);
-    assert!(!Options::for_command(&parse("api state"), &named, &[], "1").disabled);
 }
 
 #[test]
 fn a_run_with_logging_off_returns_at_once() {
     // A guard made and dropped with no writer thread waited forever on its flush: every
-    // `cdeck api <verb>` the editor sent (its log is off) hung until killed.
+    // call of the editor's (its log is off) hung until killed.
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let options = Options {

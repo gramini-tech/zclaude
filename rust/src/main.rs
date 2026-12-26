@@ -6,11 +6,10 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
-use cdeck::model::api::{Call, Client, Ctx, Reply, query_value};
+use cdeck::model::api::{Call, Ctx, Reply};
 use cdeck::model::cli::{self, CliError, Outcome, Parsed};
 use cdeck::model::env::Env;
 use cdeck::model::logger;
-use serde_json::json;
 
 /// This build's version, as the run log's header and `--version` print it.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -97,10 +96,7 @@ fn main() -> std::process::ExitCode {
             argv.len()
         };
         let shown = argv.get(..words).unwrap_or_default();
-        let _log = logger::init(
-            &env,
-            &logger::Options::for_command(&parsed, &env, shown, VERSION),
-        );
+        let _log = logger::init(&env, &logger::Options::for_command(&parsed, shown, VERSION));
         run_command(&parsed, &env)
     }) {
         Ok(code) => code,
@@ -169,7 +165,6 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         "open" => cdeck::host::open_app(parsed.flag("print"), parsed.flag("lan"))
             .map(|()| cli::exit::OK)
             .map_err(|e| CliError::internal(format!("{e:#}"))),
-        "api" => legacy_api(parsed, env),
         other => Err(CliError::usage(format!(
             "`cdeck {other}` is not a command."
         ))),
@@ -197,69 +192,6 @@ impl cdeck::router::control::App for Daemon {
         };
         cdeck::answer(&ctx, call)
     }
-}
-
-/// One typed call of the daemon's API, its reply printed as JSON.
-fn typed(env: &Env, call: impl FnOnce(&Client) -> cdeck::model::api::Reply) -> Outcome {
-    let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
-    let value = call(&Client::connect(&home)?)?;
-    cli::print_json(&value);
-    Ok(cli::exit::OK)
-}
-
-/// `cdeck api <verb>`: the verbs the editor extension spoke to Node, each now
-/// one call of the daemon's API, printed as JSON. Kept until the extension
-/// calls the API itself (sync's editor channel stays a local command).
-fn legacy_api(parsed: &Parsed, env: &Env) -> Outcome {
-    let verb = parsed.arg(0).unwrap_or_default();
-    let name = parsed.arg(1).unwrap_or_default();
-    let named = json!({ "name": name });
-    let here = std::env::current_dir()
-        .map_err(|e| CliError::internal(format!("no working folder: {e}")))?
-        .to_string_lossy()
-        .into_owned();
-    let (method, path, body): (&str, String, Option<serde_json::Value>) = match verb {
-        "accounts" => ("GET", "profiles".into(), None),
-        "best" => ("GET", "best".into(), None),
-        "sessions" => ("GET", "sessions".into(), None),
-        "state" => ("GET", "use".into(), None),
-        "router" => ("GET", "router".into(), None),
-        "use" => return typed(env, |client| client.use_account(name)),
-        // A pin is for a folder: the caller's, never the daemon's working directory.
-        "pin" => (
-            "POST",
-            "pin".into(),
-            Some(json!({ "name": name, "dir": here })),
-        ),
-        "unpin" => ("DELETE", format!("pin?dir={}", query_value(&here)), None),
-        "shims" => ("POST", "setup/shims".into(), None),
-        "router-on" => return typed(env, |client| client.routing_on(parsed.flag("balanced"))),
-        "router-off" => return typed(env, Client::routing_off),
-        "sync" => ("GET", "sync".into(), None),
-        "sync-now" => ("POST", "sync/now".into(), None),
-        "sync-off" => ("POST", "sync/off".into(), None),
-        "sync-approve" => ("POST", "sync/approve".into(), Some(named)),
-        "sync-deny" => ("POST", "sync/deny".into(), Some(named)),
-        "sync-on" | "sync-login" => return cdeck::sync::command(parsed, env),
-        "remove" => ("DELETE", format!("profiles/{name}"), None),
-        "off" => return typed(env, Client::kill_switch_off),
-        "on" => return typed(env, Client::kill_switch_on),
-        "mode" => ("GET", "mode".into(), None),
-        "mode-set" => (
-            "PUT",
-            "mode".into(),
-            Some(serde_json::json!({ "mode": name })),
-        ),
-        _ => {
-            return Err(CliError::usage(format!(
-                "`cdeck api {verb}` is not a verb."
-            )));
-        }
-    };
-    let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
-    let value = Client::connect(&home)?.call(method, &path, body.as_ref())?;
-    cli::print_json(&value);
-    Ok(cli::exit::OK)
 }
 
 // `cdeck open` (the console's one-time link) lives with the host: host/console.rs.

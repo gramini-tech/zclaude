@@ -1,7 +1,7 @@
 //! `cdeck sync on`: sign in with Google, join the vault, and turn sync on. The first machine
 //! creates the vault and sets a recovery passphrase once; every other one is approved by a
 //! machine already syncing. With `--editor` each step is one JSON line on stdout and the
-//! passphrase comes back on stdin (see `ask`); the extension's legacy `api sync-on` is this.
+//! passphrase comes back on stdin (see `ask`).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

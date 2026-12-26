@@ -1,5 +1,5 @@
 //! Shared fixtures of the tests: the goldens Node's own sync code wrote
-//! (rust/goldens/sync, from rust/goldens/sync-writers.mjs), scratch machines built from
+//! (rust/goldens/sync, recorded from version 0.6.7), scratch machines built from
 //! them, a vault folder holding them, and a stand-in for the daemon's API.
 
 use std::path::{Path, PathBuf};

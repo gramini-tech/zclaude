@@ -1046,8 +1046,8 @@ in the daemon, with one set of tests. The two flows that need a terminal (`cdeck
 macOS its PATH is not your shell's, so the extension also looks in `~/.local/bin`, `~/bin` and
 Homebrew; the `cdeck.path` setting covers anywhere else, and `cdeck.showUsage` (default on) turns
 the usage lookup off. With a cdeck that has no daemon API (a version from before the rewrite)
-the item marks itself with a warning and offers to run `cdeck self update`. The packaged
-`extension/cdeck.vsix` is embedded in the cdeck binary, and `cdeck setup editor` installs it.
+the item marks itself with a warning and offers to run `cdeck self update`. The build packs
+`extension/` into the cdeck binary, and `cdeck setup editor` installs it.
 It is not on the Marketplace yet.
 
 ## What is already running
@@ -1539,16 +1539,14 @@ The budget each number is held to, and the gates every change passes, are in
 | -------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `rust/`                          | the product: one crate (`src/lib.rs` every module, `src/main.rs` the binary), its goldens, bench         |
 | `rust/assets/app/`               | the web console, embedded in the binary                                                                  |
-| `extension/`                     | the VS Code extension; its packaged `cdeck.vsix` is embedded in the binary                               |
-| `test/`                          | the console's and the extension's JavaScript tests (`npm --prefix tools test`)                           |
-| `tools/`                         | the JavaScript tooling: ESLint, TypeScript's check, knip, Prettier, vsce (`npm --prefix tools run lint`) |
+| `extension/`                     | the VS Code extension; the build packs it into the binary                                                |
+| `test/`                          | the console's and the extension's tests (`sh scripts/vscode-js.sh test`)                                 |
 | `docs/`                          | how accounts are chosen, performance and the gates                                                       |
-| `scripts/`                       | release builds, the hook installer, the lints of the commit hook, the extension build                    |
+| `scripts/`                       | release builds and the lints of the commit hook                                                          |
 | `index.html`, `install`, `site/` | the project page and the installer it serves                                                             |
-| `legacy/node/`                   | the Node.js cdeck (0.6.7, tagged `node-0.6.7`), kept to record the compatibility goldens                 |
 
-The JavaScript tooling lives in `tools/` with its own `node_modules` (`npm --prefix tools install` once); Prettier's
-config and ignore file stay at the root as dotfiles because Prettier reads them from beside the files it formats.
+Nothing here needs Node. The extension and the console are JavaScript, since VS Code and the browser run nothing else;
+`scripts/vscode-js.sh` checks and tests them with the runtime and the TypeScript that VS Code itself carries.
 
 ```sh
 cargo build --manifest-path rust/Cargo.toml     # rust/target/debug/cdeck
@@ -1560,8 +1558,8 @@ python3 rust/bench/gate10.py                    # the performance gate, against 
 in about 30 seconds, and runs no tests: rustfmt on the staged Rust files; clippy with warnings as
 errors on the crate, which denies `unsafe` code and warns, as errors, on `unwrap`, `expect`, `panic`,
 unchecked indexing, stray printing and `todo!` outside tests; `scripts/one-test-binary.sh`, which
-holds that the whole application has exactly one test binary; prettier and eslint on staged
-JavaScript; ShellCheck on staged shell scripts. `CDECK_SKIP_HOOKS=1` bypasses it.
+holds that the whole application has exactly one test binary; `scripts/vscode-js.sh check` on
+staged JavaScript; `scripts/no-node.sh`; ShellCheck on staged shell scripts. `CDECK_SKIP_HOOKS=1` bypasses it.
 
 Tests run once, on a finished batch, chosen by impact: a test runs when one of its inputs changed,
 and a new test is shown to fail when the change it guards is reverted. Before a release come the

@@ -82,6 +82,7 @@ cdeck-win = { path = "win" }
 
 [build-dependencies]
 miniz_oxide = { version = "0.8.9" }
+serde_json = { version = "1.0.157" }
 
 [dev-dependencies]
 tempfile = { version = "3.27.0" }

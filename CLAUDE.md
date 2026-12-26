@@ -9,6 +9,8 @@ that it serves.
 - Model ids and provider lists are never written into code: they come from catalogues and `rust/assets/*.json`.
 - One login has one refresher, the daemon. Never copy a token; never write another program's credential store.
 - Ask what a harness, tool, surface or driver can do, never which one it is.
-- The commit hook (`npm --prefix tools run hooks`, or `git config core.hooksPath .githooks`) holds the static rules.
+- Nothing here needs Node. The extension's and the console's JavaScript is checked and tested with what VS Code
+  carries (`sh scripts/vscode-js.sh check|test`).
+- The commit hook (`git config core.hooksPath .githooks`) holds the static rules.
   Tests run once, by impact, when a batch is finished.
 - This repository is public. No private project, machine, account or usage figure goes into a tracked file.

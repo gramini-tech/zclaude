@@ -3,7 +3,7 @@
 //! `prompt` engine over an `Io`: on a terminal (`prompt::Terminal`, stdin in
 //! raw mode, stdout for the frames) or over a recorded script in the tests.
 //! The frames are Node's byte for byte: the goldens in `goldens/ui/` are what
-//! `ui-writers.mjs` recorded from the Node version's own prompts.
+//! `goldens/ui` recorded from version 0.6.7's own prompts.
 
 pub mod ansi;
 pub mod banner;

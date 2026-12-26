@@ -1,33 +1,19 @@
 #!/usr/bin/env bash
-# The static rules before every commit: lint (eslint, prettier, knip, tsc and the
-# shell lint). No test runs here: tests run once, on the finished batch (`npm run test:coverage`), before a
-# push. Skip with CDECK_SKIP_HOOKS=1.
+# The static rules before every commit, on the staged paths only (owner's rule): unstaged work elsewhere in the tree
+# never blocks a commit. No test runs here: tests run once, on the finished batch, before a push. Skip with
+# CDECK_SKIP_HOOKS=1.
 set -euo pipefail
 [ -n "${CDECK_SKIP_HOOKS:-}" ] && exit 0
 cd "$(git rev-parse --show-toplevel)"
-# The static rules on the staged paths only (owner's rule): eslint on staged scripts, prettier on every staged
-# file it knows, and the tree-wide JS rules (knip, tsc) or the shell lint only when files of their kind are
-# staged. Unstaged work elsewhere in the tree (a parallel lane's draft) never blocks a commit.
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
-js_files=$(printf '%s\n' "$staged" | grep -E '\.(js|mjs|cjs)$' || true)
-if [ -n "$js_files" ]; then
-  # shellcheck disable=SC2086
-  tools/node_modules/.bin/eslint -c tools/eslint.config.js $js_files
-  npm --prefix tools run --silent lint:dead
-  npm --prefix tools run --silent typecheck
-fi
-pretty_files=$(printf '%s\n' "$staged" | grep -vE '\.rs$|^$' || true)
-if [ -n "$pretty_files" ]; then
-  # shellcheck disable=SC2086
-  tools/node_modules/.bin/prettier --check --ignore-unknown $pretty_files
+if printf '%s\n' "$staged" | grep -qE '^(extension|rust/assets/app|site|scripts)/.*\.(c?js|d\.ts)$'; then
+  sh scripts/vscode-js.sh check
 fi
 if printf '%s\n' "$staged" | grep -qE '\.sh$|^\.githooks/|^install$'; then
   sh scripts/lint-shell.sh
 fi
-# The packaged extension is built into the binary: it holds what extension/ holds (stale from 25 to 26 Dec 2026).
-if git diff --cached --name-only | grep -q '^extension/'; then
-  node scripts/build-extension.js --check >/dev/null
-fi
+# Nothing here needs Node.
+sh scripts/no-node.sh
 # No leftover of the name the program had until 0.7.0.
 sh scripts/old-name.sh
 # Which harness it is stays inside harness/.

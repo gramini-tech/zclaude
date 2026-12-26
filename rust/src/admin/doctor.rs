@@ -215,7 +215,11 @@ fn claude_code(env: &Env, home: &Home) -> Value {
             "claude",
             "warn",
             "Claude Code was not found",
-            Some("Install it: curl -fsSL https://claude.ai/install.sh | bash"),
+            Some(if cfg!(windows) {
+                "Install it: irm https://claude.ai/install.ps1 | iex"
+            } else {
+                "Install it: curl -fsSL https://claude.ai/install.sh | bash"
+            }),
         ),
     }
 }

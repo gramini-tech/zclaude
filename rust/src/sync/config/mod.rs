@@ -2,10 +2,9 @@
 //! and every project's auto-memory travel to every machine in the vault, beside the profiles
 //! the journal syncs. Each machine writes its own manifest, `config-<machine>.json`, sealed
 //! under the vault key (see `manifest`); the last write per path, by the journal's clock, wins;
-//! text changed on two machines merges or keeps a conflict copy (see `merge`). Node machines
-//! share the vault until they move: they never read these files (the interop tests prove it),
-//! and an unknown journal key would be deleted by their rounds, which is why the
-//! configuration has files of its own.
+//! text changed on two machines merges or keeps a conflict copy (see `merge`). The
+//! configuration has files of its own, since a machine of an older version deletes journal keys
+//! it does not know.
 //!
 //! A blob every manifest has stopped naming is removed [`GRACE_MS`] after the round that first
 //! saw it so, by the one machine whose own writes are the newest in the vault (`Work::collect`).

@@ -491,7 +491,7 @@ mod tests {
         ]
         .join("\n");
         for word in crate::model::paths::OWN_COMMANDS {
-            if !["exec", "api", "help"].contains(word) {
+            if !["exec", "help"].contains(word) {
                 assert!(
                     all.contains(&format!("cdeck {word}")),
                     "{word} is not in the help"

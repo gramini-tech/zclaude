@@ -1,5 +1,5 @@
 //! The router's classifier and ledger rows against what Node's own code
-//! produced for the same inputs (rust/goldens/node-writers.mjs).
+//! produced for the same inputs (rust/goldens/router).
 
 use crate::model::tiers::{Tier, Tiers};
 use crate::router::classify::Request;

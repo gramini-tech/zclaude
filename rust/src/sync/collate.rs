@@ -6,7 +6,7 @@
 //! differently from the Node machines and push all of them again.
 //!
 //! The collation is `model::collate`'s, checked here against Node's own output
-//! (rust/goldens/sync-writers.mjs).
+//! (rust/goldens/sync).
 
 use crate::model::collate::locale_compare;
 use crate::model::js::array_index;

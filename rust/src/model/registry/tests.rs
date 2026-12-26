@@ -6,7 +6,7 @@ use super::*;
 use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
 
-/// Written by Node's own registry (putRegistered), by rust/goldens/node-writers.mjs: version 1,
+/// Written by version 0.6.7's own registry (putRegistered): version 1,
 /// a binding on `gramini`, a server spelled `vllm`.
 const NODE_FILE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),

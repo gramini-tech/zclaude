@@ -27,8 +27,6 @@ use crate::harness::seat::{self, Hands, Seat, Taken};
 use crate::launch::envs::{Vars, env_of};
 use crate::launch::relay::{self, Wanted};
 
-const INSTALL_HINT: &str = "Install Claude Code first:\n  curl -fsSL https://claude.ai/install.sh | bash\n  or: npm install -g @anthropic-ai/claude-code\nIf it is installed somewhere unusual, set CDECK_CLAUDE_BIN=/path/to/claude.";
-
 /// What the session list will show for this run.
 #[derive(Debug, Clone)]
 pub struct SessionSeed {
@@ -136,7 +134,7 @@ fn spawn(bin: &Path, args: &[String], env: &Vars, relayed: bool) -> Result<Child
                     bin.display()
                 ),
             )
-            .with_hint(INSTALL_HINT)
+            .with_hint(crate::launch::claude_bin::INSTALL_HINT)
         } else {
             CliError::new(exit::NO_CLAUDE, format!("Could not start claude: {error}"))
         }

@@ -1,5 +1,5 @@
 //! The terminal interface against what Node's own prompts wrote
-//! (`goldens/ui-writers.mjs`): the banner in each colour mode and width, and
+//! (`goldens/ui`, recorded from version 0.6.7): the banner in each colour mode and width, and
 //! every prompt and the profile menu driven by the same scripted keys, byte
 //! for byte after each key.
 

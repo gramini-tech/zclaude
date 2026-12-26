@@ -2,7 +2,7 @@
 //! `installShimsCommand`, `removeShimsCommand`). Installing and removing run
 //! in the CLI process, so they work while the daemon is down; the same work is
 //! served on `setup/shims` for the console and the editor extension, with the
-//! reply bodies Node's `cdeck api shims` printed.
+//! same reply bodies.
 
 use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::cli::{self, CliError, Outcome, Parsed};

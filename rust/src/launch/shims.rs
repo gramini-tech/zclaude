@@ -534,7 +534,7 @@ mod tests {
     use super::*;
 
     #[cfg(unix)]
-    /// The goldens are Node's own writers' output (`rust/goldens/launch-writers.mjs`).
+    /// The goldens are what version 0.6.7 wrote.
     #[cfg(unix)]
     const NODE_TERMINAL: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

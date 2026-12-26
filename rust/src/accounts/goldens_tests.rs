@@ -1,6 +1,6 @@
 //! The accounts lane's goldens: every file the Rust writers produce, compared
 //! byte for byte with what Node's own writers left for the same calls, on the
-//! same tree and the same clock. `rust/goldens/accounts-writers.mjs` records the
+//! same tree and the same clock. `rust/goldens/accounts` records the
 //! calls (each with what it changed); this replays them here, step by step.
 
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use crate::accounts::create::NewProfile;
 use crate::accounts::settings_sync::Paths;
 use crate::model::keychain::SystemKeychain;
 
-/// Written by Node's own writers, by rust/goldens/accounts-writers.mjs.
+/// Written by version 0.6.7.
 const BUNDLE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/goldens/accounts/bundle.json"

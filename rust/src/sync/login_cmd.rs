@@ -1,5 +1,5 @@
 //! `cdeck sync login <machine> [account...] [--replace]` in the terminal, and in the editor
-//! (`--editor`, the extension's `api sync-login <machine>`) as JSON lines.
+//! (`--editor`) as JSON lines.
 
 use std::time::Duration;
 

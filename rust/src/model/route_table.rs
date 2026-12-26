@@ -558,7 +558,7 @@ mod tests {
     use serde_json::Value;
 
     /// Each case: the input file, the written file after load + write, and the verdict. The
-    /// outputs were Node's (rust/goldens/node-writers.mjs) until the routes were keyed by tier
+    /// outputs were version 0.6.7's until the routes were keyed by tier
     /// (version 3); they are re-recorded with `ZC_RECORD=1` and read over against Node's: the
     /// route keys, the version and the `_readme` wording are what changed.
     fn case(name: &str) -> (Option<&'static str>, &'static str, Value) {
