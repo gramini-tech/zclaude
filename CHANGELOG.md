@@ -17,6 +17,11 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck sync add <host>` joins a machine that you reach over SSH, from here: its Google sign-in opens in this browser, its
   request is approved when its code matches, and its Claude accounts are signed in next. A machine that syncs already
   goes straight to its accounts.
+- A machine that joins takes over the vault's profiles whole: name, limits, lock, and what each shares. Up to now the
+  first one stopped the round with "Rename needs the current name and the new one", and a field taken away on one
+  machine stayed on the others. A model server that is out of reach at that moment no longer stops it either. A profile that has to make room for one of the vault's is renamed as announced.
+- A Windows machine can join over SSH. Windows opens its Credential Manager to nobody signed in that way, so sync then
+  keeps its sign-in and its keys in `~/.cdeck/sync/secrets.json`, a file in the user's own folder.
 - A question to you stands at the end of the conversation on the team's page, at its full height, with what led to it
   above. Each option is a card, several questions are numbered, and the button that sends them stays in sight and counts
   what is still open. What you filled in survives a page that is loaded again. The log then tells what was chosen in one

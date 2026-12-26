@@ -59,6 +59,11 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
             call,
             name.unwrap_or_default(),
         )),
+        ("PUT", ["profiles", _, "record"]) => Some(crate::accounts::api_record::put(
+            ctx,
+            call,
+            name.unwrap_or_default(),
+        )),
         ("POST", ["profiles", _, "check"]) => Some(check(ctx, call, name.unwrap_or_default())),
         ("POST", ["profiles", _, "prepare"]) => Some(prepare(ctx, call, name.unwrap_or_default())),
         ("POST", ["profiles", _, "settle"]) => Some(settle_call(ctx, name.unwrap_or_default())),
@@ -282,7 +287,7 @@ fn providers(_ctx: &Ctx<'_>) -> Reply {
 }
 
 /// `--share all|config|history|none` as a pair of booleans.
-fn share_of(value: Option<&Value>) -> Result<(bool, bool), ApiError> {
+pub(crate) fn share_of(value: Option<&Value>) -> Result<(bool, bool), ApiError> {
     match value {
         None | Some(Value::Null) => Ok((true, true)),
         Some(Value::String(text)) => match text.trim().to_lowercase().as_str() {
@@ -403,14 +408,13 @@ fn move_to_name(
 fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
     let to = call.field("to").unwrap_or_default();
     let share_given = call.body.get("share").filter(|s| !s.is_null());
-    let lock_given = call.body.get("lock");
     if let Some(given) = call.body.get("roles") {
         let mut registry = support::registry(ctx.home);
         let roles = crate::accounts::roles::assign(&mut registry, from, given)?;
         save_registry(ctx.home, &registry).map_err(|e| io_error(&e))?;
         (ctx.emit)(json!({ "kind": "profiles", "name": from }));
         (ctx.emit)(json!({ "kind": "roles" }));
-        if to.is_empty() && share_given.is_none() && lock_given.is_none() {
+        if to.is_empty() && share_given.is_none() {
             let kind = registry
                 .get(from)
                 .map_or("anthropic", crate::accounts::roles::kind_word);
@@ -424,7 +428,7 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
             }));
         }
     }
-    if to.is_empty() && share_given.is_none() && lock_given.is_none() {
+    if to.is_empty() && share_given.is_none() {
         return Err(
             ApiError::invalid("Rename needs the current name and the new one.")
                 .with_hint("Example: cdeck account rename work acme"),
@@ -435,25 +439,11 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
     let now = Now::real();
     let mut share_change = Value::Null;
     if let Some(given) = share_given {
-        share_change = serde_json::to_value(change_share(
-            ctx,
-            call,
-            &record,
-            share_of(Some(given))?,
-            now,
-        )?)
-        .unwrap_or(Value::Null);
+        share_change =
+            serde_json::to_value(change_share(ctx, &record, share_of(Some(given))?, now)?)
+                .unwrap_or(Value::Null);
         registry = support::registry(ctx.home);
         (ctx.emit)(json!({ "kind": "profiles", "name": record.name }));
-    }
-    if let Some(given) = lock_given {
-        // Sync carries a lock to another machine this way; `profiles/{name}/lock` is the clients' own.
-        registry.set_lock(
-            &record.name,
-            crate::model::registry::Lock::from_value(given),
-        );
-        save_registry(ctx.home, &registry).map_err(|e| io_error(&e))?;
-        (ctx.emit)(json!({ "kind": "profiles", "lock": record.name }));
     }
     if to.is_empty() {
         let current = registry.get(from).cloned().unwrap_or(record);
@@ -485,7 +475,7 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
 /// start there (settings as a copy of the global ones, history empty). Privacy
 /// off: the private items are kept intact under `private-archive/<timestamp>`.
 #[derive(Debug, serde::Serialize)]
-struct ShareChange {
+pub(crate) struct ShareChange {
     #[serde(rename = "madePrivate")]
     made_private: Vec<(String, &'static str)>,
     archived: Option<serde_json::Map<String, Value>>,
@@ -495,9 +485,8 @@ struct ShareChange {
     occupied: Vec<String>,
 }
 
-fn change_share(
+pub(crate) fn change_share(
     ctx: &Ctx<'_>,
-    call: &Call,
     record: &Profile,
     to: (bool, bool),
     now: Now,
@@ -539,7 +528,6 @@ fn change_share(
         )
         .map_err(|e| ApiError::invalid(e.to_string()))?;
     save_registry(ctx.home, &registry).map_err(|e| io_error(&e))?;
-    let _ = call;
     Ok(ShareChange {
         made_private: applied
             .made_private

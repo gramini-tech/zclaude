@@ -9,6 +9,7 @@ pub mod api;
 pub(crate) mod api_harness;
 mod api_lock;
 mod api_login;
+mod api_record;
 pub mod best;
 pub mod binding;
 pub mod claude_bin;

@@ -330,6 +330,12 @@ fn holds(provider: ProviderId) -> (bool, bool) {
     )
 }
 
+/// Whether a profile of this provider is a login with a folder of its own.
+#[must_use]
+pub fn has_login(provider: ProviderId) -> bool {
+    holds(provider).0
+}
+
 /// A record with nothing set but the provider a record names when it names none.
 impl Default for Profile {
     fn default() -> Self {
@@ -714,7 +720,8 @@ impl Registry {
     }
 
     /// Known fields replaced in place: `label`, `share` (merged flag by flag), `account`,
-    /// `auth`, `asked`, `endpoint`, `limits`, `headers`, `roles`, `lock`; anything else is ignored. `Ok(None)`
+    /// `auth`, `asked`, `endpoint`, `limits`, `headers`, `roles`, `lock`; null takes one away,
+    /// anything else is ignored. `Ok(None)`
     /// when there is no such profile.
     pub fn patch(&mut self, name: &str, patch: &Value) -> Result<Option<Profile>, PutError> {
         let Some(current) = self.get(name) else {
@@ -736,7 +743,11 @@ impl Registry {
                     }
                     "label" | "server" | "auth" | "asked" | "endpoint" | "limits" | "identity"
                     | "headers" | "roles" | "lock" => {
-                        out.insert(key.clone(), value.clone());
+                        if value.is_null() {
+                            out.shift_remove(key);
+                        } else {
+                            out.insert(key.clone(), value.clone());
+                        }
                     }
                     _ => {}
                 }

@@ -2,7 +2,9 @@
 //! Google sign-in's refresh token, the vault key, and this machine's device key.
 //! None is ever uploaded. In the machine's secure store under services of their own
 //! (`model::keychain`), else in `sync/secrets.json` (0600); a read looks in the store, then in
-//! the file. A process the store shuts out (an SSH session) is served by the keys agent.
+//! the file. A process the store shuts out (an SSH session) is served by the keys agent on macOS.
+//! Windows opens its Credential Manager to nobody signed in over SSH, and has no agent: there such
+//! a process keeps its secrets in the file, which is then the newest copy and is read first.
 
 use crate::model::credentials::credential_account;
 use crate::model::env::Env;
@@ -131,6 +133,11 @@ impl Secrets<'_> {
     }
 
     pub fn read(&self, which: Secret) -> Result<Option<String>, SecretError> {
+        if cfg!(windows)
+            && let Some(value) = self.file_value(which)
+        {
+            return Ok(Some(value));
+        }
         let found = match self.item(which, |item, account| {
             keychain::read(&SystemKeychain, item, account)
         }) {
@@ -154,6 +161,7 @@ impl Secrets<'_> {
                 self.via_agent(which, "write", Some(value))
                     .map(|_| Some(()))?
             }
+            Err(SecretError::Keychain(KeychainError::ShutOut(_))) if cfg!(windows) => None,
             stored => stored?,
         };
         if stored == Some(()) {
@@ -174,6 +182,8 @@ impl Secrets<'_> {
             {
                 self.via_agent(which, "remove", None)?;
             }
+            Err(SecretError::Keychain(KeychainError::ShutOut(_)))
+                if cfg!(windows) && self.file_value(which).is_some() => {}
             removed => {
                 removed?;
             }

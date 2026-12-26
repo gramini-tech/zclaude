@@ -64,3 +64,33 @@ fn the_keychain_services_are_syncs_own() {
         assert!(OwnItem::new(service).is_ok());
     }
 }
+
+/// Runs where it matters: in a session over SSH. At the desktop the store is open, and this
+/// account's own secrets are in it, so it is left alone.
+#[cfg(windows)]
+#[test]
+fn a_session_the_credential_manager_shuts_out_keeps_its_secrets_in_the_file() {
+    let m = machine();
+    let probe = OwnItem::new("cdeck-test-wincred").unwrap();
+    if !matches!(
+        keychain::read(&SystemKeychain, &probe, "lane-secrets"),
+        Err(KeychainError::ShutOut(_))
+    ) {
+        return;
+    }
+    let env = Env::default();
+    let secrets = Secrets {
+        home: &m.home,
+        env: &env,
+    };
+    // Not "none": a machine that joined at its desktop has one, where this session cannot look.
+    assert!(matches!(
+        secrets.read(Secret::Device),
+        Err(SecretError::Keychain(KeychainError::ShutOut(_)))
+    ));
+    assert!(secrets.remove(Secret::Device).is_err());
+    secrets.write(Secret::Device, "d").unwrap();
+    assert_eq!(secrets.read(Secret::Device).unwrap().as_deref(), Some("d"));
+    secrets.remove(Secret::Device).unwrap();
+    assert!(secrets.read(Secret::Device).is_err());
+}

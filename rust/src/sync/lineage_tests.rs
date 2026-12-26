@@ -27,7 +27,7 @@ use crate::sync::local::Local;
 use crate::sync::remote_login::{Owner, Route, login_blob, login_name, seal_login, send_login};
 use crate::sync::secrets::{Secret, Secrets};
 use crate::sync::state;
-use crate::sync::testkit::{Machine, fake_daemon_with_profiles, golden_text, machine, vault_key};
+use crate::sync::testkit::{Machine, daemon_of, golden_text, machine, vault_key};
 
 const NOW: i64 = 1_797_757_200_000;
 const HOUR: i64 = 3_600_000;
@@ -127,7 +127,7 @@ fn join_vault(m: &Machine) -> (String, String) {
 
 fn round(m: &Machine, drive: &MemoryDrive, at: i64) {
     let mut local = Local::new(&m.home, &m.env);
-    local.daemon = Some(fake_daemon_with_profiles(m.home.root()).0);
+    local.daemon = Some(daemon_of(m).0);
     let clock = move || at;
     sync_round(
         drive,

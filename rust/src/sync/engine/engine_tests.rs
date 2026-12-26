@@ -7,8 +7,8 @@ use crate::sync::collate::hash_of;
 use crate::sync::drive::memory::MemoryDrive;
 use crate::sync::journal::Stamp;
 use crate::sync::testkit::{
-    Machine, fake_daemon_with_profiles, golden_drive, golden_json, golden_text, machine,
-    machine_from, meta, vault_key,
+    Machine, daemon_of, golden_drive, golden_json, golden_text, machine, machine_from, meta,
+    vault_key,
 };
 
 const NOW: i64 = 1_797_757_200_000;
@@ -350,7 +350,7 @@ fn a_round_on_what_node_left_applies_nothing_and_once_pushes_the_profiles_as_the
 fn a_new_machine_takes_everything_node_pushed_and_ends_in_the_state_node_ended_in() {
     let m = machine();
     std::fs::create_dir_all(m.user.join("proj")).unwrap();
-    let (client, calls) = fake_daemon_with_profiles(m.home.root());
+    let (client, calls) = daemon_of(&m);
     let mut local = Local::new(&m.home, &m.env);
     local.daemon = Some(client);
     let drive = golden_drive();
@@ -405,8 +405,8 @@ fn a_new_machine_takes_everything_node_pushed_and_ends_in_the_state_node_ended_i
             .iter()
             .filter(|c| c.0 == "POST")
             .count(),
-        3,
-        "three profiles created through the daemon"
+        2,
+        "a folder for each of the two logins; the server needs none"
     );
     // The next round pushes what it was given in the registry's version 2; the one after has
     // nothing to do.
@@ -459,7 +459,7 @@ fn drive_with_keyring() -> MemoryDrive {
 fn run(m: &Machine, drive: &MemoryDrive, now: i64) -> Outcome {
     let clock = move || now;
     let mut local = Local::new(&m.home, &m.env);
-    local.daemon = Some(fake_daemon_with_profiles(m.home.root()).0);
+    local.daemon = Some(daemon_of(m).0);
     sync_round(drive, &round_for(m, &clock, Some(vault_key())), &mut local).unwrap()
 }
 

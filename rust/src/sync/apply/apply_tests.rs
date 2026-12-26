@@ -3,14 +3,22 @@ use std::path::Path;
 use serde_json::json;
 
 use super::*;
+use crate::model::registry::Registry;
+use crate::sync::local::portable;
 use crate::sync::testkit::{
-    fake_daemon, golden_json, golden_text, machine, machine_from, node_value,
+    daemon_of, fake_daemon, golden_json, golden_text, machine, machine_from, node_value,
 };
 
 fn local_with_daemon(
     m: &crate::sync::testkit::Machine,
 ) -> (Local<'_>, crate::sync::testkit::Calls) {
-    let (client, calls) = fake_daemon();
+    local_of(m, fake_daemon())
+}
+
+fn local_of(
+    m: &crate::sync::testkit::Machine,
+    (client, calls): (crate::model::api::Client, crate::sync::testkit::Calls),
+) -> (Local<'_>, crate::sync::testkit::Calls) {
     let mut local = Local::new(&m.home, &m.env);
     local.daemon = Some(client);
     (local, calls)
@@ -105,76 +113,71 @@ fn a_pin_for_a_folder_this_machine_lacks_waits_for_it() {
     assert!(!m.home.root().join("accounts.json").exists());
 }
 
-#[test]
-fn a_new_claude_profile_is_added_through_the_daemon_then_given_its_label_and_account() {
-    let m = machine();
-    let (mut local, calls) = local_with_daemon(&m);
-    assert_eq!(
-        local
-            .apply("profile/work", &node_value("profile/work"))
+/// `m`'s own profile `name`, as it would sync.
+fn synced(m: &crate::sync::testkit::Machine, name: &str) -> Value {
+    portable(
+        Registry::read(&m.home.registry(), std::path::Path::new("/"))
+            .0
+            .get(name)
             .unwrap(),
-        "work added"
-    );
-    let calls = calls.lock().unwrap();
-    assert_eq!(calls.len(), 2);
-    assert_eq!(
-        (calls[0].0.as_str(), calls[0].1.as_str()),
-        ("POST", "profiles")
-    );
-    assert_eq!(
-        calls[0].2,
-        json!({ "name": "work", "provider": "anthropic", "share": { "config": true, "history": false } })
-    );
-    assert_eq!(
-        (calls[1].0.as_str(), calls[1].1.as_str()),
-        ("PATCH", "profiles/work")
-    );
-    assert_eq!(calls[1].2["label"], "Work");
-    assert_eq!(calls[1].2["account"]["accountUuid"], "a-1");
+    )
 }
 
 #[test]
-fn a_local_server_profile_is_added_whole() {
+fn a_profile_of_the_vault_is_here_what_it_is_there() {
     let m = machine();
-    let (mut local, calls) = local_with_daemon(&m);
-    local
-        .apply("profile/ml", &node_value("profile/ml"))
-        .unwrap();
-    let calls = calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].2["provider"], "local");
-    assert_eq!(calls[0].2["model"]["id"], "qwen-local");
-    assert_eq!(calls[0].2["name"], "ml");
-}
+    let (mut local, _) = local_of(&m, daemon_of(&m));
+    let whole = json!({
+        "provider": "anthropic", "label": "Work",
+        "limits": { "plan": "credits", "monthlyUsd": 100 },
+        "lock": { "until": null, "why": "desk work" },
+        "login": {
+            "share": { "config": true, "history": false },
+            "account": {
+                "accountUuid": "a-1", "organizationUuid": "o-1", "email": "a@b.c",
+                "organization": null, "boundAt": null,
+            },
+        },
+    });
+    // With no more than a provider and what it shares, which is how most of them are.
+    let bare = json!({
+        "provider": "anthropic",
+        "login": { "share": { "config": true, "history": true }, "account": null },
+    });
+    assert_eq!(local.apply("profile/bare", &bare).unwrap(), "bare added");
+    assert_eq!(synced(&m, "bare"), bare);
+    assert_eq!(local.apply("profile/work", &whole).unwrap(), "work added");
+    assert_eq!(synced(&m, "work"), whole);
 
-#[test]
-fn an_existing_profile_is_patched_without_its_provider_and_a_removed_one_is_deleted() {
-    let m = machine_from("n1");
-    let (mut local, calls) = local_with_daemon(&m);
-    assert_eq!(
-        local
-            .apply("profile/work", &node_value("profile/work"))
-            .unwrap(),
-        "work updated"
-    );
+    // What was taken away there goes here too, and what it shares changes.
+    let mut less = whole.clone();
+    for field in ["label", "limits", "lock"] {
+        less.as_object_mut().unwrap().shift_remove(field);
+    }
+    less["login"]["share"] = json!({ "config": false, "history": false });
+    assert_eq!(local.apply("profile/work", &less).unwrap(), "work updated");
+    assert_eq!(synced(&m, "work"), less);
+
+    // Nobody is signed in there: here somebody is, and that stands.
+    let mut nobody = less.clone();
+    nobody["login"]["account"] = Value::Null;
+    local.apply("profile/work", &nobody).unwrap();
+    assert_eq!(synced(&m, "work"), less);
+
+    let server = node_value("profile/ml");
+    let server = crate::model::registry::v1::convert_synced(&server).unwrap_or(server);
+    assert_eq!(local.apply("profile/ml", &server).unwrap(), "ml added");
+    assert_eq!(synced(&m, "ml"), server);
+    assert_eq!(local.apply("profile/ml", &server).unwrap(), "ml updated");
+    assert_eq!(synced(&m, "ml"), server);
+
     assert_eq!(
         local.apply("profile/work", &Value::Null).unwrap(),
         "work removed"
     );
     assert_eq!(
-        local.apply("profile/ghost", &Value::Null).unwrap(),
-        "ghost already gone"
-    );
-    let calls = calls.lock().unwrap();
-    assert_eq!(calls.len(), 2, "a profile already gone costs no call");
-    assert_eq!(
-        (calls[0].0.as_str(), calls[0].1.as_str()),
-        ("PATCH", "profiles/work")
-    );
-    assert!(calls[0].2.get("provider").is_none());
-    assert_eq!(
-        (calls[1].0.as_str(), calls[1].1.as_str()),
-        ("DELETE", "profiles/work")
+        local.apply("profile/work", &Value::Null).unwrap(),
+        "work already gone"
     );
 }
 
@@ -271,14 +274,18 @@ fn a_key_this_cdeck_does_not_know_is_reported_not_applied() {
 #[test]
 fn a_profile_moved_aside_takes_the_machines_name() {
     let m = machine_from("n1");
-    let (mut local, calls) = local_with_daemon(&m);
+    let (mut local, _) = local_of(&m, daemon_of(&m));
+    let before = synced(&m, "work");
     assert_eq!(
         local.move_aside("work", "MacBook-Pro.local").unwrap(),
         "work-macbook-pro"
     );
-    assert_eq!(
-        calls.lock().unwrap()[0].2,
-        json!({ "name": "work-macbook-pro" })
+    assert_eq!(synced(&m, "work-macbook-pro"), before);
+    assert!(
+        Registry::read(&m.home.registry(), std::path::Path::new("/"))
+            .0
+            .get("work")
+            .is_none()
     );
     assert_eq!(host_tag("Robin's Mac Mini.local"), "robin-s-mac-mini");
     assert_eq!(host_tag("..."), "here");

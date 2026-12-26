@@ -84,64 +84,25 @@ impl Local<'_> {
         let value =
             &crate::model::registry::v1::convert_synced(value).unwrap_or_else(|| value.clone());
         let fields = value.as_object().cloned().unwrap_or_default();
-        if !exists && crate::providers::models_only(provider_of(&fields)) {
-            self.create_key_profile(name, &fields)?;
-            return Ok(format!("{name} added"));
-        }
-        if !exists {
-            // Made as `account add` makes it: the provider and what it needs to exist, then
-            // the rest patched on as the daemon's own clients do.
-            let provider = fields
-                .get("provider")
-                .cloned()
-                .unwrap_or_else(|| "anthropic".into());
+        if !exists && crate::model::registry::has_login(provider_of(&fields)) {
+            // Its folder is made as `account add` makes it; what else it is comes next.
             let mut body = Map::new();
             body.insert("name".into(), name.into());
-            body.insert("provider".into(), provider.clone());
-            if let Some(share) = fields.get("login").and_then(|login| login.get("share")) {
-                body.insert("share".into(), share.clone());
-            }
-            if let Some(server) = fields.get("server") {
-                for field in ["url", "network", "model"] {
-                    if let Some(part) = server.get(field) {
-                        body.insert(field.into(), part.clone());
-                    }
-                }
-                if let Some(stand_in) = server.get("standIn") {
-                    body.insert("equivalent".into(), stand_in.clone());
+            for (field, given) in [
+                ("provider", fields.get("provider")),
+                ("share", fields.get("login").and_then(|l| l.get("share"))),
+            ] {
+                if let Some(given) = given {
+                    body.insert(field.into(), given.clone());
                 }
             }
             self.daemon()?.post("profiles", &Value::Object(body))?;
-            let mut changed: Map<String, Value> = fields
-                .iter()
-                .filter(|(k, _)| {
-                    matches!(
-                        k.as_str(),
-                        "label" | "endpoint" | "limits" | "headers" | "lock"
-                    )
-                })
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            if let Some(account) = fields.get("login").and_then(|login| login.get("account")) {
-                changed.insert("account".into(), account.clone());
-            }
-            if !changed.is_empty() {
-                self.daemon()?.patch(&path, &Value::Object(changed))?;
-            }
-            return Ok(format!("{name} added"));
         }
-        let mut changes: Map<String, Value> = fields
-            .into_iter()
-            .filter(|(k, _)| k != "provider")
-            .collect();
-        // A record without a lock is an unlocked profile: the lock was lifted on the other machine.
-        if !changes.contains_key("lock")
-            && self.registry().get(name).is_some_and(|p| p.lock.is_some())
-        {
-            changes.insert("lock".into(), Value::Null);
-        }
-        self.daemon()?.patch(&path, &Value::Object(changes))?;
-        Ok(format!("{name} updated"))
+        self.daemon()?.put(&format!("{path}/record"), value)?;
+        Ok(format!(
+            "{name} {}",
+            if exists { "updated" } else { "added" }
+        ))
     }
 
     /// Move this machine's profile `name` aside to `<name>-<host>` (a free name), keeping its
@@ -162,7 +123,7 @@ impl Local<'_> {
         }
         self.daemon()?.patch(
             &format!("profiles/{}", escape(name)),
-            &json!({ "name": target }),
+            &json!({ "to": target }),
         )?;
         tracing::info!(from = name, to = %target, "profile moved aside for the vault's of the same name");
         Ok(target)
@@ -220,25 +181,6 @@ impl Local<'_> {
         )
         .map_err(|e| SyncError::local(format!("could not store the key: {e}")))?;
         Ok(format!("{name}'s {} key stored", secret.provider))
-    }
-
-    /// A profile that holds only a key has no login for the daemon's `POST profiles` to make
-    /// and no key yet to make it with (the key arrives as its own value, after the record), so
-    /// the record is written to the registry as `account add` writes it, from the synced fields.
-    fn create_key_profile(&self, name: &str, fields: &Map<String, Value>) -> Result<()> {
-        let mut registry = self.registry();
-        let mut entry = fields.clone();
-        entry.insert("name".into(), name.into());
-        registry
-            .put(
-                &Value::Object(entry),
-                &iso(now_ms()),
-                &std::env::current_dir().unwrap_or_default(),
-                None,
-            )
-            .map_err(|e| SyncError::local(format!("could not add {name}: {e}")))?;
-        crate::accounts::create::save_registry(self.home, &registry)
-            .map_err(|e| SyncError::local(format!("could not write the registry: {e}")))
     }
 
     /// Node's `writeRouterConfig`: `_readme` first (the default when the value has none), then the

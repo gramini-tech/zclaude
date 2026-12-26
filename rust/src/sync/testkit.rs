@@ -132,71 +132,31 @@ pub type Calls = Arc<Mutex<Vec<(String, String, Value)>>>;
 
 /// A daemon that answers every call with `{}` and records it.
 pub fn fake_daemon() -> (Client, Calls) {
-    fake_daemon_doing(|_, _, _| {})
+    fake_daemon_doing(|_, _, _| (200, serde_json::json!({})))
 }
 
-/// The accounts area's part of a profile change, enough for a round to continue: a stand-in daemon
-/// that adds, patches, renames and removes entries of `profiles.json` (version 2) under `home`.
-pub fn fake_daemon_with_profiles(home: &Path) -> (Client, Calls) {
-    let home = home.to_owned();
+/// The daemon's own accounts area, answering for `m`: what sync asks of it is what it really takes.
+pub fn daemon_of(m: &Machine) -> (Client, Calls) {
+    let (home, env) = (m.home.clone(), m.env.clone());
     fake_daemon_doing(move |method, path, body| {
-        let file = home.join("profiles.json");
-        let mut registry: Value = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_else(|| serde_json::json!({ "version": 2, "profiles": {} }));
-        let name = path.strip_prefix("profiles/").map(str::to_owned);
-        let profiles = registry["profiles"].as_object_mut().unwrap();
-        match (method, name) {
-            ("POST", None) => {
-                let name = body["name"].as_str().unwrap().to_owned();
-                let mut entry = body.clone();
-                if body["provider"] != "local" {
-                    let dir = home.join("profiles").join(&name).join("home");
-                    entry["login"] = serde_json::json!({
-                        "dir": dir.display().to_string(),
-                        "share": {
-                            "config": body["share"]["config"] != false,
-                            "history": body["share"]["history"] != false,
-                        },
-                        "account": null,
-                    });
-                    entry["createdAt"] = serde_json::json!("2026-12-20T09:00:00.000Z");
-                }
-                profiles.insert(name, entry);
-            }
-            ("PATCH", Some(name)) => {
-                if let Some(new) = body["name"].as_str() {
-                    if let Some(entry) = profiles.remove(&name) {
-                        profiles.insert(new.to_owned(), entry);
-                    }
-                } else if let Some(entry) = profiles.get_mut(&name) {
-                    for (k, v) in body.as_object().unwrap() {
-                        // `share` and `account` are the login's, as the daemon's patch reads them.
-                        if matches!(k.as_str(), "share" | "account") {
-                            let login = entry
-                                .as_object_mut()
-                                .unwrap()
-                                .entry("login".to_owned())
-                                .or_insert_with(|| serde_json::json!({}));
-                            login[k] = v.clone();
-                        } else {
-                            entry[k] = v.clone();
-                        }
-                    }
-                }
-            }
-            ("DELETE", Some(name)) => {
-                profiles.remove(&name);
-            }
-            _ => {}
+        let ctx = crate::model::api::Ctx {
+            home: &home,
+            env: &env,
+            emit: &|_| {},
+        };
+        let call = crate::model::api::Call::at(method, path, body.clone());
+        match crate::accounts::api::api(&ctx, &call) {
+            Some(Ok(said)) => (200, said),
+            Some(Err(error)) => (400, error.to_value()),
+            None => (404, serde_json::json!({ "error": "no such call" })),
         }
-        std::fs::write(file, serde_json::to_string_pretty(&registry).unwrap()).unwrap();
     })
 }
 
-/// A stand-in daemon that also runs `hook` on each call (method, path, body).
-pub fn fake_daemon_doing(hook: impl Fn(&str, &str, &Value) + Send + 'static) -> (Client, Calls) {
+/// A stand-in daemon that answers as `hook` says to each call (method, path, body).
+fn fake_daemon_doing(
+    hook: impl Fn(&str, &str, &Value) -> (u16, Value) + Send + 'static,
+) -> (Client, Calls) {
     let calls: Calls = Arc::default();
     let seen = Arc::clone(&calls);
     let (base, _) = crate::model::testkit::http_server(move |request| {
@@ -205,11 +165,11 @@ pub fn fake_daemon_doing(hook: impl Fn(&str, &str, &Value) + Send + 'static) -> 
             .trim_start_matches("/__cdeck/api/")
             .to_owned();
         let body: Value = serde_json::from_str(&request.body).unwrap_or(Value::Null);
-        hook(&request.method, &path, &body);
+        let (status, said) = hook(&request.method, &path, &body);
         seen.lock()
             .unwrap()
             .push((request.method.clone(), path, body));
-        crate::model::testkit::Answer::status(200, "{}")
+        crate::model::testkit::Answer::status(status, &said.to_string())
     });
     let address = base.trim_start_matches("http://").parse().unwrap();
     (Client::at(address, "test-token"), calls)

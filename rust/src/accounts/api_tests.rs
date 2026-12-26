@@ -763,3 +763,32 @@ fn a_harness_is_set_shown_and_refused_where_it_could_not_run() {
     assert_eq!(shown("main")["on"], "claude-code");
     assert_eq!(registry(&scratch).get("main").unwrap().harness, None);
 }
+
+#[test]
+fn a_synced_record_leaves_what_is_this_machines_own() {
+    let scratch = Scratch::new();
+    add(&scratch, "work", "anthropic", &json!({}));
+    let mut reg = registry(&scratch);
+    reg.patch(
+        "work",
+        &json!({ "roles": ["orchestrator"], "account": { "email": "a@b.c" } }),
+    )
+    .unwrap();
+    crate::accounts::create::save_registry(&scratch.home, &reg).unwrap();
+    let before = registry(&scratch).get("work").unwrap().clone();
+    let record = json!({
+        "provider": "anthropic", "label": "Work", "roles": ["research"],
+        "login": { "dir": "/elsewhere", "share": { "config": true, "history": true }, "account": null },
+    });
+    call(&scratch, "PUT", "profiles/work/record", record)
+        .0
+        .unwrap();
+    let after = registry(&scratch).get("work").unwrap().clone();
+    assert_eq!(after.label.as_deref(), Some("Work"));
+    assert_eq!(after.roles, before.roles);
+    assert_eq!(after.login, before.login);
+    for (name, body) in [("work", json!([])), ("nobody", json!({}))] {
+        let path = format!("profiles/{name}/record");
+        assert!(call(&scratch, "PUT", &path, body).0.is_err());
+    }
+}
