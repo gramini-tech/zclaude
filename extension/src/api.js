@@ -25,6 +25,8 @@ const HOST = "127.0.0.1";
 const CALL_MS = 20_000;
 /** The same for a new session: its project may be cloned first, which the daemon gives half an hour. */
 const START_MS = 32 * 60_000;
+/** A sync round asks Google Drive, and goes after one that is running. */
+const ROUND_MS = 90_000;
 
 /** The daemon says `: alive` every 15 s; a stream silent for three beats is treated as gone. */
 const QUIET_MS = 45_000;
@@ -118,7 +120,7 @@ function connectionFailed(error) {
 
 /** One HTTP exchange, settled with the status and the JSON body (null when there is none). `path` is the whole path. */
 function send(daemon, method, path, body) {
-  const patience = path === `${PREFIX}start` ? START_MS : CALL_MS;
+  const patience = { [`${PREFIX}start`]: START_MS, [`${PREFIX}sync/now`]: ROUND_MS }[path] ?? CALL_MS;
   const payload = body === undefined ? "" : JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const fail = (error) => reject(connectionFailed(error));

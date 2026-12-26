@@ -109,10 +109,10 @@ fn lists_every_page_of_the_app_folder_with_the_fields_sync_reads() {
     let asked = seen.lock().unwrap();
     let list = asked.iter().find(|r| r.path() == "/drive/files").unwrap();
     assert_eq!(list.query("spaces").as_deref(), Some("appDataFolder"));
-    assert_eq!(list.query("pageSize").as_deref(), Some("100"));
+    assert_eq!(list.query("pageSize").as_deref(), Some("1000"));
     assert_eq!(
         list.query("fields").as_deref(),
-        Some("nextPageToken,files(id,name,modifiedTime,createdTime)")
+        Some("nextPageToken,files(id,name,createdTime)")
     );
     assert_eq!(list.header("authorization"), Some("Bearer access-1"));
 }

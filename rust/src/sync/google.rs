@@ -372,11 +372,9 @@ impl Drive for HttpDrive {
         loop {
             let mut query = vec![
                 ("spaces", "appDataFolder"),
-                (
-                    "fields",
-                    "nextPageToken,files(id,name,modifiedTime,createdTime)",
-                ),
-                ("pageSize", "100"),
+                ("fields", "nextPageToken,files(id,name,createdTime)"),
+                // The most Drive gives: a round reads the list twice, and each page is a request.
+                ("pageSize", "1000"),
             ];
             if !page.is_empty() {
                 query.push(("pageToken", &page));

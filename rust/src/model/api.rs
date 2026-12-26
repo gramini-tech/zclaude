@@ -545,6 +545,17 @@ impl Client {
 }
 
 fn unreachable_daemon(error: &std::io::Error) -> ApiError {
+    // A read that ran into the client's limit: "would block" on Unix, "timed out" on Windows.
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ) {
+        return ApiError::new(
+            ErrorKind::Upstream,
+            "the cdeck daemon has not answered yet; what you asked for may still be under way",
+        )
+        .with_hint("`cdeck router status` shows whether it runs.");
+    }
     ApiError::new(
         ErrorKind::Upstream,
         format!("could not reach the cdeck daemon: {error}"),
@@ -659,6 +670,18 @@ mod tests {
         let address = serve_once(reply("200 OK", r#"{"ok":true}"#));
         let value = Client::at(address, "t").get("state").unwrap();
         assert_eq!(value["ok"], true);
+    }
+
+    #[test]
+    fn a_daemon_that_is_slow_to_answer_is_not_called_unreachable() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let slow =
+            Client::at(listener.local_addr().unwrap(), "t").with_timeout(Duration::from_millis(20));
+        let error = slow.post("sync/now", &Value::Null).unwrap_err();
+        assert!(error.message.contains("not answered yet"), "{error}");
+        drop(listener);
+        let error = slow.get("state").unwrap_err();
+        assert!(error.message.contains("could not reach"), "{error}");
     }
 
     #[test]

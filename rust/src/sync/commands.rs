@@ -29,6 +29,9 @@ use crate::sync::crypto::show_code;
 use crate::sync::error::SyncError;
 use crate::sync::watch::SIGNED_OUT_MESSAGE;
 
+/// How long `sync now` waits for its round: another one may be running, and goes first.
+const ROUND_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
 const SUBCOMMANDS: [&str; 10] = [
     "on", "add", "status", "now", "off", "login", "watch", "keys", "approve", "deny",
 ];
@@ -126,11 +129,11 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
 /// A call to the daemon, or `local` when it is not running.
 fn via(
     home: &Home,
-    remote: impl FnOnce(&Client) -> Reply,
+    remote: impl FnOnce(Client) -> Reply,
     local: impl FnOnce() -> Result<Value, SyncError>,
 ) -> Result<Value, CliError> {
     match Client::connect(home) {
-        Ok(client) => remote(&client).map_err(CliError::from),
+        Ok(client) => remote(client).map_err(CliError::from),
         Err(_) => local().map_err(CliError::from),
     }
 }
@@ -259,7 +262,7 @@ pub fn report_round(result: &Value) {
 fn now(home: &Home, env: &Env) -> Outcome {
     let result = via(
         home,
-        |c| c.post("sync/now", &json!({})),
+        |c| c.with_timeout(ROUND_WAIT).post("sync/now", &json!({})),
         || crate::sync::ops::now(home, env).map(|o| crate::sync::api::outcome_value(&o)),
     )?;
     report_round(&result);
