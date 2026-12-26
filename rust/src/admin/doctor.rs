@@ -1,7 +1,7 @@
 //! `self doctor`: is this installation sound. Each check is `{name, status, detail, hint?}`
 //! with a status of `ok`, `warn` or `fail`; the answer is `{ok, checks}`.
 //!
-//! It reads what the installer and the cutover put on a machine: the binary and PATH, the
+//! It reads what the installer puts on a machine: the binary and PATH, the
 //! daemon and its version, the services and the renewal schedule (a unit that names a missing
 //! binary makes launchd restart it in a loop), the claude shims and the editors' wrapper
 //! setting, the editor extension, and the kill switch (everything else reads green while no
@@ -164,7 +164,7 @@ fn daemon(home: &Home, probe: &Probe<'_>, version: &str) -> Value {
     let Some(api) = probe.daemon else {
         return check("daemon", "ok", at, None);
     };
-    // A daemon left from another version (a Node daemon after a failed cutover answers the same
+    // A daemon left from another version (one that a failed update left running answers the same
     // port) serves this command line's calls with another set of answers.
     match api.get("self") {
         Ok(reply) => match reply.get("version").and_then(Value::as_str) {

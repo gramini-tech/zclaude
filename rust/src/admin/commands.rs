@@ -881,7 +881,7 @@ mod tests {
         ))
     }
 
-    /// A scratch machine with what the installer and the cutover put on it: the router's and
+    /// A scratch machine with what the installer puts on it: the router's and
     /// the renewal's launchd files, the shims with their PATH line, an editor's wrapper
     /// setting, the binary, and a default login that must never be touched.
     struct Machine {

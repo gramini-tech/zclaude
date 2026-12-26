@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "cdeck"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "cdeck-win"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "windows-sys 0.60.2",
 ]

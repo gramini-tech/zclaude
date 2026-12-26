@@ -83,8 +83,6 @@ A pre-commit hook judges only the staged paths, in about 30 seconds, and runs no
    tested, every buffer bounded.
 5. **A shadow run**: the new daemon beside the old one on real logins, comparing every routing decision. Account
    choice differs from the Node version on purpose (see [ranking.md](ranking.md)); everything else must match.
-6. **A cut-over rehearsal.** `scripts/cutover-rehearse.sh` runs the cut-over and its rollback on a scratch home
-   shaped like a real installation, with `launchctl`, `crontab` and the editor commands replaced by recorders, and
-   checks that the new daemon starts from its own service file and answers its health check, and that the rollback
-   restores the old one. Its first run found two defects that would have broken a real cut-over (a sync job left
-   pointing at deleted code, and a log directory launchd needed that nothing created); both are fixed.
+6. **The move, there and back.** `cdeck self install` and `cdeck self restore-home` run on a scratch home that the
+   version before made, with a session open; a move that is cut short is finished by the next one.
+   `former/adopt_tests.rs` holds the same in the tests.

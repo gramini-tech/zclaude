@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: zclaude is now cdeck
+## 0.8.0: zclaude is now cdeck
 
 The program, its folder, its variables, its services and its extension are called cdeck. The repository's address stays.
 

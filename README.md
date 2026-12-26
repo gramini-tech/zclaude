@@ -1541,7 +1541,7 @@ The budget each number is held to, and the gates every change passes, are in
 | `test/`                          | the console's and the extension's JavaScript tests (`npm --prefix tools test`)                           |
 | `tools/`                         | the JavaScript tooling: ESLint, TypeScript's check, knip, Prettier, vsce (`npm --prefix tools run lint`) |
 | `docs/`                          | how accounts are chosen, performance and the gates                                                       |
-| `scripts/`                       | the cut-over and its rehearsal, release builds, the hook installer, the extension build                  |
+| `scripts/`                       | release builds, the hook installer, the lints of the commit hook, the extension build                    |
 | `index.html`, `install`, `site/` | the project page and the installer it serves                                                             |
 | `legacy/node/`                   | the Node.js cdeck (0.6.7, tagged `node-0.6.7`), kept to record the compatibility goldens                 |
 
@@ -1552,7 +1552,6 @@ config and ignore file stay at the root as dotfiles because Prettier reads them 
 cargo build --manifest-path rust/Cargo.toml     # rust/target/debug/cdeck
 cargo test --manifest-path rust/Cargo.toml room_that_lapses_soon_is_spent_before_fresh_room   # one test, by name, in the one test binary
 python3 rust/bench/gate10.py                    # the performance gate, against a fake Anthropic API
-scripts/cutover-rehearse.sh rust/target/debug/cdeck   # the cut-over and its rollback, on a scratch home
 ```
 
 `git config core.hooksPath .githooks` installs the pre-commit hook. It judges the staged paths only,
@@ -1565,8 +1564,8 @@ JavaScript; ShellCheck on staged shell scripts. `CDECK_SKIP_HOOKS=1` bypasses it
 Tests run once, on a finished batch, chosen by impact: a test runs when one of its inputs changed,
 and a new test is shown to fail when the change it guards is reverted. Before a release come the
 compatibility goldens (files written by the previous cdeck, read and rewritten byte for byte), gate 10,
-a written review of every module, a shadow run beside the old router on real logins, and the
-cut-over rehearsal; [docs/performance.md](docs/performance.md) lists them.
+a written review of every module, a shadow run beside the old router on real logins, and the move
+from the version before and back; [docs/performance.md](docs/performance.md) lists them.
 
 ## Who makes this
 
