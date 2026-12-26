@@ -126,6 +126,19 @@ fn a_machine_of_the_old_version_moves_with_its_logins_at_the_paths_their_records
 }
 
 #[test]
+fn the_command_of_the_program_that_node_ran_goes_too() {
+    let w = World::new();
+    let link = w.path(".local/bin/zclaude");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(w.path(".zclaude/app/zclaude"), &link).unwrap();
+    w.adopt();
+    assert!(
+        fs::symlink_metadata(&link).is_err(),
+        "it would start the old program on the moved folder"
+    );
+}
+
+#[test]
 fn an_interrupted_move_is_finished_by_the_next_one() {
     let w = World::new();
     // Killed after the folder moved: the link is not there and nothing else is done.

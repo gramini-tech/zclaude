@@ -438,8 +438,12 @@ fn clear_traces<K: Keychain>(
     if let Some(user) = user_home(machine.env) {
         for dir in [".local/bin", "bin"] {
             let at = user.join(dir).join(binary(name));
-            let ours = fs::read_link(&at)
-                .is_ok_and(|to| to.ends_with(Path::new("bin").join(binary(name))));
+            // `app` held the program when it was written in Node.
+            let ours = fs::read_link(&at).is_ok_and(|to| {
+                ["bin", "app"]
+                    .iter()
+                    .any(|dir| to.ends_with(Path::new(dir).join(binary(name))))
+            });
             if ours {
                 let _ = fs::remove_file(at);
             }

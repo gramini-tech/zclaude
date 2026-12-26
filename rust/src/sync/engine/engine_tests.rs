@@ -338,11 +338,7 @@ fn a_round_on_what_node_left_applies_nothing_and_once_pushes_the_profiles_as_the
             .map(|c| c.machine.as_str()),
         "the same machine's clock"
     );
-    assert_eq!(
-        outcome.machines.len(),
-        1,
-        "no other machine's journal but its own"
-    );
+    assert_eq!(outcome.machines.len(), 1, "the other one, by its label");
     assert_ne!(
         std::fs::read_to_string(own_journal_path(&m.home)).unwrap(),
         golden_text("n1/sync/journal.json"),

@@ -1,6 +1,5 @@
 //! Putting this binary where `cdeck` is found, and taking it out again
-//! (`self install`, the file half of `self uninstall`). The same marks and
-//! directories as the Node installer used, so one uninstall reads both.
+//! (`self install`, the file half of `self uninstall`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,10 +77,10 @@ fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("links are not made on this platform"))
 }
 
-/// A link already there that is ours to replace: absent, or a link into the old Node app or to this binary.
-fn replaceable(at: &Path, home: &Home, binary: &Path) -> bool {
+/// Whether the link to this binary may be made there: nothing is, or that link.
+fn replaceable(at: &Path, binary: &Path) -> bool {
     match fs::read_link(at) {
-        Ok(target) => target == binary || target.starts_with(home.root().join("app")),
+        Ok(target) => target == binary,
         Err(_) => !at.exists(),
     }
 }
@@ -123,7 +122,7 @@ fn place_binary(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result
     let linkable = candidates
         .filter(|d| path_has(d, env) && d.is_dir())
         .map(|d| d.join(binary_name()))
-        .find(|at| replaceable(at, home, &binary));
+        .find(|at| replaceable(at, &binary));
     if let Some(at) = linkable
         && link(&binary, &at).is_ok()
     {
@@ -183,14 +182,13 @@ fn write_keeping_mode(path: &Path, text: &str) -> std::io::Result<()> {
 /// What `remove_traces` took out.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Traces {
-    /// Links in `~/.local/bin` or `~/bin` to this binary or the old Node app.
+    /// Links in `~/.local/bin` or `~/bin` to this binary.
     pub links: Vec<PathBuf>,
     /// Shell profiles a PATH line was taken out of.
     pub profiles: Vec<PathBuf>,
 }
 
-/// Take out what `install_self` and the Node installer added outside the home:
-/// links to this binary (or the old app) and PATH lines.
+/// Take out what `install_self` added outside the home: links to this binary and PATH lines.
 pub fn remove_traces(home: &Home, env: &Env) -> Traces {
     let mut removed = Traces::default();
     let Some(user) = user_home(env) else {
@@ -201,8 +199,7 @@ pub fn remove_traces(home: &Home, env: &Env) -> Traces {
         user.join(".local/bin").join(binary_name()),
         user.join("bin").join(binary_name()),
     ] {
-        let ours =
-            fs::read_link(&at).is_ok_and(|t| t == binary || t.starts_with(home.root().join("app")));
+        let ours = fs::read_link(&at).is_ok_and(|t| t == binary);
         if ours && fs::remove_file(&at).is_ok() {
             removed.links.push(at);
         }
@@ -318,21 +315,6 @@ mod tests {
         assert!(
             done.note.is_some(),
             "fish has no profile line, so the person is told"
-        );
-    }
-
-    #[test]
-    fn a_link_into_the_old_node_app_is_taken_over() {
-        let w = world();
-        let local = w.user.join(".local/bin");
-        fs::create_dir_all(&local).unwrap();
-        std::os::unix::fs::symlink(w.home.root().join("app/cdeck"), local.join("cdeck")).unwrap();
-        let env = env_of(&w.user, local.to_str().unwrap(), "/bin/zsh");
-        let done = install_self(&w.exe, &w.home, &env, "macos").unwrap();
-        assert_eq!(fs::read_link(local.join("cdeck")).unwrap(), done.binary);
-        assert_eq!(
-            remove_traces(&w.home, &env).links,
-            vec![local.join("cdeck")]
         );
     }
 

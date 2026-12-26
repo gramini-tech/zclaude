@@ -235,6 +235,7 @@ pub struct Outcome {
     pub applied: Vec<String>,
     pub pushed: Vec<String>,
     pub conflicts: Vec<String>,
+    /// The labels of the vault's other machines.
     pub machines: Vec<String>,
     pub pending: Vec<Value>,
 }
@@ -324,7 +325,6 @@ fn finish_round(
         own,
         clock,
         mut outcome,
-        journals,
         now,
         ..
     } = work;
@@ -367,7 +367,13 @@ fn finish_round(
     if let Err(error) = crate::link::book::exchange(drive, files, &here, &former) {
         tracing::warn!(%error, "the other machines' addresses were not read");
     }
-    let devices: Vec<Value> = list_devices(drive, Some(files))?
+    let devices = list_devices(drive, Some(files))?;
+    outcome.machines = devices
+        .iter()
+        .filter(|d| d.machine != state.machine)
+        .map(|d| d.label.clone())
+        .collect();
+    let devices: Vec<Value> = devices
         .into_iter()
         .map(|d| serde_json::json!({ "machine": d.machine, "label": d.label, "at": d.at }))
         .collect();
@@ -407,15 +413,6 @@ fn finish_round(
         latest.last_sync = Some(iso(at));
         latest.last_error = None;
     })?;
-    outcome.machines = std::iter::once(state.label.clone())
-        .chain(journals.iter().map(|j| {
-            if j.label.is_empty() {
-                j.machine.clone()
-            } else {
-                j.label.clone()
-            }
-        }))
-        .collect();
     tracing::info!(
         applied = outcome.applied.len(),
         pushed = outcome.pushed.len(),

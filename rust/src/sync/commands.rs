@@ -252,11 +252,15 @@ pub fn report_round(result: &Value) {
             key.as_str().unwrap_or_default()
         ));
     }
-    let machines = list("machines").len();
-    success(&format!(
-        "In step with {machines} machine{}.",
-        if machines == 1 { "" } else { "s" }
-    ));
+    let names: Vec<_> = list("machines")
+        .iter()
+        .map(|name| name.as_str().unwrap_or_default().to_owned())
+        .collect();
+    success(&if names.is_empty() {
+        "In step; no other machine has joined this vault yet.".to_owned()
+    } else {
+        format!("In step with {}.", names.join(", "))
+    });
 }
 
 fn now(home: &Home, env: &Env) -> Outcome {

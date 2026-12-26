@@ -28,7 +28,8 @@ The program, its folder, its variables, its services and its extension are calle
   machine is read, answered, steered, started and stopped from here. The lines are encrypted and each end knows the
   other's key; a machine that cannot be dialled dials out itself. What cannot be reached is shown with its age.
 - A sync round reads the vault's list of files in a tenth of the requests: a round with nothing to do took 27 s with 2,000
-  files. `cdeck sync now` waits for a round that is running, and a slow answer is no longer called a missing daemon.
+  files. `cdeck sync now` waits for a round that is running and names the machines it is in step with; it counted itself. A
+  slow answer is no longer called a missing daemon.
 - `cdeck machines` lists them with their load, free memory and what waits there, `cdeck attach <machine>/<session>` opens
   one of their sessions, and `cdeck machines remove` takes a lost machine out for good.
 - **A new team on any machine.** The deck, the VS Code list and `cdeck run --at <machine>|any` start one where you choose
