@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 
 use super::gemini::{DUMMY_SIGNATURE, error_message};
 use super::openai_responses::{nearest_effort, wanted_effort};
+use super::tools;
 use super::{
     Blocks, Sse, Usage, arr, blob, invalid_object, n, s, stable_id, system_text, text_content,
     tool_names,
@@ -123,35 +124,14 @@ fn request(body: &Value, model: &str) -> Result<Value, Unsupported> {
     if let Some(system) = system_text(body)?.filter(|t| !t.trim().is_empty()) {
         out.insert("system_instruction".to_owned(), json!(system));
     }
-    let tools = tools(body)?;
-    if !tools.is_empty() {
-        out.insert("tools".to_owned(), Value::Array(tools));
+    if let Some(tools) = tools::written(body, |tool| Ok(function(tool)))? {
+        out.insert("tools".to_owned(), tools);
     }
     out.insert(
         "generation_config".to_owned(),
         Value::Object(generation(body)?),
     );
     Ok(Value::Object(out))
-}
-
-fn tools(body: &Value) -> Result<Vec<Value>, Unsupported> {
-    arr(body, "tools")
-        .unwrap_or_default()
-        .iter()
-        .map(|def| {
-            let name = s(def, "name").ok_or_else(|| refused("a tool with no name"))?;
-            let schema = def.get("input_schema").filter(|v| v.is_object());
-            let schema = schema.ok_or_else(|| {
-                refused(format!(
-                    "tool {name} has no input schema; only functions can be offered"
-                ))
-            })?;
-            Ok(json!({
-                "type": "function", "name": name,
-                "description": s(def, "description").unwrap_or_default(), "parameters": schema,
-            }))
-        })
-        .collect()
 }
 
 fn generation(body: &Value) -> Result<Map<String, Value>, Unsupported> {
@@ -176,19 +156,26 @@ fn generation(body: &Value) -> Result<Map<String, Value>, Unsupported> {
     {
         out.insert("thinking_summaries".to_owned(), json!("auto"));
     }
-    if let Some(choice) = body.get("tool_choice").filter(|c| !c.is_null()) {
-        let choice = match s(choice, "type") {
-            Some(word @ ("auto" | "any" | "none")) => json!(word),
-            Some("tool") => {
-                json!({"allowed_tools": {"mode": "any", "tools": [s(choice, "name")]}})
-            }
-            other => {
-                return Err(refused(format!("tool_choice {other:?} has no translation")));
-            }
-        };
+    if let Some(choice) = tool_choice(body)? {
         out.insert("tool_choice".to_owned(), choice);
     }
     Ok(out)
+}
+
+fn function(tool: &tools::Function) -> Value {
+    json!({
+        "type": "function", "name": tool.name,
+        "description": tool.description.unwrap_or_default(), "parameters": tool.schema,
+    })
+}
+
+fn tool_choice(body: &Value) -> Result<Option<Value>, Unsupported> {
+    let words = ["auto", "none", "any"].map(Value::from);
+    tools::choice(
+        body,
+        words,
+        |name| json!({"allowed_tools": {"mode": "any", "tools": [name]}}),
+    )
 }
 
 /// The messages as steps.

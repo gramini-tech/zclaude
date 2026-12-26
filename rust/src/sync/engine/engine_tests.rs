@@ -7,8 +7,8 @@ use crate::sync::collate::hash_of;
 use crate::sync::drive::memory::MemoryDrive;
 use crate::sync::journal::Stamp;
 use crate::sync::testkit::{
-    Machine, daemon_of, golden_drive, golden_json, golden_text, machine, machine_from, meta,
-    vault_key,
+    Machine, add_google, daemon_of, golden_drive, golden_json, golden_text, machine, machine_from,
+    meta, vault_key,
 };
 
 const NOW: i64 = 1_797_757_200_000;
@@ -692,29 +692,6 @@ fn a_round_that_cannot_apply_stops_before_pushing_anything() {
     let machine_b = crate::sync::state::read(&b.home, "x").unwrap().machine;
     assert!(drive.text(&format!("journal-{machine_b}.json")).is_none());
     assert!(meta()["fixedNow"].is_number());
-}
-
-/// A Google profile and its key on `m`, as `account add` makes them.
-fn add_google(m: &Machine, name: &str, key: &str) {
-    use crate::accounts::{clock::Now, model_account};
-    let mut registry = Registry::read(&m.home.registry(), std::path::Path::new("/")).0;
-    model_account::add(
-        &m.home,
-        &m.env,
-        &crate::model::keychain::SystemKeychain,
-        &mut registry,
-        &model_account::New {
-            name: name.to_owned(),
-            provider: crate::providers::ProviderId::Google,
-            way: None,
-            asked: [("project".to_owned(), "my-project-1".to_owned())].into(),
-            limits: json!({ "plan": "metered", "dailyBudgetUsd": 5 }),
-            api_key: key.to_owned(),
-            email: "me@example.com".to_owned(),
-        },
-        Now::real(),
-    )
-    .unwrap();
 }
 
 fn key_of(m: &Machine, name: &str) -> Option<String> {

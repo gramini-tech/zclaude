@@ -132,86 +132,73 @@ fn status(home: &Home, env: &Env) -> Outcome {
     Ok(cli::exit::OK)
 }
 
-fn print_renewal(renewal: &Value) {
-    let schedule = renewal.get("schedule").unwrap_or(&Value::Null);
-    let installed = schedule.get("installed") == Some(&Value::Bool(true));
-    let mechanism = schedule
-        .get("mechanism")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let unloaded = if schedule.get("loaded") == Some(&Value::Bool(false)) {
+/// The rows of one of the renewal's tables: a profile's name and what is known of it.
+fn rows<'a>(renewal: &'a Value, key: &str) -> impl Iterator<Item = (&'a String, &'a Value)> {
+    let table = renewal.get(key).and_then(Value::as_object);
+    table.into_iter().flatten()
+}
+
+/// The system's own job for when the daemon is down, if there is one.
+fn also_scheduled(schedule: &Value) -> Option<String> {
+    let mechanism = schedule["installed"]
+        .as_bool()?
+        .then(|| said(schedule, "mechanism"))?;
+    let is_loose = schedule["loaded"] == false;
+    let path = schedule["path"].as_str().unwrap_or_default();
+    let state = if is_loose {
         " (written, not loaded)"
     } else {
         ""
     };
-    let width = 12;
-    let label = |text: &str| grey(&format!("{text:<width$}"));
-    cli::out(&format!(
-        "{}{}",
-        label("schedule"),
-        if installed {
-            format!("{mechanism}{unloaded}")
+    Some(
+        format!("{mechanism}{state} {}", grey(path))
+            .trim_end()
+            .to_owned(),
+    )
+}
+
+fn said<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or_default()
+}
+
+fn print_renewal(renewal: &Value) {
+    let mut lines = vec![("runs", format!("{}, by the daemon", defs::renew_cadence()))];
+    lines.extend(also_scheduled(&renewal["schedule"]).map(|job| ("and also", job)));
+    lines.push((
+        "last run",
+        renewal["lastRun"].as_str().unwrap_or("never").to_owned(),
+    ));
+    for (name, entry) in rows(renewal, "results") {
+        lines.push((
+            name,
+            format!("{} {}", said(entry, "state"), grey(said(entry, "at"))),
+        ));
+    }
+    for (name, entry) in rows(renewal, "quarantined") {
+        let since = grey(&format!("since {}", said(entry, "at")));
+        lines.push((name, format!("needs signing in again {since}")));
+    }
+    let rotation = renewal["rotates"].as_bool().map(|rotates| {
+        if rotates {
+            "your account rotates refresh tokens, so renewing keeps the lineage alive"
         } else {
-            "not scheduled".to_owned()
+            "your account keeps the same refresh token across renewals"
         }
-    ));
-    if let Some(path) = schedule.get("path").and_then(Value::as_str) {
-        cli::out(&format!("{}{path}", label("")));
+    });
+    lines.extend(rotation.map(|told| ("rotation", told.to_owned())));
+    let width = lines
+        .iter()
+        .map(|(label, _)| label.chars().count() + 2)
+        .fold(12, usize::max);
+    for (label, told) in &lines {
+        cli::out(&format!("{}{told}", grey(&format!("{label:<width$}"))));
     }
-    cli::out(&format!(
-        "{}{}",
-        label("last run"),
-        renewal
-            .get("lastRun")
-            .and_then(Value::as_str)
-            .unwrap_or("never")
-    ));
-    for (name, entry) in renewal
-        .get("results")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
-        let state = entry
-            .get("state")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let at = entry.get("at").and_then(Value::as_str).unwrap_or_default();
-        cli::out(format!("{}{state} {}", label(name), grey(at)).trim_end());
-    }
-    for (name, entry) in renewal
-        .get("quarantined")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
-        let since = entry.get("at").and_then(Value::as_str).unwrap_or_default();
-        cli::out(&format!(
-            "{}needs signing in again {}",
-            label(name),
-            grey(&format!("since {since}"))
-        ));
-    }
-    if let Some(rotates) = renewal.get("rotates").and_then(Value::as_bool) {
-        cli::out(&format!(
-            "{}{}",
-            label("rotation"),
-            if rotates {
-                "your account rotates refresh tokens, so renewing keeps the lineage alive"
-            } else {
-                "your account keeps the same refresh token across renewals"
-            }
-        ));
-    }
-    for problem in renewal
-        .get("problems")
-        .and_then(Value::as_array)
+    let problems = renewal["problems"].as_array();
+    problems
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-    {
-        cli::warn(problem);
-    }
+        .for_each(cli::warn);
 }
 
 // ----------------------------------------------------------------- services

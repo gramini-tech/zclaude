@@ -167,10 +167,7 @@ impl SyncState {
     }
 
     pub fn set_agreed(&mut self, key: &str, agreed: Agreed) {
-        match self.applied.iter_mut().find(|(k, _)| k == key) {
-            Some((_, held)) => *held = agreed,
-            None => self.applied.push((key.to_owned(), agreed)),
-        }
+        super::set_in_place(&mut self.applied, key, agreed);
     }
 
     /// Everything but the machine's identity and label forgotten: what `sync off` leaves.

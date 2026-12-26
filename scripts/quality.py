@@ -74,7 +74,10 @@ def structure(crate):
         found = FINDING.fullmatch(line)
         if not found:
             raise Broken(f"rustqual said something this script cannot read: {line}")
-        yield " ".join(filter(None, (found["file"], found["kind"], found["rest"]))), None
+        # `617 lines` and `3 stmts` are how far it is, and may fall.
+        far = re.match(r"(\d+) (.*)", found["rest"] or "")
+        rest, value = (far[2], float(far[1])) if far else (found["rest"], None)
+        yield " ".join(filter(None, (found["file"], found["kind"], rest))), value
 
 
 def measure(crate):

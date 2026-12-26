@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 
 use super::gemini::thinking_level;
 use super::openai_chat::error_message;
+use super::tools;
 use super::{
     Blocks, Sse, Usage, arr, blob, frame, invalid_object, n, s, stable_id, system_text, tool_names,
 };
@@ -237,15 +238,19 @@ fn request(
     refuse_what_has_no_form(body)?;
     let messages = arr(body, "messages").ok_or_else(|| refused("no messages"))?;
     let patch = has_patch_edit(body, backend);
-    let tools = tool_definitions(body.get("tools"), patch)?;
+    let tools = tools::written(body, |tool| Ok(definition(tool, patch)))?;
     let system = system_text(body)?.filter(|t| !t.trim().is_empty());
     let mut input = Vec::new();
     let mut out = Map::new();
     out.insert("model".to_owned(), json!(model));
-    if backend.tools == ToolsAt::Input && !tools.is_empty() {
-        input.push(json!({"type": "additional_tools", "role": "developer", "tools": tools}));
-    } else if !tools.is_empty() {
-        out.insert("tools".to_owned(), Value::Array(tools));
+    match (tools, backend.tools) {
+        (Some(tools), ToolsAt::Input) => {
+            input.push(json!({"type": "additional_tools", "role": "developer", "tools": tools}));
+        }
+        (Some(tools), _) => {
+            out.insert("tools".to_owned(), tools);
+        }
+        (None, _) => {}
     }
     match (system, backend.system) {
         (Some(text), SystemAt::Instructions) => {
@@ -387,37 +392,20 @@ fn has_patch_edit(body: &Value, backend: &Backend) -> bool {
         })
 }
 
-fn tool_definitions(defs: Option<&Value>, patch: bool) -> Result<Vec<Value>, Unsupported> {
-    let defs = match defs {
-        None | Some(Value::Null) => return Ok(Vec::new()),
-        Some(Value::Array(defs)) => defs,
-        Some(_) => return Err(refused("tools is not an array")),
-    };
-    let mut out = Vec::new();
-    for def in defs {
-        let name = s(def, "name").ok_or_else(|| refused("a tool with no name"))?;
-        if patch && name == EDIT {
-            out.push(json!({
-                "type": "custom", "name": EDIT, "description": PATCH_ABOUT,
-                "format": {"type": "grammar", "syntax": "lark", "definition": PATCH_GRAMMAR},
-            }));
-            continue;
-        }
-        let Some(schema) = def.get("input_schema").filter(|v| v.is_object()) else {
-            let kind = s(def, "type").unwrap_or("custom");
-            return Err(refused(format!(
-                "tool {name} of type {kind} has no input schema; only functions can be offered"
-            )));
-        };
-        out.push(json!({
-            "type": "function",
-            "name": name,
-            "description": s(def, "description").unwrap_or_default(),
-            "parameters": schema,
-            "strict": false,
-        }));
+fn definition(tool: &tools::Function, patch: bool) -> Value {
+    if patch && tool.name == EDIT {
+        return json!({
+            "type": "custom", "name": EDIT, "description": PATCH_ABOUT,
+            "format": {"type": "grammar", "syntax": "lark", "definition": PATCH_GRAMMAR},
+        });
     }
-    Ok(out)
+    json!({
+        "type": "function",
+        "name": tool.name,
+        "description": tool.description.unwrap_or_default(),
+        "parameters": tool.schema,
+        "strict": false,
+    })
 }
 
 fn choice(
@@ -425,24 +413,16 @@ fn choice(
     backend: &Backend,
     out: &mut Map<String, Value>,
 ) -> Result<(), Unsupported> {
-    let Some(choice) = body.get("tool_choice").filter(|c| !c.is_null()) else {
+    let words = ["auto", "none", "required"].map(Value::from);
+    let choice = tools::choice(body, words, |name| {
+        let patch = name == EDIT && has_patch_edit(body, backend);
+        json!({"type": if patch { "custom" } else { "function" }, "name": name})
+    })?;
+    let Some(choice) = choice else {
         return Ok(());
     };
-    let value = match s(choice, "type") {
-        Some("auto") => json!("auto"),
-        Some("none") => json!("none"),
-        Some("any") => json!("required"),
-        Some("tool") => {
-            let name = s(choice, "name").unwrap_or_default();
-            let patch = name == EDIT && has_patch_edit(body, backend);
-            json!({"type": if patch { "custom" } else { "function" }, "name": name})
-        }
-        other => {
-            return Err(refused(format!("tool_choice {other:?} has no translation")));
-        }
-    };
-    out.insert("tool_choice".to_owned(), value);
-    if choice.get("disable_parallel_tool_use") == Some(&Value::Bool(true)) {
+    out.insert("tool_choice".to_owned(), choice);
+    if body.pointer("/tool_choice/disable_parallel_tool_use") == Some(&Value::Bool(true)) {
         out.insert("parallel_tool_calls".to_owned(), json!(false));
     }
     Ok(())

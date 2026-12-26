@@ -33,7 +33,7 @@ use crate::model::env::Env;
 pub use api::api;
 pub use defs::{Def, KEYS, ROUTER, SERVICES, SYNC};
 pub use manager::Installed;
-pub use renew::renew_now;
+pub use renew::{keep as keep_renewed, renew_now};
 pub use system::{ensure_daemon, install, remove_all};
 
 /// The `cdeck` commands this area owns: `router ...` and `setup services|renewal`.

@@ -297,6 +297,22 @@ async fn listen_on(
     }
 }
 
+/// The control plane, which from here on also says what background threads announce.
+fn control_of(home: &Home, machine: &Arc<Machine>) -> Arc<cdeck::router::control::Control> {
+    let daemon = Daemon {
+        machine: Arc::clone(machine),
+        home: home.clone(),
+        env: Env::process(),
+    };
+    let control = Arc::new(cdeck::router::control::Control::with_app(
+        Arc::new(daemon),
+        home,
+    ));
+    let feed = Arc::clone(&control);
+    cdeck::model::api::set_announcer(move |event| feed.events.emit(event));
+    control
+}
+
 /// The sessions of this machine: their workers are this program too, and dial this daemon.
 fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>> {
     let feed = Arc::clone(&router.control);
@@ -373,16 +389,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         std::env::current_dir().unwrap_or_default(),
     ));
     router.logins = Arc::<Machine>::clone(&machine);
-    router.control = Arc::new(cdeck::router::control::Control::with_app(
-        Arc::new(Daemon {
-            machine: Arc::clone(&machine),
-            home: home.clone(),
-            env: Env::process(),
-        }),
-        &home,
-    ));
-    let feed = Arc::clone(&router.control);
-    cdeck::model::api::set_announcer(move |event| feed.events.emit(event));
+    router.control = control_of(&home, &machine);
     let sessions = sessions_of(&home, &router, bound)?;
     router.harness = Some(Arc::new(cdeck::router::harness::Host::new(
         home.clone(),
@@ -425,9 +432,13 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         }
     });
     let served = tokio::spawn(server::serve(listener, router));
+    std::thread::spawn({
+        let home = home.clone();
+        move || cdeck::service::keep_renewed(&home, &Env::process())
+    });
     // They dial this daemon, so it answers first.
     std::thread::spawn(move || sessions.as_ref().map(Sessions::resume));
-    let mut terminate = Terminate::new()?;
+    let mut terminate = cdeck::router::terminate::Terminate::new()?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         () = terminate.recv() => {}
@@ -442,44 +453,4 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
     RouterState::remove(&home).context("could not remove the router state")?;
     tracing::info!("router stopped");
     Ok(())
-}
-
-/// The request to end the daemon that is not Ctrl-C: SIGTERM (what `launchctl` and
-/// `systemctl stop` send), or on Windows the console's break and close events.
-struct Terminate {
-    #[cfg(unix)]
-    term: tokio::signal::unix::Signal,
-    #[cfg(windows)]
-    brk: tokio::signal::windows::CtrlBreak,
-    #[cfg(windows)]
-    close: tokio::signal::windows::CtrlClose,
-}
-
-impl Terminate {
-    #[cfg(unix)]
-    fn new() -> std::io::Result<Self> {
-        let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        Ok(Self { term })
-    }
-
-    #[cfg(windows)]
-    fn new() -> std::io::Result<Self> {
-        Ok(Self {
-            brk: tokio::signal::windows::ctrl_break()?,
-            close: tokio::signal::windows::ctrl_close()?,
-        })
-    }
-
-    #[cfg(unix)]
-    async fn recv(&mut self) {
-        self.term.recv().await;
-    }
-
-    #[cfg(windows)]
-    async fn recv(&mut self) {
-        tokio::select! {
-            _ = self.brk.recv() => {}
-            _ = self.close.recv() => {}
-        }
-    }
 }

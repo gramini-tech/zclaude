@@ -17,6 +17,7 @@ pub mod gemini;
 pub mod google_interactions;
 pub mod openai_chat;
 pub mod openai_responses;
+mod tools;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -433,19 +434,24 @@ pub fn blob(block: &Value) -> Option<(String, String)> {
     }
 }
 
-/// The text of a `tool_result`'s `content`: a string as it is, text blocks joined.
+/// The text of a content value: a string, or the text blocks of an array.
 #[must_use]
-pub fn text_content(content: &Value) -> String {
+pub fn texts(content: &Value) -> Vec<&str> {
     match content {
-        Value::String(s) => s.clone(),
+        Value::String(text) => vec![text.as_str()],
         Value::Array(blocks) => blocks
             .iter()
             .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
             .filter_map(|b| b.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
+            .collect(),
+        _ => Vec::new(),
     }
+}
+
+/// The text of a `tool_result`'s `content`: a string as it is, text blocks joined.
+#[must_use]
+pub fn text_content(content: &Value) -> String {
+    texts(content).join("\n")
 }
 
 /// The reason a JSON object does not hold together as tool input: the text is not JSON,
@@ -487,10 +493,22 @@ pub(super) mod testkit {
     use bytes::Bytes;
     use serde_json::{Value, json};
 
+    use crate::providers::{StreamTranslator, Unsupported};
+
     /// A fixture's JSON (`include_str!` is written at the call: the path is relative to
     /// the file that holds the test).
     pub fn parse(text: &str) -> Value {
         serde_json::from_str(text).unwrap_or_else(|e| panic!("fixture: {e}"))
+    }
+
+    /// A whole wire given to a stream in one piece.
+    pub fn streamed(
+        mut stream: Box<dyn StreamTranslator>,
+        wire: &str,
+    ) -> (Vec<Bytes>, Result<(), Unsupported>) {
+        let mut frames = stream.feed(wire.as_bytes());
+        let end = stream.finish().map(|tail| frames.extend(tail));
+        (frames, end)
     }
 
     /// Every frame as text, joined.

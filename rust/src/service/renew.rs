@@ -15,6 +15,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::model::cli::{self, CliError, Outcome, Parsed};
 use crate::model::env::Env;
@@ -24,11 +25,16 @@ use serde_json::{Value, json};
 
 use crate::harness::processes::system_ps;
 use crate::model::renew_state::{RenewState, fingerprint};
+use crate::model::time::{iso_ms, now_js};
+use crate::service::defs::RENEW_INTERVAL_MS;
 use crate::service::keychain::SystemKeychain;
 use crate::service::lineage::{Machine, Refreshed, TOKEN_URL};
 
 /// Refresh anything expiring inside this window; leave the rest alone.
 pub const HORIZON_MS: f64 = 2.0 * 60.0 * 60.0 * 1000.0;
+/// How often the daemon looks whether a run is due. By the clock on the wall, so that a machine
+/// that slept through a run has it within this time of waking.
+const LOOK: Duration = Duration::from_mins(5);
 
 /// What one profile's turn came to.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,20 +159,18 @@ impl Report {
 }
 
 /// How a run is asked.
-pub struct Options<'a> {
+pub struct Options {
     /// Refresh whatever its expiry (and past a quarantine).
     pub force: bool,
     pub horizon_ms: f64,
     pub now_ms: f64,
-    /// Called with a profile's name after its login was renewed: the profile's shadow copy follows the new token.
-    pub after_renew: &'a dyn Fn(&str),
 }
 
 /// The refresh-and-quarantine decision for one profile, inside the credentials lock.
 fn renew_one(
     machine: &Machine<'_>,
     profile: &(String, String),
-    options: &Options<'_>,
+    options: &Options,
     state: &RenewState,
     done: &BTreeSet<String>,
 ) -> (Step, Option<RenewState>, Option<String>) {
@@ -210,7 +214,7 @@ fn finish(
     name: &str,
     refreshed: Refreshed,
     print: Option<&str>,
-    options: &Options<'_>,
+    options: &Options,
     state: &RenewState,
 ) -> (Step, Option<RenewState>, Option<String>) {
     match refreshed {
@@ -251,7 +255,7 @@ fn finish(
 }
 
 /// One pass over every Anthropic profile.
-pub fn run(machine: &Machine<'_>, options: &Options<'_>) -> Result<Report, String> {
+pub fn run(machine: &Machine<'_>, options: &Options) -> Result<Report, String> {
     let profiles = machine.anthropic_profiles();
     let mut state = RenewState::read(machine.home);
     let mut entries = Vec::new();
@@ -266,7 +270,6 @@ pub fn run(machine: &Machine<'_>, options: &Options<'_>) -> Result<Report, Strin
         drop(lock);
         if let Step::Renewed { written, .. } = &step {
             done.extend(written.iter().cloned());
-            (options.after_renew)(&profile.0);
         }
         entries.push(Entry {
             profile: profile.0.clone(),
@@ -310,12 +313,7 @@ pub fn run(machine: &Machine<'_>, options: &Options<'_>) -> Result<Report, Strin
 }
 
 /// A run against the real machine: the Keychain, `ps`, Anthropic's token endpoint.
-pub fn run_now(
-    home: &Home,
-    env: &Env,
-    force: bool,
-    after_renew: &dyn Fn(&str),
-) -> Result<Report, String> {
+pub fn run_now(home: &Home, env: &Env, force: bool) -> Result<Report, String> {
     let keychain = SystemKeychain::new(env);
     let machine = Machine {
         home,
@@ -330,10 +328,34 @@ pub fn run_now(
         &Options {
             force,
             horizon_ms: HORIZON_MS,
-            now_ms: crate::model::time::now_js(),
-            after_renew,
+            now_ms: now_js(),
         },
     )
+}
+
+/// Whether a run is due: none in the last hour, or the last one could not reach the server. A
+/// time to come is a clock that was set back, and says nothing.
+#[must_use]
+pub fn is_due(state: &RenewState, now_ms: f64) -> bool {
+    let last = state.last_run.as_deref().and_then(iso_ms);
+    let unreached = Step::Unreachable(None).state();
+    let is_unreached = |result: &Value| result["state"] == unreached;
+    last.is_none_or(|at| !(0.0..RENEW_INTERVAL_MS).contains(&(now_ms - at)))
+        || state.results.values().any(is_unreached)
+}
+
+/// The daemon's own renewal, for as long as it runs. A schedule of the system's that ran in the
+/// meantime counts, so the two never do the work twice.
+pub fn keep(home: &Home, env: &Env) {
+    loop {
+        if is_due(&RenewState::read(home), now_js()) {
+            match run_now(home, env, false) {
+                Ok(_) => crate::model::api::announce(json!({ "kind": "renewal" })),
+                Err(error) => tracing::warn!(%error, "the logins could not be renewed"),
+            }
+        }
+        std::thread::sleep(LOOK);
+    }
 }
 
 /// `cdeck self renew [--force] [--json]`: what the renewal schedule runs. It
@@ -342,7 +364,7 @@ pub fn run_now(
 /// the only refresher.
 pub fn renew_now(parsed: &Parsed, env: &Env) -> Outcome {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
-    let report = run_now(&home, env, parsed.flag("force"), &|_| {}).map_err(CliError::internal)?;
+    let report = run_now(&home, env, parsed.flag("force")).map_err(CliError::internal)?;
     if parsed.flag("json") {
         cli::print_json(&report.to_value());
         return Ok(cli::exit::OK);

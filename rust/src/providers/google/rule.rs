@@ -20,6 +20,7 @@
 use serde_json::Value;
 
 use crate::providers::Billing;
+use crate::providers::translate::texts;
 
 /// Tools whose use means the conversation is reading or changing the working tree.
 const FILE_TOOLS: [&str; 9] = [
@@ -36,19 +37,6 @@ const FILE_TOOLS: [&str; 9] = [
 
 /// Where Claude Code's system prompt states the working directory.
 const CWD_LABELS: [&str; 2] = ["Primary working directory:", "Working directory:"];
-
-/// The text of a content value: a string, or the text blocks of an array.
-fn texts(content: &Value) -> Vec<&str> {
-    match content {
-        Value::String(text) => vec![text.as_str()],
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|b| b.get("text").and_then(Value::as_str))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
 
 /// The working directory the request's system prompt states, if it does.
 #[must_use]

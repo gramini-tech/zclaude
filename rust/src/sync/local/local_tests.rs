@@ -1,6 +1,6 @@
 use super::*;
 use crate::sync::collate::hash_of;
-use crate::sync::testkit::{golden_json, machine, machine_from, node_journal_values};
+use crate::sync::testkit::{add_google, golden_json, machine, machine_from, node_journal_values};
 use serde_json::json;
 
 #[test]
@@ -191,35 +191,6 @@ fn a_lock_travels_with_its_profile_and_an_unlocked_one_sends_none() {
         serde_json::json!({ "until": "2026-12-21T18:00:00.000Z", "why": "desktop" })
     );
     assert!(of("profile/glm").get("lock").is_none());
-}
-
-/// A Google profile as `account add` writes it, its key in the scratch machine's file store.
-fn add_google(m: &crate::sync::testkit::Machine, name: &str, key: &str) {
-    use crate::accounts::{clock::Now, model_account, store};
-    use crate::model::keychain::SystemKeychain;
-    let mut registry = Registry::read(&m.home.registry(), Path::new("/")).0;
-    model_account::add(
-        &m.home,
-        &m.env,
-        &SystemKeychain,
-        &mut registry,
-        &model_account::New {
-            name: name.to_owned(),
-            provider: crate::providers::ProviderId::Google,
-            way: None,
-            asked: [("project".to_owned(), "my-project-1".to_owned())].into(),
-            limits: json!({ "plan": "metered", "dailyBudgetUsd": 5 }),
-            api_key: key.to_owned(),
-            email: "Me@Example.com".to_owned(),
-        },
-        Now::real(),
-    )
-    .unwrap();
-    assert!(
-        store::load_key(&m.home, name, &m.env, &SystemKeychain)
-            .unwrap()
-            .is_some()
-    );
 }
 
 #[test]

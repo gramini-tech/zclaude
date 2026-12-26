@@ -153,8 +153,8 @@ impl Manager<'_> {
         made(enabled.ok, (!enabled.ok).then_some(enabled.stderr))
     }
 
-    /// `schtasks /create /sc hourly /mo N`: one task, run in this user's session, however
-    /// long since the last one was missed.
+    /// `schtasks /create /sc hourly /mo N`: one task, run in this user's session. Windows skips
+    /// it on battery and does not make up for a missed run: the daemon's own renewal does.
     fn install_task_schedule(&self, command: &[String]) -> Scheduled {
         let task = self.task(RENEW.timer);
         let line = command

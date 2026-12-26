@@ -67,7 +67,6 @@ impl Setup {
                 force,
                 horizon_ms: renew::HORIZON_MS,
                 now_ms: NOW,
-                after_renew: &|_| {},
             },
         )
     }
@@ -475,4 +474,26 @@ fn a_grant_with_no_answer_is_asked_once_more() {
         setup.held("work")["claudeAiOauth"]["refreshToken"],
         "new-refresh"
     );
+}
+
+/// The daemon's clock: a run an hour, sooner after one that reached nobody, and at once where
+/// none is known or the clock was set back.
+#[test]
+fn a_run_is_due_by_the_hour_and_sooner_when_the_server_was_out_of_reach() {
+    const MINUTE: f64 = 60_000.0;
+    let ran = |state: &str| RenewState {
+        last_run: Some(crate::model::time::iso_js(NOW)),
+        results: json!({ "work": { "state": state } })
+            .as_object()
+            .unwrap()
+            .clone(),
+        ..RenewState::default()
+    };
+    assert!(renew::is_due(&RenewState::default(), NOW));
+    for quiet in ["fresh", "renewed", "in-use", "dead"] {
+        assert!(!renew::is_due(&ran(quiet), NOW + 59.0 * MINUTE), "{quiet}");
+        assert!(renew::is_due(&ran(quiet), NOW + 60.0 * MINUTE), "{quiet}");
+    }
+    assert!(renew::is_due(&ran("unreachable"), NOW + MINUTE));
+    assert!(renew::is_due(&ran("fresh"), NOW - MINUTE));
 }

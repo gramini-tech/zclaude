@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use crate::model::api::Client;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use serde_json::Value;
+use crate::model::registry::Registry;
+use serde_json::{Value, json};
 
 use crate::sync::crypto::{Key, decode_key};
 use crate::sync::drive::memory::MemoryDrive;
@@ -194,4 +195,24 @@ pub fn node_value(key: &str) -> Value {
         .find(|(k, _)| k == key)
         .unwrap()
         .1
+}
+
+/// A Google profile as `account add` writes it, its key in the scratch machine's file store.
+pub fn add_google(m: &Machine, name: &str, key: &str) {
+    use crate::accounts::{clock::Now, model_account, store};
+    use crate::model::keychain::SystemKeychain;
+    let mut registry = Registry::read(&m.home.registry(), Path::new("/")).0;
+    let new = model_account::New {
+        name: name.to_owned(),
+        provider: crate::providers::ProviderId::Google,
+        way: None,
+        asked: [("project".to_owned(), "my-project-1".to_owned())].into(),
+        limits: json!({ "plan": "metered", "dailyBudgetUsd": 5 }),
+        api_key: key.to_owned(),
+        email: "Me@Example.com".to_owned(),
+    };
+    let (home, env) = (&m.home, &m.env);
+    model_account::add(home, env, &SystemKeychain, &mut registry, &new, Now::real()).unwrap();
+    let kept = store::load_key(home, name, env, &SystemKeychain).unwrap();
+    assert!(kept.is_some());
 }

@@ -60,3 +60,11 @@ pub use commands::command;
 pub use keys_agent::run_keys_agent;
 pub use ops::run_round;
 pub use run::run_watch;
+
+/// Set what stands under a key in an ordered list; a key that is there keeps its place.
+fn set_in_place<T>(list: &mut Vec<(String, T)>, key: &str, value: T) {
+    match list.iter_mut().find(|(k, _)| k == key) {
+        Some((_, held)) => *held = value,
+        None => list.push((key.to_owned(), value)),
+    }
+}

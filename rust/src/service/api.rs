@@ -319,7 +319,7 @@ fn restart(ctx: &Ctx<'_>) -> Value {
 }
 
 fn run_renewal(ctx: &Ctx<'_>, call: &Call) -> Reply {
-    let report = renew::run_now(ctx.home, ctx.env, call.flag("force"), &|_| {})
+    let report = renew::run_now(ctx.home, ctx.env, call.flag("force"))
         .map_err(|why| ApiError::new(crate::model::api::ErrorKind::Upstream, why))?;
     (ctx.emit)(json!({ "kind": "renewal" }));
     Ok(report.to_value())

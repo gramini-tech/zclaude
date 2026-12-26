@@ -1084,15 +1084,18 @@ runs, it just does not appear. `CDECK_NO_SESSIONS=1` turns the whole thing off.
 A profile you launch often looks after itself: Claude Code refreshes its token as it works. A
 profile you have not opened for weeks does not: its access token lapses in hours, and the refresh
 token behind it carries an expiry about a month out, so a personal account you use twice a term can
-quietly go dead between uses. `cdeck setup renewal` schedules a job that runs when it is installed and every hour
-after, and refreshes **only** what is inside two hours of expiring (each token once, as it nears its end); `cdeck setup` shows whether it is
-scheduled, the last run and anything quarantined; `cdeck setup renewal --remove` removes it. It
-lives as a LaunchAgent at `~/Library/LaunchAgents/dev.cdeck.renew.plist` on macOS, a systemd user
-timer under `~/.config/systemd/user/` on Linux, and a marked `crontab` line where systemd is not in
-charge; on Windows it prints the `schtasks` command rather than running it. The schedule names the cdeck
-binary in full, since a scheduler starts its job with a bare PATH; `cdeck setup` warns when the
-schedule runs some other command or has not run for twelve hours, and `cdeck setup renewal` rewrites
-it. `cdeck self doctor` checks the same, with the services, the shims and the editors' wrapper setting.
+quietly go dead between uses. The daemon therefore renews your logins every hour, on every system and with nothing
+to set up. A run refreshes **only** what is inside two hours of expiring (each token once, as it nears its end). A run
+missed while the machine slept is made up for within five minutes of waking, and so is one that could not reach the
+server. `cdeck setup` shows the last run and anything quarantined, and warns after two hours without one.
+
+`cdeck setup renewal` adds a job of the system's own, for when the daemon is down; `cdeck setup renewal --remove` takes
+it away. The two count each other's runs and never spend a token twice. The job is a LaunchAgent at
+`~/Library/LaunchAgents/dev.cdeck.renew.plist` on macOS, a systemd user timer under `~/.config/systemd/user/` on
+Linux (a marked `crontab` line where systemd is not in charge), and a scheduled task on Windows, which skips it on
+battery. It names the cdeck binary in full, since a scheduler starts its job with a bare PATH; `cdeck setup` warns when
+it runs some other command, and `cdeck setup renewal` rewrites it. `cdeck self doctor` checks the same, with the
+services, the shims and the editors' wrapper setting.
 
 ### One refresher per login
 

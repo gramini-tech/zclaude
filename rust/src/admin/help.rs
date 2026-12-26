@@ -373,7 +373,7 @@ const SETUP: &str = r"Connect cdeck to this machine
                                   installing again rewrites a unit that is out of date;
                                   --restart also restarts a running service onto the binary
                                   installed now (after `self install` from a new binary)
-  cdeck setup renewal           a job that keeps rarely used logins from expiring
+  cdeck setup renewal           a job that renews logins while the daemon is down
   cdeck setup phone [<address>] the deck on a phone, over https: Tailscale passes it on, or a proxy
                                   of your own that you name. Shows the address and a code for one
                                   device; the page there can tell you when a team needs you.

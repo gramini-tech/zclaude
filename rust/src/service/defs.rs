@@ -87,8 +87,9 @@ pub const RENEW_ARGS: [&str; 2] = ["self", "renew"];
 /// (Node's, kept until 21 Dec) let a token lapse four hours after the cut-over.
 pub const RENEW_INTERVAL_SECS: u64 = 60 * 60;
 #[allow(clippy::cast_precision_loss)] // an hour in seconds is exact in f64
+pub const RENEW_INTERVAL_MS: f64 = (RENEW_INTERVAL_SECS as f64) * 1000.0;
 const _: () = assert!(
-    (RENEW_INTERVAL_SECS as f64) * 1000.0 < crate::service::renew::HORIZON_MS,
+    RENEW_INTERVAL_MS < crate::service::renew::HORIZON_MS,
     "the renewal must run more often than its horizon"
 );
 

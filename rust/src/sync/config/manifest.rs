@@ -93,10 +93,7 @@ impl Manifest {
 
     /// Set a path's entry, keeping a path's place when it has one.
     pub fn set(&mut self, path: &str, entry: Entry) {
-        match self.entries.iter_mut().find(|(p, _)| p == path) {
-            Some((_, held)) => *held = entry,
-            None => self.entries.push((path.to_owned(), entry)),
-        }
+        crate::sync::set_in_place(&mut self.entries, path, entry);
     }
 
     pub fn remove(&mut self, path: &str) {

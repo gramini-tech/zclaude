@@ -160,7 +160,6 @@ fn renew(m: &Machine, url: &str, now: f64) -> renew::Report {
             force: false,
             horizon_ms: renew::HORIZON_MS,
             now_ms: now,
-            after_renew: &|_| {},
         },
     )
     .unwrap()

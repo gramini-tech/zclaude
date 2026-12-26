@@ -272,16 +272,7 @@ pub fn cell(window: Option<&Window>, timed: bool, bars: bool, options: &Options<
 
 /// Pad to a width counted without colour codes.
 fn pad_visible(text: &str, width: usize) -> String {
-    let mut shown = 0;
-    let mut in_escape = false;
-    for c in text.chars() {
-        match (in_escape, c) {
-            (false, '\u{1b}') => in_escape = true,
-            (true, 'm') => in_escape = false,
-            (false, _) => shown += 1,
-            (true, _) => {}
-        }
-    }
+    let shown = crate::model::view::visible_len(text);
     format!("{text}{}", " ".repeat(width.saturating_sub(shown)))
 }
 

@@ -24,6 +24,7 @@ use std::fmt::Write as _;
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
 
+use super::tools;
 use super::{Blocks, Sse, Usage, arr, invalid_object, n, s, system_text, tool_names};
 use crate::providers::{StreamTranslator, Translator, Unsupported};
 
@@ -98,10 +99,10 @@ fn request(body: &Value) -> Result<Value, Unsupported> {
 
     let mut req = Map::new();
     req.insert("messages".to_owned(), Value::Array(out));
-    if let Some(tools) = tools(body.get("tools"))? {
-        req.insert("tools".to_owned(), Value::Array(tools));
+    if let Some(tools) = tools::written(body, |tool| Ok(function(tool)))? {
+        req.insert("tools".to_owned(), tools);
     }
-    if let Some(choice) = tool_choice(body.get("tool_choice"))? {
+    if let Some(choice) = tool_choice(body)? {
         req.insert("tool_choice".to_owned(), choice);
     }
     for (from, to) in [
@@ -307,52 +308,24 @@ fn tool_call(block: &Value) -> Result<Value, Unsupported> {
     }))
 }
 
-fn tools(defs: Option<&Value>) -> Result<Option<Vec<Value>>, Unsupported> {
-    let Some(defs) = defs else {
-        return Ok(None);
-    };
-    let defs = defs
-        .as_array()
-        .ok_or_else(|| Unsupported("tools is not an array".to_owned()))?;
-    let mut out = Vec::new();
-    for def in defs {
-        let name = s(def, "name").ok_or_else(|| Unsupported("a tool with no name".to_owned()))?;
-        let kind = s(def, "type").unwrap_or("custom");
-        let Some(schema) = def.get("input_schema").filter(|v| v.is_object()) else {
-            return Err(Unsupported(format!(
-                "tool {name} of type {kind} has no input schema; chat completions take only functions"
-            )));
-        };
-        out.push(json!({
-            "type": "function",
-            "function": {
-                "name": name,
-                "description": s(def, "description").unwrap_or_default(),
-                "parameters": schema,
-            },
-        }));
-    }
-    Ok(Some(out))
+fn function(tool: &tools::Function) -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description.unwrap_or_default(),
+            "parameters": tool.schema,
+        },
+    })
 }
 
-fn tool_choice(choice: Option<&Value>) -> Result<Option<Value>, Unsupported> {
-    let Some(choice) = choice else {
-        return Ok(None);
-    };
-    let out = match s(choice, "type") {
-        Some("auto") => json!("auto"),
-        Some("none") => json!("none"),
-        Some("any") => json!("required"),
-        Some("tool") => {
-            json!({"type": "function", "function": {"name": s(choice, "name").unwrap_or_default()}})
-        }
-        other => {
-            return Err(Unsupported(format!(
-                "tool_choice {other:?} has no chat form"
-            )));
-        }
-    };
-    Ok(Some(out))
+fn tool_choice(body: &Value) -> Result<Option<Value>, Unsupported> {
+    let words = ["auto", "none", "required"].map(Value::from);
+    tools::choice(
+        body,
+        words,
+        |name| json!({"type": "function", "function": {"name": name}}),
+    )
 }
 
 // ---------------------------------------------------------------------------------------
@@ -716,16 +689,6 @@ mod tests {
         testkit::parse(include_str!("fixtures/anthropic_request.json"))
     }
 
-    fn streamed(wire: &str) -> (Vec<Bytes>, Result<Vec<Bytes>, Unsupported>) {
-        let mut stream = OpenAiChat.stream(SESSION);
-        let mut frames = stream.feed(wire.as_bytes());
-        match stream.finish() {
-            Ok(tail) => frames.extend(tail),
-            Err(e) => return (frames, Err(e)),
-        }
-        (frames, Ok(Vec::new()))
-    }
-
     #[test]
     fn a_research_exchange_becomes_chat_messages() {
         let out = OpenAiChat
@@ -997,8 +960,11 @@ mod tests {
 
     #[test]
     fn a_text_stream_ends_on_done_with_the_usage_that_came_after_the_finish() {
-        let (frames, end) = streamed(include_str!("fixtures/openai_stream_text.sse"));
-        assert_eq!(end.unwrap().len(), 0);
+        let (frames, end) = testkit::streamed(
+            OpenAiChat.stream(SESSION),
+            include_str!("fixtures/openai_stream_text.sse"),
+        );
+        end.unwrap();
         let events = testkit::events(&frames);
         let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
@@ -1119,7 +1085,7 @@ mod tests {
     #[test]
     fn a_stream_survives_every_split_of_its_bytes() {
         let wire = include_str!("fixtures/openai_stream_calls.sse");
-        let whole = streamed(wire).0;
+        let whole = testkit::streamed(OpenAiChat.stream(SESSION), wire).0;
         let mut stream = OpenAiChat.stream(SESSION);
         let mut piecewise = Vec::new();
         for cut in 0..wire.len() {
@@ -1131,7 +1097,10 @@ mod tests {
 
     #[test]
     fn truncated_tool_json_is_an_error_never_a_half_tool_use() {
-        let (frames, end) = streamed(include_str!("fixtures/openai_stream_truncated_json.sse"));
+        let (frames, end) = testkit::streamed(
+            OpenAiChat.stream(SESSION),
+            include_str!("fixtures/openai_stream_truncated_json.sse"),
+        );
         let err = end.unwrap_err();
         assert!(
             err.0.contains("not complete JSON") && err.0.contains("Read"),
@@ -1147,7 +1116,10 @@ mod tests {
 
     #[test]
     fn a_stream_without_a_finish_reason_is_an_error_even_with_done() {
-        let (frames, end) = streamed(include_str!("fixtures/openai_stream_eof.sse"));
+        let (frames, end) = testkit::streamed(
+            OpenAiChat.stream(SESSION),
+            include_str!("fixtures/openai_stream_eof.sse"),
+        );
         let err = end.unwrap_err();
         assert!(err.0.contains("finish_reason"), "{}", err.0);
         let text = testkit::text_of(&frames);
@@ -1162,7 +1134,7 @@ mod tests {
     #[test]
     fn an_error_in_the_stream_ends_it_with_that_message() {
         let wire = "data: {\"error\": {\"message\":\"model is loading\", \"type\": \"server_error\"}}\n\ndata: [DONE]\n\n";
-        let (frames, end) = streamed(wire);
+        let (frames, end) = testkit::streamed(OpenAiChat.stream(SESSION), wire);
         assert_eq!(frames.len(), 0);
         assert!(end.unwrap_err().0.contains("model is loading"));
         let event = testkit::text_of(&[super::super::stream_error(&Unsupported(

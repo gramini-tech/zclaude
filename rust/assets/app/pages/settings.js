@@ -12,17 +12,17 @@ export const SHIMS_OFF_QUESTION =
   "Remove the shims? Plain `claude` is Claude Code's own again in new terminals, and updates leave the shims out until you install them again.";
 export const EDITOR_OFF_QUESTION =
   "Remove the cdeck item from your editors? Claude Code there goes back to its own login.";
-export const RENEWAL_OFF_QUESTION = "Remove the renewal schedule? Logins are renewed only when a session needs one.";
+export const RENEWAL_OFF_QUESTION = "Remove the renewal schedule? The daemon still renews your logins every hour while it runs.";
 export const RESTART_QUESTION =
   "Restart the daemon? Sessions routed through it reconnect, and this page's session ends: open it again with `cdeck open`.";
 
 /** The renewal schedule as a sentence. */
 export function renewalLine(renewal) {
   const schedule = renewal?.schedule;
-  if (!schedule?.installed) return "No renewal schedule is installed.";
+  if (!schedule?.installed) return "The daemon renews your logins every hour.";
   const loaded = schedule.loaded === false ? ", but it is not loaded" : "";
   const stale = schedule.current === false ? " Its definition is out of date; installing it again rewrites it." : "";
-  return `Scheduled with ${schedule.mechanism}${schedule.since ? ` since ${dateTime(schedule.since)}` : ""}${loaded}.${stale}`;
+  return `The daemon renews your logins every hour. For when it is down there is a job of ${schedule.mechanism}${schedule.since ? ` since ${dateTime(schedule.since)}` : ""}${loaded}.${stale}`;
 }
 
 function renewalBlock(data, actions) {

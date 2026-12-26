@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bytes::Bytes;
 use serde_json::{Map, Value, json};
 
+use super::tools;
 use super::{Blocks, Sse, Usage, arr, flag, n, s, stable_id, system_text, tool_names};
 use crate::providers::{StreamTranslator, Translator, Unsupported};
 
@@ -276,13 +277,13 @@ fn request(
         );
     }
     out.insert("contents".to_owned(), Value::Array(contents));
-    if let Some(declarations) = declarations(body.get("tools"))? {
+    if let Some(declarations) = tools::written(body, declaration)? {
         out.insert(
             "tools".to_owned(),
             json!([{"functionDeclarations": declarations}]),
         );
     }
-    if let Some(choice) = tool_config(body.get("tool_choice"))? {
+    if let Some(choice) = tool_config(body)? {
         out.insert("toolConfig".to_owned(), choice);
     }
     out.insert("generationConfig".to_owned(), Value::Object(generation));
@@ -301,25 +302,12 @@ fn thinking_config(thinking: Option<&Value>, model: &str) -> Option<Value> {
     Some(json!({"thinkingLevel": thinking_level(budget), "includeThoughts": true}))
 }
 
-fn tool_config(choice: Option<&Value>) -> Result<Option<Value>, Unsupported> {
-    let Some(choice) = choice else {
-        return Ok(None);
-    };
-    let config = match s(choice, "type") {
-        Some("auto") => json!({"mode": "AUTO"}),
-        Some("none") => json!({"mode": "NONE"}),
-        Some("any") => json!({"mode": "ANY"}),
-        Some("tool") => json!({
-            "mode": "ANY",
-            "allowedFunctionNames": [s(choice, "name").unwrap_or_default()],
-        }),
-        other => {
-            return Err(Unsupported(format!(
-                "tool_choice {other:?} has no Gemini mode"
-            )));
-        }
-    };
-    Ok(Some(json!({"functionCallingConfig": config})))
+fn tool_config(body: &Value) -> Result<Option<Value>, Unsupported> {
+    let config = |mode: Value| json!({ "functionCallingConfig": mode });
+    let modes = ["AUTO", "NONE", "ANY"].map(|mode| config(json!({ "mode": mode })));
+    tools::choice(body, modes, |name| {
+        config(json!({"mode": "ANY", "allowedFunctionNames": [name]}))
+    })
 }
 
 /// The content blocks of a message: an array as it is, a string as one text block.
@@ -477,29 +465,12 @@ fn check_pairs(contents: &[Value]) -> Result<(), Unsupported> {
 // ---------------------------------------------------------------------------------------
 // Tools: the schema sanitiser.
 
-fn declarations(tools: Option<&Value>) -> Result<Option<Vec<Value>>, Unsupported> {
-    let Some(tools) = tools else {
-        return Ok(None);
-    };
-    let tools = tools
-        .as_array()
-        .ok_or_else(|| Unsupported("tools is not an array".to_owned()))?;
-    let mut out = Vec::new();
-    for tool in tools {
-        let name = s(tool, "name").ok_or_else(|| Unsupported("a tool with no name".to_owned()))?;
-        let kind = s(tool, "type").unwrap_or("custom");
-        let Some(schema) = tool.get("input_schema").filter(|v| v.is_object()) else {
-            return Err(Unsupported(format!(
-                "tool {name} of type {kind} has no input schema; Gemini takes only functions"
-            )));
-        };
-        out.push(json!({
-            "name": name,
-            "description": s(tool, "description").unwrap_or(NO_DESCRIPTION),
-            "parameters": sanitise_schema(schema)?,
-        }));
-    }
-    Ok(Some(out))
+fn declaration(tool: &tools::Function) -> Result<Value, Unsupported> {
+    Ok(json!({
+        "name": tool.name,
+        "description": tool.description.unwrap_or(NO_DESCRIPTION),
+        "parameters": sanitise_schema(tool.schema)?,
+    }))
 }
 
 /// A JSON Schema reduced to Google's `Schema` fields: the allowlist is `type`, `format`,
@@ -1332,21 +1303,6 @@ mod tests {
         testkit::parse(include_str!("fixtures/gemini_parallel_calls.json"))
     }
 
-    /// Feeds a whole wire to a stream in one piece.
-    fn streamed(
-        t: &Gemini,
-        session: &str,
-        wire: &str,
-    ) -> (Vec<Bytes>, Result<Vec<Bytes>, Unsupported>) {
-        let mut stream = t.stream(session);
-        let mut frames = stream.feed(wire.as_bytes());
-        match stream.finish() {
-            Ok(tail) => frames.extend(tail),
-            Err(e) => return (frames, Err(e)),
-        }
-        (frames, Ok(Vec::new()))
-    }
-
     /// Re-records `gemini_expected_request.json` after a deliberate rule change
     /// (`cargo test --lib -- --ignored record_`). Not part of a run.
     #[test]
@@ -1907,7 +1863,7 @@ mod tests {
             };
             assert!(err.0.contains(needle), "{reason}: {}", err.0);
             // The same on a stream: finish reports it, never a message_stop.
-            let (frames, end) = streamed(&t, "s", &format!("data: {body}\n\n"));
+            let (frames, end) = testkit::streamed(t.stream("s"), &format!("data: {body}\n\n"));
             let err = end.expect_err("{reason} ended a stream well");
             // A chunk with no candidate is a usage-only chunk: that stream ends without a
             // finish reason.
@@ -2025,8 +1981,11 @@ mod tests {
     #[test]
     fn a_text_stream_is_anthropic_sse_from_start_to_stop() {
         let t = translator(Arc::new(MemorySignatures::new()));
-        let (frames, end) = streamed(&t, "s", include_str!("fixtures/gemini_stream_text.sse"));
-        assert_eq!(end.unwrap().len(), 0);
+        let (frames, end) = testkit::streamed(
+            t.stream("s"),
+            include_str!("fixtures/gemini_stream_text.sse"),
+        );
+        end.unwrap();
         let events = testkit::events(&frames);
         let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
@@ -2212,8 +2171,8 @@ mod tests {
             "data: {\"responseId\":\"r\",\"candidates\":[{\"content\":{\"parts\":[{\"thoughtSignature\":\"sig-late\"}]},\"index\":0}]}\n\n",
             "data: {\"responseId\":\"r\",\"candidates\":[{\"finishReason\":\"STOP\",\"index\":0}]}\n\n",
         );
-        let (frames, end) = streamed(&t, "s", wire);
-        assert_eq!(end.unwrap().len(), 0);
+        let (frames, end) = testkit::streamed(t.stream("s"), wire);
+        end.unwrap();
         let events = testkit::events(&frames);
         let tool = events
             .iter()
@@ -2257,7 +2216,10 @@ mod tests {
     #[test]
     fn a_blocked_prompt_fails_the_stream_with_the_block_reason() {
         let t = translator(Arc::new(MemorySignatures::new()));
-        let (frames, end) = streamed(&t, "s", include_str!("fixtures/gemini_stream_blocked.sse"));
+        let (frames, end) = testkit::streamed(
+            t.stream("s"),
+            include_str!("fixtures/gemini_stream_blocked.sse"),
+        );
         assert_eq!(frames.len(), 0);
         let err = end.unwrap_err();
         assert!(err.0.contains("SAFETY"), "{}", err.0);
@@ -2267,7 +2229,7 @@ mod tests {
     fn the_stream_survives_every_split_and_the_crlf_of_google() {
         let t = translator(Arc::new(MemorySignatures::new()));
         let wire = include_str!("fixtures/gemini_stream_calls.sse").replace("\n\n", "\r\n\r\n");
-        let whole = streamed(&t, "s", &wire).0;
+        let whole = testkit::streamed(t.stream("s"), &wire).0;
         let mut stream = t.stream("s");
         let mut piecewise = Vec::new();
         for cut in 0..wire.len() {

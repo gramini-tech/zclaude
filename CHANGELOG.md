@@ -23,6 +23,11 @@ The program, its folder, its variables, its services and its extension are calle
   that has to make room for one of the vault's is renamed as announced.
 - A machine that joins reads its skills, rules and hooks from the vault eight files at a time; one by one, a few hundred
   took many minutes, and every other round waited.
+- The daemon renews your Claude logins every hour by itself. Up to now only a job of the system's did, which nothing
+  installed on a machine that had joined, so its logins ran out after eight hours without a session. A run missed in
+  sleep or without a network is made up for within five minutes.
+- The tools of a request are written for OpenAI, Gemini and compatible servers by one translator. An empty list of tools
+  is left out, and a tool that a provider cannot run is refused in the same words everywhere.
 - On Windows the daemon knows its user's home folder. Windows starts it without `HOME`, so a new profile was refused with
   "Access is denied". A profile that could not be made leaves no folder behind.
 - On Windows the background sync that a join starts is registered without administrator's rights, and a background job

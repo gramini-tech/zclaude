@@ -300,28 +300,23 @@ pub fn expand_text(text: &str, home: &str) -> String {
 /// Every string in a JSON value that is a home path, tokenised.
 #[must_use]
 pub fn tokenise_json(value: &Value, home: &str) -> Value {
-    match value {
-        Value::String(s) => Value::String(tokenise_path(s, home)),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), tokenise_json(v, home)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(|v| tokenise_json(v, home)).collect()),
-        other => other.clone(),
-    }
+    each_string(value, &|s| tokenise_path(s, home))
 }
 
 #[must_use]
 pub fn expand_json(value: &Value, home: &str) -> Value {
+    each_string(value, &|s| expand_path(s, home))
+}
+
+/// The value with each string in it changed; keys stay.
+fn each_string(value: &Value, change: &impl Fn(&str) -> String) -> Value {
     match value {
-        Value::String(s) => Value::String(expand_path(s, home)),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), expand_json(v, home)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(|v| expand_json(v, home)).collect()),
+        Value::String(s) => Value::String(change(s)),
+        Value::Object(map) => {
+            let changed = map.iter().map(|(k, v)| (k.clone(), each_string(v, change)));
+            Value::Object(changed.collect())
+        }
+        Value::Array(items) => items.iter().map(|v| each_string(v, change)).collect(),
         other => other.clone(),
     }
 }

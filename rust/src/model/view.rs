@@ -152,7 +152,8 @@ impl Row {
 }
 
 /// The length of a text without its colour codes.
-fn visible_len(text: &str) -> usize {
+#[must_use]
+pub(crate) fn visible_len(text: &str) -> usize {
     let mut shown = 0;
     let mut in_escape = false;
     for c in text.chars() {

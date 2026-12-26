@@ -6,7 +6,7 @@ use crate::model::time::iso_ms;
 use serde_json::{Value, json};
 
 use crate::model::renew_state::RenewState;
-use crate::service::defs::{EVERY, RENEW_INTERVAL_SECS};
+use crate::service::defs::{EVERY, RENEW_INTERVAL_MS};
 use crate::service::manager::{Manager, Status};
 use crate::service::schedule::ScheduleStatus;
 
@@ -23,9 +23,9 @@ fn service_value(status: &Status) -> Value {
     })
 }
 
-/// What is wrong with a schedule that is in place: a command this installation
-/// would not write (an older cdeck's, or one that leans on `PATH`), or a job
-/// that has not run for two of its intervals. Each is a sentence for a warning.
+/// What is wrong with the renewal: a schedule in place whose command this installation
+/// would not write (an older cdeck's, or one that leans on `PATH`), or no run for two
+/// intervals, by the daemon or the schedule. Each is a sentence for a warning.
 #[must_use]
 pub fn schedule_problems(
     schedule: &ScheduleStatus,
@@ -33,29 +33,28 @@ pub fn schedule_problems(
     home: &Home,
     now_ms: f64,
 ) -> Vec<String> {
-    if !schedule.installed {
-        return Vec::new();
-    }
     let mut problems = Vec::new();
-    if !schedule.current {
+    if schedule.installed && !schedule.current {
         problems.push(
             "The schedule runs a command that is not this installation's. `cdeck setup renewal` rewrites it."
                 .to_owned(),
         );
     }
-    // A job that has never run is timed from when it was scheduled, so a fresh schedule is not a problem yet.
+    // What has never run is timed from when it was scheduled, so a fresh schedule is not a problem yet.
+    // With no login to keep and no schedule there is nothing to run for.
+    let is_wanted = schedule.installed || !state.results.is_empty();
     let reference = state.last_run.clone().or_else(|| schedule.since.clone());
-    if let Some(at) = reference.as_deref().and_then(iso_ms)
-        && now_ms - at
-            > 2.0 * f64::from(u32::try_from(RENEW_INTERVAL_SECS).unwrap_or(u32::MAX)) * 1000.0
+    if is_wanted
+        && let Some(at) = reference.as_deref().and_then(iso_ms)
+        && now_ms - at > 2.0 * RENEW_INTERVAL_MS
     {
         let since = state
             .last_run
             .clone()
             .unwrap_or_else(|| format!("it was scheduled ({})", reference.unwrap_or_default()));
         problems.push(format!(
-            "The renewal has not run since {since}. Its log: {}.",
-            home.root().join("logs").join("renew.log").display()
+            "The renewal has not run since {since}. The logs: {}.",
+            home.root().join("logs").display()
         ));
     }
     problems
@@ -160,5 +159,16 @@ mod tests {
             ..schedule(false, None)
         };
         assert_eq!(schedule_problems(&absent, &state, &home, 0.0).len(), 0);
+        // The daemon alone renews: silence of two hours is told, but only where there is a login.
+        let mut ran = RenewState {
+            last_run: Some("2026-12-20T11:00:00.000Z".into()),
+            ..RenewState::default()
+        };
+        let later = iso_ms("2026-12-20T13:00:01.000Z").unwrap();
+        assert_eq!(schedule_problems(&absent, &ran, &home, later).len(), 0);
+        ran.results
+            .insert("work".into(), json!({ "state": "fresh" }));
+        let silent = schedule_problems(&absent, &ran, &home, later);
+        assert!(silent[0].contains("has not run since"), "{silent:?}");
     }
 }
