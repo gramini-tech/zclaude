@@ -368,6 +368,13 @@ fn a_windows_service_is_a_task_for_this_account_started_at_sign_in() {
         "{xml}"
     );
     assert!(xml.contains("<UserId>S-1-5-21-1-2-3-4</UserId>"), "{xml}");
+    // For this account's sign-in alone: Windows lets only an administrator make one for all.
+    let (_, trigger) = xml.split_once("<LogonTrigger>").unwrap();
+    let (trigger, _) = trigger.split_once("</LogonTrigger>").unwrap();
+    assert!(
+        trigger.contains("<UserId>S-1-5-21-1-2-3-4</UserId>"),
+        "{xml}"
+    );
     assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"), "{xml}");
     assert!(xml.contains("<Command>conhost.exe</Command>"), "{xml}");
     assert!(

@@ -153,13 +153,14 @@ pub(crate) fn windows_arguments(parts: &[String]) -> String {
 
 /// A long-running service's task (Windows): started when this user signs in, run in their
 /// session with their own rights, with no time limit, and started again only by hand once it
-/// exits cleanly. `user`, when known, is the account's SID: without it the sign-in trigger
-/// would fire for every account's sign-in while the task can run only in this one's session.
+/// exits cleanly. `user`, when known, is the account's SID, and it is in the trigger too: a task
+/// for every account's sign-in may be made by an administrator alone, and the daemon is none.
 #[must_use]
 pub fn service_task(description: &str, parts: &[String], user: Option<&str>) -> String {
     let head = task_head(description, user);
+    let user = user_id(user);
     format!(
-        "{head}  <Triggers>\n    <LogonTrigger>\n      <Enabled>true</Enabled>\n      <Delay>PT10S</Delay>\n    </LogonTrigger>\n  </Triggers>\n{SETTINGS}  <Actions Context=\"Author\">\n    <Exec>\n      <Command>{}</Command>\n      <Arguments>{}</Arguments>\n    </Exec>\n  </Actions>\n</Task>\n",
+        "{head}  <Triggers>\n    <LogonTrigger>\n      <Enabled>true</Enabled>\n{user}      <Delay>PT10S</Delay>\n    </LogonTrigger>\n  </Triggers>\n{SETTINGS}  <Actions Context=\"Author\">\n    <Exec>\n      <Command>{}</Command>\n      <Arguments>{}</Arguments>\n    </Exec>\n  </Actions>\n</Task>\n",
         xml(parts.first().unwrap_or(&String::new())),
         xml(&windows_arguments(parts))
     )
@@ -168,10 +169,13 @@ pub fn service_task(description: &str, parts: &[String], user: Option<&str>) -> 
 /// The settings every cdeck task shares: one instance, however long it takes, on batteries too.
 const SETTINGS: &str = "  <Settings>\n    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n    <AllowHardTerminate>true</AllowHardTerminate>\n    <StartWhenAvailable>true</StartWhenAvailable>\n    <AllowStartOnDemand>true</AllowStartOnDemand>\n    <Enabled>true</Enabled>\n    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n  </Settings>\n";
 
+fn user_id(user: Option<&str>) -> String {
+    user.map(|sid| format!("      <UserId>{}</UserId>\n", xml(sid)))
+        .unwrap_or_default()
+}
+
 fn task_head(description: &str, user: Option<&str>) -> String {
-    let user = user
-        .map(|sid| format!("      <UserId>{}</UserId>\n", xml(sid)))
-        .unwrap_or_default();
+    let user = user_id(user);
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n  <RegistrationInfo>\n    <Description>{}</Description>\n  </RegistrationInfo>\n  <Principals>\n    <Principal id=\"Author\">\n{user}      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>LeastPrivilege</RunLevel>\n    </Principal>\n  </Principals>\n",
         xml(description)

@@ -25,6 +25,8 @@ The program, its folder, its variables, its services and its extension are calle
   took many minutes, and every other round waited.
 - On Windows the daemon knows its user's home folder. Windows starts it without `HOME`, so a new profile was refused with
   "Access is denied". A profile that could not be made leaves no folder behind.
+- On Windows the background sync that a join starts is registered without administrator's rights, and a background job
+  that the system refuses is reported with its reason. It was said to run.
 - A Windows machine can join over SSH. Windows opens its Credential Manager to nobody signed in that way, so sync then
   keeps its sign-in and its keys in `~/.cdeck/sync/secrets.json`, a file in the user's own folder.
 - A question to you stands at the end of the conversation on the team's page, at its full height, with what led to it
