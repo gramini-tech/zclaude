@@ -308,6 +308,7 @@ fn a_whole_suite_does_not_run_again_after_one_failure() {
     log.shell("cargo test a::b", 1, "");
     assert_eq!(rules(&run(&mut log, "cargo test a::b", 0)), NONE);
     // The last run passed: nothing failed that a whole run would repeat.
+    log.edit("src/a.rs", Some("a"), "b");
     assert_eq!(rules(&run(&mut log, "cargo test", 0)), NONE);
     for (line, whole) in [
         ("go test ./...", true),

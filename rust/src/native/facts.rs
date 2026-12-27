@@ -59,7 +59,7 @@ impl Sources {
     pub fn read(boot: &Boot) -> Self {
         let plugins = skills::plugins(&boot.places, &boot.settings);
         Self {
-            instructions: Instructions::read(&boot.places),
+            instructions: Instructions::read(&boot.places, std::env::home_dir()),
             taught: if boot.settings.trusted {
                 Taught::read(&boot.places.own())
             } else {

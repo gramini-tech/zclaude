@@ -40,9 +40,9 @@ pub struct When {
 
 impl Instructions {
     #[must_use]
-    pub fn read(at: &Places) -> Self {
+    pub fn read(at: &Places, home: Option<PathBuf>) -> Self {
         let mut reader = Reader {
-            home: std::env::home_dir(),
+            home,
             out: Self::default(),
             seen: BTreeSet::new(),
         };
@@ -115,8 +115,12 @@ struct Reader {
 impl Reader {
     fn folder(&mut self, folder: &Path) {
         self.file(&folder.join("CLAUDE.md"), DEPTH);
-        self.file(&folder.join(".claude/CLAUDE.md"), DEPTH);
-        self.rules(&folder.join(".claude/rules"), folder);
+        // In the home folder it is the setup of the login without a profile. This session has its
+        // own, which is that very text, or stands in its place.
+        if self.home.as_deref() != Some(folder) {
+            self.file(&folder.join(".claude/CLAUDE.md"), DEPTH);
+            self.rules(&folder.join(".claude/rules"), folder);
+        }
         self.file(&folder.join("CLAUDE.local.md"), DEPTH);
     }
 
@@ -260,7 +264,7 @@ mod tests {
     use super::*;
 
     fn told(at: &Scratch) -> Vec<String> {
-        let all = Instructions::read(&at.places);
+        let all = Instructions::read(&at.places, std::env::home_dir());
         all.always
             .iter()
             .map(|t| t.text.lines().next().unwrap_or_default().to_owned())
@@ -288,6 +292,27 @@ mod tests {
     }
 
     #[test]
+    fn the_setup_in_the_home_folder_is_no_projects() {
+        let at = scratch("");
+        at.config("CLAUDE.md", "mine");
+        at.work("AGENTS.md", "agents");
+        let home = at.places.root.parent().unwrap().to_owned();
+        std::fs::create_dir_all(home.join(".claude/rules")).unwrap();
+        std::fs::write(home.join(".claude/CLAUDE.md"), "the default login's").unwrap();
+        std::fs::write(home.join(".claude/rules/a.md"), "a rule of it").unwrap();
+        let told = |home: Option<PathBuf>| {
+            let all = Instructions::read(&at.places, home).always;
+            all.into_iter().map(|one| one.text).collect::<Vec<_>>()
+        };
+        assert_eq!(told(Some(home)), ["mine", "agents"]);
+        assert_eq!(
+            told(None),
+            ["mine", "the default login's", "a rule of it"],
+            "another outer folder's is read"
+        );
+    }
+
+    #[test]
     fn without_a_claude_md_its_kin_are_read() {
         let at = scratch("");
         at.config("CLAUDE.md", "mine");
@@ -303,7 +328,7 @@ mod tests {
     fn a_missing_file_is_named_and_a_word_with_an_at_is_not() {
         let at = scratch("");
         at.work("CLAUDE.md", "See @docs/gone.md and ask @reviewer.");
-        let all = Instructions::read(&at.places);
+        let all = Instructions::read(&at.places, std::env::home_dir());
         assert_eq!(all.always.len(), 1);
         assert_eq!(all.notes.len(), 1, "{:?}", all.notes);
         assert!(all.notes.iter().any(|n| n.contains("docs/gone.md")));
@@ -318,7 +343,7 @@ mod tests {
             "---\npaths:\n  - \"**/*.sql\"\n---\nNever drop.",
         );
         at.work("db/CLAUDE.md", "the database");
-        let all = Instructions::read(&at.places);
+        let all = Instructions::read(&at.places, std::env::home_dir());
         assert_eq!(all.always.len(), 1);
         let cwd = &at.places.cwd;
         let texts = |file: &str| -> Vec<String> {

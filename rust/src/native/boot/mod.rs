@@ -134,7 +134,7 @@ impl Boot {
         let plugins = skills::plugins(&places, &settings);
         let (at, plugged, settings_of) = (&places, &plugins, &settings);
         let (instructions, skills, servers) = std::thread::scope(|all| {
-            let instructions = all.spawn(|| Instructions::read(at));
+            let instructions = all.spawn(|| Instructions::read(at, std::env::home_dir()));
             let skills = all.spawn(|| skills::read(at, plugged));
             let servers = servers::read(at, settings_of, plugged, env);
             (

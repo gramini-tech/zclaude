@@ -289,7 +289,10 @@ mod tests {
             "- db:up: Migrate $1 now.\n- kit:go: Goes.\n- plan: mine\n"
         );
         let for_an_agent = listed(&skills, Opens::ByFile);
-        let up = at.places.root.join(".claude/commands/db/up.md");
+        let up = [".claude", "commands", "db", "up.md"];
+        let up = up
+            .into_iter()
+            .fold(at.places.root.clone(), |at, one| at.join(one));
         let up = format!("- db:up ({}): Migrate $1 now.", up.display());
         assert_eq!(for_an_agent.lines().next(), Some(&*up));
         let text = skills.first().unwrap().text("users fast").unwrap();

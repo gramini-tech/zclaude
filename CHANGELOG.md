@@ -50,6 +50,8 @@ The program, its folder, its variables, its services and its extension are calle
   file in their folder had changed, the result says so.
 - Native does not send the same lines of a file twice into one conversation: a read of what stands there already, and is
   the same, says where it is. Asked for once more, it is sent.
+- On Windows, Native told every session in a folder under your home folder your own instructions twice, and never read an
+  `AGENTS.md` there: the setup in `~/.claude` counted as a project's. It no longer does, on any system.
 - When a Native conversation is folded up, the model's own words stay as it wrote them, in order, with a line for each
   command, edit and child and the number that opens its output. Up to now a summary stood for all of that, and what had
   been tried and ruled out was the first thing to get lost.

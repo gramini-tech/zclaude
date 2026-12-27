@@ -78,6 +78,16 @@ fn passed(work: &Work<'_>, step: &Step<'_>) -> bool {
     *step.how == RunEnd::Ok && work.still_runs(step).is_none() && !step.said().starts_with(NOT_RUN)
 }
 
+/// Whether a call that did not end well had a check of `command` in it: what passed before that is
+/// in doubt.
+fn casts_doubt(step: &Step<'_>, command: &str) -> bool {
+    let is_in = |one: &str, other: &str| Red::of(one).each().any(|mut check| check.is_over(other));
+    *step.how != RunEnd::Ok
+        && step
+            .command()
+            .is_some_and(|ran| is_in(ran, command) || is_in(command, ran))
+}
+
 /// The answer to a line of checks that all passed, with nothing changed since. Once: what lies
 /// outside the project may be different, and whoever asks again knows why.
 #[must_use]
@@ -105,7 +115,8 @@ pub fn answer(work: &Work<'_>, command: &str) -> Option<String> {
                 )
             });
         }
-        if changed_files(step) || did_more(step) || work.still_runs(step).is_some() {
+        let is_new = changed_files(step) || did_more(step) || casts_doubt(step, command);
+        if is_new || work.still_runs(step).is_some() {
             return None;
         }
     }
@@ -147,7 +158,7 @@ fn held(work: &Work<'_>, now: &Step<'_>, one: &Red) -> bool {
         if passed(work, step) && step.command().is_some_and(|c| one.clone().is_over(c)) {
             return !others_since(work, step.seq);
         }
-        if is_in(step) || did_more(step) {
+        if is_in(step) || did_more(step) || casts_doubt(step, now.command().unwrap_or_default()) {
             return false;
         }
     }
@@ -187,12 +198,14 @@ mod tests {
     fn whatever_may_have_changed_something_ends_an_answer() {
         type Then = fn(&mut Log);
         const RUN: &str = "cargo test parse";
-        let then: [(Then, bool); 7] = [
+        let then: [(Then, bool); 9] = [
             (|log| drop(log.edit("web/b.ts", None, "b")), false),
             (|log| drop(log.edit("tmp/note.md", None, "b")), true),
             (|log| drop(log.shell("pip install x", 0, "")), false),
             (|log| drop(log.shell("ls api", 0, "")), true),
             (|log| drop(log.shell("cargo test lex", 1, "1 failed")), true),
+            (|log| drop(log.shell(RUN, 1, "1 failed")), false),
+            (|log| drop(log.shell("cargo test", 1, "1 failed")), false),
             (|log| log.said("I have put the table back."), false),
             (
                 |log| {
