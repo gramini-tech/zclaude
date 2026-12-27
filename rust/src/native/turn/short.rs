@@ -40,6 +40,7 @@ impl Loop {
             || (!self.cx.past.is_off() && self.is_open_still(mind).await?)
             || self.falls_short(words, mind, cancel).await?;
         if !is_back {
+            self.says_how_far(words)?;
             self.leaves().await?;
         }
         Ok(is_back)
@@ -64,10 +65,11 @@ impl Loop {
     /// ready, and what only this session can decide.
     async fn is_open_still(&self, mind: &mut Mind) -> Result<bool, LogError> {
         self.answers().await?;
+        self.speaks_for(&mut mind.track);
         if self.names_points(mind, true).await? || self.has_more(&mut mind.track).await? {
             return Ok(true);
         }
-        self.is_answered()?;
+        self.is_answered(&mind.track)?;
         self.decides().await
     }
 

@@ -19,6 +19,7 @@ The tables on this page are compared with the code by a test (`rust/src/session/
 | `needs`   | items that have to be verified before it                                                                   |
 | `found`   | the item whose work brought it up                                                                          |
 | `from`    | the item of somebody else that it goes on with                                                             |
+| `status`  | how far it is, in at most 120 letters by whoever works on it: what is done and what is next                |
 
 At home an item is `i3`. The lead calls the one of its child a `a/i3`, and a child calls the lead's own `lead/i3`.
 
@@ -55,15 +56,15 @@ cost to a passed check. No child starts above its lead.
 A change moves an item from the stage on the left to the one in the cell. An empty cell is refused, and the answer says which
 stage the item is in. `set` is a change of its kind, check, time, needs or hold; `set rank` changes its place only.
 
-| Stage       | `start`     | `done`   | `verify ok` | `verify not ok` | `fail`  | `cancel`  | `give`     | `set`       | `set rank`  |
-| ----------- | ----------- | -------- | ----------- | --------------- | ------- | --------- | ---------- | ----------- | ----------- |
-| new         | in progress |          |             |                 | errored | cancelled | reassigned | new         | new         |
-| in progress |             | complete |             |                 | errored | cancelled | reassigned | in progress | in progress |
-| errored     | in progress |          |             |                 |         | cancelled | reassigned | errored     | errored     |
-| complete    |             |          | verified    | new             |         | cancelled |            |             | complete    |
-| verified    |             |          |             | new             |         |           |            |             |             |
-| cancelled   |             |          |             |                 |         |           |            |             |             |
-| reassigned  |             |          |             |                 |         |           |            |             |             |
+| Stage       | `start`     | `done`   | `verify ok` | `verify not ok` | `fail`  | `cancel`  | `give`     | `set`       | `set rank`  | `set status` |
+| ----------- | ----------- | -------- | ----------- | --------------- | ------- | --------- | ---------- | ----------- | ----------- | ------------ |
+| new         | in progress |          |             |                 | errored | cancelled | reassigned | new         | new         | new          |
+| in progress |             | complete |             |                 | errored | cancelled | reassigned | in progress | in progress | in progress  |
+| errored     | in progress |          |             |                 |         | cancelled | reassigned | errored     | errored     | errored      |
+| complete    |             |          | verified    | new             |         | cancelled |            |             | complete    |              |
+| verified    |             |          |             | new             |         |           |            |             |             |              |
+| cancelled   |             |          |             |                 |         |           |            |             |             |              |
+| reassigned  |             |          |             |                 |         |           |            |             |             |              |
 
 What causes each, and what follows:
 
@@ -89,6 +90,7 @@ A log from before this list reads the same way: `close` as verified, `drop` as c
 | set rank, needs, within, hold      | yes                 | yes                  | yes                    | yes | yes   |
 | set a check where there is none    | yes                 | yes                  | yes                    | yes | no    |
 | set another check                  | no                  | yes                  | yes                    | yes | no    |
+| say its status                     | yes                 | yes                  | no                     | no  | yes   |
 | done                               | yes                 | yes                  | no                     | no  | yes   |
 | verify ok                          | no                  | no                   | yes                    | yes | yes   |
 | verify not ok                      | yes                 | yes                  | yes                    | yes | yes   |
@@ -118,8 +120,25 @@ A late or idle item may still be completed. The clock informs; it stops nobody.
 blocked. Time in which the machine slept or the worker was gone is taken off again. Every event has its time, so every state has a
 beginning, and the same log gives the same times on any machine.
 
-**A limit for the whole request** is set with `cdeck run --within 8h`, or with `limit` in the list. The agent is told when 50, 75 and
-90 % of it are over.
+**A limit for the whole request** is set with `cdeck run --within 8h`, or with `limit` in the list. The agent is told at the start and
+when 50, 75 and 90 % of it are over.
+
+## The latest status
+
+Whoever works on an item says in a few words how far it is: "two of four cases pass; next: time zones". It stands with its age in
+every line about the item, on the deck's card and in the panel. The lead has it with its next request; no request is made for it.
+
+It is part of every handoff:
+
+| When                                       | What holds                                                                                                       |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| a child is started                         | its brief says to keep the status current                                                                        |
+| after 10 minutes of work without a new one | the agent is asked for it beside a request that it makes anyway                                                  |
+| a child gives the item back                | refused until it has said the status of this attempt                                                             |
+| a turn ends with the item in hand          | if the agent said none in this turn, cdeck takes the first sentence of its last message                          |
+| somebody else goes on with it              | the last status goes along, with how the attempt ended: another child, a stronger model, the lead, `cdeck move` |
+
+A status is what an agent says of itself, so it moves no item to another stage. Only a check or a verdict does.
 
 ## Which item is next
 
@@ -227,8 +246,8 @@ in those paths; a new child; itself. An item goes from one child to another at m
 
 When the kind of an item turns out to be another, the lead is told both places and the time that went into it, and decides. Refused by
 code are work that changes files for a child that may change none, a review by whoever made the change, and a third change of hands.
-What goes along is the item, its check with the last output, the files as they are and a line for each attempt. The
-conversation stays behind.
+What goes along is the item, its check with the last output, the files as they are and a line for each attempt with its last
+status. The conversation stays behind.
 
 ## Where to see it
 

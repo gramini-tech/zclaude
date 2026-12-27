@@ -69,8 +69,14 @@ pub fn changes_code<'a>(step: &Step<'a>) -> Vec<&'a str> {
     step.touched
         .iter()
         .map(|t| t.path.as_str())
-        .filter(|p| !is_prose(p) && !is_scratch(p))
+        .filter(|path| is_code(path))
         .collect()
+}
+
+/// Whether a program is made of the file at `path`.
+#[must_use]
+pub fn is_code(path: &str) -> bool {
+    !is_prose(path) && !is_scratch(path)
 }
 
 /// `#21: the tests, exit 0; red before in #4` names two outputs, and the newest is what shows it.

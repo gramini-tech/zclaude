@@ -200,7 +200,7 @@ fn a_quote_is_the_persons_own_and_only_their_words_take_it_off() {
         true,
         &["i3 added. Without its words", "\"add a cache\""],
     );
-    let by = |item: &str, why: &str| list(&cx, &json!({"cancel": {"item": item, "why": why}}));
+    let by = |item: &str, why: &str| list(&cx, &json!({"set": {"item": item, "cancel": why}}));
     says(&by("i2", "skip the PDF"), false, &["only words of theirs"]);
     says(
         &by("i2", "forget the PDF part"),
@@ -303,7 +303,7 @@ fn a_child_keeps_to_what_it_was_given() {
     );
     let set = json!({"set": {"item": "i1", "check": "true"}});
     says(&list(&cx, &set), false, &["keeps its check"]);
-    let cancel = json!({"cancel": {"item": "i1", "why": "dull"}});
+    let cancel = json!({"set": {"item": "i1", "cancel": "dull"}});
     says(&list(&cx, &cancel), false, &["was given to you"]);
     let add = json!({"add": {"text": "another thing", "to": "lead"}});
     says(
@@ -362,4 +362,45 @@ fn what_an_answer_has_shown_is_on_record() {
     });
     let news = cx.journal.list(|list| list.get(&"i1".into()).unwrap().news);
     assert_eq!(shown, Some(json!({ "i1": news })));
+}
+
+#[test]
+fn whoever_works_on_an_item_says_how_far_it_is_and_nobody_gives_it_back_without() {
+    let (_dir, mut cx) = cx();
+    led(&mut cx, Added::new("the export").of(Kind::Development));
+    list(&cx, &json!({"start": "i1"}));
+    let back = json!({"set": {"item": "i1", "to": "lead"}});
+    says(&list(&cx, &back), false, &["Say in `status`"]);
+    let status = "two of four\n  cases pass; next: time zones";
+    let set = json!({"set": {"item": "i1", "status": status}});
+    says(
+        &list(&cx, &set),
+        true,
+        &["in progress; just now: two of four cases pass; next: time zones"],
+    );
+    let last = json!({"set": {"item": "i1", "status": "no zone file here", "to": "lead"}});
+    says(&list(&cx, &last), true, &["i1 is given back."]);
+    let left = |list: &Items| list.get(&"i1".into()).unwrap().left_off().unwrap();
+    assert_eq!(
+        cx.journal.list(left),
+        "not finished; last status: no zone file here"
+    );
+}
+
+#[test]
+fn what_cannot_be_done_is_given_up_with_the_reason() {
+    let (_dir, cx) = cx();
+    list(&cx, &json!({"add": {"text": "the export"}}));
+    list(&cx, &json!({"start": "i1"}));
+    let fail = json!({"set": {"item": "i1", "status": "half", "fail": "the disk is full"}});
+    says(
+        &list(&cx, &fail),
+        true,
+        &["the export: errored (the disk is full)"],
+    );
+    says(
+        &list(&cx, &json!({"set": {"item": "i1"}})),
+        false,
+        &["Say what is otherwise with i1."],
+    );
 }

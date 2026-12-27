@@ -43,7 +43,7 @@ impl Tool for List {
     }
 
     fn about(&self) -> &'static str {
-        "What is to be done, kept in order for you. `add` every point of a request before you begin, each with `words`, the user's own that it answers, and `check`: a command that succeeds when it is done, else `answer`, `look`, `reader` or `user`. A check compares with something other than your own expectation and tries a case that the request does not give. `rank` is 0 to 9: 0 stops everything else, 5 where none is given. `needs` are items that come first, `found` the one whose work brought it up, `within` its minutes. Items begin with your first change and are verified when their check passes: say neither. `done` is for the rest, with `evidence`: the command that showed it, as you ran it, or its output (#12). `start` picks another than the next. `hold` says what is in the way, `fail` that you cannot, `cancel` that nobody needs it; one with the user's words needs theirs in `why`. Children's items are `a/i1`: `to` gives one to child `a`, or takes it back (`lead`), and you `verify` what you have looked at. `{}` shows all."
+        "What is to be done, kept in order for you. Before you begin, `add` every point of a request with `words`, the user's own that it answers, and `check`: a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`. A check compares with something other than your own expectation and tries a case that the request does not give. `rank` goes from 0, which stops everything else, to 9; 5 where none is given. `needs` come first, `found` brought it up, `within` is its minutes. Your first change begins an item and its passing check verifies it: say neither. `done` is for the rest, with `evidence`: the command that showed it, or its output (#12). `start` picks another than the next. `set`, beside calls you make anyway, its `status`: a few words on what is done and what is next; what is in the way (`hold`); why you cannot do it (`fail`) or nobody needs it (`cancel`, in the user's words if it has any); or whose it is now (`to`): child `a`, or `lead`. A child's items are `a/i1`: `verify` them once you have looked. `{}` shows all."
     }
 
     fn input(&self) -> Value {
@@ -114,8 +114,6 @@ async fn taken(step: Step, cx: &Cx) -> Said {
         Step::Set(set) => change::set(set, cx).await,
         Step::Start(item) => change::start(&item, cx).await,
         Step::Verify(verdict) => change::verify(verdict, cx).await,
-        Step::Fail(end) => change::fail(end, cx).await,
-        Step::Cancel(end) => change::cancel(end, cx).await,
         Step::Done(claim) => done::done(claim, cx).await,
         Step::Limit(minutes) => change::limit(minutes, cx),
         Step::Note(note) => change::noted(note, cx),

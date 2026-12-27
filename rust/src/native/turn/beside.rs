@@ -48,6 +48,7 @@ pub(super) struct Ran {
 pub(super) async fn ran(call: Call, cx: Cx) -> Result<Ran, LogError> {
     let began = Instant::now();
     let done = run_one(&call, &cx).await;
+    cx.cancel.unless_left().await;
     let ms = millis(began);
     let said = say_all(&done.shown);
     let judge = move |cx: &Cx| {

@@ -125,7 +125,7 @@ async fn a_child_whose_check_goes_on_failing_gets_a_stronger_model_and_no_more_t
         requests.iter().filter(|r| r.contains(&name)).count()
     };
     assert_eq!((at("T4"), at("T3"), at("T2")), (4, 6, 0));
-    assert!(requests[4].contains("You are a stronger model than the one"));
+    assert!(requests[4].contains("A weaker model has worked on this until now"));
     let events = rig.journal.events().unwrap();
     let tries = crate::native::team::tries(&events.iter().collect::<Vec<_>>());
     assert_eq!(tries, [("T4".to_owned(), false), ("T3".to_owned(), false)]);

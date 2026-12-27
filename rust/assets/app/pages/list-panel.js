@@ -33,13 +33,14 @@ export function rowCells(row, now) {
   const tone = HOT.has(row.state) || row.rank === 0 ? "refused" : "";
   const state = el("span", { class: tone, text: row.state });
   const why = row.why ? el("span", { class: "muted small", text: ` ${row.why}` }) : null;
+  const said = row.status ? el("div", { class: "small", text: `${row.status} (${agoText(row.status_ms, now)})` }) : null;
   const words = row.words ? el("span", { class: "muted small", text: ` “${row.words}”` }) : null;
   return [
     String(row.rank),
     row.id,
     el("span", {}, el("span", { text: row.text }), words),
     row.kind ?? "",
-    el("span", {}, state, why),
+    el("span", {}, state, why, said),
     agoText(row.since_ms, now),
     timeText(row),
     row.owner ?? "lead",

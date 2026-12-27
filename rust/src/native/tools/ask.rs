@@ -55,7 +55,7 @@ impl Tool for Ask {
     }
 
     fn about(&self) -> &'static str {
-        "Ask the user something that only they can decide. Always give your own choice as `recommended`. With `undoable`, you go on with it at once and hear of it if they choose otherwise. Without, name in `stops` the one item that has to wait, and work on the others: the answer reaches you when it comes. Leave `stops` out only when nothing at all can go on."
+        "Ask the user what only they can decide, with what they need to know for it in `why` and your own choice, an option's label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it at once and hear of it if they choose otherwise. If not, name in `stops` the one item that has to wait, and work on the others: the answer reaches you when it comes. Leave `stops` out only when nothing at all can go on."
     }
 
     fn input(&self) -> Value {
@@ -63,14 +63,14 @@ impl Tool for Ask {
             "type": "object",
             "properties": {
                 "question": { "type": "string" },
-                "why": { "type": "string", "description": "What they need to know to decide" },
+                "why": { "type": "string" },
                 "options": { "type": "array", "items": {
                     "type": "object", "required": ["label"],
                     "properties": { "label": { "type": "string" }, "help": { "type": "string" } }
                 } },
                 "many": { "type": "boolean", "description": "More than one may be chosen" },
-                "recommended": { "type": "string", "description": "An option's label, or your answer in words" },
-                "undoable": { "type": "boolean", "description": "It can be changed later without loss" },
+                "recommended": { "type": "string" },
+                "undoable": { "type": "boolean" },
                 "stops": { "type": "string" }
             },
             "required": ["question", "recommended", "undoable"]

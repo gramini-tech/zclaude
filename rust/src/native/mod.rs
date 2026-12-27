@@ -465,7 +465,8 @@ impl Running for AtWork {
 
 impl Drop for AtWork {
     fn drop(&mut self) {
-        self.stop();
+        let cancel = self.cancel.lock();
+        cancel.unwrap_or_else(PoisonError::into_inner).leave();
         self.task.abort();
         self.keeper.abort();
     }

@@ -1,5 +1,6 @@
 //! What is said of items that are on the list, and of the request.
 
+use futures_util::future::OptionFuture;
 use serde_json::json;
 
 use super::input::{End, Note, Set, Verdict};
@@ -10,7 +11,7 @@ use crate::native::tools::Cx;
 use crate::session::event::{Author, Body, Event};
 use crate::session::handoff::said_until;
 use crate::session::ids::ItemId;
-use crate::session::list::{Changed, Failure, Hold, How, Item, ListChange, words};
+use crate::session::list::{Changed, Failure, Hold, How, Item, ListChange, short, words};
 use crate::session::options::WITHIN;
 
 /// Say `change` of an item, here or, where it is a child's, to that child.
@@ -24,27 +25,45 @@ pub(super) async fn start(item: &str, cx: &Cx) -> Said {
     tell(cx, item, ListChange::Start, None).await
 }
 
-pub(super) async fn fail(end: End, cx: &Cx) -> Said {
-    let why = Failure::Cannot(end.why);
-    tell(cx, &end.item, ListChange::Fail { why }, None).await
+pub(super) async fn set(set: Set, cx: &Cx) -> Said {
+    let name = set.item.clone();
+    let (changed, end) = meant(set)?;
+    let altered = changed.map(|changed| altered(&name, changed, cx));
+    let altered = OptionFuture::from(altered).await.transpose()?;
+    // Whoever goes on with it is told what was just said of it.
+    let ended = end.map(|end| ended(&name, end, cx));
+    let ended = OptionFuture::from(ended).await.transpose()?;
+    Ok(ended.or(altered).unwrap_or_default())
 }
 
-pub(super) async fn set(set: Set, cx: &Cx) -> Said {
-    let item = item_of(cx, &set.item)?;
-    match set.to.clone() {
-        Some(to) => crew::handing::hand_over(cx, &item, to.trim()).await,
-        None => altered(&item, set, cx).await,
+/// What is otherwise with an item, and what takes it out of the hands of whoever has it.
+fn meant(mut set: Set) -> Result<(Option<Changed>, Option<End>), String> {
+    let (item, end) = (set.item.clone(), set.end());
+    let changed = Some(changed(set)?).filter(|changed| *changed != Changed::default());
+    if changed.is_none() && end.is_none() {
+        return Err(format!("Say what is otherwise with {item}."));
+    }
+    Ok((changed, end))
+}
+
+async fn ended(name: &str, end: End, cx: &Cx) -> Said {
+    let item = item_of(cx, name)?;
+    match end {
+        End::Give(to) => crew::handing::hand_over(cx, &item, to.trim()).await,
+        End::Fail(why) => {
+            let why = Failure::Cannot(why);
+            tell(cx, &item.id.0, ListChange::Fail { why }, None).await
+        }
+        End::Cancel(why) => cancel(&item, why.trim().to_owned(), cx).await,
     }
 }
 
-async fn altered(item: &Item, set: Set, cx: &Cx) -> Said {
-    let changed = changed(set)?;
-    let hint = match changed.kind.filter(|kind| item.add.kind != Some(*kind)) {
-        Some(kind) => crew::fits(cx, item, kind).await,
-        None => String::new(),
-    };
+async fn altered(name: &str, changed: Changed, cx: &Cx) -> Said {
+    let item = item_of(cx, name)?;
+    let kind = changed.kind.filter(|kind| item.add.kind != Some(*kind));
+    let hint = OptionFuture::from(kind.map(|kind| crew::fits(cx, &item, kind))).await;
     let said = tell(cx, &item.id.0, ListChange::Set(changed), None).await?;
-    Ok(said + &hint)
+    Ok(said + &hint.unwrap_or_default())
 }
 
 fn changed(set: Set) -> Result<Changed, String> {
@@ -53,16 +72,15 @@ fn changed(set: Set) -> Result<Changed, String> {
         why: why.trim().to_owned(),
         until_ms: None,
     };
-    let changed = Changed {
+    Ok(Changed {
         rank: rank_of(set.rank)?,
         kind: set.kind.as_deref().map(named).transpose()?,
         check: set.check.as_deref().and_then(How::parse),
         within_min: set.within.filter(|within| *within > 0),
         needs: set.needs.map(ids),
         hold: set.hold.map(hold),
-    };
-    let changed = Some(changed).filter(|changed| *changed != Changed::default());
-    changed.ok_or_else(|| format!("Say what is otherwise with {}.", set.item))
+        status: set.status.as_deref().map(short),
+    })
 }
 
 pub(super) async fn verify(verdict: Verdict, cx: &Cx) -> Said {
@@ -79,6 +97,12 @@ pub(super) async fn verify(verdict: Verdict, cx: &Cx) -> Said {
     } else {
         How::Look
     };
+    let change = ListChange::Verify {
+        ok: verdict.ok,
+        by: by.clone(),
+        shown,
+    };
+    crew::may(cx, &item, &change, None)?;
     if verdict.ok {
         let since = item.moved;
         // What changes no file is in the child's answer.
@@ -92,11 +116,6 @@ pub(super) async fn verify(verdict: Verdict, cx: &Cx) -> Said {
             ));
         }
     }
-    let change = ListChange::Verify {
-        ok: verdict.ok,
-        by,
-        shown,
-    };
     tell(cx, &item.id.0, change, None).await
 }
 
@@ -115,9 +134,7 @@ fn has_looked(work: &Work<'_>, since: u64, is_read: bool) -> bool {
     steps.any(|step| step.seq > since && matches!(step.name, "look" | "shell" | "web" | "more"))
 }
 
-pub(super) async fn cancel(end: End, cx: &Cx) -> Said {
-    let why = end.why.trim().to_owned();
-    let item = item_of(cx, &end.item)?;
+async fn cancel(item: &Item, why: String, cx: &Cx) -> Said {
     // Whose words they are, it is their decision.
     let by = if item.add.words.is_some() {
         let quote = why.clone();

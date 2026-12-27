@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 pub use jobs::Job;
 
 use super::command::{only_reads, parts};
+use super::facts::FILE;
 use super::files;
 use super::tools::{Cx, Done};
 use crate::model::env::Env;
@@ -229,6 +230,14 @@ impl<'a> Work<'a> {
     #[must_use]
     pub fn steps(&self) -> &[Step<'a>] {
         &self.steps
+    }
+
+    /// The files that commands changed after they were read, each with the event that says so.
+    pub fn rewritten(&self) -> impl Iterator<Item = (u64, &'a str)> {
+        self.events.iter().filter_map(|event| match &event.body {
+            Body::Told { key, value, .. } if key == FILE => Some((event.seq, value.as_str()?)),
+            _ => None,
+        })
     }
 
     /// Where the call is that `name` names: by its id, by the number of its output (`#12`), or by

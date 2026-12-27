@@ -124,6 +124,10 @@ fn differing(fact: &dyn Fact, told: &BTreeMap<String, Value>, here: &Here<'_>) -
     Some(tell(fact.key(), now, text, None))
 }
 
+/// The key of the fact that says that a file is another than when it was read. Its value names one
+/// that a command of this session changed.
+pub const FILE: &str = "file";
+
 /// Files that were read and are now others.
 fn rewritten(here: &Here<'_>) -> Vec<Body> {
     let files = here.cx.files.news().into_iter().map(|one| {
@@ -139,7 +143,13 @@ fn rewritten(here: &Here<'_>) -> Vec<Body> {
         } else {
             format!("{who} has removed {name}.")
         };
-        tell("file", Value::Null, text, one.lines.filter(|_| is_there))
+        // What this session's own commands changed counts as its work.
+        let changed = if one.is_ours {
+            json!(name)
+        } else {
+            Value::Null
+        };
+        tell(FILE, changed, text, one.lines.filter(|_| is_there))
     });
     files.collect()
 }

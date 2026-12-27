@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
-use super::WITHIN_MIN;
 use super::change::{Added, Changed, Failure, Hold, How, ListChange, Notice, Rank, Stage};
+use super::{Status, WITHIN_MIN};
 use crate::session::event::{Author, Event, Level, Listed};
 use crate::session::ids::{CallId, ItemId, SessionId};
 
@@ -64,6 +64,8 @@ pub struct Item {
     pub stage: Stage,
     pub added_ms: u64,
     pub hold: Option<Hold>,
+    /// What whoever works on it has said last of how far it is.
+    pub status: Option<Status>,
     pub evidence: Option<(CallId, Level)>,
     /// How it was verified, or found not to be done.
     pub seen: Option<(How, String)>,
@@ -138,6 +140,7 @@ impl Item {
             stage: Stage::New,
             added_ms: event.at_ms,
             hold: None,
+            status: None,
             evidence: None,
             seen: None,
             failure: None,

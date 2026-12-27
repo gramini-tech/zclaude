@@ -50,11 +50,15 @@ impl Fact for Time {
 
     fn read(&self, here: &Here<'_>) -> Option<Value> {
         let (gone, _) = here.within?.at(now_ms());
-        GONE.iter().find(|at| gone >= **at).map(|at| json!(at))
+        let at = GONE.iter().find(|at| gone >= **at);
+        Some(json!(at.unwrap_or(&0)))
     }
 
     fn first(&self, now: &Value, here: &Here<'_>) -> String {
         let left = here.within.map_or(0, |within| within.at(now_ms()).1);
+        if now.as_u64() == Some(0) {
+            return format!("There are {left} min for this request.");
+        }
         let rest = if now.as_u64() == Some(90) {
             " Leave what works in a valid state now; then go on with what is left."
         } else {

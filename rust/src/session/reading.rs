@@ -144,6 +144,8 @@ pub struct Now {
     pub late: usize,
     /// The open item that was touched last.
     pub item: Option<String>,
+    /// What whoever works on it has said last of how far it is.
+    pub status: Option<String>,
     /// What the team chose without you, newest last.
     pub assumed: Vec<Assumed>,
     /// The first line of its last reply.
@@ -441,6 +443,7 @@ impl Reading for Glance {
             errored: items().filter(|i| i.stage == Stage::Errored).count(),
             late: items().filter(late).count(),
             item: self.list.in_hand().map(|i| i.text().to_owned()),
+            status: self.list.in_hand().and_then(super::list::Item::latest),
             assumed: self.assumed.clone(),
             last: title_of(&self.account.text()),
             room: self.room,

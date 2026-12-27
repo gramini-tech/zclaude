@@ -101,7 +101,7 @@ test("deck: a card says the item in hand, else what was last said, else how it w
   const { deck } = deckOf();
   deck.update(
     data([
-      row("a", { item: "Fix the webhook", last: "Done the parser.", title: "Please fix" }),
+      row("a", { item: "Fix the webhook", status: "one test left", last: "Done the parser.", title: "Please fix" }),
       row("b", { last: "Done the parser.", title: "Please fix" }),
       row("c", { title: "Please fix" }),
       row("d", {}),
@@ -112,7 +112,7 @@ test("deck: a card says the item in hand, else what was last said, else how it w
   assert.deepEqual(
     deck.node.byClass("doing").map((line) => line.textContent),
     [
-      "idle: Fix the webhook",
+      "idle: Fix the webhook: one test left",
       "idle: Done the parser.",
       "idle: Please fix",
       "idle: no message yet",

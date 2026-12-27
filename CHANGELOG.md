@@ -17,6 +17,8 @@ The program, its folder, its variables, its services and its extension are calle
   model; the Roles page and `roles.json` set both for each kind. `task` takes `kind`, `item` and `within`; `coding`, `researcher`, `documentation` and `reader` are
   no longer names for a `role` there.
 - A child whose check keeps failing goes on at a stronger model with a clean window instead of the whole conversation.
+- An item has a latest status: a few words by whoever works on it, shown with its age on the deck, in the panel and to its lead. No child
+  gives an item back without one, a turn that ends with work in hand leaves one, and whoever goes on with the item starts from it.
 - The list lies on the disk beside the log. Every 5 minutes the daemon looks round once, asks no model, and starts a lead again whose process ended in the middle of
   its work.
 - `/list` shows it on every surface, `/list a/i3` the history of an item, the console has it on the session's page, and

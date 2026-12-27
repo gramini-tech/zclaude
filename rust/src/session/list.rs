@@ -18,6 +18,7 @@ pub use self::names::{down, up};
 pub use self::order::Moment;
 pub use self::say::{Row, Step, history, said_of};
 pub use self::state::{State, Why};
+pub use self::status::{Status, short};
 
 mod calls;
 mod change;
@@ -31,6 +32,7 @@ mod order;
 pub mod saved;
 mod say;
 mod state;
+mod status;
 mod take;
 
 /// Whoever leads, as a child gives an item back to it, and in front of the lead's own items where a

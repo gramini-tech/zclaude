@@ -40,6 +40,13 @@ pub(in crate::session::list) fn each() -> Vec<(&'static str, ListChange)> {
             }),
         ),
         (
+            "set status",
+            ListChange::Set(Changed {
+                status: Some("half of it".into()),
+                ..Changed::default()
+            }),
+        ),
+        (
             "close",
             ListChange::Close {
                 evidence: old.0,

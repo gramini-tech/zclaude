@@ -207,6 +207,9 @@ pub struct Changed {
     pub needs: Option<Vec<ItemId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<Hold>,
+    /// How far it is, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 impl Changed {
@@ -217,6 +220,7 @@ impl Changed {
             && self.within_min.is_none()
             && self.needs.is_none()
             && self.hold.is_none()
+            && self.status.is_none()
     }
 }
 

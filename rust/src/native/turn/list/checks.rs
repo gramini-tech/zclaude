@@ -2,16 +2,19 @@
 
 use std::collections::BTreeSet;
 
+use serde_json::Value;
+
 use super::super::Loop;
 use super::{Track, check_of, own_of, written};
 use crate::model::kinds::Kind;
-use crate::native::opinion::{Work, is_scratch};
+use crate::native::opinion::{Shows, Work, is_scratch};
+use crate::native::team::CHECKED;
 use crate::native::tools::Cx;
 use crate::native::tools::list::LIMIT;
-use crate::native::tools::list::evidence::{changes_code, shown_by};
+use crate::native::tools::list::evidence::{changes_code, is_code, shown_by};
 use crate::native::tools::shell::quietly;
 use crate::native::wake::now_ms;
-use crate::session::event::{Author, Level, RunEnd};
+use crate::session::event::{Author, Body, Level, RunEnd};
 use crate::session::ids::CallId;
 use crate::session::journal::Proof;
 use crate::session::list::{How, Item, ListChange, Stage};
@@ -31,29 +34,71 @@ pub(super) fn runs(key: &str, check: &str) -> bool {
     before.is_some_and(|before| before.is_empty() || before.ends_with("&& "))
 }
 
-/// Whether something was done for `item` since it was put on the list: a check that passed before
+/// Whether something was changed for `item` since it was put on the list: a check that passed before
 /// shows nothing of it.
 fn has_worked(work: &Work<'_>, item: &Item) -> bool {
     let mut steps = work.steps().iter().filter(|step| step.seq > item.added);
     if item.add.kind.is_some_and(|kind| !kind.changes_files()) {
         return steps.next().is_some();
     }
+    let mut rewritten = work.rewritten().filter(|(seq, _)| *seq > item.added);
     steps.any(|step| step.touched.iter().any(|one| !is_scratch(&one.path)))
+        || rewritten.any(|(_, path)| !is_scratch(path))
+}
+
+/// Whether a program other than `check` has run for `item`. It may have changed what nobody read, so
+/// at the end of a turn its check is worth a run.
+fn has_run(work: &Work<'_>, item: &Item, check: &str) -> bool {
+    let mut steps = work.steps().iter().filter(|step| step.seq > item.added);
+    steps.any(|step| {
+        let is_check = step.key().is_some_and(|key| runs(&key, check));
+        !is_check && step.shows().is_some_and(acts)
+    })
+}
+
+/// Whether a command that is for this may change something.
+pub(super) const fn acts(shows: Shows) -> bool {
+    matches!(shows, Shows::Run | Shows::Release)
 }
 
 fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-/// Whether files beside those that `item` changed have changed since it was verified.
+/// The files of the program that were changed, each with when that was seen.
+fn changed<'a>(work: &'a Work<'_>) -> impl Iterator<Item = (u64, &'a str)> {
+    let edited = work.steps().iter();
+    let edited =
+        edited.flat_map(|step| changes_code(step).into_iter().map(|path| (step.seq, path)));
+    let rewritten = work.rewritten().filter(|(_, path)| is_code(path));
+    edited.chain(rewritten)
+}
+
+/// The last event that says that `item` is done: its check may have passed again since.
+fn shown_at(work: &Work<'_>, item: &Item) -> u64 {
+    let again = work
+        .events
+        .iter()
+        .rev()
+        .find_map(|event| match &event.body {
+            Body::Told { key, value, .. } if key == CHECKED => {
+                let is_its = value.get("item").and_then(Value::as_str) == Some(item.id.as_str());
+                (is_its && value.get("ok") == Some(&Value::Bool(true))).then_some(event.seq)
+            }
+            _ => None,
+        });
+    again.unwrap_or_default().max(item.moved)
+}
+
+/// Whether files beside those that `item` changed have changed since it was last shown to be done.
 fn is_outdated(work: &Work<'_>, item: &Item) -> bool {
-    let changed = |from: u64, to: u64| {
-        let steps = work.steps().iter();
-        let steps = steps.filter(move |step| step.seq > from && step.seq <= to);
-        steps.flat_map(changes_code).map(folder)
+    let shown = shown_at(work, item);
+    let between = |from: u64, to: u64| {
+        let all = changed(work).filter(move |(seq, _)| *seq > from && *seq <= to);
+        all.map(|(_, path)| folder(path))
     };
-    let own: BTreeSet<&str> = changed(item.begun, item.moved).collect();
-    changed(item.moved, u64::MAX).any(|later| own.is_empty() || own.contains(later))
+    let own: BTreeSet<&str> = between(item.begun, item.moved).collect();
+    between(shown, u64::MAX).any(|later| own.is_empty() || own.contains(later))
 }
 
 /// How `command` ended last, where nothing that a program is made of has changed since.
@@ -63,8 +108,7 @@ fn known(work: &Work<'_>, command: &str) -> Option<bool> {
         .iter()
         .rposition(|step| step.key().is_some_and(|key| runs(&key, command)))?;
     let step = steps.get(at)?;
-    let mut after = steps.iter().skip(at + 1);
-    if work.still_runs(step).is_some() || after.any(|step| !changes_code(step).is_empty()) {
+    if work.still_runs(step).is_some() || changed(work).any(|(seq, _)| seq > step.seq) {
         return None;
     }
     match step.how {
@@ -82,7 +126,10 @@ fn due(work: &Work<'_>, items: Vec<(Item, bool)>) -> Vec<Due> {
             continue;
         };
         let is_due = match item.stage {
-            Stage::New | Stage::Going => is_ready && (item.by.is_some() || has_worked(work, &item)),
+            Stage::New | Stage::Going => {
+                let is_tried = has_worked(work, &item) || has_run(work, &item, &command);
+                is_ready && (item.by.is_some() || is_tried)
+            }
             Stage::Verified => {
                 item.add.kind.is_some_and(Kind::is_run_again) && is_outdated(work, &item)
             }
@@ -212,8 +259,10 @@ impl Loop {
         if !is_ok {
             return self.has_failed(track, one, printed).await;
         }
-        for item in completed(&one.items) {
+        for item in &one.items {
             self.checked(item, &one.command, true, String::new(), None)?;
+        }
+        for item in completed(&one.items) {
             self.proves(item, CallId("check".to_owned()), Level::Checked)?;
         }
         Ok(false)

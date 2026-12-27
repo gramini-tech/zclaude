@@ -69,7 +69,7 @@ fn others_since(work: &Work<'_>, seq: u64) -> bool {
     let mut since = work.events.iter().rev().take_while(|event| event.seq > seq);
     since.any(|event| match &event.body {
         Body::Said { .. } => true,
-        Body::Told { key, .. } => key == "file" || key.starts_with(CHILD),
+        Body::Told { key, .. } => key == crate::native::facts::FILE || key.starts_with(CHILD),
         _ => false,
     })
 }

@@ -9,7 +9,7 @@ use crate::native::tools::shell::quietly;
 use crate::session::event::Level;
 use crate::session::ids::CallId;
 use crate::session::journal::{Proof, Unlisted};
-use crate::session::list::{How, Item, ListChange};
+use crate::session::list::{How, Item, ListChange, Stage};
 
 pub(super) async fn done(claim: Claim, cx: &Cx) -> Said {
     let (name, evidence) = match claim {
@@ -17,12 +17,7 @@ pub(super) async fn done(claim: Claim, cx: &Cx) -> Said {
         Claim::Shown { item, evidence } => (item, evidence),
     };
     let item = item_of(cx, &name)?;
-    if item.id.parts().is_some() {
-        return Err(format!(
-            "{} is another's: `verify` it once it is complete.",
-            item.id
-        ));
-    }
+    may_be_done(&item)?;
     let proof = proof_of(&item, evidence, cx).await?;
     cx.journal.prove(&item.id, proof).map_err(|why| match why {
         Unlisted::Refused(why) => format!("{why}."),
@@ -32,6 +27,20 @@ pub(super) async fn done(claim: Claim, cx: &Cx) -> Said {
         crew::person::ask(&item, cx)?;
     }
     Ok(line_of(cx, &item.id))
+}
+
+fn may_be_done(item: &Item) -> Result<(), String> {
+    let is_open = item.stage == Stage::Going || item.stage.after(&ListChange::Start).is_some();
+    if item.id.parts().is_some() {
+        Err(format!(
+            "{} is another's: `verify` it once it is complete.",
+            item.id
+        ))
+    } else if is_open {
+        Ok(())
+    } else {
+        Err(format!("{} is {}.", item.id, item.stage.word()))
+    }
 }
 
 async fn proof_of(item: &Item, evidence: Option<String>, cx: &Cx) -> Result<Proof, String> {

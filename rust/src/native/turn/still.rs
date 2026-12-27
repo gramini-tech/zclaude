@@ -9,7 +9,8 @@ use crate::session::log::LogError;
 
 impl Loop {
     /// Something urgent is open elsewhere: stand still until it is done, or until somebody says
-    /// something here. `false`: it was stopped.
+    /// something here. What whoever leads had said before is work like the rest and waits too.
+    /// `false`: it was stopped.
     pub(super) async fn stand_still(&self, cancel: &Cancel) -> Result<bool, LogError> {
         let mut grew = self.journal.follow();
         loop {
@@ -17,8 +18,8 @@ impl Loop {
             if cancel.is_cancelled() {
                 return Ok(false);
             }
-            let is_spoken_to =
-                !self.unread.is_empty() || self.journal.said_after(self.window.seq());
+            let is_spoken_to = self.unread.values().any(|unread| unread.is_persons)
+                || self.journal.said_after(self.window.seq());
             if is_spoken_to || !self.journal.list(stands_still) {
                 return Ok(true);
             }

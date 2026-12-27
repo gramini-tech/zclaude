@@ -40,7 +40,7 @@ impl Tool for Later {
     }
 
     fn about(&self) -> &'static str {
-        "Be woken with `prompt` after `seconds`, for work that has to wait or is done again and again: end your turn after it. With `check`, that command is run every `seconds` without you, for a day at most, and you wake once it exits 0. A wake comes once; set the next one in its turn. A command in the background needs none: you are told when it ends. `drop` calls a wake off by its name."
+        "Be woken after `seconds` with `prompt`, which says all that you need to know then, for work that has to wait or comes again: end your turn after it. With `check`, that command is run every `seconds` without you, for a day at most, and you wake once it exits 0. A wake comes once; set the next one in its turn. A command in the background needs none. `drop` calls one off by its name (w1)."
     }
 
     fn input(&self) -> Value {
@@ -48,9 +48,9 @@ impl Tool for Later {
             "type": "object",
             "properties": {
                 "seconds": { "type": "number" },
-                "prompt": { "type": "string", "description": "What to do then, with all you need to know for it" },
+                "prompt": { "type": "string" },
                 "check": { "type": "string" },
-                "drop": { "type": "string", "description": "A wake to call off, such as w1" }
+                "drop": { "type": "string" }
             }
         })
     }

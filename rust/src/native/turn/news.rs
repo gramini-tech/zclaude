@@ -19,6 +19,14 @@ use crate::session::reading::live;
 
 type Prompt = (ItemId, Vec<Block>);
 
+/// Something that was said and that no request has read yet.
+#[derive(Clone)]
+pub(super) struct Unread {
+    pub prompt: Prompt,
+    /// The person said it, and not whoever leads.
+    pub is_persons: bool,
+}
+
 impl Loop {
     /// The house remembers what the person says is to stand.
     pub(super) async fn house_hears(&self) {
@@ -26,14 +34,15 @@ impl Loop {
         if self.journal.opened().parent.is_some() {
             return;
         }
-        for (_, said) in self.unread.values() {
-            house::hears(say_all(said), &self.boot.places, &self.env).await;
+        for unread in self.unread.values() {
+            let said = say_all(&unread.prompt.1);
+            house::hears(said, &self.boot.places, &self.env).await;
         }
     }
 
     /// Tell what is new before a request.
     pub(super) async fn tell_facts(&mut self) -> Result<(), LogError> {
-        let unread: Vec<Prompt> = std::mem::take(&mut self.unread).into_values().collect();
+        let unread = self.take_unread();
         let unheard = self.unheard(&unread).await?;
         let (boot, cx) = (Arc::clone(&self.boot), self.cx.clone());
         let (served, ran) = (self.served.clone(), std::mem::take(&mut self.ran));
@@ -62,6 +71,11 @@ impl Loop {
             self.journal.append(body)?;
         }
         self.catch_up().await
+    }
+
+    fn take_unread(&mut self) -> Vec<Prompt> {
+        let unread = std::mem::take(&mut self.unread).into_values();
+        unread.map(|one| one.prompt).collect()
     }
 
     /// How much of the window is used, in percent.

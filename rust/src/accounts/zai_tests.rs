@@ -4,7 +4,9 @@
 use serde_json::json;
 
 use crate::accounts::zai::api::pick_org_project;
-use crate::accounts::zai::native::{callback_apple_script, is_managed_journal, restore_target};
+#[cfg(unix)]
+use crate::accounts::zai::native::is_managed_journal;
+use crate::accounts::zai::native::{callback_apple_script, restore_target};
 use crate::accounts::zai::oauth::parse_callback;
 use crate::model::js::encode_uri_component as encode;
 

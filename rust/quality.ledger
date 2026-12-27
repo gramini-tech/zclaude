@@ -258,13 +258,10 @@ src/admin/release.rs Source::download: nexits = 10.0
 src/admin/release.rs Source::latest: nexits = 7.0
 src/admin/release.rs VIOLATION logic + calls  in Source::download
 src/admin/release.rs VIOLATION logic + calls  in Source::latest
-src/admin/release.rs VIOLATION logic + calls  in fetch_for_linux
 src/admin/release.rs VIOLATION logic + calls  in run_gh
 src/admin/release.rs VIOLATION logic + calls  in save_hashed
 src/admin/release.rs fetch_for_linux: nexits = 8.0
-src/admin/update.rs VIOLATION logic + calls  in latest_version
 src/admin/update.rs VIOLATION logic + calls  in smoke_test
-src/admin/update.rs VIOLATION logic + calls  in update_binary
 src/admin/update.rs update_binary: nexits = 6.0
 src/deck/asks.rs Panel: nom = 49.0
 src/deck/asks.rs Panel: wmc = 149.0

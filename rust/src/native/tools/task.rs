@@ -29,7 +29,7 @@ enum Input {
     Start(Child),
     Tell { id: String, text: String },
     Answer { question: String, text: String },
-    Stop { id: String },
+    Stop(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,7 +66,7 @@ impl Tool for Task {
     }
 
     fn about(&self) -> &'static str {
-        "Give independent work to a child, a session of its own in the same folder; children are called a, b, c. `start` it with the `outcome` you want to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), its `kind` of work, which chooses account and model, and the `paths` it may change, none for one that only looks. `item` hands over one of the list. `check` is a command that must succeed when it is done: it is run for you, and a child that fails it is sent back to work, then given a stronger model. Name one wherever a command can tell. A `review` judges what this session has changed against the rules. `tier` (T4 grunt work to T2 hard work) and `role`, one of your named ones, are only for when the user named one or you know better. Its answer comes to you by itself: go on with your own work, and end your turn when there is none. No two at work share a path, and you leave theirs alone. When one asks something, its question comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
+        "Give independent work to a child: a session of its own in this folder, called a, b, c. `start` it with the `outcome` that is to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), its `kind`, which chooses account and model, and the `paths` it may change, none for one that only looks. `item` hands over one of the list. Name a `check` wherever a command can tell: a child that fails it is sent back, then given a stronger model. A `review` judges what this session has changed. `tier` (T4 grunt work to T2 hard work) and `role`, one of your named ones, are for when the user named one or you know better. Its answer comes by itself: go on with your own work, and end your turn when there is none. No two at work share a path; leave theirs alone. What one asks comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
     }
 
     fn input(&self) -> Value {
@@ -78,7 +78,7 @@ impl Tool for Task {
                     "type": "object",
                     "properties": {
                         "outcome": text, "evidence": text, "brief": text,
-                        "tier": { "enum": ["T1", "T2", "T3", "T4", "T5"] },
+                        "tier": text,
                         "paths": { "type": "array", "items": text },
                         "kind": text, "role": text, "check": text, "item": text,
                         "within": { "type": "integer" }
@@ -87,7 +87,7 @@ impl Tool for Task {
                 },
                 "tell": { "type": "object", "properties": { "id": text, "text": text }, "required": ["id", "text"] },
                 "answer": { "type": "object", "properties": { "question": text, "text": text }, "required": ["question", "text"] },
-                "stop": { "type": "object", "properties": { "id": text }, "required": ["id"] }
+                "stop": text
             }
         })
     }
@@ -131,7 +131,7 @@ async fn led(input: &Value, cx: &Cx) -> Result<String, String> {
         Ok(Input::Start(child)) => start(child, cx).await,
         Ok(Input::Tell { id, text }) => tell(&id, &text, cx).await,
         Ok(Input::Answer { question, text }) => answer(&question, &text, cx).await,
-        Ok(Input::Stop { id }) => stop(&id, cx).await,
+        Ok(Input::Stop(id)) => stop(&id, cx).await,
         Err(error) => Err(format!("Give `start`, `tell`, `answer` or `stop`: {error}")),
     }
 }

@@ -95,6 +95,12 @@ const fn wakes(change: &ListChange) -> bool {
     )
 }
 
+/// Whether `change` can be said of `item`, or why not.
+pub fn may(cx: &Cx, item: &Item, change: &ListChange, by: Option<&Author>) -> Result<(), String> {
+    let may = cx.journal.list(|list| list.may(&item.id, change, by));
+    may.map_err(|why| format!("{why}."))
+}
+
 /// Say `change` of `item`, here or to the child whose it is.
 pub async fn say_of(
     cx: &Cx,
@@ -106,10 +112,7 @@ pub async fn say_of(
         let said = cx.journal.say_of(&item.id, change, by);
         return said.map_err(|why| format!("{why}."));
     };
-    let may = cx
-        .journal
-        .list(|list| list.may(&item.id, &change, by.as_ref()));
-    may.map_err(|why| format!("{why}."))?;
+    may(cx, item, &change, by.as_ref())?;
     if wakes(&change) {
         return lead(child, item.text(), cx, |_| {
             order(cx, child, Some(&item.id), change, by)

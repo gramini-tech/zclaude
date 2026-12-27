@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
+use super::news::Unread;
 use super::{Loop, Mind};
 use crate::native::cancel::Cancel;
 use crate::native::compact;
@@ -14,7 +15,7 @@ use crate::native::gate::hooks;
 use crate::native::opinion::signs;
 use crate::native::window::Window;
 use crate::native::{prompt, tools};
-use crate::session::event::{Body, Event, Fault, TurnEnd};
+use crate::session::event::{Author, Body, Event, Fault, TurnEnd};
 use crate::session::list::Item;
 use crate::session::log::{LogError, Tail};
 use crate::session::reading::{Reading as _, live};
@@ -56,9 +57,15 @@ impl Loop {
         self.chosen.take(event);
         match &event.body {
             Body::Said { id, by, content } if by.leads(self.journal.opened().parent.as_ref()) => {
-                self.unread.insert(event.seq, (id.clone(), content.clone()));
+                let unread = Unread {
+                    prompt: (id.clone(), content.clone()),
+                    is_persons: matches!(by, Author::Owner { .. }),
+                };
+                self.unread.insert(event.seq, unread);
             }
-            Body::Told { key, .. } => self.unread.retain(|_, (id, _)| *key != prompt::key_of(id)),
+            Body::Told { key, .. } => self
+                .unread
+                .retain(|_, unread| *key != prompt::key_of(&unread.prompt.0)),
             Body::Replied { upto, .. } => self.unread.retain(|seq, _| seq > upto),
             _ => {}
         }

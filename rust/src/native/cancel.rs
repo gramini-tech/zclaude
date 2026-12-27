@@ -11,6 +11,7 @@ pub struct Cancel(Arc<Inner>);
 #[derive(Debug, Default)]
 struct Inner {
     asked: AtomicBool,
+    left: AtomicBool,
     told: Notify,
 }
 
@@ -18,6 +19,20 @@ impl Cancel {
     pub fn cancel(&self) {
         self.0.asked.store(true, Ordering::SeqCst);
         self.0.told.notify_waiters();
+    }
+
+    /// The worker ends and nobody has asked for that: what it was doing stays open for the next one.
+    pub fn leave(&self) {
+        self.0.left.store(true, Ordering::SeqCst);
+        self.cancel();
+    }
+
+    /// Goes on only where the worker does: one that ends says nothing more of its work, or that
+    /// would read as if the person had stopped it.
+    pub async fn unless_left(&self) {
+        if self.0.left.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
     }
 
     #[must_use]

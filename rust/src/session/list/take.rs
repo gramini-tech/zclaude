@@ -116,6 +116,7 @@ impl List {
             }
             item.news = item.news.max(news_of(event, listed));
             item.apply(&listed.change, is_from_above);
+            item.take_status(event, listed, total_ms);
             if stage == Stage::Going {
                 self.marks.touched = Some(at);
             }

@@ -541,7 +541,7 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     let started = events.iter().find(|e| e["event"] == "ran").unwrap();
     let started = started["shown"].to_string();
     assert!(
-        started.contains("at T3 (researcher work), and up to T2 if"),
+        started.contains("at T3 (exploration work), and up to T2 if"),
         "{started}"
     );
     let home = crate::model::paths::Home::at(machine.dir.path().join("cdeck"));
@@ -617,7 +617,7 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
         serde_json::from_value(shown.last().unwrap()["blocks"].clone()).unwrap();
     let shown = say_all(&shown);
     assert!(shown.contains(&format!("requests: {requests}")), "{shown}");
-    assert!(shown.contains("researcher"), "{shown}");
+    assert!(shown.contains("exploration"), "{shown}");
 }
 
 /// A lead whose child asks which clock to use, and that settles it itself.
@@ -654,7 +654,7 @@ fn asked_model(stops: &'static str) -> String {
             words("I wait for it.")
         } else if is_lead {
             let start = json!({"start": {"outcome": "known", "evidence": "a list", "brief": "Find the clock.",
-                "tier": "T4", "role": "researcher", "paths": []}});
+                "tier": "T4", "kind": "exploration", "paths": []}});
             call("c1", "task", &start)
         } else if has("My answer is: local") {
             words("Then it is the local one.")
@@ -718,7 +718,7 @@ async fn what_a_child_asks_its_parent_can_answer_and_the_child_goes_on() {
     assert_eq!(kinds.len(), 2, "{kinds:?}");
     assert!(kinds.contains(&(Some("a"), None)), "{kinds:?}");
     assert!(
-        kinds.contains(&(Some(child), Some("researcher"))),
+        kinds.contains(&(Some(child), Some("exploration"))),
         "{kinds:?}"
     );
 }

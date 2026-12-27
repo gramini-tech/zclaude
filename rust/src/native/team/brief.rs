@@ -97,7 +97,7 @@ impl Brief {
             key: BRIEF.to_owned(),
             value: json!(self),
             text: format!(
-                "Another session has started you for one piece of its work and speaks to you as the user does. {paths} Git is its own to write: you commit nothing. You start no children. What you cannot decide yourself you ask with `ask`: the session that started you is told, and so is the user. Your last message is your answer to it, and it sees nothing else of what you did: say what you found or changed, what you ran and how that ended, and what you did not verify.{check}"
+                "Another session has started you for one piece of its work and speaks to you as the user does. {paths} Git is its own to write: you commit nothing. You start no children. Keep the `status` of your item on the `list` current, beside calls that you make anyway: a few words on what is done and what is next. Whoever started you reads it at any time, and whoever takes the item over starts from it. What you cannot decide yourself you ask with `ask`: the session that started you is told, and so is the user. Your last message is your answer to it, and it sees nothing else of what you did: say what you found or changed, what you ran and how that ended, and what you did not verify.{check}"
             ),
             quoted: None,
         }

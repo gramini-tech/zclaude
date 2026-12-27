@@ -105,12 +105,15 @@ pub fn afresh(events: &[&Event], item: &Item, check: &str, printed: &str) -> Str
     {
         blocks.push(fact(&text));
     }
-    let tried = match item.add.tried.as_slice() {
-        [] => String::new(),
-        tried => format!(" Tried before that: {}.", tried.join("; ")),
-    };
+    let said = item
+        .status
+        .iter()
+        .map(|status| format!(" The last that was said of how far it is: {}.", status.text));
+    let tried = item.add.tried.iter();
+    let tried = tried.map(|tried| format!(" Tried before that: {tried}."));
+    let known: String = said.chain(tried).collect();
     blocks.push(fact(&format!(
-        "What is to be done: {} {}. Its check is `{check}`. Read what that says and what was changed, find the cause, and make it pass without changing what it checks.{tried}",
+        "What is to be done: {} {}. Its check is `{check}`. Read what that says and what was changed, find the cause, and make it pass without changing what it checks.{known}",
         item.id,
         item.text()
     )));

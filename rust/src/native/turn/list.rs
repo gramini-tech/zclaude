@@ -5,11 +5,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::checks::runs;
+use self::checks::{acts, runs};
 use super::Loop;
 use super::beside::Ran;
 use crate::model::kinds::Kind;
-use crate::native::opinion::{command_of, squeezed};
+use crate::native::opinion::{command_of, shows_line, squeezed};
 use crate::native::team::Brief;
 use crate::native::wake::now_ms;
 use crate::session::event::{Author, Fault, RunEnd, TurnEnd};
@@ -21,6 +21,7 @@ use crate::session::log::LogError;
 mod checks;
 mod failed;
 pub(super) mod left;
+mod spoken;
 
 /// What the loop keeps in mind of the list during one turn.
 #[derive(Debug)]
@@ -33,8 +34,10 @@ pub(super) struct Track {
     pub failed: BTreeMap<ItemId, u32>,
     /// How often it was sent back, and the list's last event then.
     sent: (u32, u64),
-    /// What was ready when it was sent back last.
+    /// What was ready when it wanted to end last.
     ready: BTreeSet<ItemId>,
+    /// What its answers of this turn are about: they complete it once the turn ends.
+    answered: BTreeSet<ItemId>,
 }
 
 impl Default for Track {
@@ -45,6 +48,7 @@ impl Default for Track {
             failed: BTreeMap::new(),
             sent: (0, 0),
             ready: BTreeSet::new(),
+            answered: BTreeSet::new(),
         }
     }
 }
@@ -101,6 +105,9 @@ impl Loop {
             let next = queue.first()?;
             let is_work = if next.add.kind.is_none_or(Kind::changes_files) {
                 ran.has_changed
+                    || command_of(&ran.call.name, &ran.call.input)
+                        .map(shows_line)
+                        .is_some_and(acts)
             } else {
                 matches!(
                     ran.call.name.as_str(),

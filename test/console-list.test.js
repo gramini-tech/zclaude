@@ -17,6 +17,8 @@ const ROW = {
   words: "read the dates as UTC",
   state: "timed out",
   why: "",
+  status: "two of four cases pass",
+  status_ms: Date.now() - 120_000,
   since_ms: Date.now() - 60_000,
   spent_ms: 6 * 60_000,
   within_ms: 5 * 60_000,
@@ -63,6 +65,7 @@ test("the list is read when it is opened, and again after a change only while it
   assert.deepEqual(calls, ["/sessions/s%201/list"]);
   assert.match(read(panel.node), /3 a\/i1 parse dates “read the dates as UTC” development timed out/u);
   assert.match(read(panel.node), /a grep -q UTC out\.txt/u);
+  assert.match(read(panel.node), /timed out two of four cases pass \(2 m ago\)/u);
   panel.changed();
   panel.changed();
   await new Promise((done) => setTimeout(done, 300));

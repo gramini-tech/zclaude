@@ -17,6 +17,8 @@ const NEWS: &str = "list";
 /// What a call of `list` itself has shown: each item with its last event.
 pub const SHOWN: &str = "list.shown";
 const LATE: &str = "late";
+/// For which status of what is in hand a new one was asked.
+const STATUS: &str = "status";
 /// So many changes are told one by one.
 const LINES: usize = 12;
 
@@ -25,20 +27,34 @@ pub fn told(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
     if here.cx.past.is_off() {
         return Vec::new();
     }
-    let (news, hand) = here.cx.journal.list(|list| {
+    let (news, hand, unsaid_min) = here.cx.journal.list(|list| {
         let moment = list.at(now_ms());
         let hand = moment
             .queue()
             .into_iter()
             .find(|item| item.stage == Stage::Going);
-        (news(list, &moment, hand, told), hand.cloned())
+        let unsaid_min = hand.and_then(|item| moment.unsaid_min(item));
+        (news(list, &moment, hand, told), hand.cloned(), unsaid_min)
     });
     let mut all: Vec<Body> = news.into_iter().collect();
     if let Some(item) = hand {
         all.extend(hand::told(&item, told, here));
         all.extend(late(&item, told));
+        all.extend(unsaid(&item, unsaid_min, told));
     }
     all
+}
+
+/// Much was worked on what is in hand since its status was said. It is asked for with a request that is
+/// made anyway.
+fn unsaid(item: &Item, min: Option<u64>, told: &BTreeMap<String, Value>) -> Option<Body> {
+    let since = item.status.as_ref().map_or(item.begun, |status| status.seq);
+    let now = json!(format!("{}.{since}.{}", item.id, min?));
+    let text = format!(
+        "{} has had no `status` for {} min of work. `set` it beside your next calls: what is done and what is next.",
+        item.id, min?
+    );
+    (told.get(STATUS) != Some(&now)).then(|| tell(STATUS, now, text, None))
 }
 
 /// What was said of items by somebody else, and that they are over by what a check showed.

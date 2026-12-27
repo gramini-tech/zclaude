@@ -78,8 +78,9 @@ export function cardBody(team, overview, now) {
   const { opened } = lead;
   const state = stateOfTeam(team);
   const [symbol, word] = STATES[state] ?? ["·", state];
-  // The item in hand, else the first line of what it last said, else how it was asked for.
-  const does = [lead.now.item, lead.now.last, lead.now.title].find(Boolean) || "no message yet";
+  // The item in hand with its latest status, else the first line of what it last said, else how it was asked for.
+  const inHand = [lead.now.item, lead.now.item && lead.now.status].filter(Boolean).join(": ");
+  const does = [inHand, lead.now.last, lead.now.title].find(Boolean) || "no message yet";
   const instead = { failed: lead.now.fault?.what, waiting: "waiting on you", queued: queueText(lead.now.before) };
   const doing = instead[state] ?? does;
   const away = isAway(lead);

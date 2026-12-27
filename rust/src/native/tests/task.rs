@@ -225,7 +225,7 @@ async fn a_child_is_not_started_without_what_it_needs() {
         "There is no role \"nobody\". There is tester.",
         "A child for testing changes files",
         "There is no kind \"poetry\"",
-        "no child s-0",
+        "This session has no children.",
         "The child a is at work.",
     ]
     .iter()

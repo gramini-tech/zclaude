@@ -18,10 +18,6 @@ pub struct Input {
     pub done: Vec<Claim>,
     #[serde(default, deserialize_with = "one_or_many")]
     pub verify: Vec<Verdict>,
-    #[serde(default, deserialize_with = "one_or_many")]
-    pub fail: Vec<End>,
-    #[serde(default, deserialize_with = "one_or_many")]
-    pub cancel: Vec<End>,
     /// Minutes that the whole request may take.
     pub limit: Option<u32>,
     pub note: Option<Note>,
@@ -69,8 +65,6 @@ pub enum Step {
     Set(Set),
     Start(String),
     Verify(Verdict),
-    Fail(End),
-    Cancel(End),
     Done(Claim),
     Limit(u32),
     Note(Note),
@@ -82,8 +76,6 @@ impl Input {
         let steps = (self.set.into_iter().map(Step::Set))
             .chain(self.start.map(Step::Start))
             .chain(self.verify.into_iter().map(Step::Verify))
-            .chain(self.fail.into_iter().map(Step::Fail))
-            .chain(self.cancel.into_iter().map(Step::Cancel))
             .chain(self.done.into_iter().map(Step::Done))
             .chain(self.limit.map(Step::Limit))
             .chain(self.note.map(Step::Note));
@@ -101,7 +93,29 @@ pub struct Set {
     pub needs: Option<Vec<String>>,
     /// What is in the way; empty when it is gone.
     pub hold: Option<String>,
+    /// How far it is: what is done and what is next.
+    pub status: Option<String>,
+    /// Why whoever has it cannot do it.
+    pub fail: Option<String>,
+    /// Why nobody needs it.
+    pub cancel: Option<String>,
     pub to: Option<String>,
+}
+
+/// What takes an item out of the hands of whoever has it.
+pub enum End {
+    Fail(String),
+    Cancel(String),
+    Give(String),
+}
+
+impl Set {
+    /// It is taken out of the change: all else is said before it.
+    pub fn end(&mut self) -> Option<End> {
+        let cancel = self.cancel.take().map(End::Cancel);
+        let fail = self.fail.take().map(End::Fail);
+        cancel.or(fail).or_else(|| self.to.take().map(End::Give))
+    }
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -122,12 +136,6 @@ pub struct Verdict {
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
-pub struct End {
-    pub item: String,
-    pub why: String,
-}
-
-#[derive(Debug, PartialEq, Deserialize)]
 pub struct Note {
     pub text: String,
     pub when: Option<String>,
@@ -143,7 +151,6 @@ pub fn schema() -> Value {
             "type": "object", "required": required, "properties": properties
         } })
     };
-    let end = each(json!(["item", "why"]), json!({ "item": text, "why": text }));
     json!({
         "type": "object",
         "properties": {
@@ -153,7 +160,7 @@ pub fn schema() -> Value {
             })),
             "set": each(json!(["item"]), json!({
                 "item": text, "kind": text, "rank": number, "check": text, "within": number,
-                "needs": texts, "hold": text, "to": text
+                "needs": texts, "status": text, "hold": text, "fail": text, "cancel": text, "to": text
             })),
             "start": text,
             "done": each(json!(["item"]), json!({ "item": text, "evidence": text })),
@@ -161,7 +168,6 @@ pub fn schema() -> Value {
                 json!(["item", "ok", "shown"]),
                 json!({ "item": text, "ok": { "type": "boolean" }, "shown": text })
             ),
-            "fail": end, "cancel": end,
             "limit": number,
             "note": { "type": "object", "required": ["text"], "properties": { "text": text, "when": text } }
         }

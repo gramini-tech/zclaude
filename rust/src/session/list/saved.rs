@@ -15,7 +15,7 @@ use crate::session::log::{self, LogError};
 use crate::session::reading::{Glance, live};
 
 /// Raised with every change of what the file holds.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[must_use]
 pub fn file(dir: &Path) -> PathBuf {
@@ -151,7 +151,11 @@ mod tests {
             log.append(body).unwrap();
             let whole = Saved::of(&log::read(&home, &"k".into(), 0).unwrap());
             let loaded = load(&home, &"k".into()).unwrap();
-            assert_eq!(format!("{loaded:?}"), format!("{whole:?}"));
+            let bytes = |saved: &Saved| serde_json::to_string(saved).unwrap();
+            assert_eq!(bytes(&loaded), bytes(&whole));
+            // The names are found again.
+            let items = loaded.list.items().iter();
+            assert!(items.clone().all(|i| loaded.list.get(&i.id) == Some(i)));
             // The next one starts from a copy that is one event behind.
             std::fs::write(file(&dir), serde_json::to_vec(&whole).unwrap()).unwrap();
         }

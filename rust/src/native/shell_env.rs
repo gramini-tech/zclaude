@@ -156,12 +156,11 @@ fn said(shell: &str, ran: std::io::Result<Ran>) -> Option<Vec<(OsString, OsStrin
     found
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(unix)]
     fn the_terminal_s_programs_come_before_the_shell_s() {
         let mut all = vec![("PATH".into(), "/usr/bin:/opt/brew/bin:/bin".into())];
         put_before(&mut all, "/venv/bin:/usr/bin:/bin");

@@ -235,7 +235,7 @@ async fn what_a_child_leaves_is_put_before_the_lead_once() {
     let mut rig = Rig::new(vec![
         start(&["src"], &json!({})),
         Says::Words("It is on its way."),
-        list(json!({"cancel": {"item": "a/i1", "why": "not needed"}})),
+        list(json!({"set": {"item": "a/i1", "cancel": "not needed"}})),
         Says::Words("Then without it."),
     ]);
     rig.tell("make it fast");
@@ -329,4 +329,39 @@ async fn the_whole_list_and_the_life_of_an_item_are_shown_without_a_model() {
         );
     }
     assert_eq!(rig.requests().len(), seen);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_alone_can_do_an_item_and_its_check_is_run() {
+    let add =
+        json!({"add": {"text": "one", "kind": "development", "check": "grep -q yes src/a.txt"}});
+    let mut rig = Rig::new(vec![
+        list(add),
+        shell("mkdir -p src && echo yes > src/a.txt"),
+        Says::Words("It is there."),
+    ]);
+    rig.say("go").await;
+    assert_eq!(stage(&rig, "i1"), Stage::Verified, "{:#?}", rig.bodies());
+    assert_eq!(rig.requests().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_leaves_something_begun_leaves_its_status_too() {
+    let last = "The parser reads dates. Time zones are missing.";
+    let mut rig = Rig::new(vec![
+        list(json!({"add": {"text": "the parser", "kind": "development"}})),
+        write("a.txt", "a\n"),
+        Says::Words("Not yet."),
+        Says::Words("Still not."),
+        Says::Words(last),
+    ]);
+    rig.say("go").await;
+    let status = rig
+        .journal
+        .list(|list| list.get(&"i1".into()).unwrap().status.clone())
+        .unwrap();
+    assert_eq!(
+        (status.text.as_str(), status.is_own),
+        ("The parser reads dates.", false)
+    );
 }

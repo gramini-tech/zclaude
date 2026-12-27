@@ -580,6 +580,8 @@ fn a_deleted_file_travels_as_a_tombstone_and_a_local_edit_outlives_a_remote_dele
     run(&a, &drive, now());
     std::fs::remove_file(claude(&a).join("commands/ship.md")).unwrap();
     run(&a, &drive, now());
+    // The time of a file is a few ms coarse on some systems: the edit has to be the later one.
+    std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(&b_file, "ship it\n").unwrap();
     run(&b, &drive, now());
     assert_eq!(read(&b, "commands/ship.md"), "ship it\n");

@@ -21,6 +21,9 @@ pub struct Row {
     pub state: &'static str,
     /// What is in the way, how it was verified, or why it ended.
     pub why: Option<String>,
+    /// What whoever works on it has said last of how far it is, and when.
+    pub status: Option<String>,
+    pub status_ms: Option<u64>,
     pub since_ms: u64,
     pub spent_ms: u64,
     pub within_ms: u64,
@@ -49,6 +52,8 @@ impl Moment<'_> {
             kind: item.add.kind,
             rank: self.rank(item).number(),
             why: why(item, &state),
+            status: item.status.as_ref().map(|status| status.text.clone()),
+            status_ms: item.status.as_ref().map(|status| status.at_ms),
             state: state.word(),
             since_ms: self.since_ms(item),
             spent_ms: self.spent_ms(item),
@@ -67,7 +72,7 @@ impl Moment<'_> {
         all.map(|(item, _)| self.row(item)).collect()
     }
 
-    /// `i2 (3) fix the table: in progress, 6 of 15 min`
+    /// `i2 (3) fix the table: in progress, 6 of 15 min; 2 min ago: two of four tests pass`
     #[must_use]
     pub fn line(&self, item: &Item) -> String {
         let row = self.row(item);
@@ -78,6 +83,9 @@ impl Moment<'_> {
         }
         if let Some(why) = row.why {
             let _ = write!(line, " ({why})");
+        }
+        if let Some(latest) = self.latest(item, &self.state(item)) {
+            let _ = write!(line, "; {latest}");
         }
         line
     }
@@ -172,6 +180,11 @@ fn said_of_set(set: &Changed) -> String {
             format!("waits: {}", hold.why)
         }
     }));
+    out.extend(
+        set.status
+            .as_ref()
+            .map(|status| format!("status: {status}")),
+    );
     out.join(", ")
 }
 

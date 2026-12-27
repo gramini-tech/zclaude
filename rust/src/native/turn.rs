@@ -115,7 +115,7 @@ pub struct Loop {
     wished: Arc<AtomicBool>,
     wake: Arc<Notify>,
     /// What was said and may bring something along that is not told yet.
-    unread: BTreeMap<u64, (ItemId, Vec<Block>)>,
+    unread: BTreeMap<u64, news::Unread>,
     /// Who answered last.
     served: Option<Served>,
     /// The tokens of the last request and its reply, and what the window weighed then.
@@ -197,6 +197,7 @@ impl Loop {
 
     /// Put the turn's end in the log; `false` where something was said meanwhile.
     async fn has_ended(&mut self, mut how: TurnEnd, mind: &Mind) -> Result<bool, LogError> {
+        self.cx.cancel.unless_left().await;
         wake::for_room(&self.journal, &mut how).await?;
         if let TurnEnd::Failed(fault) = &how {
             let more = json!({ "error": fault.what });
@@ -346,8 +347,8 @@ impl Loop {
     /// Let hooks see what the person said and no request has read yet; the turn's end when they
     /// refuse it.
     async fn submit(&mut self) -> Result<Option<TurnEnd>, LogError> {
-        for (seq, (_, said)) in self.unread.clone() {
-            let more = json!({ "prompt": say_all(&said) });
+        for (seq, unread) in self.unread.clone() {
+            let more = json!({ "prompt": say_all(&unread.prompt.1) });
             let heard = self.moment(hooks::PROMPT, "", more).await;
             if heard.denies() {
                 self.refused = Some(seq);

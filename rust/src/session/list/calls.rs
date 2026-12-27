@@ -50,6 +50,7 @@ impl<'a> Moment<'a> {
                 ..item.add.clone()
             };
             added.needs.retain(goes);
+            added.tried.extend(item.left_off());
             added.found = added.found.filter(goes);
             (item.id.clone(), added)
         });

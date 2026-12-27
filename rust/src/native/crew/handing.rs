@@ -13,11 +13,7 @@ const HANDS: usize = 2;
 /// How whoever had `item` left it, in a line for whoever goes on with it.
 fn attempt(list: &List, item: &Item, placed: Option<&str>) -> Option<String> {
     let at = placed.map(|tier| format!(" ({tier})")).unwrap_or_default();
-    let how = match &item.failure {
-        Some(why) => why.say(),
-        None if item.tries == 0 => return None,
-        None => "not finished".to_owned(),
-    };
+    let how = item.left_off()?;
     Some(format!("{}{at}: {how}", list.name_of(&item.owner)))
 }
 
@@ -45,6 +41,12 @@ pub async fn hand_over(cx: &Cx, item: &Item, to: &str) -> Result<String, String>
 }
 
 async fn hand_back(cx: &Cx, item: &Item, to: &str) -> Result<String, String> {
+    if !item.says_how_far() {
+        return Err(format!(
+            "Say in `status`, in the same change, how far {} is: whoever goes on with it starts from that.",
+            item.id
+        ));
+    }
     let give = ListChange::Give { to: to.to_owned() };
     say_of(cx, item, give, None).await?;
     Ok(format!("{} is given back.", item.id))

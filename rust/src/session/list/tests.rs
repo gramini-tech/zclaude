@@ -718,6 +718,7 @@ fn the_page_about_the_list_says_what_the_code_does() {
             item(None, Some(How::Answer), None),
             "set",
         ),
+        ("say its status", plain(), "set status"),
         ("done", plain(), "done"),
         ("verify ok", plain(), "verify ok"),
         ("verify not ok", plain(), "verify not ok"),
@@ -739,4 +740,44 @@ fn the_page_about_the_list_says_what_the_code_does() {
         who.push([says.to_owned()].into_iter().chain(may).collect());
     }
     assert_eq!(table("## Who may say it"), who);
+}
+
+fn status(text: &str) -> ListChange {
+    ListChange::Set(Changed {
+        status: Some(text.into()),
+        ..Changed::default()
+    })
+}
+
+#[test]
+fn a_status_has_its_time_and_grows_old_with_the_work() {
+    let mut story = Story::new(None);
+    story.say("i1", add(ranked(5)));
+    story.say("i1", ListChange::Start);
+    let unsaid = |story: &Story| {
+        story.see(|moment, list| moment.unsaid_min(list.get(&"i1".into()).unwrap()))
+    };
+    let line =
+        |story: &Story| story.see(|moment, list| moment.line(list.get(&"i1".into()).unwrap()));
+    story.now += 9 * MIN;
+    story.said("s2", me());
+    assert_eq!(unsaid(&story), None);
+    story.now += 3 * MIN;
+    story.said("s3", me());
+    assert_eq!(unsaid(&story), Some(10));
+    story.say("i1", status("half of it"));
+    assert_eq!(unsaid(&story), None);
+    story.now += 2 * MIN;
+    story.said("s4", me());
+    assert!(
+        line(&story).ends_with("; 2 min ago: half of it"),
+        "{}",
+        line(&story)
+    );
+    let done = ListChange::Done {
+        evidence: CallId("c".into()),
+        level: Level::Checked,
+    };
+    story.say("i1", done);
+    assert!(!line(&story).contains("half of it"), "{}", line(&story));
 }
