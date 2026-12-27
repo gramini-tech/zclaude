@@ -3,10 +3,17 @@
 # up; the way outside puts the real one's place in. $BENCH holds the programs (read only), $STATE this run's folders, and
 # $MODEL is the exact model that the family's word stands for.
 set -e
+image="$HOME"
 export HOME="$STATE/home" CDECK_HOME="$STATE/cdeck" CLAUDE_CONFIG_DIR="$STATE/claude" PATH="$BENCH/bin:$PATH"
 export CDECK_NO_UPDATE_CHECK=1 CDECK_NO_KEYCHAIN=1 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export IS_SANDBOX=1 CDECK_UPSTREAM_ANTHROPIC=http://127.0.0.1:34590
 mkdir -p "$HOME"
+# The image's own home holds the task's toolchains and caches: commands find them where they look.
+for entry in "$image"/* "$image"/.[!.]*; do
+  name=$(basename "$entry")
+  case $name in .profile | .bash* | .claude* | .cdeck) continue ;; esac
+  [ -e "$entry" ] && [ ! -e "$HOME/$name" ] && ln -s "$entry" "$HOME/$name"
+done
 [ -e "$HOME/.claude" ] || ln -s "$STATE/person" "$HOME/.claude"
 family=$(echo "$MODEL" | cut -d- -f2 | tr a-z A-Z)
 echo "export ANTHROPIC_DEFAULT_${family}_MODEL=$MODEL" >>"$HOME/.profile"

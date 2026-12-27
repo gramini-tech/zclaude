@@ -37,6 +37,10 @@ The program, its folder, its variables, its services and its extension are calle
   Linux answered in place of Windows' own. An installer that leaves no cdeck there is an error with its reason.
 - `cdeck run` returns when the work is over. It came back at the end of the first turn, even where that turn had only
   handed work to members or set a wake, and in a container that end took them with it.
+- Native reads a list that a model sent as text also where the text was not closed or its line breaks were not escaped, and
+  says so. In 72 recorded runs 38 calls came like that, most of them edits whose whole text was then written a second time.
+  An `edit` takes `seconds` for the command that checks it, a command that took ten seconds or more says how long, and an
+  image is sent with its name.
 - Native waits for nothing on a thread. A command, a hook, an MCP server, a web page, a question and a member's answer are
   awaited side by side, and a stop reaches each of them at once, also one that comes before the command has begun. The
   sessions' processes, the daemon that looks after them and the other harnesses that it speaks to work the same way.

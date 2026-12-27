@@ -821,9 +821,6 @@ src/native/files.rs Files: nom = 23.0
 src/native/files.rs VIOLATION logic + calls  in differs
 src/native/files.rs VIOLATION logic + calls  in folder_of
 src/native/files.rs VIOLATION logic + calls  in write
-src/native/gate/act.rs edits: halstead.effort = 83014.6
-src/native/gate/act.rs looks: halstead.effort = 61054.2
-src/native/gate/act.rs looks::<anon@L152>: cognitive = 22.0
 src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::ToolCall: layer import rule
 src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::self: layer import rule
 src/native/gate/check.rs judge: halstead.effort = 67586.8
@@ -961,7 +958,7 @@ src/native/tools/edit.rs Draft::make: cognitive = 17.0
 src/native/tools/edit.rs Draft::make: cyclomatic = 17.0
 src/native/tools/edit.rs Draft::make: halstead.effort = 142083.2
 src/native/tools/edit.rs Draft::make: nexits = 12.0
-src/native/tools/edit.rs SRP_MODULE lines = 532.0
+src/native/tools/edit.rs SRP_MODULE lines = 529.0
 src/native/tools/edit.rs VIOLATION logic + calls  in drafted
 src/native/tools/edit.rs nearest: halstead.effort = 55127.0
 src/native/tools/edit.rs replace: abc = 41.8
@@ -999,9 +996,8 @@ src/native/tools/more.rs VIOLATION logic + calls  in Slot::client
 src/native/tools/more.rs VIOLATION logic + calls  in Way::command
 src/native/tools/more.rs shown: cognitive = 16.0
 src/native/tools/more.rs shown: halstead.effort = 53758.6
-src/native/tools/shell.rs Jobs::start: abc = 41.7
-src/native/tools/shell.rs Jobs::start: halstead.effort = 57321.6
-src/native/tools/shell.rs SRP_MODULE lines = 493.0
+src/native/tools/shell.rs Jobs::start: halstead.effort = 53213.0
+src/native/tools/shell.rs SRP_MODULE lines = 445.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/task.rs VIOLATION logic + calls  in known
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
@@ -1024,7 +1020,7 @@ src/native/undo.rs Undo::since: cyclomatic = 18.0
 src/native/undo.rs Undo::since: halstead.effort = 172685.0
 src/native/undo.rs VIOLATION logic + calls  in back
 src/native/window.rs Window: nom = 41.0
-src/native/window.rs Window: wmc = 88.0
+src/native/window.rs Window: wmc = 87.0
 src/native/window.rs Window::request_with: abc = 46.3
 src/native/window.rs Window::request_with: cognitive = 24.0
 src/native/window.rs Window::request_with: halstead.effort = 118121.3

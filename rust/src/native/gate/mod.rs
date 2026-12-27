@@ -260,11 +260,28 @@ impl Gate {
     ) -> Done {
         let given = input.clone();
         let read = move |cx: &Cx| {
-            let input = tool.whole(&as_meant(&tool.input(), &given), cx);
+            let meant = as_meant(&tool.input(), &given)?;
+            let input = tool.whole(&meant.input, cx);
             let acts = numbered(tool.acts(&input, &cx.cwd));
-            (input, acts)
+            Ok::<_, String>((input, acts, meant.note))
         };
-        let (input, acts) = cx.blocking(read).await;
+        let (input, acts, note) = match cx.blocking(read).await {
+            Ok(read) => read,
+            Err(why) => return Done::failed(why),
+        };
+        let mut done = self.judged(tool, id, (input, acts), cx).await;
+        done.shown.extend(note.map(Block::text));
+        done
+    }
+
+    /// Do a call whose acts are known, as far as the rules, the hooks and the person let it.
+    async fn judged(
+        &self,
+        tool: &'static dyn Tool,
+        id: Option<&CallId>,
+        (input, acts): (Value, Vec<Act>),
+        cx: &Cx,
+    ) -> Done {
         if acts.is_empty() {
             return tool.run(&input, cx).await;
         }

@@ -396,11 +396,9 @@ impl Window {
         let mut content: Vec<String> = Vec::new();
         let mut words = Vec::new();
         for block in shown {
-            if let Some(image) = self.image(block) {
-                content.push(image);
-            } else {
-                words.push(block.say());
-            }
+            // An image is sent after its name: of several, that says which is which.
+            content.extend(self.image(block));
+            words.push(block.say());
         }
         match how {
             RunEnd::Denied(why) => words.push(format!("Refused: {why}")),
@@ -826,7 +824,7 @@ mod tests {
             let pile = rig.window.piles.keep(&bytes).unwrap();
             let shown = vec![Block::Image {
                 pile,
-                alt: "shot".into(),
+                alt: format!("shot{n}.png"),
             }];
             let at = rig.say("look");
             rig.reply(at, Stop::Calls, vec![call(&format!("c{n}"))]);
@@ -846,6 +844,7 @@ mod tests {
             9
         );
         assert!((3..=6).contains(&kept), "{kept}");
+        assert!(request.contains("shot8.png"), "each has its name");
         assert!(request.len() < IMAGES_MAX);
         assert!(rig.window.weight() < 100_000);
         assert!(request.rfind(IMAGE_START) > request.rfind("was left out to make room"));

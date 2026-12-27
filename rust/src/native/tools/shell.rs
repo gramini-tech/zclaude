@@ -5,21 +5,19 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::process::ChildStdin;
-use tokio::sync::{SetOnce, watch};
+use tokio::sync::SetOnce;
 
 pub use self::quiet::quietly;
 pub use self::shown::WHOLE;
 use self::shown::excerpt;
 use super::{Cx, Done, Tool, Touch};
-use crate::native::cancel::Cancel;
 use crate::native::command::{only_answers, only_reads};
 use crate::native::fence;
 use crate::native::gate::act::Act;
@@ -33,13 +31,13 @@ use crate::session::ids::PileId;
 use crate::session::pile::Piles;
 
 const SECONDS_DEFAULT: u64 = 120;
-/// How long a stopped command gets before the call returns without it.
-const STOP_WAIT: Duration = Duration::from_secs(4);
-
 mod grep;
 mod quiet;
 mod running;
 mod shown;
+
+use self::running::STOP_WAIT;
+pub use self::running::{End, Job};
 
 pub struct Shell;
 
@@ -95,13 +93,9 @@ impl Tool for Shell {
         let Some(run) = input_of.run else {
             return vec![];
         };
-        let mut act = Act::run(&run, input_of.outside);
-        act = act.with(input, &[("background", "run_in_background")]);
-        if let Some(seconds) = input_of.seconds {
-            let limit = json!({ "ms": whole_seconds(seconds) * 1000 });
-            act = act.with(&limit, &[("ms", "timeout")]);
-        }
-        vec![act]
+        let act = Act::run(&run, input_of.outside);
+        let act = act.with(input, &[("background", "run_in_background")]);
+        vec![act.within(input_of.seconds)]
     }
 
     fn with_command(&self, input: &Value, command: &str) -> Option<Value> {
@@ -212,7 +206,8 @@ fn number(value: &Value) -> PileId {
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to an hour
-fn whole_seconds(seconds: f64) -> u64 {
+#[must_use]
+pub fn whole_seconds(seconds: f64) -> u64 {
     seconds.clamp(1.0, 3600.0).ceil() as u64
 }
 
@@ -304,9 +299,11 @@ fn outcome(job: &Job, end: Option<End>) -> (RunEnd, Option<String>) {
             );
             (RunEnd::Ok, Some(words))
         }
-        Some(End::Exit(code)) if is_failure(code) => (RunEnd::Failed { exit: Some(code) }, None),
+        Some(End::Exit(code)) if is_failure(code) => {
+            (RunEnd::Failed { exit: Some(code) }, job.long())
+        }
         // The code is shown, and is no failure.
-        Some(End::Exit(_)) => (RunEnd::Ok, None),
+        Some(End::Exit(_)) => (RunEnd::Ok, job.long()),
         Some(End::Lost(why)) => (RunEnd::Failed { exit: None }, Some(why)),
     }
 }
@@ -348,61 +345,8 @@ pub struct Ended {
     pub output: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum End {
-    Exit(i32),
-    /// Its end was not seen.
-    Lost(String),
-}
-
-#[derive(Debug)]
-pub struct Job {
-    pub pile: PileId,
-    pub command: String,
-    pub began: Instant,
-    is_fenced: bool,
-    /// Whether the model has been told how it ended.
-    told: AtomicBool,
-    /// Closing it ends the command and everything it started.
-    hold: Mutex<Option<ChildStdin>>,
-    end: watch::Sender<Option<End>>,
-}
-
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-impl Job {
-    #[must_use]
-    pub fn end(&self) -> Option<End> {
-        self.end.borrow().clone()
-    }
-
-    pub fn stop(&self) {
-        locked(&self.hold).take();
-    }
-
-    /// Until it ends, or `limit` passes.
-    async fn ended(&self, limit: Duration) {
-        let mut end = self.end.subscribe();
-        let _ = tokio::time::timeout(limit, end.wait_for(Option::is_some)).await;
-    }
-
-    /// Until it ends, or `limit` passes. When its turn is stopped, which may have been before it
-    /// began, it is ended: whether that was so.
-    async fn attended(&self, limit: Duration, cancel: &Cancel) -> bool {
-        let ended = self.ended(limit);
-        tokio::select! {
-            () = ended => {}
-            () = cancel.cancelled() => {}
-        }
-        let is_stopped = cancel.is_cancelled() && self.end().is_none();
-        if is_stopped {
-            self.stop();
-            self.ended(STOP_WAIT).await;
-        }
-        is_stopped
-    }
 }
 
 impl Jobs {
@@ -438,8 +382,9 @@ impl Jobs {
             }
             let how = match end {
                 End::Exit(code) => format!("exit code {code}"),
-                End::Lost(why) => why,
+                End::Lost(why) => why.trim_end_matches('.').to_owned(),
             };
+            let long = job.long().map(|long| format!(" {long}"));
             let command: String = job
                 .command
                 .lines()
@@ -451,8 +396,9 @@ impl Jobs {
             let len = piles.len(&job.pile).unwrap_or(0);
             news.push(Ended {
                 how: format!(
-                    "The background command #{} (`{command}`) has ended: {how}.",
-                    job.pile
+                    "The background command #{} (`{command}`) has ended: {how}.{}",
+                    job.pile,
+                    long.unwrap_or_default()
                 ),
                 output: excerpt(piles, &job.pile, len),
                 pile: job.pile.clone(),
@@ -511,15 +457,8 @@ impl Jobs {
             command.env(fence::MARK, "1");
         }
         let mut child = tokio::process::Command::from(command).spawn()?;
-        let job = Arc::new(Job {
-            pile: pile.clone(),
-            command: run.to_owned(),
-            began: Instant::now(),
-            is_fenced,
-            told: AtomicBool::new(false),
-            hold: Mutex::new(child.stdin.take()),
-            end: watch::Sender::new(None),
-        });
+        let hold = child.stdin.take();
+        let job = Arc::new(Job::new(pile.clone(), run, is_fenced, hold));
         let heard = running::Heard {
             job: Arc::downgrade(&job),
             piles: cx.piles.clone(),
@@ -578,6 +517,8 @@ impl Jobs {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::super::testkit::{cx, held};
     use super::*;
     use crate::session::block::say_all;

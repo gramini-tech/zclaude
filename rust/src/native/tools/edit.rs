@@ -21,6 +21,7 @@ pub struct Edit;
 struct Input {
     changes: Vec<Change>,
     then: Option<String>,
+    seconds: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,7 +63,8 @@ impl Tool for Edit {
                         "move_to": { "type": "string" }
                     }
                 } },
-                "then": { "type": "string", "description": "A command" }
+                "then": { "type": "string", "description": "A command" },
+                "seconds": { "type": "number", "description": "How long to wait for `then`, 120 unless given" }
             },
             "required": ["changes"]
         })
@@ -127,23 +129,22 @@ impl Tool for Edit {
 }
 
 async fn changed_then_checked(input: Value, cx: &Cx) -> Result<Done, String> {
-    let (done, then) = cx.blocking(move |cx| changed(&input, cx)).await?;
-    let Some(then) = then.filter(|then| !then.trim().is_empty()) else {
-        return Ok(done);
-    };
-    let check = shell::run(&json!({ "run": then }), cx).await;
-    Ok(done.then(check))
+    let (done, check) = cx.blocking(move |cx| changed(&input, cx)).await?;
+    match check {
+        Some(check) => Ok(done.then(shell::run(&check, cx).await)),
+        None => Ok(done),
+    }
 }
 
-/// Change the files. What came of it, and the command that is to run then.
-fn changed(input: &Value, cx: &Cx) -> Result<(Done, Option<String>), String> {
-    let (changed, then) = drafted(input, cx)?;
+/// Change the files. What came of it, and the command that is to run then, as `shell` takes it.
+fn changed(input: &Value, cx: &Cx) -> Result<(Done, Option<Value>), String> {
+    let (changed, check) = drafted(input, cx)?;
     let done = write(changed, cx).map_err(|why| format!("{why}\nNothing was changed."))?;
-    Ok((done, then))
+    Ok((done, check))
 }
 
 /// The files as the call would leave them, and the command that is to run then.
-fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<String>), String> {
+fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<Value>), String> {
     let input: Input = serde_json::from_value(listed(input))
         .map_err(|error| format!("Nothing was changed: {error}"))?;
     let mut draft = Draft::default();
@@ -170,11 +171,12 @@ fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<String>), Str
         .filter(|one| one.was != one.now)
         .collect();
     // A command that was to follow is still wanted.
-    let follows = input.then.as_deref().is_some_and(|t| !t.trim().is_empty());
-    if changed.is_empty() && !follows {
+    let then = input.then.filter(|then| !then.trim().is_empty());
+    let check = then.map(|then| json!({ "run": then, "seconds": input.seconds }));
+    if changed.is_empty() && check.is_none() {
         return Err("The file already is as you want it.\nNothing was changed.".to_owned());
     }
-    Ok((changed, input.then))
+    Ok((changed, check))
 }
 
 /// The input with its changes in a list, also when the model sent just one, and each with its path:
@@ -182,17 +184,11 @@ fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<String>), Str
 fn listed(input: &Value) -> Value {
     let mut input = input.clone();
     if input.get("changes").is_none() && input.get("path").is_some() {
-        let then = input.get("then").cloned().unwrap_or_default();
-        return json!({ "changes": [input], "then": then });
+        let of_call = |key: &str| input.get(key).cloned().unwrap_or_default();
+        return json!({ "then": of_call("then"), "seconds": of_call("seconds"), "changes": [input] });
     }
     match input.get_mut("changes") {
         Some(changes) if changes.is_object() => *changes = json!([changes.take()]),
-        // Some models send a nested list as text.
-        Some(changes) if changes.is_string() => {
-            if let Some(list) = changes.as_str().and_then(|s| serde_json::from_str(s).ok()) {
-                *changes = list;
-            }
-        }
         _ => {}
     }
     let mut last: Option<Value> = None;
@@ -640,6 +636,9 @@ mod tests {
         );
         assert_eq!(text(&cx, "b"), "\u{feff}x\r\nz\r\ny\r\n");
         assert_eq!(done.touched.len(), 3);
+        let slow = json!({"path": "b", "create": "", "then": "sleep 3", "seconds": 1});
+        let (_, said) = edit(&cx, &slow);
+        assert!(said.contains("Still running as #"), "{said}");
         let (how, _) = edit(&cx, &json!({"path": "a", "move_to": "d"}));
         assert_eq!(how, RunEnd::Ok);
         assert_eq!(
