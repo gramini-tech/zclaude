@@ -5,11 +5,8 @@ use super::*;
 const NONE: [&str; 0] = [];
 
 fn change(path: &str, before: &str, after: &str) -> Change {
-    Change {
-        path: path.to_owned(),
-        before: (!before.is_empty()).then(|| before.to_owned()),
-        after: after.to_owned(),
-    }
+    let before = (!before.is_empty()).then(|| before.to_owned());
+    Change::of_text(path.to_owned(), before, after.to_owned())
 }
 
 /// The kinds found; every name stands `uses` times in the tree.
@@ -17,7 +14,12 @@ fn kinds(changes: &[Change], asked: &str, uses: usize) -> Vec<&'static str> {
     let count = |names: &BTreeSet<&str>| -> BTreeMap<String, usize> {
         names.iter().map(|n| ((*n).to_owned(), uses)).collect()
     };
-    let found = judge(changes, asked, &count);
+    let by = By {
+        asked,
+        limits: &Limits::default(),
+        uses: &count,
+    };
+    let found = judge(changes, &by);
     found.into_iter().map(|f| f.kind).collect()
 }
 
@@ -224,4 +226,31 @@ fn rows_with_other_words_are_no_copy() {
     let table = |other: &str| format!("rows = [\n{}    spare,\n{}]\n", rows("a"), rows(other));
     assert_eq!(kinds(&[change("a.py", "", &table("a"))], "", 2), ["copied"]);
     assert_eq!(kinds(&[change("a.py", "", &table("b"))], "", 2), NONE);
+}
+
+#[test]
+fn a_file_is_told_of_when_a_change_makes_it_too_large_and_not_after_that() {
+    let lines = |n: usize| "f();\n".repeat(n);
+    for (path, before, after, kind) in [
+        ("a.ts", lines(1500), lines(1601), Some("long file")),
+        ("a.ts", lines(1601), lines(1700), None),
+        ("a.ts", lines(1), lines(1600), None),
+        ("tests/a.ts", lines(1), lines(1601), None),
+        (
+            "a.json",
+            String::new(),
+            "7".repeat(1024 * 1025),
+            Some("large file"),
+        ),
+        (
+            "a.json",
+            "7".repeat(1024 * 1025),
+            "7".repeat(1024 * 1026),
+            None,
+        ),
+    ] {
+        let found = kinds(&[change(path, &before, &after)], "", 2);
+        let sizes = found.iter().filter(|kind| kind.ends_with(" file"));
+        assert_eq!(sizes.copied().next(), kind, "{path} {}", after.len());
+    }
 }

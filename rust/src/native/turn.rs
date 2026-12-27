@@ -133,7 +133,7 @@ struct Mind {
     went_on: u32,
     /// The last reply was none: empty, or its calls were written as text.
     was_none: bool,
-    /// The notes that a turn gets once: `promise`, `short`.
+    /// The notes that a turn gets once: `promise`, `short`, `kept`.
     once: BTreeSet<&'static str>,
     /// How often a hook did not let the turn end.
     sent_back: u32,
@@ -501,22 +501,6 @@ impl Loop {
         self.tell("hook", &heard.reason)?;
         self.tell(account::KEY, account::KEPT)?;
         Ok(None)
-    }
-
-    /// Whether what the log shows sends the model back to work.
-    async fn is_sent_back(
-        &self,
-        words: &str,
-        mind: &mut Mind,
-        cancel: &Cancel,
-    ) -> Result<bool, LogError> {
-        let is_back = self.is_not_done(&mut mind.check).await?
-            || (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
-            || self.is_short_of_goal(cancel).await?;
-        if !is_back {
-            self.leaves()?;
-        }
-        Ok(is_back)
     }
 
     /// Before calls run: the rules of a subject that comes up, and, before the project is changed

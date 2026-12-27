@@ -18,7 +18,6 @@ fn whose(by: &By) -> String {
             let name = at.file_name().unwrap_or(at.as_os_str());
             format!("the plugin {}", name.to_string_lossy())
         }
-        By::Us => "cdeck".to_owned(),
     }
 }
 

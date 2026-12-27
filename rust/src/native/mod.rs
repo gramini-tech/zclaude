@@ -243,16 +243,6 @@ fn ask_and_tell(boot: &Boot, cx: &tools::Cx) -> Result<(), LogError> {
     for note in boot.notes.iter().chain(&cx.gate.laws().hooks.notes) {
         journal.append(told(note.clone()))?;
     }
-    // The log is not held meanwhile: a session that has ended is somebody else's to open.
-    let (gate, journal) = (Arc::clone(&cx.gate), Arc::downgrade(journal));
-    tokio::spawn(async move {
-        let laws = gate.laws();
-        if let Some(note) = laws.hooks.guards_off().await
-            && let Some(journal) = journal.upgrade()
-        {
-            let _ = journal.append(told(note));
-        }
-    });
     Ok(())
 }
 

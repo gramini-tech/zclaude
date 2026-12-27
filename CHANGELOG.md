@@ -53,11 +53,20 @@ The program, its folder, its variables, its services and its extension are calle
   What may be meant is said once, and what stays is on the list for you. Of 6,698 commits by people to well-known projects
   before 2021, 4.7% have anything against them.
 - `cdeck slop` shows the same for any repository: `cdeck slop` for what is not committed, `staged`, a commit or a range,
-  `--for "<request>"` for what was asked, `--json`, and `cdeck slop message <file>` for a commit message.
+  `--for "<request>"` for what was asked, `--json`, and `cdeck slop message <file>` for a commit message. It ends with 1
+  only for what has to go. This repository's own commit hook asks it.
+- A file that a change makes larger than 1 MiB or longer than 1,600 lines is told of once;
+  `.cdeck/staged_check.toml` sets other limits.
+- A project can say how a turn ends: `at_turn_end = "commit"` or `"push"` below `[git]` in `.cdeck/project.toml` sends
+  Native back once for its own changes that git does not have, and `"report"` tells you what is left. Unset, nothing is
+  asked.
+- A session starts with `tmp/HANDOVER.md`, where a project keeps one, as claims that it has to check, and with what was
+  over its ceiling when the disk was measured last.
 - The rules that hold in every project are part of the program and need no Python: no force push, no branch, history or
   work thrown away without your word, no hosted build service, no second build folder and no build on a full disk, nothing
   from a confidential folder sent out, no guard lifted by the agent, a whole suite only at its time. They hold with
-  `CDECK_OPINIONS=off` too. `.cdeck/guard.toml`, `space.toml` and `test_scope.toml` set them for a project, and your own hooks
+  `CDECK_OPINIONS=off` too. No Python ships as a hook any more, and none is looked for when a session starts.
+  `.cdeck/guard.toml`, `space.toml` and `test_scope.toml` set them for a project, and your own hooks
   in any language run beside them as before.
 - Native runs every test there is once, when what was asked is built, and knows that by its log. A model had to put down a
   marker file and a list of its own for it, which cost six and more requests in a job. A line that was held back and is sent

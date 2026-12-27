@@ -48,7 +48,7 @@ async fn a_command_is_answered_without_a_model_which_never_hears_of_it() {
         ("/agents", "no children"),
         ("/tasks", "Nothing runs"),
         ("/diff", "changed no file"),
-        ("/hooks", "session_handover"),
+        ("/hooks", "No hook runs here"),
         ("/permissions", "commands may write in"),
         ("/memory", "/remember"),
         ("/mcp", "No MCP server"),
@@ -66,7 +66,7 @@ async fn a_command_is_answered_without_a_model_which_never_hears_of_it() {
     rig.say("go on").await;
     let words = rig.last_words();
     assert!(
-        !words.contains("frobnicate") && !words.contains("session_handover"),
+        !words.contains("frobnicate") && !words.contains("No hook runs"),
         "{words}"
     );
 }

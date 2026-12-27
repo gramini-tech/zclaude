@@ -265,7 +265,7 @@ pub fn markdown_in(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether a path pattern, such as `src/**/*.{ts,tsx}`, is about `path`.
-fn matches(pattern: &str, path: &Path) -> bool {
+pub(crate) fn matches(pattern: &str, path: &Path) -> bool {
     globset::GlobBuilder::new(pattern.trim_start_matches("./"))
         .literal_separator(true)
         .build()

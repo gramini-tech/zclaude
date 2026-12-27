@@ -1,6 +1,5 @@
 use super::*;
 use crate::native::opinion::rules::Area;
-use crate::native::tools::testkit::held;
 
 fn packed(files: &[(&str, &str)]) -> Vec<u8> {
     let mut payload = Vec::new();
@@ -71,7 +70,7 @@ fn the_shipped_pack_unpacks_and_every_text_of_ours_is_in_it() {
 }
 
 #[test]
-fn every_command_and_guard_that_ships_has_its_files() {
+fn every_command_that_ships_has_its_files() {
     let home = tempfile::tempdir().unwrap();
     install(home.path()).unwrap();
     let dir = home.path().join(FOLDER);
@@ -83,16 +82,6 @@ fn every_command_and_guard_that_ships_has_its_files() {
         let head = text(&dir.join(skill).join("SKILL.md"));
         assert!(head.starts_with("---\n") && head.contains("\ndescription:"));
     }
-    let ours = hooks(&dir, &[]).unwrap();
-    let mut guards = 0;
-    for (event, _, hook) in each_hook(&ours) {
-        for script in hook["args"].as_array().unwrap() {
-            let script = script.as_str().unwrap();
-            assert!(!script.contains("__"), "{event}: {script}");
-            guards += usize::from(Path::new(script).is_file());
-        }
-    }
-    assert!(guards >= 6, "{guards}: {ours}");
 }
 
 #[cfg(unix)]
@@ -134,80 +123,4 @@ fn the_short_name_follows_the_skill_that_won() {
     assert_eq!(found["review"].about, "theirs");
     assert!(!found["review"].offered);
     assert!(!found.contains_key("where"));
-}
-
-#[test]
-fn a_guard_that_the_person_already_runs_is_not_run_again() {
-    let home = tempfile::tempdir().unwrap();
-    let group = |matcher: &str, file: &str| json!({ "matcher": matcher, "hooks": [{ "type": "command", "command": "python3", "args": [file] }] });
-    let snippet = json!({ "hooks": {
-        "PreToolUse": [
-            group("Bash|PowerShell", "__AI_RULES__/hooks/scope_guard.py"),
-            group("Bash|WebFetch", "__SKILLS__/patent-builder/hooks/confidential_guard.py"),
-            group("Agent|Task", "__AI_RULES__/hooks/agent_cap.py"),
-        ],
-        "Stop": [{ "hooks": [{ "type": "command", "command": "python3", "args": ["__AI_RULES__/hooks/push_reminder.py"] }] }],
-    }});
-    install_from(&packed(&[(SNIPPET, &snippet.to_string())]), home.path()).unwrap();
-    let dir = home.path().join(FOLDER);
-    let theirs = json!({ "hooks": {
-        "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "command": "python3 \"/c/ai-rules/hooks/scope_guard.py\"" }] }],
-        "Stop": [{ "hooks": [{ "command": "python3", "args": ["/c/hooks/push_reminder.py"] }] }],
-    }});
-    let got = hooks(&dir, &[&theirs]).unwrap();
-    let before = got["hooks"]["PreToolUse"].as_array().unwrap();
-    assert_eq!(before.len(), 1, "{got}");
-    assert_eq!(before[0]["matcher"], "Bash|WebFetch");
-    assert_eq!(before[0]["hooks"][0]["command"], "python3");
-    let guard = before[0]["hooks"][0]["args"][0].as_str().unwrap();
-    assert!(
-        guard.starts_with(&*dir.to_string_lossy()) && !guard.contains("__"),
-        "{guard}"
-    );
-    assert!(got["hooks"].get("Stop").is_none());
-    let off = off(&got);
-    assert!(
-        off.contains("3.11") && off.contains("confidential_guard.py"),
-        "{off}"
-    );
-    assert!(!off.contains("scope_guard"), "{off}");
-    assert_eq!(hooks(&dir, &[&theirs, &snippet]), None);
-}
-
-#[test]
-fn the_handovers_guard_runs_where_there_is_something_to_hand_over() {
-    let project = tempfile::tempdir().unwrap();
-    let handover = "/pack/ai-rules/hooks/session_handover.py";
-    assert!(!has_work(handover, project.path()));
-    assert!(has_work(
-        "/pack/ai-rules/hooks/push_reminder.py",
-        project.path()
-    ));
-    std::fs::create_dir(project.path().join("tmp")).unwrap();
-    std::fs::write(project.path().join("tmp/HANDOVER.md"), "next: x").unwrap();
-    assert!(has_work(handover, project.path()));
-    // Native holds that one by its log, until a project has settings for it.
-    let tests = "/pack/ai-rules/hooks/test_scope.py";
-    assert!(!has_work(tests, project.path()));
-    std::fs::create_dir(project.path().join(".cdeck")).unwrap();
-    std::fs::write(project.path().join(".cdeck/test_scope.toml"), "").unwrap();
-    assert!(has_work(tests, project.path()));
-}
-
-#[cfg(unix)]
-#[test]
-fn an_old_python_is_passed_over() {
-    let bin = tempfile::tempdir().unwrap();
-    let fake = |name: &str, body: &str| {
-        let path = bin.path().join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        crate::accounts::fsx::set_mode(&path, 0o755).unwrap();
-    };
-    fake("python3", "echo /old; exit 1");
-    assert_eq!(held(python(bin.path().as_os_str())), None);
-    fake("python3.12", "echo /new/python");
-    assert_eq!(
-        held(python(bin.path().as_os_str())),
-        Some("/new/python".into())
-    );
 }

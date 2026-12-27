@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use regex::Regex;
 
+pub use self::sizes::Limits;
 use self::source::Line;
 use self::tree::Gone;
 use super::files::differs;
@@ -15,6 +16,7 @@ mod comments;
 mod files;
 mod proofs;
 mod shape;
+mod sizes;
 pub mod source;
 pub mod tree;
 mod values;
@@ -26,7 +28,23 @@ pub struct Change {
     pub path: String,
     /// `None` for a file that was not there.
     pub before: Option<String>,
+    /// Empty for a file that is no text, as `before` is.
     pub after: String,
+    /// How large it was and is.
+    pub bytes: (usize, usize),
+}
+
+impl Change {
+    #[must_use]
+    pub fn of_text(path: String, before: Option<String>, after: String) -> Self {
+        let bytes = (before.as_deref().map_or(0, str::len), after.len());
+        Self {
+            path,
+            before,
+            after,
+            bytes,
+        }
+    }
 }
 
 /// What stands against a change.
@@ -53,6 +71,14 @@ impl Found {
 /// How often each of some names stands in the whole tree as it is after the change.
 pub type Uses<'a> = &'a dyn Fn(&BTreeSet<&str>) -> BTreeMap<String, usize>;
 
+/// What a change is judged by.
+pub struct By<'a> {
+    /// What it was made to do, in the words of whoever asked for it.
+    pub asked: &'a str,
+    pub limits: &'a Limits,
+    pub uses: Uses<'a>,
+}
+
 /// A changed file, read.
 struct File<'a> {
     path: &'a str,
@@ -62,6 +88,7 @@ struct File<'a> {
     was: Vec<Line>,
     /// Numbers of the lines that are new, the first at 1.
     new: BTreeSet<usize>,
+    bytes: (usize, usize),
     is_created: bool,
     is_test: bool,
 }
@@ -86,6 +113,7 @@ fn files_of(changes: &[Change]) -> Vec<File<'_>> {
             lines: source::read(&change.path, &change.after),
             was: source::read(&change.path, change.before.as_deref().unwrap_or_default()),
             new,
+            bytes: change.bytes,
             is_created: change.before.is_none(),
             is_test: is_test(&change.path),
         };
@@ -105,6 +133,7 @@ impl File<'_> {
             lines: self.lines.clone(),
             was: vec![],
             new: self.new.split_off(&at),
+            bytes: (0, 0),
             is_created: self.is_created,
             is_test: true,
         };
@@ -181,6 +210,7 @@ struct Case<'a> {
     files: Vec<File<'a>>,
     /// The request, small.
     asked: String,
+    limits: &'a Limits,
     uses: Uses<'a>,
 }
 
@@ -208,7 +238,7 @@ fn product<'a, 'c>(case: &'c Case<'a>) -> impl Iterator<Item = &'c File<'a>> {
 
 type Rule = fn(&Case<'_>) -> Vec<Found>;
 
-const RULES: [Rule; 16] = [
+const RULES: [Rule; 17] = [
     comments::of_the_change,
     comments::placeholders,
     comments::again,
@@ -224,16 +254,18 @@ const RULES: [Rule; 16] = [
     proofs::same_but_for_values,
     files::unasked,
     files::never,
+    sizes::outgrown,
     words::of_a_change,
 ];
 
-/// What stands against `changes`, made to do what `asked` says. Blocking: it may read the tree.
+/// What stands against `changes`. Blocking: it may read the tree.
 #[must_use]
-pub fn judge(changes: &[Change], asked: &str, uses: Uses<'_>) -> Vec<Found> {
+pub fn judge(changes: &[Change], by: &By<'_>) -> Vec<Found> {
     let case = Case {
         files: files_of(changes),
-        asked: asked.to_lowercase(),
-        uses,
+        asked: by.asked.to_lowercase(),
+        limits: by.limits,
+        uses: by.uses,
     };
     let mut found: Vec<Found> = RULES.iter().flat_map(|rule| rule(&case)).collect();
     found.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));

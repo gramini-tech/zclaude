@@ -39,8 +39,8 @@ BIN, LIST = "skills.bin", "skills.list"
 SHIPPED = (
     "ai-rules/rules/*.md",
     "ai-rules/rules/packs/*.md",
-    "ai-rules/hooks/*.py",
-    "ai-rules/hooks/settings.snippet.json",
+    # The guards themselves are in the program; the gates below read this one file of theirs.
+    "ai-rules/hooks/portable.py",
     "ai-rules/gates/*.py",
     "ai-rules/gates/pre-commit",
     "ai-rules/templates/*.md",

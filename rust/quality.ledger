@@ -811,7 +811,6 @@ src/native/facts.rs SRP_STRUCTURAL SLM  in Leave::mode
 src/native/facts.rs VIOLATION logic + calls  in Git::first
 src/native/facts.rs VIOLATION logic + calls  in Roles::changed
 src/native/facts.rs VIOLATION logic + calls  in Sources::read
-src/native/facts.rs news: halstead.effort = 74852.1
 src/native/fence/landlock.rs restrict: nexits = 6.0
 src/native/fence/mod.rs Fence: nom = 23.0
 src/native/fence/mod.rs Fence: wmc = 42.0
@@ -829,14 +828,13 @@ src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router:
 src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::self: layer import rule
 src/native/gate/check.rs judge: halstead.effort = 67586.8
 src/native/gate/hooks.rs Hooks: nom = 24.0
-src/native/gate/hooks.rs Hooks: wmc = 71.0
-src/native/gate/hooks.rs Hooks::add_one: halstead.effort = 64780.2
-src/native/gate/hooks.rs Hooks::read: halstead.effort = 63419.0
+src/native/gate/hooks.rs Hooks: wmc = 68.0
+src/native/gate/hooks.rs Hooks::add_one: halstead.effort = 64079.3
 src/native/gate/hooks.rs Hooks::read: nargs = 6.0
-src/native/gate/hooks.rs Hooks::run: abc = 55.0
-src/native/gate/hooks.rs Hooks::run: cognitive = 21.0
-src/native/gate/hooks.rs Hooks::run: cyclomatic = 21.0
-src/native/gate/hooks.rs Hooks::run: halstead.effort = 95939.8
+src/native/gate/hooks.rs Hooks::run: abc = 50.6
+src/native/gate/hooks.rs Hooks::run: cognitive = 17.0
+src/native/gate/hooks.rs Hooks::run: cyclomatic = 19.0
+src/native/gate/hooks.rs Hooks::run: halstead.effort = 85290.5
 src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::fire
 src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::read
 src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::run
@@ -913,7 +911,6 @@ src/native/model.rs SRP_STRUCT Model: LCOM4=2
 src/native/model.rs VIOLATION logic + calls  in Model::ask
 src/native/model.rs VIOLATION logic + calls  in Model::one
 src/native/opinion/builtin.rs entries: nexits = 9.0
-src/native/opinion/builtin.rs hooks: halstead.effort = 64683.0
 src/native/opinion/builtin.rs install_from: halstead.effort = 85230.6
 src/native/opinion/builtin.rs install_from: nexits = 6.0
 src/native/opinion/builtin.rs unpack: nexits = 7.0
@@ -1010,8 +1007,8 @@ src/native/tools/task.rs VIOLATION logic + calls  in known
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
-src/native/turn.rs Loop: nom = 45.0
-src/native/turn.rs Loop: wmc = 123.0
+src/native/turn.rs Loop: nom = 44.0
+src/native/turn.rs Loop: wmc = 118.0
 src/native/turn.rs Loop::after: nexits = 6.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
@@ -1524,7 +1521,6 @@ src/service/models.rs Lister<'_>: wmc = 41.0
 src/service/models.rs REPEATED_MATCH Self
 src/service/models.rs SRP_STRUCT Catalogue: LCOM4=2
 src/service/models.rs SRP_STRUCT Model: LCOM4=2
-src/service/models.rs VIOLATION logic + calls  in limits
 src/service/models.rs resolve_model: halstead.effort = 63441.2
 src/service/phone.rs VIOLATION logic + calls  in run
 src/service/phone.rs VIOLATION logic + calls  in set_up

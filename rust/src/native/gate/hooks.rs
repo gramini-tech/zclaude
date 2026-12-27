@@ -1,7 +1,6 @@
 //! The person's hooks, as Claude Code runs them: the same settings, the same JSON in and out, the
 //! same names of tools. A guard that fails refuses: what it would have said is not known.
 
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -10,7 +9,6 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use regex::Regex;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
 
 use super::act::Act;
 use super::rules::Rule;
@@ -18,7 +16,6 @@ use crate::model::proc;
 use crate::native::boot::Places;
 use crate::native::boot::settings::{Settings, json_file};
 use crate::native::boot::skills::Plugin;
-use crate::native::opinion::builtin;
 use crate::native::shell_env;
 use crate::native::tools::shell::ShellEnv;
 
@@ -181,8 +178,6 @@ struct Hook {
 enum By {
     Settings,
     Plugin(PathBuf),
-    /// It ships with cdeck, and runs in the Python that is found.
-    Us,
 }
 
 /// All hooks of a session, and what each is told of it.
@@ -191,31 +186,12 @@ pub struct Hooks {
     all: Vec<Hook>,
     /// What cannot be run here, a line each.
     pub notes: Vec<String>,
-    /// What there is to say when no Python is found for the guards that ship.
-    off: Option<String>,
     who: Who,
     log: PathBuf,
     cwd: PathBuf,
     root: PathBuf,
     config: PathBuf,
     env: Arc<ShellEnv>,
-}
-
-/// The Python that runs the guards which ship with cdeck, looked for once on each `PATH`. It waits
-/// for the person's shell and then for programs to start.
-async fn python(env: &ShellEnv) -> Option<PathBuf> {
-    static FOUND: Mutex<Option<(OsString, Option<PathBuf>)>> = Mutex::const_new(None);
-    let mut vars = shell_env::wait(env).await?.iter();
-    let (_, path) = vars.find(|(name, _)| name.eq_ignore_ascii_case("PATH"))?;
-    let mut found = FOUND.lock().await;
-    if let Some((of, python)) = &*found
-        && of == path
-    {
-        return python.clone();
-    }
-    let python = builtin::python(path).await;
-    *found = Some((path.clone(), python.clone()));
-    python
 }
 
 impl Hooks {
@@ -255,22 +231,19 @@ impl Hooks {
             }
         }
         files.extend(plugged.iter().map(|(value, by)| (value, by.clone())));
-        let theirs: Vec<&Value> = files.iter().map(|(file, _)| *file).collect();
-        if let Some(ours) = builtin::hooks(&at.home.join(builtin::FOLDER), &theirs) {
-            hooks.add(&ours, &By::Us);
-            hooks.off = Some(builtin::off(&ours));
-        }
         for (file, by) in files {
             hooks.add(file, &by);
         }
         hooks
     }
 
-    /// Why the guards that ship are off, if they are. It waits; what it finds is there for the
-    /// guards that run later.
-    pub async fn guards_off(&self) -> Option<String> {
-        let note = self.off.clone()?;
-        python(&self.env).await.is_none().then_some(note)
+    /// Whether the person runs a guard of this name by themself at this moment: then cdeck does not
+    /// say the same again.
+    #[must_use]
+    pub fn run_a(&self, script: &str, event: &str) -> bool {
+        let names = |text: &String| text.contains(script);
+        let mut all = self.all.iter().filter(|h| h.event == event);
+        all.any(|h| names(&h.command) || h.args.iter().flatten().any(names))
     }
 
     fn add(&mut self, file: &Value, by: &By) {
@@ -304,7 +277,7 @@ impl Hooks {
             let text = text.replace("${CLAUDE_PROJECT_DIR}", &self.root.to_string_lossy());
             match by {
                 By::Plugin(at) => text.replace("${CLAUDE_PLUGIN_ROOT}", &at.to_string_lossy()),
-                By::Settings | By::Us => text,
+                By::Settings => text,
             }
         };
         let args = hook.get("args").and_then(Value::as_array);
@@ -340,10 +313,6 @@ impl Hooks {
             .filter(|h| match (&h.only, act) {
                 (Some(rule), Some(act)) => rule.fits(act, &self.cwd),
                 _ => true,
-            })
-            .filter(|h| {
-                let mut args = h.args.iter().flatten();
-                h.by != By::Us || args.all(|arg| builtin::has_work(arg, &self.root))
             })
             .collect()
     }
@@ -402,16 +371,8 @@ impl Hooks {
     }
 
     async fn run(&self, hook: &Hook, input: &str) -> Heard {
-        let program = if hook.by == By::Us {
-            let Some(python) = python(&self.env).await else {
-                return Heard::default();
-            };
-            python
-        } else {
-            PathBuf::from(&hook.command)
-        };
         let mut command = if let Some(args) = &hook.args {
-            let mut command = Command::new(program);
+            let mut command = Command::new(&hook.command);
             command.args(args);
             command
         } else {
@@ -541,8 +502,6 @@ fn said(event: &str, stdout: &str) -> Heard {
 #[cfg(unix)]
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::native::boot::testkit::{Scratch, scratch};
     use crate::native::tools::testkit::held;
@@ -616,42 +575,6 @@ mod tests {
         let after = held(hooks.fire(AFTER, "Bash", None, "auto", &json!({})));
         assert_eq!((after.decision, after.notes.len()), (None, 1));
         assert_eq!(hooks.notes.len(), 1);
-    }
-
-    #[test]
-    fn the_guards_that_ship_run_in_the_python_that_is_found_and_are_named_when_there_is_none() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let at = scratch("");
-        let guard = |file: &str| {
-            json!({ "hooks": [{ "type": "command", "command": "python3",
-            "args": [format!("__AI_RULES__/hooks/{file}")] }] })
-        };
-        let shipped = json!({ "hooks": { "SessionStart": [guard("session_handover.py"), guard("other.py")] } });
-        let pack = at.places.home.join(builtin::FOLDER).join(builtin::SNIPPET);
-        std::fs::create_dir_all(pack.parent().unwrap()).unwrap();
-        std::fs::write(&pack, shipped.to_string()).unwrap();
-        let bin = at.places.home.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let start = |path: &Path| {
-            let env: Arc<ShellEnv> = Arc::default();
-            env.set(vec![("PATH".into(), path.into())]).unwrap();
-            let settings = Settings::read(&at.places).unwrap();
-            let hooks = Hooks::read(&settings, &[], &at.places, &"s".into(), "/log".into(), env);
-            let heard = held(hooks.fire(START, "startup", None, "auto", &json!({})));
-            (heard.context, held(hooks.guards_off()))
-        };
-        let (said, off) = start(&bin);
-        assert_eq!(said, Vec::<String>::new());
-        assert!(off.unwrap().contains("other.py, session_handover.py"));
-        let python = at.places.home.join("python3.12");
-        let script = "#!/bin/sh\n[ \"$1\" = -I ] && echo \"$0\" || echo \"ran ${1##*/}\"\n";
-        std::fs::write(&python, script).unwrap();
-        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(start(&at.places.home), (vec!["ran other.py".into()], None));
-        std::fs::create_dir_all(at.places.root.join("tmp")).unwrap();
-        std::fs::write(at.places.root.join("tmp/HANDOVER.md"), "next: x").unwrap();
-        let both = vec!["ran session_handover.py".into(), "ran other.py".into()];
-        assert_eq!(start(&at.places.home), (both, None));
     }
 
     #[test]

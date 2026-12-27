@@ -1,19 +1,13 @@
-//! The skills, rules and guards that ship with cdeck: a pack in the binary, unpacked into a folder
+//! The skills and rules that ship with cdeck: a pack in the binary, unpacked into a folder
 //! of cdeck's own, and the commands that are made of it. A skill of the same name in the
 //! person's folder or the project comes before the one here.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::path::{Component, Path};
 
-use futures_util::stream::{self, StreamExt as _};
-use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::model::paths::hex;
-use crate::model::proc;
 use crate::native::boot::skills::Skill;
 
 /// The folder below the cdeck home. cdeck writes it whole: nobody else keeps anything there.
@@ -23,9 +17,6 @@ const VERSION: &str = ".version";
 const MAGIC: &[u8] = b"CDSK1\n";
 /// No pack of ours comes near this; a larger one is damaged.
 const UNPACKED_MAX: usize = 32 * 1024 * 1024;
-const PROBE: Duration = Duration::from_secs(10);
-/// The guards' registrations, as the skills repository writes them for Claude Code.
-pub const SNIPPET: &str = "ai-rules/hooks/settings.snippet.json";
 /// The rules, one file an area.
 pub const RULES: &str = "ai-rules/rules";
 /// What a skill made for itself beside its files, and keeps.
@@ -296,145 +287,6 @@ pub fn alias(found: &mut BTreeMap<String, Skill>) {
             found.insert(name.to_owned(), skill);
         }
     }
-}
-
-/// The names of the guards that a hook entry runs: `*.py` in a `hooks` folder.
-fn guards_of(hook: &Value) -> Vec<&str> {
-    let args = hook.get("args").and_then(Value::as_array);
-    let texts = hook
-        .get("command")
-        .into_iter()
-        .chain(args.into_iter().flatten());
-    let words = texts
-        .filter_map(Value::as_str)
-        .flat_map(|text| text.split([' ', '"', '\'']));
-    words
-        .filter_map(|word| {
-            let (folder, file) = word.rsplit_once(['/', '\\'])?;
-            let is_script = Path::new(file).extension().is_some_and(|e| e == "py");
-            (is_script && folder.ends_with("hooks")).then_some(file)
-        })
-        .collect()
-}
-
-/// Each hook entry of a settings file, with the moment it is for.
-fn each_hook(file: &Value) -> impl Iterator<Item = (&str, &Value, &Value)> {
-    let events = file.get("hooks").and_then(Value::as_object);
-    events.into_iter().flatten().flat_map(|(event, groups)| {
-        let groups = groups.as_array().into_iter().flatten();
-        groups.flat_map(move |group| {
-            let hooks = group.get("hooks").and_then(Value::as_array);
-            let hooks = hooks.into_iter().flatten();
-            hooks.map(move |hook| (event.as_str(), group, hook))
-        })
-    })
-}
-
-/// Guards of the pack that Native holds by itself: `task` takes no ninth child and none without
-/// its outcome, evidence and tier.
-const HELD: &[&str] = &["agent_cap.py"];
-
-/// The guards that ship, as a settings file, without [`HELD`] and those that `theirs` (settings and plugin
-/// files) run already at the same moment; `None` when none is left. `dir` is the unpacked folder.
-/// Their command is `python3`, for which the caller puts the one that [`python`] finds.
-#[must_use]
-pub fn hooks(dir: &Path, theirs: &[&Value]) -> Option<Value> {
-    let snippet = std::fs::read(dir.join(SNIPPET)).ok();
-    let snippet: Value = snippet
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let is_theirs = |event: &str, guard: &str| {
-        let mut all = theirs.iter().flat_map(|file| each_hook(file));
-        all.any(|(at, _, hook)| at == event && guards_of(hook).contains(&guard))
-    };
-    let left: Vec<_> = each_hook(&snippet)
-        .filter(|(event, _, hook)| {
-            let guards = guards_of(hook);
-            !guards
-                .iter()
-                .any(|g| HELD.contains(g) || is_theirs(event, g))
-        })
-        .collect();
-    if left.is_empty() {
-        return None;
-    }
-    let placed = |text: &str| {
-        text.replace("__AI_RULES__", &dir.join("ai-rules").to_string_lossy())
-            .replace("__SKILLS__", &dir.to_string_lossy())
-    };
-    let mut events: Map<String, Value> = Map::new();
-    for (event, group, hook) in left {
-        let mut hook = hook.clone();
-        for arg in hook
-            .get_mut("args")
-            .and_then(Value::as_array_mut)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(text) = arg.as_str() {
-                *arg = placed(text).into();
-            }
-        }
-        let matcher = group.get("matcher").cloned().unwrap_or_else(|| json!(""));
-        let of = events.entry(event).or_insert_with(|| json!([]));
-        if let Some(of) = of.as_array_mut() {
-            of.push(json!({ "matcher": matcher, "hooks": [hook] }));
-        }
-    }
-    Some(json!({ "hooks": events }))
-}
-
-/// What is said when the guards of the file that [`hooks`] made have no Python.
-#[must_use]
-pub fn off(ours: &Value) -> String {
-    let mut guards: Vec<&str> = each_hook(ours).flat_map(|(_, _, h)| guards_of(h)).collect();
-    guards.sort_unstable();
-    guards.dedup();
-    format!(
-        "There is no Python 3.11 or newer on the PATH, so these guards are off: {}.",
-        guards.join(", ")
-    )
-}
-
-/// Whether a guard that ships has anything to say in this project. The handover's only prints
-/// its two files, and at a session's start a person waits for it. What the test guard holds,
-/// Native's gate holds by the log (04.2), so it runs where a project has given it settings.
-#[must_use]
-pub fn has_work(script: &str, root: &Path) -> bool {
-    let reads: &[&str] = match script.rsplit(['/', '\\']).next() {
-        Some("session_handover.py") => &["tmp/HANDOVER.md", ".cdeck/space.toml"],
-        Some("test_scope.py") => &[".cdeck/test_scope.toml"],
-        _ => return true,
-    };
-    reads.iter().any(|file| root.join(file).is_file())
-}
-
-/// A Python of 3.11 or newer on `path`, as the program itself and not a shim.
-#[must_use]
-pub async fn python(path: &OsStr) -> Option<PathBuf> {
-    let probe = "import sys; print(sys.executable); sys.exit(sys.version_info < (3, 11))";
-    let end = std::env::consts::EXE_SUFFIX;
-    let names = [
-        "python3",
-        "python3.14",
-        "python3.13",
-        "python3.12",
-        "python3.11",
-        "python",
-    ];
-    let folders: Vec<PathBuf> = std::env::split_paths(path).collect();
-    let programs = names
-        .iter()
-        .flat_map(|name| folders.iter().map(move |d| d.join(format!("{name}{end}"))));
-    let programs = programs.filter(|program| program.is_file());
-    let asked = stream::iter(programs.collect::<Vec<_>>()).filter_map(|program| async move {
-        let mut ask = Command::new(program);
-        ask.args(["-I", "-c", probe]);
-        let ran = proc::awaited(ask, None, PROBE).await.ok()?;
-        let found = ran.stdout.trim();
-        (ran.ok && !found.is_empty()).then(|| PathBuf::from(found))
-    });
-    std::pin::pin!(asked).next().await
 }
 
 #[cfg(test)]

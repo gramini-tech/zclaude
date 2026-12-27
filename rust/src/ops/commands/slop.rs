@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::native::clean::tree::Of;
-use crate::native::clean::{Found, judge, words};
+use crate::native::clean::{By, Found, Limits, judge, words};
 use crate::native::undo;
 
 pub fn run(parsed: &Parsed) -> Outcome {
@@ -23,7 +23,7 @@ pub fn run(parsed: &Parsed) -> Outcome {
         }
     };
     show(&found, parsed.flag("json"));
-    Ok(if found.is_empty() {
+    Ok(if found.iter().all(|one| one.may_stay) {
         exit::OK
     } else {
         exit::INTERNAL
@@ -45,16 +45,26 @@ fn of(name: Option<&str>, asked: &str) -> Result<Vec<Found>, CliError> {
         .and_then(|of| of.changes(&top).map(|changes| (of, changes)));
     let unknown = || CliError::usage("Git knows no such commit here.");
     let (of, changes) = changes.ok_or_else(unknown)?;
-    Ok(judge(&changes, asked, &|names| of.uses(&top, names)))
+    let by = By {
+        asked,
+        limits: &Limits::of(&top),
+        uses: &|names| of.uses(&top, names),
+    };
+    Ok(judge(&changes, &by))
 }
 
 fn show(found: &[Found], as_json: bool) {
     for one in found {
         if as_json {
-            let line = json!({"path": one.path, "line": one.line, "rule": one.rule, "kind": one.kind, "what": one.what});
+            let line = json!({"path": one.path, "line": one.line, "rule": one.rule, "kind": one.kind, "what": one.what, "may_stay": one.may_stay});
             cli::out(&line.to_string());
         } else {
-            cli::out(&one.line());
+            let doubt = if one.may_stay {
+                " It may have its reason."
+            } else {
+                ""
+            };
+            cli::out(&format!("{}{doubt}", one.line()));
         }
     }
 }

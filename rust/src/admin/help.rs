@@ -143,10 +143,11 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   that tell of the change or say the code again, copied blocks,
                                   values without a name, settings and names that nothing uses,
                                   dropped errors, tests that differ only in their values, leftovers,
-                                  keys, and prose that sounds like a model. Without a commit it is
-                                  what git has not taken in yet. It ends with 1 when it finds
-                                  something, so a commit hook can ask it. Native asks it before each
-                                  commit and at the end of a turn
+                                  keys, files that became too large, and prose that sounds like a
+                                  model. Without a commit it is what git has not taken in yet. It
+                                  ends with 1 when something has to go, so a commit hook can ask it;
+                                  what may have its reason is said and holds nothing back. Native
+                                  asks it before each commit and at the end of a turn
   cdeck slop message <file>     the same of a commit's message or a text
 
   What a project teaches is kept in its .cdeck/ folder, or in cdeck's own where you have never

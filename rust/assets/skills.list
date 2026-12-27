@@ -1,29 +1,20 @@
-# pack 9de85d4587ccda83, 315 files; made by rust/bench/skills.py, not edited by hand
+# pack 3b88e7766e59837e, 306 files; made by rust/bench/skills.py, not edited by hand
 ai-rules/gates/open_counts.py	3081	d09b2df0cc26f0f1
 ai-rules/gates/pre-commit	1158	9b5e9f37ee92bd9e
 ai-rules/gates/size_budget.py	6119	d58deb3aa62706a1
 ai-rules/gates/space.py	21404	1b1fd4bebd60afa3
 ai-rules/gates/staged_check.py	11077	1dd09491c5c424a1
-ai-rules/hooks/agent_cap.py	12312	d654b9510497ddeb
 ai-rules/hooks/portable.py	3711	1340dcb368c5b10e
-ai-rules/hooks/push_reminder.py	6300	264e3da8de4cc9c1
-ai-rules/hooks/scope_guard.py	23999	52efc4aaf252df17
-ai-rules/hooks/session_handover.py	4498	c4bf609071e765b1
-ai-rules/hooks/settings.snippet.json	2918	120afcb0ed19e2e7
-ai-rules/hooks/shellparse.py	11511	467cbde6ae7d9678
-ai-rules/hooks/space_guard.py	7585	4b278cac4feb0d6c
-ai-rules/hooks/test_scope.py	15251	f0144533830f4368
-ai-rules/hooks/write_fence.py	8376	28bdb96383a3a5bc
 ai-rules/rules/00-principles.md	5613	fc666ff15ab252e7
 ai-rules/rules/01-working-method.md	9739	a05c3f9547191dab
-ai-rules/rules/02-code-and-architecture.md	13390	c76828e84b2507d9
+ai-rules/rules/02-code-and-architecture.md	14087	5daaf452d6b189dc
 ai-rules/rules/03-data-correctness.md	7082	72c1bd501d11a5cc
-ai-rules/rules/04-testing.md	9778	970b9814356a3c8f
+ai-rules/rules/04-testing.md	9995	84fa5994a129fdb8
 ai-rules/rules/05-git-and-release.md	8928	87ff30c2217356f3
 ai-rules/rules/06-agents.md	6500	4367d07ab7a28d1b
 ai-rules/rules/07-environment.md	11057	e66031debf5c2e29
 ai-rules/rules/08-debugging-and-incidents.md	8410	1534528ba7e2952a
-ai-rules/rules/09-writing.md	5880	dc173e5bd7e5cad6
+ai-rules/rules/09-writing.md	6477	f807d65fbc273132
 ai-rules/rules/10-memory-and-handover.md	4285	5c21ba750f8f6328
 ai-rules/rules/11-security-and-privacy.md	6494	39102d3439b42040
 ai-rules/rules/12-ui-verification.md	8043	f04b92827ff2ac6f

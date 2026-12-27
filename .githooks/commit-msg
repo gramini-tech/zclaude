@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The words of a commit, by the rules that every text here keeps. Skip with CDECK_SKIP_HOOKS=1.
+set -euo pipefail
+[ -n "${CDECK_SKIP_HOOKS:-}" ] && exit 0
+message=$1
+cd "$(git rev-parse --show-toplevel)"
+sh scripts/slop.sh message "$message"

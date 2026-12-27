@@ -23,6 +23,8 @@ use super::tools::{Cx, shown_path};
 use crate::session::event::Body;
 use crate::session::ids::PileId;
 
+mod start;
+
 /// A server's own words, and those of one instruction file that changed: at most this much.
 const WORDS_MAX: usize = 4 * 1024;
 /// What is said of all roles together.
@@ -91,59 +93,61 @@ static ALL: [&dyn Fact; 10] = [
 /// The events that tell what is new against `told`, the last values of this window.
 #[must_use]
 pub fn news(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
-    let mut news: Vec<Body> = ALL
-        .iter()
-        .filter_map(|fact| {
-            let was = told
-                .get(fact.key())
-                .filter(|was| **was != Value::Bool(false));
-            let now = fact.read(here);
-            let text = match (was, &now) {
-                (None, Some(now)) => fact.first(now, here),
-                (Some(was), Some(now)) if was != now => fact.changed(was, now, here),
-                (Some(was), None) => fact.gone(was),
-                _ => return None,
-            };
-            // `false` stands for what is no longer there: nothing would not be remembered.
-            Some(tell(
-                fact.key(),
-                now.unwrap_or(Value::Bool(false)),
-                text,
-                None,
-            ))
-        })
-        .collect();
+    let facts = ALL.iter().filter_map(|fact| differing(*fact, told, here));
+    let mut news: Vec<Body> = facts.collect();
+    news.extend(start::handed(here, told.contains_key(start::KEY)));
     nested(told, here, &mut news);
-    let cwd = &here.cx.cwd;
-    for one in here.cx.files.news() {
-        let (path, lines) = (one.path, one.lines);
-        let name = shown_path(cwd, &path);
+    news.extend(rewritten(here));
+    news.append(&mut jobs(here.cx));
+    news.extend(met(told, here));
+    news
+}
+
+fn differing(fact: &dyn Fact, told: &BTreeMap<String, Value>, here: &Here<'_>) -> Option<Body> {
+    let was = told
+        .get(fact.key())
+        .filter(|was| **was != Value::Bool(false));
+    let now = fact.read(here);
+    let text = match (was, &now) {
+        (None, Some(now)) => fact.first(now, here),
+        (Some(was), Some(now)) if was != now => fact.changed(was, now, here),
+        (Some(was), None) => fact.gone(was),
+        _ => return None,
+    };
+    // `false` stands for what is no longer there: nothing would not be remembered.
+    let now = now.unwrap_or(Value::Bool(false));
+    Some(tell(fact.key(), now, text, None))
+}
+
+/// Files that were read and are now others.
+fn rewritten(here: &Here<'_>) -> Vec<Body> {
+    let files = here.cx.files.news().into_iter().map(|one| {
+        let name = shown_path(&here.cx.cwd, &one.path);
         let who = if one.is_ours {
             "A command of yours"
         } else {
             "Somebody else"
         };
-        let text = if path.exists() {
+        let is_there = one.path.exists();
+        let text = if is_there {
             format!("{who} has changed {name} since you read it.")
         } else {
             format!("{who} has removed {name}.")
         };
-        news.push(tell(
-            "file",
-            Value::Null,
-            text,
-            lines.filter(|_| path.exists()),
-        ));
-    }
-    news.append(&mut jobs(here.cx));
-    for (name, words) in here.cx.more.met() {
+        tell("file", Value::Null, text, one.lines.filter(|_| is_there))
+    });
+    files.collect()
+}
+
+/// What servers that were met for the first time say of themselves.
+fn met(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
+    let met = here.cx.more.met().into_iter();
+    let new = met.filter_map(|(name, words)| {
         let key = format!("server.{name}");
-        if !told.contains_key(&key) {
-            let text = format!("What the MCP server {name} says about its tools:");
-            news.push(tell(&key, json!(true), text, Some(cut(&words))));
-        }
-    }
-    news
+        let text = format!("What the MCP server {name} says about its tools:");
+        (!told.contains_key(&key)).then(|| tell(&key, json!(true), text, Some(cut(&words))))
+    });
+    new.collect()
 }
 
 /// Instructions that belong to files that were just read.
@@ -753,6 +757,27 @@ mod tests {
             }
             said
         }
+    }
+
+    #[test]
+    fn what_an_earlier_session_left_is_told_as_a_claim_and_what_this_one_writes_is_not() {
+        let mut rig = Rig::new();
+        rig.at.work("tmp/HANDOVER.md", "next: the parser");
+        rig.at.work(".cdeck/space.toml", "");
+        let now = super::super::wake::now_ms() / 1000;
+        let measured = json!({ "at": now - 3600, "over": ["target: 90 GiB, ceiling 10"] });
+        rig.at.work("tmp/space.json", &measured.to_string());
+        let said = rig.tell().into_iter().find(|s| s.starts_with("handed"));
+        let said = said.unwrap();
+        for part in ["Each line is a claim", "next: the parser", "target: 90 GiB"] {
+            assert!(said.contains(part), "{said}");
+        }
+        rig.at.work("tmp/HANDOVER.md", "next: something else");
+        assert!(!rig.tell().iter().any(|s| s.starts_with("handed")));
+        let mut empty = Rig::new();
+        empty.tell();
+        empty.at.work("tmp/HANDOVER.md", "mine");
+        assert!(!empty.tell().iter().any(|s| s.starts_with("handed")));
     }
 
     #[test]

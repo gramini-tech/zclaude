@@ -44,16 +44,16 @@ impl Of {
         Some(Self::Between(from, to))
     }
 
-    /// The text of a file on one side of it.
-    fn text(&self, root: &Path, path: &str, is_after: bool) -> Option<String> {
+    /// A file on one side of it.
+    fn bytes(&self, root: &Path, path: &str, is_after: bool) -> Option<Vec<u8>> {
         let at = match (self, is_after) {
-            (Self::Now, true) => return std::fs::read_to_string(root.join(path)).ok(),
+            (Self::Now, true) => return std::fs::read(root.join(path)).ok(),
             (Self::Staged, true) => format!(":{path}"),
             (Self::Now | Self::Staged, false) => format!("HEAD:{path}"),
             (Self::Between(from, _), false) => format!("{from}:{path}"),
             (Self::Between(_, to), true) => format!("{to}:{path}"),
         };
-        String::from_utf8(git(root, &["cat-file", "blob", &at], LIMIT)?).ok()
+        git(root, &["cat-file", "blob", &at], LIMIT)
     }
 
     fn listed(&self, root: &Path) -> Option<Vec<(String, Option<String>)>> {
@@ -91,17 +91,18 @@ impl Of {
         Some(found)
     }
 
-    /// Each file that is new or other than before; what is no text is left out.
+    /// Each file that is new or other than before; what is no text has only its size.
     #[must_use]
     pub fn changes(&self, root: &Path) -> Option<Vec<Change>> {
         let listed = self.listed(root)?.into_iter();
         let changes = listed.filter_map(|(path, was)| {
-            let after = self.text(root, &path, true)?;
-            let before = was.map(|was| self.text(root, &was, false).unwrap_or_default());
+            let after = self.bytes(root, &path, true)?;
+            let before = was.map(|was| self.bytes(root, &was, false).unwrap_or_default());
             Some(Change {
                 path,
-                before,
-                after,
+                bytes: (before.as_ref().map_or(0, Vec::len), after.len()),
+                before: before.map(text),
+                after: text(after),
             })
         });
         Some(changes.collect())
@@ -131,6 +132,10 @@ impl Of {
         }
         uses
     }
+}
+
+fn text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_default()
 }
 
 /// Lines that a change takes away: what stands elsewhere in the same change was moved.

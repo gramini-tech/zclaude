@@ -97,7 +97,7 @@ An ACP agent's session has these `key`s of `told`: `agent` (what it is and what 
 session it keeps for this one), `plan` (a block of `steps`), `usage`, `notice`, `agent.update` (something it said that
 this version does not know, whole) and `set.<option>` (an option that was not set, and why).
 
-Native has eleven kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what
+Native has thirteen kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what
 a child was given: `{"outcome","evidence","paths","role?","check?","up_to?"}`, `up_to` being the strongest tier it may go on at. `check` in its log says how the command of its
 brief ended (`{"ran","ok"}`), each time that it was run. `child.<id>` in its parent's log says that it was started
 (`{"outcome","role","paths"}`), that it was told something more (`{"outcome"}`) or, with a value of `false`, that
@@ -105,7 +105,8 @@ nothing more is waited for. `unheard` names the children at work when the person
 that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck rules` counts them.
 `stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands. `area.<name>` is a rule file, or a rule of the project by
 its path, that was told because its subject came up, with the `value` `"left out"` where this window goes without it;
-`untold.<path>`, right after `window`, names a rule that this window goes without. `goal` is what the person set with
+`untold.<path>`, right after `window`, names a rule that this window goes without. `handed` is what an earlier
+session left, told once a window, and `kept` what a turn left outside git. `goal` is what the person set with
 `/goal` (`{"off":true}` once it is met, given up or cleared), `goal.round` a look at it that sent the model back to work, and
 `forked` the session that this one is a copy of.
 
@@ -132,6 +133,15 @@ is taken from what the person said, never from what the agent wrote. Claude Code
 | before a build | a second build folder, room on the disk | `.cdeck/space.toml`: `[[build]]`, `min_free_gib` |
 | before a test run | whether every test may run yet | `.cdeck/test_scope.toml`: `[[wide]]`, `[[allow]]` |
 | before a commit, at the end of a turn | the change itself, by the rules that `cdeck slop` shows | the request: what it names may be there |
+| at the end of a turn | what the session changed and git, or its remote, does not have | `.cdeck/project.toml`: `at_turn_end` below `[git]` |
+| when a session starts | the handover of the last one, and what is over its ceiling on the disk | `tmp/HANDOVER.md`; `.cdeck/space.toml` |
+| before a commit | a file that the change makes too large or too long | `.cdeck/staged_check.toml`: `max_file_kib`, `big_file_allow`, `[file_lines]`, `exclude` |
+
+`at_turn_end` is `report` (you are told what is left), `commit` (Native is sent back once to commit) or `push` (and to
+push). Without it nothing is asked. A child leaves git to the session that started it.
+
+All of this is part of the program: no Python is run for it, and none ships as a hook. Hooks of your own, in any
+language, run beside it. One named `session_handover.py` or `push_reminder.py` says those two things in Native's place.
 
 A finding has a rule's number, a file and a line. One that is certain holds the commit back until it is gone. One that may be
 meant holds it back once; what is still there at the end of the turn goes on the session's list.

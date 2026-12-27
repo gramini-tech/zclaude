@@ -27,6 +27,7 @@ pub mod checks;
 pub mod claims;
 pub mod clean;
 pub mod gates;
+pub mod kept;
 pub mod playbook;
 pub mod prose;
 pub mod rules;

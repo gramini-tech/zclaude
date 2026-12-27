@@ -7,7 +7,7 @@ use std::path::Path;
 use super::checks::Note;
 use super::{Wants, Work, asked, is_scratch, words};
 use crate::native::clean::tree::Of;
-use crate::native::clean::{Change, Found, judge, words as prose};
+use crate::native::clean::{By, Change, Found, Limits, judge, words as prose};
 use crate::native::command::parts;
 use crate::native::tools::resolve;
 use crate::native::undo;
@@ -19,7 +19,7 @@ use crate::session::reading::Glance;
 /// As many are told at once; what is left comes up at the next look.
 const TOLD: usize = 12;
 
-fn is_commit(part: &str) -> bool {
+pub(super) fn is_commit(part: &str) -> bool {
     words(part).starts_with(&["git".into(), "commit".into()])
 }
 
@@ -54,7 +54,7 @@ fn quoted(command: &str) -> Option<String> {
 }
 
 /// The files that this session changed, below `top`.
-fn own(work: &Work<'_>, top: &Path) -> BTreeSet<String> {
+pub(super) fn own(work: &Work<'_>, top: &Path) -> BTreeSet<String> {
     let touched = work.steps().iter().flat_map(|step| step.touched);
     let paths = touched.filter_map(|t| {
         let path = work.cwd.join(&t.path);
@@ -101,9 +101,16 @@ fn uncommitted(work: &Work<'_>, top: &Path, parts: &[String]) -> Vec<Found> {
     changes.retain(|c| own.contains(&c.path) && (takes_all || !is_scratch(&c.path)));
     let staged = Of::Staged.changes(top).unwrap_or_default().into_iter();
     changes.extend(staged.filter(|c| !takes_all && is_scratch(&c.path) && own.contains(&c.path)));
-    judge(&changes, &asked::words(work), &|names| {
-        Of::Now.uses(top, names)
-    })
+    judged(work, top, &changes)
+}
+
+fn judged(work: &Work<'_>, root: &Path, changes: &[Change]) -> Vec<Found> {
+    let by = By {
+        asked: &asked::words(work),
+        limits: &Limits::of(root),
+        uses: &|names| Of::Now.uses(root, names),
+    };
+    judge(changes, &by)
 }
 
 /// Whether a `git add` takes in whatever is there.
@@ -139,19 +146,13 @@ fn of_the_turn(work: &Work<'_>) -> Vec<Change> {
         .filter_map(|(path, (before, after, is_gone))| {
             let is_ours = !is_gone && !is_scratch(path) && Path::new(path).is_relative();
             let after = after.filter(|_| is_ours)?;
-            Some(Change {
-                path: path.to_owned(),
-                before,
-                after,
-            })
+            Some(Change::of_text(path.to_owned(), before, after))
         });
     changes.collect()
 }
 
 fn found_now(work: &Work<'_>) -> Vec<Found> {
-    let changes = of_the_turn(work);
-    let uses = |names: &BTreeSet<&str>| Of::Now.uses(work.cwd, names);
-    judge(&changes, &asked::words(work), &uses)
+    judged(work, work.cwd, &of_the_turn(work))
 }
 
 /// What a turn that would end has to mend first; each is told once.
