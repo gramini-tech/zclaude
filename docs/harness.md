@@ -285,6 +285,11 @@ what was run and what came of it, and not what the session's model says of itsel
 times before a person has to say something. `/fork` makes a session of its own out of the log up to here. An unknown
 name is answered with that; a path is a prompt.
 
+### Searches
+
+`grep` in a command of Native's is a function of bash that leaves out `.git`, `.venv` and `node_modules`, unless the
+search names one of them or says itself what to leave out.
+
 ### In doubt
 
 Native's text tells the model to look up what changes outside the project before it goes by what it remembers, and to run

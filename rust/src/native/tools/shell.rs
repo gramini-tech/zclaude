@@ -34,6 +34,7 @@ const SECONDS_DEFAULT: u64 = 120;
 /// How long a stopped command gets before the call returns without it.
 const STOP_WAIT: Duration = Duration::from_secs(4);
 
+mod grep;
 mod running;
 mod shown;
 
@@ -59,7 +60,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. All output is kept under a number, such as #12; you are shown its start and end. `from` gives a kept output to the command as its input. A command that is still running after `seconds` (120 unless given) goes on in the background, and so does one started with `background`: you are told when it ends, so do not poll. `job` with `wait` waits up to that many seconds for one, with `stop` ends it. A command can write only in the project and the other folders you were told of; one that must write elsewhere says why in `outside`, and the user may be asked."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. All output is kept under a number, such as #12; you are shown its start and end. A command that is still running after `seconds` (120 unless given) goes on in the background, and so does one started with `background`: you are told when it ends, so do not poll. `job` with `wait` waits up to that many seconds for one, with `stop` ends it. A command can write only in the project and the other folders you were told of; one that must write elsewhere says why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
     }
 
     fn input(&self) -> Value {
@@ -497,7 +498,7 @@ impl Jobs {
     ) -> std::io::Result<Arc<Job>> {
         let (pile, output) = cx.piles.grow()?;
         let mut whole = vec![shell_env::bash().to_owned()];
-        whole.extend(["-o", "pipefail", "-c", run].map(OsString::from));
+        whole.extend(["-o", "pipefail", "-c", &grep::ahead(run)].map(OsString::from));
         let laws = cx.gate.laws();
         let is_fenced = is_fenced && laws.fence.holds();
         if is_fenced {
@@ -514,19 +515,10 @@ impl Jobs {
         if let Some(env) = self.env.get() {
             command.env_clear().envs(env.iter().cloned());
         }
-        if let Some((folder, at)) = self.door.get() {
-            let theirs = self.env.get().map_or_else(
-                || std::env::var_os("PATH"),
-                |env| {
-                    let path = env.iter().rev().find(|(name, _)| name == "PATH");
-                    path.map(|(_, value)| value.clone())
-                },
-            );
-            let theirs = theirs.unwrap_or_default();
-            let all = std::iter::once(folder.clone()).chain(std::env::split_paths(&theirs));
-            if let Ok(path) = std::env::join_paths(all) {
-                command.env("PATH", path).env(crate::native::z::VAR, at);
-            }
+        if let Some((folder, at)) = self.door.get()
+            && let Some(path) = running::path_with(folder, self.env.get())
+        {
+            command.env("PATH", path).env(crate::native::z::VAR, at);
         }
         if is_fenced {
             command.env(fence::MARK, "1");

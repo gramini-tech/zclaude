@@ -1043,9 +1043,9 @@ src/native/tools/more.rs VIOLATION logic + calls  in Slot::client
 src/native/tools/more.rs VIOLATION logic + calls  in Way::command
 src/native/tools/more.rs shown: cognitive = 16.0
 src/native/tools/more.rs shown: halstead.effort = 53758.6
-src/native/tools/shell.rs Jobs::start: abc = 60.6
-src/native/tools/shell.rs Jobs::start: halstead.effort = 183991.5
-src/native/tools/shell.rs SRP_MODULE lines = 526.0
+src/native/tools/shell.rs Jobs::start: abc = 55.1
+src/native/tools/shell.rs Jobs::start: halstead.effort = 144689.4
+src/native/tools/shell.rs SRP_MODULE lines = 518.0
 src/native/tools/shell.rs finished: halstead.effort = 56339.4
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/task.rs VIOLATION logic + calls  in known
@@ -1115,7 +1115,7 @@ src/ops/commands/one_session.rs SRP_MODULE lines = 127.0
 src/ops/commands/one_session.rs run: nexits = 9.0
 src/ops/commands/run.rs VIOLATION logic + calls  in parse
 src/ops/commands/run.rs VIOLATION logic + calls  in session
-src/ops/commands/run.rs Watch::take: cyclomatic = 17.0
+src/ops/commands/run.rs Watch::take: cyclomatic = 16.0
 src/ops/commands/run.rs parse: cyclomatic = 17.0
 src/ops/commands/run.rs run: abc = 57.2
 src/ops/commands/run.rs run: cyclomatic = 19.0

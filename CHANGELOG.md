@@ -74,6 +74,9 @@ The program, its folder, its variables, its services and its extension are calle
   answered. A child that changes files gets your own words along with its brief, so a limit that the brief left out
   holds for it too. When you say something while children are at work, their parent is told which of them have not
   heard it.
+- A `grep -r` that Native runs leaves out `.git`, `.venv` and `node_modules` unless it names them: in a project with its
+  packages installed one such search took two minutes.
+- An agent that answers and ends at once is no longer told as broken off in the middle of its turn.
 - What a child of a Native session cannot decide reaches the session that started it as well as you, and either may answer;
   a permission and a secret stay yours. Its answer ends with what it chose alone and what it still asks.
 - A child of a Native session works on an account that holds its role, once roles are given out and the mode is balance;

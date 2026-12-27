@@ -300,9 +300,7 @@ impl Watch {
         }
         match event.body {
             Body::Replied { parts, .. } => self.reply(&parts),
-            Body::Shown { id, blocks, .. } if id == self.item && !self.json => {
-                cli::out(&say_all(&blocks));
-            }
+            Body::Shown { blocks, .. } if !self.json => cli::out(&say_all(&blocks)),
             Body::Asked(ask) => self.asked(ask),
             Body::Answered { ask, .. } => self.open.retain(|(id, _)| *id != ask),
             Body::Ran { how, shown, .. } if self.steps && how != RunEnd::Ok => warn_of(&shown),
