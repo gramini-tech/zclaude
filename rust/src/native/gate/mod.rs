@@ -75,7 +75,7 @@ pub struct Parts<'a> {
 pub struct Laws {
     pub places: Places,
     pub rules_text: Value,
-    rules: Rules,
+    pub rules: Rules,
     pub hooks: Hooks,
     pub fence: Fence,
     /// The project's rules whose breach can be seen.
@@ -85,7 +85,7 @@ pub struct Laws {
 pub struct Gate {
     laws: RwLock<Arc<Laws>>,
     mode: Mutex<Mode>,
-    grants: Grants,
+    pub grants: Grants,
     /// A hook wants the turn to end.
     halted: Mutex<Option<String>>,
     /// The person agreed to what the project brings along: the settings are to be read again.

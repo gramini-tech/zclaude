@@ -76,7 +76,6 @@ fn every_command_and_guard_that_ships_has_its_files() {
         let skill = match made {
             Made::Alias(of) => of,
             Made::Packed | Made::Ours(_) => name,
-            Made::Code => continue,
         };
         let head = text(&dir.join(skill).join("SKILL.md"));
         assert!(head.starts_with("---\n") && head.contains("\ndescription:"));

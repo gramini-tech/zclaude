@@ -40,6 +40,12 @@ impl Piles {
         self.dir.parent()
     }
 
+    /// Where they are kept.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.dir
+    }
+
     /// The file a pile is kept in; `None` for a name that could leave the folder.
     #[must_use]
     pub fn path(&self, pile: &PileId) -> Option<PathBuf> {

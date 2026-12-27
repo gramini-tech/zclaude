@@ -142,6 +142,12 @@ impl Grants {
     }
 
     #[must_use]
+    pub fn words(&self) -> Vec<String> {
+        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        held.iter().map(|what| redact(what)).collect()
+    }
+
+    #[must_use]
     pub fn hold(&self, need: &Need) -> bool {
         let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         held.iter().any(|granted| need.is_met_by(granted))

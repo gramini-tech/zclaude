@@ -125,9 +125,9 @@ impl<M: Mind> AtWork<'_, M> {
         }
         match self.rig.mind.answer(body).await {
             Ok(answer) => {
-                let out = tokens(&answer.text);
+                let out = tokens(answer.text.len());
                 self.run.asked += 1;
-                self.run.spent += answer.used.unwrap_or(tokens(body) + out) + out * 4;
+                self.run.spent += answer.used.unwrap_or(tokens(body.len()) + out) + out * 4;
                 self.log(Body::Replied {
                     id: ItemId::fresh(),
                     upto: self.writer.last(),

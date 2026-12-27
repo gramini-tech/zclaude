@@ -5,6 +5,8 @@
 
 use serde_json::Value;
 
+pub use self::doubt::from_memory;
+pub use self::joined::unchecked;
 use self::same::Red;
 pub use self::whole::is_whole;
 use super::gates::{places, references};
@@ -18,6 +20,9 @@ use crate::session::event::{Body, Call, ListChange, RunEnd, Was};
 use crate::session::ids::ItemId;
 use crate::session::reading::Glance;
 
+mod doubt;
+mod formatted;
+mod joined;
 mod loosened;
 mod same;
 pub mod stands;
@@ -70,13 +75,15 @@ impl Note {
 
 type Check = fn(&Work<'_>, &Step<'_>) -> Option<Note>;
 
-const CHECKS: [Check; 9] = [
+const CHECKS: [Check; 11] = [
     two_fixes,
+    doubt::again,
+    doubt::remembered,
     test_never_red,
     loosened::check,
     raised_timeout,
     old_home,
-    formatted_others,
+    formatted::others,
     whole::check,
     stands::check,
     prose::check,
@@ -267,52 +274,6 @@ fn old_home(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
             Note::new("02.21", Wants::Change, vec![gone.path.clone()], text)
         })
     })
-}
-
-/// Whether a part of a command lays files out anew.
-fn formats(part: &str) -> bool {
-    let all = words(part);
-    let has = |word: &str| all.iter().any(|w| w == word);
-    let mut all = all.iter().map(String::as_str);
-    let mut program = all.next();
-    if matches!(program, Some("npx" | "bunx" | "uvx" | "uv" | "pnpm")) {
-        program = all.find(|w| !w.starts_with('-') && !matches!(*w, "run" | "exec"));
-    }
-    match program {
-        Some("cargo" | "dart" | "go" | "deno") => (has("fmt") || has("format")) && !has("--check"),
-        Some("rustfmt" | "black" | "isort") => !has("--check"),
-        Some("ruff") => (has("format") && !has("--check")) || has("--fix"),
-        Some("prettier" | "biome") => has("--write") || has("-w"),
-        Some("eslint") => has("--fix"),
-        Some("gofmt" | "goimports" | "shfmt") => has("-w"),
-        Some("clang-format") => has("-i"),
-        _ => false,
-    }
-}
-
-/// A formatter wrote files that this work had not changed.
-fn formatted_others(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
-    let command = now.command()?;
-    if !parts(command).iter().any(|part| formats(part)) {
-        return None;
-    }
-    let ours = |path: &str| {
-        let mut touched = work.steps().iter().flat_map(|s| s.touched);
-        touched.any(|t| t.path == path)
-    };
-    let others = now.touched.iter().filter(|t| !ours(&t.path));
-    let others: Vec<String> = others.map(|t| t.path.clone()).collect();
-    let count = match others.len() {
-        0 => return None,
-        1 => "a file".to_owned(),
-        n => format!("{n} files"),
-    };
-    let shown: Vec<&str> = others.iter().take(SHOWN).map(String::as_str).collect();
-    let text = format!(
-        "the formatter changed {count} that this work had not touched ({}): take that back, and name your own files to it.",
-        shown.join(", ")
-    );
-    Some(Note::new("02.25", Wants::Change, others, text))
 }
 
 /// The checks that failed in this turn, and for which none that passed after answers. One that

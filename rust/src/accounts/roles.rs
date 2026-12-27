@@ -49,13 +49,7 @@ pub fn payload(home: &Home) -> Value {
         "roleTiers": Role::ALL
             .iter()
             .map(|r| {
-                let tier = settings
-                    .tiers
-                    .iter()
-                    .find(|(role, _)| role == r)
-                    .map(|(_, t)| *t)
-                    .or_else(|| tiers.of_role(r.as_str()))
-                    .unwrap_or_else(|| r.default_tier());
+                let tier = r.tier_in(&settings, tiers.of_role(r.as_str()));
                 (r.as_str().to_owned(), Value::from(tier.as_str()))
             })
             .collect::<Map<_, _>>(),

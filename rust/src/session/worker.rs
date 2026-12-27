@@ -358,6 +358,9 @@ fn carry_out(
     if let What::Set { values } = &order.what {
         options::check(offered, values).map_err(Refused::Invalid)?;
     }
+    if let Some(done) = running.command(order) {
+        return done;
+    }
     running.can_take(order)?;
     match journal.take(order)? {
         Taken::New => running.order(order),

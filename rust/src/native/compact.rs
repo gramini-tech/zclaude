@@ -19,6 +19,12 @@ const TAIL: usize = 20_000;
 const TAIL_MAX: usize = 60_000;
 /// Bytes a token has, at the least: an estimate must not come out too small.
 pub const TOKEN: usize = 3;
+
+/// About how many tokens a text of so many bytes is.
+#[must_use]
+pub const fn tokens(bytes: usize) -> u64 {
+    (bytes / TOKEN) as u64
+}
 /// Files named at most.
 const FILES: usize = 60;
 

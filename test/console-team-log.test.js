@@ -334,3 +334,10 @@ test("team log: a long one keeps its newest stretches while its end is read, and
   log.show({ getBoundingClientRect: () => ({ top: 640 }) });
   assert.equal(log.node.scrollTop, 840, "what is shown stands at the top, by the log's own scrolling");
 });
+
+test("team log: the answer to a command stands under what was typed", () => {
+  const { add, lines } = logOf();
+  add({ event: "shown", id: "o1", asked: "/goal", blocks: [{ kind: "text", text: "No goal is set." }] });
+  assert.equal(lines().length, 1);
+  assert.match(lines()[0], /^❯ \/goal\s*No goal is set\.$/u);
+});

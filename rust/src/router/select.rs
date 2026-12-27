@@ -271,13 +271,7 @@ impl RoleView {
     /// The tier a role works at: `roles.json`, else the tier table, else the role's default.
     #[must_use]
     pub fn tier_of(&self, role: Role) -> Tier {
-        self.settings
-            .tiers
-            .iter()
-            .find(|(r, _)| *r == role)
-            .map(|(_, t)| *t)
-            .or_else(|| self.tiers.get(&role).copied())
-            .unwrap_or_else(|| role.default_tier())
+        role.tier_in(&self.settings, self.tiers.get(&role).copied())
     }
 
     /// An Anthropic account that may do a main session's work: a master or an extreme profile,

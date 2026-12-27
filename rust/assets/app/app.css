@@ -1372,6 +1372,31 @@ main:has(.team-page) {
   background: var(--panel);
 }
 
+.offer {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0 0 8px;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.offer li {
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.offer li[aria-selected="true"] {
+  background: var(--line);
+}
+
+.offer .takes {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 .rewind-panel h3 {
   margin: 0 0 6px;
   font-size: 14px;

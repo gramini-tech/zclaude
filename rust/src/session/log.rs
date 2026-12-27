@@ -423,7 +423,7 @@ fn drop_torn_line(file: &mut File, id: &SessionId) -> Result<u64, LogError> {
     Ok(lines)
 }
 
-fn make_private(dir: &Path) -> io::Result<()> {
+pub(super) fn make_private(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -435,7 +435,7 @@ fn make_private(dir: &Path) -> io::Result<()> {
 }
 
 /// A file only its owner can read, made if it is not there.
-fn private(path: &Path) -> io::Result<File> {
+pub(super) fn private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]

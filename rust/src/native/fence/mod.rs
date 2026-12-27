@@ -260,7 +260,8 @@ impl Fence {
         self.theirs.get().map_or(&[], Vec::as_slice)
     }
 
-    fn roots(&self) -> impl Iterator<Item = &PathBuf> {
+    /// The folders that commands may write in.
+    pub fn roots(&self) -> impl Iterator<Item = &PathBuf> {
         let own = self.named.iter().chain(&self.quiet);
         own.chain(self.theirs())
     }

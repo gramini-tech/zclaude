@@ -19,6 +19,7 @@ use crate::session::ids::{ItemId, OrderId, RequestId, SessionId};
 use crate::session::journal::Taken;
 use crate::session::log::{self, Writer};
 
+mod commands;
 mod held;
 mod later;
 mod opinion;
@@ -228,8 +229,13 @@ impl Rig {
             by: Author::Owner { at: "test".into() },
             what,
         };
+        let running = self.running.as_mut().unwrap();
+        // As a worker carries it out.
+        if let Some(done) = running.command(&order) {
+            return done;
+        }
         assert_eq!(self.journal.take(&order), Ok(Taken::New));
-        self.running.as_mut().unwrap().order(&order)
+        running.order(&order)
     }
 
     /// Wait until nothing is left to do and `seen` requests were made.

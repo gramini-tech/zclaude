@@ -34,7 +34,7 @@ use crate::providers::translate::{Blocks, Usage, frame, stream_error};
 use crate::router::attempt::{EventStream, Upstream};
 use crate::router::sessions::http::off;
 use crate::router::sessions::{Following, Given, Open, Piece, Sessions};
-use crate::session::block::Block;
+use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event, Fault, Part, Stop, TurnEnd};
 use crate::session::ids::{ItemId, OrderId, SessionId};
 use crate::session::log;
@@ -330,6 +330,7 @@ impl Task {
     }
 
     fn event(&mut self, body: Body) {
+        let end = body.end_of(&self.item).cloned();
         match body {
             Body::Replied {
                 id, parts, stop, ..
@@ -351,17 +352,20 @@ impl Task {
                 }
             }
             Body::Asked(_) => self.ready.push_back(News::Working),
-            Body::Ended { said, how } if said.contains(&self.item) => {
-                self.is_over = true;
-                self.ready.push_back(News::Over(match how {
-                    TurnEnd::Done if self.cut_short => Ok("max_tokens"),
-                    TurnEnd::Done => Ok("end_turn"),
-                    TurnEnd::Refused => Ok("refusal"),
-                    TurnEnd::Stopped => Err(Fault::new("the agent's task was stopped")),
-                    TurnEnd::Failed(fault) => Err(fault),
-                }));
+            Body::Shown { id, blocks, .. } if id == self.item => {
+                self.ready.push_back(News::Words(say_all(&blocks)));
             }
             _ => {}
+        }
+        if let Some(how) = end {
+            self.is_over = true;
+            self.ready.push_back(News::Over(match how {
+                TurnEnd::Done if self.cut_short => Ok("max_tokens"),
+                TurnEnd::Done => Ok("end_turn"),
+                TurnEnd::Refused => Ok("refusal"),
+                TurnEnd::Stopped => Err(Fault::new("the agent's task was stopped")),
+                TurnEnd::Failed(fault) => Err(fault),
+            }));
         }
     }
 }

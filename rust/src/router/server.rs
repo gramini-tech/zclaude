@@ -6,6 +6,7 @@
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::ops::ControlFlow;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -438,23 +439,10 @@ async fn control(
     worker: Option<crate::session::ids::SessionId>,
     is_front: bool,
 ) -> Response<Body> {
-    let about_sessions = router.sessions.as_ref().and_then(|sessions| {
-        Some((
-            sessions,
-            crate::router::sessions::http::Asked::of(request.method(), path)?,
-        ))
-    });
-    if let Some((sessions, asked)) = &about_sessions
-        && let Some(own) = asked.worker_of()
-    {
-        if worker.as_ref() != Some(own) {
-            return crate::router::control::send(
-                StatusCode::UNAUTHORIZED,
-                &json!({ "error": "only that session's worker may ask this" }),
-            );
-        }
-        return crate::router::sessions::http::answer(sessions, asked.clone(), request).await;
-    }
+    let request = match crate::router::workers::answer(router, request, path, worker).await {
+        ControlFlow::Break(response) => return response,
+        ControlFlow::Continue(request) => request,
+    };
     let own = crate::router::control::OWN_API
         .iter()
         .any(|p| path.strip_prefix("/__cdeck") == Some(p));
@@ -504,7 +492,7 @@ async fn control(
     {
         return crate::phone::answer(router, &who, request, rest, is_front).await;
     }
-    if let Some((sessions, asked)) = about_sessions {
+    if let Some((sessions, asked)) = crate::router::workers::about(router, &request, path) {
         return crate::router::sessions::http::answer(sessions, asked, request).await;
     }
     return beyond(router, request, path).await;

@@ -57,8 +57,7 @@ const STOPS: Duration = Duration::from_secs(5);
 /// Tools that make it wake by itself later: its process then stays.
 const WAKES: [&str; 3] = ["ScheduleWakeup", "CronCreate", "Monitor"];
 /// Said to a session whose program was ended in the middle of a turn.
-const GO_ON: &str = "The program you run in was ended in the middle of this turn and has started again. A command \
-that was running then may or may not have had its effect: check before you repeat it. Go on.";
+const GO_ON: &str = "The program you run in was ended in the middle of this turn and has started again. A command that was running then may or may not have had its effect: check before you repeat it. Go on.";
 
 pub struct ClaudeCode;
 
@@ -94,10 +93,10 @@ impl Harness for ClaudeCode {
                 Asks::Some("what it asks at its start, and for its sandbox's network")
             },
             compact: !is_ours,
-            // Only keys reach a terminal.
-            images: at != Place::Terminal,
+            images: at != Place::Terminal, // only keys reach one
             // Its own wakes are its own affair.
             wakes: false,
+            commands: false,
             gate: GateBy::Them,
         }
     }

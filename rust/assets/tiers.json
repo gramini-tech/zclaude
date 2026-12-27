@@ -59,6 +59,14 @@
     { "provider": "alibaba", "match": "qwen4-35b", "tier": "T5", "aa": 25 },
     { "provider": "deepseek", "match": "deepseek-v4-pro", "tier": "T5", "aa": 23 }
   ],
+  "costs": {
+    "about": "What work costs at a tier, against T3: 93% cache reads, 6% cache writes and 1% output at the list prices of the Claude anchors (platform.claude.com/docs/en/about-claude/pricing, 27 Dec 2026).",
+    "T1": 3.5,
+    "T2": 2.0,
+    "T3": 1.0,
+    "T4": 0.06,
+    "T5": 0.05
+  },
   "roles": {
     "extreme": "T1",
     "master": "T2",

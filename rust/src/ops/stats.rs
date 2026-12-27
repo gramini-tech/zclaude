@@ -2,19 +2,24 @@
 //! out here and now from the router's ledger and the sessions' logs; none is stored.
 
 use std::collections::{BTreeMap, HashMap};
-use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
 use crate::model::api::{ApiError, Call, Reply};
 use crate::model::paths::Home;
-use crate::native::opinion::tally::{Report, Tally};
+use crate::model::roles::Role;
+use crate::native::opinion::tally::Report;
 use crate::router::ledger::{self, at_of, team_of, weighted};
+use crate::router::placing::{self, Outcome};
 use crate::session::block::{Better, Block, Cell, Column, Ref, Unit};
 use crate::session::event::{Author, Body, Event};
 use crate::session::ids::{AskId, SessionId};
 use crate::session::log;
-use crate::session::reading::{Glance, Reading, live};
+use crate::session::reading::Reading;
+
+mod worked;
+
+use worked::Worked;
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 /// Looked at when nobody says how far back.
@@ -28,9 +33,12 @@ const SHORT_KEPT: u64 = 5 * 60 * 1000;
 /// A question or a finished turn that waited longer than this made somebody's work stand still.
 const LONG_WAIT: u64 = 10 * 60 * 1000;
 
-/// `days` back, and `session` for one session and its children alone.
+/// `days` back, and `session` for one session and its children alone, which is as far back as there
+/// is a record where nobody says how far.
 pub fn get(home: &Home, call: &Call) -> Reply {
+    let only = call.query("session").map(SessionId::from);
     let days = match call.query("days") {
+        None if only.is_some() => ledger::DAYS_KEPT,
         None => DAYS,
         Some(said) => said
             .parse()
@@ -43,7 +51,6 @@ pub fn get(home: &Home, call: &Call) -> Reply {
     };
     let now = crate::model::time::now_ms().unsigned_abs();
     let since = now.saturating_sub(days * DAY_MS);
-    let only = call.query("session").map(SessionId::from);
     if let Some(id) = &only {
         log::read(home, id, 0)?;
     }
@@ -53,7 +60,9 @@ pub fn get(home: &Home, call: &Call) -> Reply {
     if only.is_some() {
         rows.retain(|row| team_of(row).is_some_and(|id| worked.teams.contains_key(id)));
     }
-    Ok(json!({ "since_ms": since, "blocks": blocks(&rows, &worked) }))
+    let mut blocks = blocks(&rows, &worked);
+    blocks.extend(passed(&placing::outcomes(home)));
+    Ok(json!({ "since_ms": since, "blocks": blocks }))
 }
 
 /// Tokens and requests added up.
@@ -258,72 +267,6 @@ impl Reading for Waits {
     }
 }
 
-/// A session as its log tells it.
-#[derive(Debug, Default)]
-struct Team {
-    title: String,
-    folder: String,
-    is_child: bool,
-}
-
-/// What the logs say of the sessions that did something in the time.
-#[derive(Default)]
-struct Worked {
-    teams: BTreeMap<String, Team>,
-    waited: Waited,
-    rules: Report,
-}
-
-impl Worked {
-    /// Every session that was written to since then, or one and the children it started.
-    fn read(home: &Home, since_ms: u64, only: Option<&SessionId>) -> Self {
-        let since = SystemTime::UNIX_EPOCH + Duration::from_millis(since_ms);
-        let dirs = std::fs::read_dir(home.sessions());
-        let ids = dirs.into_iter().flatten().flatten().filter_map(|dir| {
-            let at = std::fs::metadata(dir.path().join(log::LOG)).ok()?;
-            let id = dir.file_name().into_string().ok()?;
-            (at.modified().ok()? >= since || only.is_some_and(|only| only.as_str() == id))
-                .then(|| SessionId::from(id.as_str()))
-        });
-        let mut out = Self::default();
-        let mut tally = Tally::default();
-        for id in ids {
-            let Ok(events) = log::read(home, &id, 0) else {
-                continue;
-            };
-            let glance = Glance::of(live(&events));
-            let Some(opened) = glance.opened() else {
-                continue;
-            };
-            if only.is_some_and(|only| *only != id && opened.root != *only) {
-                continue;
-            }
-            let mut waits = Waits::default();
-            for event in events.iter().filter(|event| {
-                // A session's first line says whose the others are.
-                event.at_ms >= since_ms || matches!(event.body, Body::Opened(_))
-            }) {
-                waits.take(event);
-                tally.take(event);
-            }
-            let waited = waits.out();
-            out.waited.asks.extend(waited.asks);
-            out.waited.turns.extend(waited.turns);
-            out.waited.assumed += waited.assumed;
-            out.waited.overturned += waited.overturned;
-            let folder = opened.cwd.file_name();
-            let team = Team {
-                title: glance.title().to_owned(),
-                folder: folder.map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
-                is_child: opened.parent.is_some(),
-            };
-            out.teams.insert(id.as_str().to_owned(), team);
-        }
-        out.rules = tally.out();
-        out
-    }
-}
-
 #[allow(clippy::cast_precision_loss)] // counts are far below 2^53
 fn number(value: u64) -> Cell {
     Cell::Number(value as f64)
@@ -488,6 +431,25 @@ fn used(rows: &[Value]) -> Block {
         });
     }
     group("Used", blocks)
+}
+
+/// How often the check of a child's work passed, by which the router places the next.
+fn passed(outcomes: &[Outcome]) -> Option<Block> {
+    let mut rows = Vec::new();
+    for role in Role::ALL {
+        for (tier, (good, all)) in placing::record_of(role, outcomes) {
+            let named = [role.to_string(), tier.to_string()].map(Cell::Words);
+            let counts = [good, all].map(|count| number(count as u64));
+            rows.push(named.into_iter().chain(counts).collect());
+        }
+    }
+    let names = ["work", "model", "passed", "of the last"];
+    let table = Block::Table {
+        columns: names.map(|name| column(name, None)).into(),
+        rows,
+    };
+    let title = "Checks of children on this machine, by which the next are placed";
+    (!outcomes.is_empty()).then(|| group(title, vec![table]))
 }
 
 fn read_again(misses: &BTreeMap<Missed, (u64, u64)>) -> Option<Block> {
@@ -760,5 +722,48 @@ mod tests {
         assert!(text("stats?days=30").contains("requests: 5"));
         assert_eq!(get("stats?days=0").unwrap_err().kind.status(), 400);
         assert_eq!(get("stats?session=none").unwrap_err().kind.status(), 404);
+    }
+
+    #[test]
+    fn the_checks_of_children_are_counted_by_the_work_and_its_model() {
+        let ended = |id: &str, tries: &[(&str, bool)]| Outcome {
+            id: id.into(),
+            at: 0,
+            role: "coding".into(),
+            tries: tries
+                .iter()
+                .map(|(tier, ok)| ((*tier).into(), *ok))
+                .collect(),
+        };
+        let outcomes = [
+            ended("a", &[("T4", false), ("T3", true)]),
+            ended("b", &[("T4", true)]),
+        ];
+        let said = passed(&outcomes).unwrap().say();
+        for line in ["coding | T3 | 1 | 1", "coding | T4 | 1 | 2"] {
+            assert!(said.contains(line), "{line} in\n{said}");
+        }
+        assert_eq!(passed(&[]), None);
+    }
+
+    #[test]
+    fn a_copy_of_a_session_has_not_used_what_the_children_of_the_first_one_did() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let child = || Body::Told {
+            key: "child.k".into(),
+            value: json!({ "outcome": "x" }),
+            text: String::new(),
+            quoted: None,
+        };
+        for id in ["first", "copy"] {
+            let mut log = Writer::open(&home, opened(id)).unwrap();
+            log.append(child()).unwrap();
+        }
+        let mut of_first = opened("k");
+        of_first.parent = Some("first".into());
+        drop(Writer::open(&home, of_first).unwrap());
+        let teams = |id: &str| Worked::read(&home, 0, Some(&id.into())).teams.len();
+        assert_eq!((teams("first"), teams("copy")), (2, 1));
     }
 }

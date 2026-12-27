@@ -87,6 +87,7 @@ pub(super) fn brief(paths: &[&str], role: Option<&str>) -> Brief {
         paths: paths.iter().map(|&p| p.to_owned()).collect(),
         role: role.map(str::to_owned),
         check: None,
+        up_to: None,
     }
 }
 

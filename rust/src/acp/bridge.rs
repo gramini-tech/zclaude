@@ -68,6 +68,22 @@ struct State {
     can_compact: bool,
 }
 
+impl Until {
+    fn is_for(&self, id: &ItemId) -> bool {
+        matches!(self, Self::Said(item) if item == id)
+    }
+}
+
+impl State {
+    /// The prompts that this is the end of; the others wait on.
+    fn over(&mut self, is_end: impl Fn(&Until) -> bool) -> Vec<Prompt> {
+        let prompts = std::mem::take(&mut self.prompts).into_iter();
+        let (over, waiting) = prompts.partition(|prompt| is_end(&prompt.until));
+        self.prompts = waiting;
+        over
+    }
+}
+
 pub(super) struct Bridge {
     pub id: SessionId,
     pub cwd: PathBuf,
@@ -186,7 +202,7 @@ impl Bridge {
         let mut state = self.state();
         let is_new = event.seq > state.until;
         let ours = matches!(&event.body, Body::Said { id, .. }
-            if state.prompts.iter().any(|p| matches!(&p.until, Until::Said(item) if item == id)));
+            if state.prompts.iter().any(|p| p.until.is_for(id)));
         let shows = is_new || state.replays;
         let read = |pile: &PileId| if shows { self.read(pile) } else { None };
         let updates = state.view.take(event, ours, &read);
@@ -201,19 +217,7 @@ impl Bridge {
         }
         let mut open = Vec::new();
         if is_new {
-            match &event.body {
-                Body::Asked(ask) => open.push(ask.clone()),
-                Body::Answered { ask, .. } => self.answered(&mut state, ask),
-                Body::Ended { said, how } => self.ended(&mut state, said, how),
-                Body::Window { carried, .. } if carried.is_some() => {
-                    self.folded(&mut state, "The conversation is folded up.");
-                }
-                Body::Folding { off: true } => {
-                    self.folded(&mut state, "Nothing was folded up.");
-                }
-                Body::Closed => self.close(),
-                _ => {}
-            }
+            open.extend(self.news(&mut state, &event.body));
         }
         if event.seq >= state.until
             && let Some(ready) = state.ready.take()
@@ -227,6 +231,27 @@ impl Bridge {
         }
     }
 
+    /// What something new ends for the editor; the question that it puts.
+    fn news(&self, state: &mut State, body: &Body) -> Option<Ask> {
+        match body {
+            Body::Asked(ask) => return Some(ask.clone()),
+            Body::Answered { ask, .. } => self.answered(state, ask),
+            Body::Ended { said, how } => self.ended(state, said, how),
+            Body::Shown { id, .. } => {
+                for prompt in state.over(|until| until.is_for(id)) {
+                    self.end(&prompt.request, "end_turn");
+                }
+            }
+            Body::Window { carried, .. } if carried.is_some() => {
+                self.folded(state, "The conversation is folded up.");
+            }
+            Body::Folding { off: true } => self.folded(state, "Nothing was folded up."),
+            Body::Closed => self.close(),
+            _ => {}
+        }
+        None
+    }
+
     /// The question is closed, wherever it was answered.
     fn answered(&self, state: &mut State, ask: &AskId) {
         if let Some(dialog) = state.dialogs.remove(ask) {
@@ -238,16 +263,11 @@ impl Bridge {
     }
 
     fn ended(&self, state: &mut State, said: &[ItemId], how: &TurnEnd) {
-        let (over, waiting) =
-            std::mem::take(&mut state.prompts)
-                .into_iter()
-                .partition(|p| match &p.until {
-                    Until::Said(item) => said.contains(item),
-                    Until::Turn => true,
-                    Until::Folded => false,
-                });
-        state.prompts = waiting;
-        let over: Vec<Prompt> = over;
+        let over = state.over(|until| match until {
+            Until::Said(item) => said.contains(item),
+            Until::Turn => true,
+            Until::Folded => false,
+        });
         for prompt in over {
             let reason = match how {
                 _ if prompt.cancelled => "cancelled",
@@ -265,11 +285,7 @@ impl Bridge {
 
     /// Whoever asked for the conversation to be folded up hears how that went.
     fn folded(&self, state: &mut State, words: &str) {
-        let (over, waiting): (Vec<Prompt>, _) = std::mem::take(&mut state.prompts)
-            .into_iter()
-            .partition(|p| p.until == Until::Folded);
-        state.prompts = waiting;
-        for prompt in over {
+        for prompt in state.over(|until| *until == Until::Folded) {
             if prompt.cancelled {
                 self.end(&prompt.request, "cancelled");
             } else {
@@ -530,25 +546,33 @@ impl Bridge {
         let listed = (self.dial)()
             .and_then(|client| client.get(&format!("sessions/{}/commands", self.id)))
             .unwrap_or_default();
-        let one = |name: &str, about: &str, hint: &str| json!({ "name": name, "description": about, "input": { "hint": hint } });
-        let mut all = Vec::new();
-        if self.state().can_compact {
-            all.push(json!({
-                "name": COMPACT, "description": "Fold the conversation up to make room",
-            }));
-        }
-        let found = listed.get("commands").and_then(Value::as_array);
-        for command in found.into_iter().flatten() {
-            let text = |key: &str| command.get(key).and_then(Value::as_str).unwrap_or_default();
-            all.push(one(
-                text("name"),
-                text("about"),
-                "what it is for, if anything",
-            ));
-        }
         let update = json!({
-            "sessionUpdate": "available_commands_update", "availableCommands": all,
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": available(&listed, self.state().can_compact),
         });
         self.wire.update(&self.id, &update);
     }
+}
+
+/// What can be called up by name, as an editor reads it.
+fn available(listed: &Value, can_compact: bool) -> Vec<Value> {
+    let found = listed.get("commands").and_then(Value::as_array);
+    let found = found.map(Vec::as_slice).unwrap_or_default();
+    let mut all = Vec::new();
+    if can_compact && !found.iter().any(|one| one["name"] == COMPACT) {
+        all.push(json!({
+            "name": COMPACT, "description": "Fold the conversation up to make room",
+        }));
+    }
+    all.extend(found.iter().map(|command| {
+        let text = |key: &str| command.get(key).and_then(Value::as_str).unwrap_or_default();
+        let hint = match text("takes") {
+            "" => "what it is for, if anything",
+            takes => takes,
+        };
+        json!({
+            "name": text("name"), "description": text("about"), "input": { "hint": hint },
+        })
+    }));
+    all
 }

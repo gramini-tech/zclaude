@@ -19,8 +19,10 @@ use crate::session::event::RunEnd;
 const SHOWN: usize = 24 * 1024;
 const PAGE_MAX: usize = 10 * 1024 * 1024;
 const LIMIT: Duration = Duration::from_secs(60);
-/// The tier that turns a query into a search: the work is the provider's.
-const SEARCH_TIER: &str = "T4";
+
+mod search;
+
+use search::search;
 
 pub struct Web;
 
@@ -71,7 +73,7 @@ impl Tool for Web {
     }
 
     fn about(&self) -> &'static str {
-        "The web: `fetch` gives the page at an address as text, `search` gives results with their addresses. Never put anything private into either."
+        "The web: `fetch` gives the page at an address as text, `search` gives results with their addresses. Where you are not sure of something outside the project, this comes before your memory. Never put anything private into either."
     }
 
     fn input(&self) -> Value {
@@ -233,67 +235,6 @@ fn page(html: &str) -> String {
     out
 }
 
-async fn search(query: &str, cx: &Cx) -> Result<Done, String> {
-    let none = "No account here can search the web. An MCP server may: look with `more`.";
-    let body = json!({
-        "model": SEARCH_TIER,
-        "max_tokens": 4000,
-        "tools": [{ "type": "web_search_20250305", "name": "web_search", "max_uses": 2 }],
-        "messages": [{ "role": "user", "content": format!(
-            "Search the web for this and report what the results say, briefly, each fact with its address:\n{query}"
-        ) }],
-    });
-    let models = &cx.net.models;
-    let response = models
-        .client()
-        .post(format!("{}/v1/messages", models.base))
-        .header("anthropic-version", "2023-06-01")
-        .header("x-cdeck-token", &models.ticket)
-        .header("x-cdeck-why", "search")
-        .json(&body)
-        .timeout(LIMIT * 2)
-        .send()
-        .await
-        .map_err(|_| none.to_owned())?;
-    if !response.status().is_success() {
-        tracing::info!(status = %response.status(), "no web search");
-        return Err(none.to_owned());
-    }
-    let reply: Value = response.json().await.map_err(|e| e.to_string())?;
-    found(&reply).ok_or_else(|| none.to_owned())
-}
-
-/// The results and what was said about them; `None` when no search was made.
-fn found(reply: &Value) -> Option<Done> {
-    let blocks = reply.get("content")?.as_array()?;
-    let kind = |b: &Value, is: &str| b.get("type").and_then(Value::as_str) == Some(is);
-    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-    let results: Vec<&Value> = blocks
-        .iter()
-        .filter(|b| kind(b, "web_search_tool_result"))
-        .collect();
-    if results.is_empty() {
-        return None;
-    }
-    let mut lines: Vec<String> = results
-        .iter()
-        .filter_map(|r| r.get("content")?.as_array())
-        .flatten()
-        .filter_map(|r| Some(format!("- {}: {}", text(r, "title")?, text(r, "url")?)))
-        .collect();
-    lines.dedup();
-    let words: String = blocks
-        .iter()
-        .filter(|b| kind(b, "text"))
-        .filter_map(|b| text(b, "text"))
-        .collect();
-    Some(Done::ok(vec![Block::text(format!(
-        "{}\n\n{}",
-        words.trim(),
-        lines.join("\n")
-    ))]))
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::testkit::cx;
@@ -315,17 +256,6 @@ mod tests {
         for gone in ["menu", "bad()", "foot", "x{"] {
             assert!(!text.contains(gone), "{gone}");
         }
-    }
-
-    #[test]
-    fn a_search_that_was_not_made_is_not_an_answer() {
-        assert!(found(&json!({"content":[{"type":"text","text":"I think"}]})).is_none());
-        let done = found(&json!({"content":[
-            {"type":"server_tool_use","name":"web_search"},
-            {"type":"web_search_tool_result","content":[{"type":"web_search_result","title":"A","url":"https://a"}]},
-            {"type":"text","text":"It is so."},
-        ]}));
-        assert_eq!(say_all(&done.unwrap().shown), "It is so.\n\n- A: https://a");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

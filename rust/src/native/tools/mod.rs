@@ -23,6 +23,7 @@ use crate::session::journal::Journal;
 use crate::session::log::LogError;
 use crate::session::pile::Piles;
 
+pub mod about;
 pub mod ask;
 pub mod edit;
 pub mod later;
@@ -288,13 +289,13 @@ fn pile_file(cx: &Cx, path: &str) -> Option<PathBuf> {
 pub(crate) mod testkit {
     use super::*;
 
-    /// Stands in for this program where a fence is put up by it: runs the command, unfenced. A
-    /// program that it would start on an account is `plan` beside it.
+    /// Stands in for this program where a fence is put up by it or a command kept: runs the command,
+    /// unfenced. A program that it would start on an account is `plan` beside it.
     #[cfg(unix)]
     pub fn program(folder: &Path) -> std::path::PathBuf {
         use std::os::unix::fs::PermissionsExt as _;
         let path = folder.join("program");
-        let text = "#!/bin/sh\n[ \"$1\" = --quiet ] && exec \"${0%/*}/plan\" \"$@\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
+        let text = "#!/bin/sh\n[ \"$1\" = --quiet ] && exec \"${0%/*}/plan\" \"$@\"\nas=$1\nwhile [ \"$1\" != -- ]; do shift; done\nshift\n[ \"$as\" = keep ] || exec \"$@\"\n\"$@\" 2>&1\necho \"exit $?\" >&2\n";
         std::fs::write(&path, text).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path

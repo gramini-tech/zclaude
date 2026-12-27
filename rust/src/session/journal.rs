@@ -41,9 +41,13 @@ struct Inner {
 }
 
 impl Inner {
+    fn knows(&self, id: &str) -> bool {
+        self.items.contains(&ItemId(id.into())) || self.asked.contains_key(&AskId(id.into()))
+    }
+
     fn note(&mut self, event: &Event) {
         match &event.body {
-            Body::Said { id, .. } => {
+            Body::Said { id, .. } | Body::Shown { id, .. } => {
                 self.items.insert(id.clone());
             }
             Body::Asked(ask) => {
@@ -295,10 +299,10 @@ impl Journal {
         self.lock().log.read()
     }
 
-    /// Whether this was asked already, answered or not.
+    /// Whether something with this id was said, shown or asked already, answered or not.
     #[must_use]
-    pub fn knows(&self, id: &AskId) -> bool {
-        self.lock().asked.contains_key(id)
+    pub fn knows(&self, id: &str) -> bool {
+        self.lock().knows(id)
     }
 
     /// Close an ask that nobody waits for any more.

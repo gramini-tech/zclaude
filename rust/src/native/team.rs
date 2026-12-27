@@ -4,34 +4,32 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use self::brief::checked;
-pub use self::brief::{BRIEF, Brief, CHECKED, PLAIN, at_work, in_the_way};
+pub use self::brief::{BRIEF, Brief, CHECKED, PLAIN, at_work, in_the_way, tries};
+pub use self::way::Team;
 use super::gate::act::real;
 use super::opinion::{claims, is_scratch, steps};
-use crate::harness::Models;
+use crate::model::paths::Home;
 use crate::session::ask::{Ask, FieldKind, Stops, Want};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Opened, Part, RunEnd, TurnEnd};
-use crate::session::ids::{AskId, ItemId, OrderId, SessionId};
+use crate::session::ids::{ItemId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
 use crate::session::pile::Piles;
 use crate::session::reading::{CHILD, Glance, Reading as _, live};
 
 mod brief;
+mod way;
 
 /// The role of a child that judges a batch and changes nothing.
 pub const READER: &str = "reader";
 /// Alive at once, of one session.
 pub const MOST: usize = 8;
-/// How long the daemon may take: it lets the first of several children go ahead.
-const LIMIT: Duration = Duration::from_secs(60);
 /// Commands and files named in an answer.
 const NAMED: usize = 30;
 /// In place of the words of a child that has ended without any.
@@ -71,13 +69,30 @@ pub fn answer(opened: &Opened, events: &[&Event]) -> Option<Answer> {
     let turn = before.get(from..).unwrap_or_default();
     let (id, cwd) = (&opened.id, &opened.cwd);
     let brief = Brief::of(events.iter().copied());
-    let shown = format!("{} {}", ended(id, how), did(turn, brief.as_ref(), cwd));
+    let shown = format!(
+        "{} {}{}",
+        ended(id, how),
+        did(turn, brief.as_ref(), cwd),
+        climbed(&tries(events))
+    );
     let words = words(turn, how, brief.as_ref(), cwd);
     let content = [Some(shown), words, undecided(&glance)];
     Some(Answer {
         id: ItemId(format!("{id}#{}", end.seq)),
         content: content.into_iter().flatten().map(Block::text).collect(),
     })
+}
+
+/// That it went on with stronger models, where it did.
+fn climbed(tries: &[(String, bool)]) -> String {
+    let tiers: Vec<&str> = tries.iter().map(|(tier, _)| tier.as_str()).collect();
+    match tiers.as_slice() {
+        [] | [_] => String::new(),
+        tiers => format!(
+            " Its check failed with the model it began on, so it went on with a stronger one ({}).",
+            tiers.join(", then ")
+        ),
+    }
 }
 
 fn ended(id: &SessionId, how: &TurnEnd) -> String {
@@ -257,6 +272,13 @@ fn done_in(turn: &[&Event]) -> (Vec<String>, Vec<String>) {
     (files, ran)
 }
 
+/// Whether a child has changed a file of the project; `false` where its log cannot be read here.
+#[must_use]
+pub fn has_changed(home: &Home, child: &SessionId) -> bool {
+    let events = log::read(home, child, 0).unwrap_or_default();
+    !done_in(&live(&events)).0.is_empty()
+}
+
 /// The last of them, and how many more there were.
 fn listed(all: &[String]) -> String {
     let more = all.len().saturating_sub(NAMED);
@@ -289,114 +311,16 @@ pub fn said_of(command: &str, how: &RunEnd) -> String {
     format!("`{line}` ({how})")
 }
 
-/// The way to the children, through the daemon.
-#[derive(Debug, Default)]
-pub struct Team {
-    client: OnceLock<reqwest::Client>,
-    models: Models,
-}
-
 /// What opens a child.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Start {
     pub id: SessionId,
-    pub tier: String,
+    /// As this session named it; the router places it, and by itself where none is named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
     /// What its harness is set to.
     pub set: serde_json::Map<String, Value>,
     pub brief: Brief,
-}
-
-impl Team {
-    #[must_use]
-    pub fn new(models: Models) -> Self {
-        Self {
-            client: OnceLock::new(),
-            models,
-        }
-    }
-
-    async fn post(&self, parent: &SessionId, path: &str, body: &Value) -> Result<(), String> {
-        let url = format!(
-            "{}/__cdeck/api/sessions/{parent}/children{path}",
-            self.models.base
-        );
-        let client = self.client.get_or_init(|| self.models.client());
-        let sent = client
-            .post(url)
-            .bearer_auth(&self.models.ticket)
-            .json(body)
-            .timeout(LIMIT)
-            .send()
-            .await
-            .map_err(|_| "the cdeck daemon does not answer".to_owned())?;
-        if sent.status().is_success() {
-            return Ok(());
-        }
-        let said: Value = sent.json().await.unwrap_or_default();
-        let why = said.pointer("/error").and_then(Value::as_str);
-        Err(why.unwrap_or("the daemon refused it").to_owned())
-    }
-
-    /// Open a child and give it its first words.
-    pub async fn start(
-        &self,
-        parent: &SessionId,
-        start: &Start,
-        words: &str,
-    ) -> Result<(), String> {
-        self.post(parent, "", &json!(start)).await?;
-        self.say(parent, &start.id, words).await
-    }
-
-    pub async fn say(
-        &self,
-        parent: &SessionId,
-        child: &SessionId,
-        words: &str,
-    ) -> Result<(), String> {
-        let what = json!({ "do": "say", "content": [Block::text(words)] });
-        self.order(parent, child, what).await
-    }
-
-    /// Stop children that nobody waits for any more, without waiting for that either.
-    pub fn dismiss(self: &Arc<Self>, journal: &Journal, children: Vec<SessionId>) {
-        for child in children {
-            let (team, me) = (Arc::clone(self), journal.opened().id.clone());
-            tokio::spawn(async move {
-                if let Err(why) = team.stop(&me, &child).await {
-                    tracing::warn!(%child, why, "a child was not stopped");
-                }
-            });
-        }
-    }
-
-    pub async fn stop(&self, parent: &SessionId, child: &SessionId) -> Result<(), String> {
-        self.order(parent, child, json!({ "do": "stop" })).await
-    }
-
-    /// Answer what a child asked, in words.
-    pub async fn answer(
-        &self,
-        parent: &SessionId,
-        child: &SessionId,
-        ask: &AskId,
-        words: &str,
-    ) -> Result<(), String> {
-        let what = json!({ "do": "answer", "ask": ask, "value": words });
-        self.order(parent, child, what).await
-    }
-
-    async fn order(
-        &self,
-        parent: &SessionId,
-        child: &SessionId,
-        mut what: Value,
-    ) -> Result<(), String> {
-        if let Some(what) = what.as_object_mut() {
-            what.insert("id".to_owned(), json!(OrderId::fresh()));
-        }
-        self.post(parent, &format!("/{child}"), &what).await
-    }
 }
 
 /// The parent waits for `child` no more. In the log before the child is stopped, so that its
@@ -495,6 +419,7 @@ mod tests {
             paths: vec!["src".into()],
             role: role.map(str::to_owned),
             check: None,
+            up_to: None,
         }
     }
 

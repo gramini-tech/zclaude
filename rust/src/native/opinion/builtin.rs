@@ -42,11 +42,9 @@ pub enum Made {
     Packed,
     /// A skill whose text is written here.
     Ours(&'static str),
-    /// Answered by cdeck itself; no model reads a text for it.
-    Code,
 }
 
-pub const COMMANDS: [(&str, Made); 12] = [
+pub const COMMANDS: [(&str, Made); 10] = [
     ("plan", Made::Packed),
     ("review", Made::Alias("arch-review")),
     ("finish", Made::Ours(FINISH)),
@@ -55,10 +53,8 @@ pub const COMMANDS: [(&str, Made); 12] = [
     ("handover", Made::Ours(HANDOVER)),
     ("patent", Made::Alias("patent-builder")),
     ("where", Made::Alias("distributed_caps")),
-    ("rules", Made::Code),
-    ("house", Made::Code),
-    ("remember", Made::Code),
     ("loop", Made::Ours(LOOP)),
+    ("code-review", Made::Ours(REVIEW)),
 ];
 
 const FINISH: &str = "---
@@ -132,6 +128,21 @@ Rewrite `tmp/HANDOVER.md` from `${CLAUDE_SKILL_DIR}/../ai-rules/templates/HANDOV
 line from a call made now: the released and pushed commits, unpushed commits and why each is held,
 uncommitted paths and whose they are, running jobs, open counts, the next three actions, what was
 not verified, guards switched off.
+";
+
+const REVIEW: &str = "---
+description: Have fresh eyes look for what is wrong in a change: /code-review [what] [--fix].
+---
+# Code review
+
+The words after the command say what to look at: files, a commit, a range. Without them it is what
+this session has changed, else what git shows as not committed. Have one child read it that has not
+seen how it was made: `task` with the role `reader` for this session's own changes, else one without
+paths, whose brief names what to read and what was wanted. Look for what is wrong: a wrong result, a
+crash, lost data, a hole, a broken contract, a case that was forgotten. Leave taste out. Check each
+finding yourself in the code before you pass it on, and drop what does not hold. Give what is left,
+worst first, each with path:line, what goes wrong and with which input. Change nothing, unless
+`--fix` is there: then fix what you confirmed and show that it holds.
 ";
 
 const LOOP: &str = "---

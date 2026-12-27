@@ -57,6 +57,19 @@ The program, its folder, its variables, its services and its extension are calle
   been tried and ruled out was the first thing to get lost.
 - A child of a Native session can be given a `check`, a command that has to succeed. The harness runs it when the child
   says that it is done, sends the child back up to two times when it fails, and tells the parent how it ended.
+- The router chooses the model of a Native session's child. With a `check` it starts where such work has passed its check
+  at the least cost on this machine; without one, at its role's own strength; never above its parent. A child whose check
+  fails twice goes on in the same session with the next stronger model. `cdeck stats` shows how the checks have ended.
+- When several children have changed files, their parent runs something on the whole before it ends its turn.
+- Native looks things up before it goes by memory: versions, flags, limits, prices and errors of what lies outside the
+  project. A second call that a tool does not know, a dependency at a remembered version and an address that stands
+  nowhere in the session are sent back to be looked up. A search that could not be made says so; it read like one that
+  found nothing.
+- Native has the commands you know from Claude Code, answered at once and without a model, in the terminal, the console,
+  VS Code and editors alike: `/help` lists them. New are `/btw`, `/goal`, `/context`, `/usage`, `/status`, `/agents`,
+  `/tasks`, `/diff`, `/fork`, `/rename`, `/export`, `/permissions`, `/hooks`, `/memory`, `/skills` and `/mcp`.
+- `/goal <what is to be so>` keeps a session at work until it is so. What was run decides that; the model's own word does
+  not. `/goal check <command>` leaves it to a command.
 - Two children never work on the same path at one time, and their parent leaves those files alone until they have
   answered. A child that changes files gets your own words along with its brief, so a limit that the brief left out
   holds for it too. When you say something while children are at work, their parent is told which of them have not

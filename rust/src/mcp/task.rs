@@ -17,7 +17,7 @@ use crate::harness::agent::{HarnessLogin, is_signed_out};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::native::cancel::Cancel;
-use crate::session::block::Block;
+use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Part, TurnEnd, calls};
 use crate::session::ids::ItemId;
 use crate::session::log;
@@ -338,6 +338,9 @@ struct Answer {
 
 impl Answer {
     fn take(&mut self, body: Body, did: &mut dyn FnMut(String)) {
+        if let Some(how) = body.end_of(&self.item) {
+            self.end = Some(how.clone());
+        }
         match body {
             Body::Replied { parts, .. } => {
                 for call in calls(&parts) {
@@ -350,7 +353,7 @@ impl Answer {
                 }
             }
             Body::Asked(ask) => did(format!("it waits for you in cdeck: {}", ask.title)),
-            Body::Ended { said, how } if said.contains(&self.item) => self.end = Some(how),
+            Body::Shown { id, blocks, .. } if id == self.item => self.words.push(say_all(&blocks)),
             // Ended from elsewhere: no word of the turn's end follows.
             Body::Closed => self.end = Some(TurnEnd::Stopped),
             _ => {}

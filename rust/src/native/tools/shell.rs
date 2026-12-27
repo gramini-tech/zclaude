@@ -34,6 +34,7 @@ const SECONDS_DEFAULT: u64 = 120;
 /// How long a stopped command gets before the call returns without it.
 const STOP_WAIT: Duration = Duration::from_secs(4);
 
+mod running;
 mod shown;
 
 pub struct Shell;
@@ -117,10 +118,8 @@ fn stood(input: &Value, cx: &Cx) -> Option<Done> {
             .get(key)
             .is_some_and(|v| !v.is_null() && *v != json!(false))
     };
-    if ["job", "from", "background", "outside"]
-        .into_iter()
-        .any(given)
-    {
+    let apart = ["job", "from", "background", "outside"];
+    if apart.into_iter().any(given) {
         return None;
     }
     let command = input.get("run")?.as_str()?;

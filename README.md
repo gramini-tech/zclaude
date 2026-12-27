@@ -891,6 +891,20 @@ cdeck open                               # the deck in a browser
 cdeck acp                                # what an editor starts (Zed, JetBrains): cdeck setup editor --acp
 ```
 
+**Commands.** `/help` in a Native session lists what it answers itself, at once and without a model, under the names that
+Claude Code gives them. A few that change how you work:
+
+| Command | What it does |
+| --- | --- |
+| `/btw <question>` | asks on the side while the work goes on; nothing of it stays in the conversation |
+| `/goal <what is to be so>` | works on until the commands that were run show it; `/goal check <command>` leaves that to a command |
+| `/fork [name]` | copies the conversation into a session of its own, to try something else |
+| `/context`, `/usage` | what fills the window; what the session and its children have used, and what for |
+| `/agents`, `/tasks`, `/diff` | the children and how they stand; what runs in the background; every file changed |
+
+**Children start on the model that fits.** When a session gives work to a child with a command that checks it, the router
+starts the child where such work has passed at the least cost, and hands it to a stronger model when the check fails twice.
+
 **A project says what its sessions work in.** With a `[box]` in `.cdeck/project.toml`, every Native session there,
 from whichever surface it is opened, works in a podman container with the project's own tools and the machine's own
 hardware. No login goes in: models are reached through the daemon, and the program that a Claude plan needs runs

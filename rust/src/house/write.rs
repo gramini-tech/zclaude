@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
+use crate::model::spelling::NAME;
 use crate::native::boot::front::Page;
 use crate::native::boot::taught::Entry;
 use crate::native::boot::{Places, project};
@@ -22,8 +23,6 @@ use crate::session::pile::Piles;
 pub const ALWAYS: usize = 2000;
 /// Files at most, rules and memory together.
 pub const FILES: usize = 200;
-/// A name is this long at most.
-const NAME: usize = 60;
 const GIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,24 +142,6 @@ pub fn is_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
-/// A file's name from the first words of a text.
-#[must_use]
-pub fn slug(text: &str) -> String {
-    let lower = text.to_lowercase();
-    let mut out: String = lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .take(5)
-        .collect::<Vec<_>>()
-        .join("-");
-    out.truncate(NAME);
-    if out.is_empty() {
-        "note".to_owned()
-    } else {
-        out
-    }
 }
 
 static SECRET: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -599,11 +580,6 @@ mod tests {
         );
         assert_eq!(Note::parse(&text, "store-needs-the-emulator"), one);
         assert_eq!(Note::parse("x", "n").from, Origin::You);
-        assert_eq!(
-            slug("Store needs the Emulator, always!"),
-            "store-needs-the-emulator-always"
-        );
-        assert_eq!(slug("---"), "note");
         assert!(is_name("a-1") && !is_name("../a") && !is_name(""));
     }
 

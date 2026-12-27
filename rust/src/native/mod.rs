@@ -17,7 +17,7 @@ use crate::session::ask::{Ask, Field};
 use crate::session::block::Block;
 use crate::session::container::wire;
 use crate::session::event::{Author, Body, Event, Fault, Later, RunEnd, TurnEnd};
-use crate::session::ids::{CallId, PileId};
+use crate::session::ids::{CallId, OrderId, PileId};
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
 use crate::session::options::{self, Chosen, MODE};
@@ -27,13 +27,16 @@ use crate::session::reading::{State, live, read};
 pub mod boot;
 pub mod cancel;
 pub mod command;
+pub mod commands;
 pub mod compact;
 pub mod drive;
 pub mod facts;
 pub mod fence;
 pub mod files;
 pub mod gate;
+pub mod goal;
 pub mod heavy;
+pub mod house;
 pub mod keep;
 pub mod mcp;
 pub mod model;
@@ -51,6 +54,7 @@ pub mod z;
 use boot::Boot;
 use boot::settings::Settings;
 use cancel::Cancel;
+use commands::{Commands, Left};
 use drive::{Asker, Drive};
 use gate::mode::Mode;
 use gate::{Gate, hooks};
@@ -92,6 +96,7 @@ impl Harness for Native {
             compact: true,
             images: true,
             wakes: true,
+            commands: true,
             gate: GateBy::Us,
         }
     }
@@ -104,13 +109,19 @@ impl Harness for Native {
         let places = boot::Places::of(cwd, home, env);
         let settings = Settings::read(&places).unwrap_or_default();
         let plugins = boot::skills::plugins(&places, &settings);
-        boot::skills::read(&places, &plugins)
-            .into_iter()
-            .map(|skill| Command {
-                about: boot::skills::first_sentence(&skill.about, ABOUT_MAX),
-                name: skill.name,
-            })
-            .collect()
+        let skills = boot::skills::read(&places, &plugins);
+        let taken = skills.iter().map(|skill| skill.name.clone()).collect();
+        let ours = commands::listed(&taken).map(|[name, about, takes]| Command {
+            name: name.to_owned(),
+            about: about.to_owned(),
+            takes: takes.to_owned(),
+        });
+        let theirs = skills.iter().map(|skill| Command {
+            about: boot::skills::first_sentence(&skill.about, ABOUT_MAX),
+            name: skill.name.clone(),
+            takes: String::new(),
+        });
+        ours.chain(theirs).collect()
     }
 
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault> {
@@ -122,6 +133,23 @@ impl Harness for Native {
 #[expect(clippy::needless_pass_by_value, reason = "for `map_err`")]
 fn fault(error: LogError) -> Fault {
     Fault::new(error.to_string())
+}
+
+/// The way to Anthropic's own program, which makes the model calls on a Claude plan.
+fn reach(start: &Start, env: &Arc<tools::shell::ShellEnv>) -> Option<plan::Reach> {
+    let opened = start.journal.opened();
+    let home = start.journal.home().clone();
+    if opened.image.is_some() {
+        return wire::outside().map(|wire| plan::Reach::Outside(wire, home));
+    }
+    Some(plan::Reach::Here(plan::Place {
+        cdeck: start.program.clone(),
+        env: Arc::clone(env),
+        cwd: opened.cwd.clone(),
+        folder: home.sessions().join(&opened.id.0),
+        id: opened.id.clone(),
+        home,
+    }))
 }
 
 /// Read what a session starts from, and make what its tools need.
@@ -138,35 +166,20 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     let mut boot = Boot::read(places, &start.env)?;
     boot.notes.extend(unpacked.err());
     let env = shell_env::find(&start.env, boot.settings.env());
-    let folder = start.journal.home().sessions().join(&opened.id.0);
-    let is_contained = opened.image.is_some();
-    let reach = if is_contained {
-        let home = start.journal.home().clone();
-        wire::outside().map(|wire| plan::Reach::Outside(wire, home))
-    } else {
-        Some(plan::Reach::Here(plan::Place {
-            cdeck: start.program.clone(),
-            env: Arc::clone(&env),
-            cwd: opened.cwd.clone(),
-            folder,
-            id: opened.id.clone(),
-            home: start.journal.home().clone(),
-        }))
-    };
     let events = start.journal.events().map_err(fault)?;
     let brief = Brief::of(&events);
     let models = Models {
         agent: brief.as_ref().map(|brief| brief.kind().to_owned()),
         ..start.models.clone()
     };
-    let asker = Asker::new(model::Model::new(models.clone()), reach);
+    let asker = Asker::new(model::Model::new(models.clone()), reach(start, &env));
     let gate = Arc::new(Gate::new(
         gate::Parts {
             home: start.journal.home().clone(),
             env: start.env.clone(),
             program: start.program.clone(),
             headless: start.place == Place::Headless,
-            contained: is_contained,
+            contained: opened.image.is_some(),
             who: hooks::Who {
                 id: opened.id.0.clone(),
                 parent: opened.parent.as_ref().map(|parent| hooks::Parent {
@@ -207,7 +220,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     // A child leaves this question to the session that started it.
     if opened.parent.is_none()
         && let Some(ask) = gate::trust::question(&boot, &opened.id)
-        && !start.journal.knows(&ask.id)
+        && !start.journal.knows(&ask.id.0)
     {
         start.journal.append(Body::Asked(ask)).map_err(fault)?;
     }
@@ -227,39 +240,38 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     Ok((boot, asker, cx))
 }
 
+/// Where scripts reach the tools, unless it cannot be made.
+fn door(start: &Start, cx: &tools::Cx, cancel: &Arc<Mutex<Cancel>>) -> Option<z::Door> {
+    let folder = start.journal.home().sessions();
+    let folder = folder.join(&start.journal.opened().id.0);
+    let door = z::Door::open(cx.clone(), Arc::clone(cancel), &start.program, &folder);
+    door.inspect(|door| cx.jobs.give(door.vars()))
+        .inspect_err(|error| tracing::warn!(%error, "scripts cannot call the tools"))
+        .ok()
+}
+
 /// Start a session's loop; `keeper` is the parent of what it runs.
 fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let cut = team::cut_short(&start.journal).map_err(fault)?;
     let (gave_up, mut open) = recover(&start.journal).map_err(fault)?;
     let (boot, asker, cx) = prepare(&start, keeper)?;
     cx.team.dismiss(&start.journal, cut);
-    let opened = start.journal.opened();
     let wake = Arc::new(Notify::new());
     cx.jobs.on_end({
         let wake = Arc::clone(&wake);
         move || wake.notify_one()
     });
     let wished = Arc::new(AtomicBool::new(false));
-    let folder = start.journal.home().sessions().join(&opened.id.0);
     let cancel = Arc::new(Mutex::new(Cancel::default()));
-    let door = match z::Door::open(cx.clone(), Arc::clone(&cancel), &start.program, &folder) {
-        Ok(door) => {
-            cx.jobs.give(door.vars());
-            Some(door)
-        }
-        Err(error) => {
-            tracing::warn!(%error, "scripts cannot call the tools");
-            None
-        }
-    };
+    let door = door(&start, &cx, &cancel);
     let mut inner = turn::Loop::new(turn::Parts {
         journal: Arc::clone(&start.journal),
         live: start.live,
-        drive: Drive::new(asker),
+        drive: Drive::new(asker.clone()),
         chosen: read::<Chosen>(&start.journal.events().map_err(fault)?),
         cx: cx.clone(),
         boot,
-        env: start.env,
+        env: start.env.clone(),
         wished: Arc::clone(&wished),
         wake: Arc::clone(&wake),
     })
@@ -293,11 +305,17 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
             }
         }
     });
+    let commands = Commands::new(commands::At {
+        cx: cx.clone(),
+        asker,
+        env: start.env,
+    });
     Ok(Box::new(AtWork {
         wake,
         cancel,
         wished,
         cx,
+        commands,
         task,
         _door: door,
     }))
@@ -420,6 +438,7 @@ struct AtWork {
     cancel: Arc<Mutex<Cancel>>,
     wished: Arc<AtomicBool>,
     cx: tools::Cx,
+    commands: Commands,
     task: tokio::task::JoinHandle<()>,
     /// Open as long as the session is at work.
     _door: Option<z::Door>,
@@ -514,6 +533,23 @@ impl AtWork {
 }
 
 impl Running for AtWork {
+    fn command(&mut self, order: &Order) -> Option<Result<(), Refused>> {
+        match self.commands.take(order) {
+            Ok(Left::Prompt) => None,
+            Ok(Left::Nothing) => Some(Ok(())),
+            Ok(Left::Order(what)) => {
+                let order = Order {
+                    id: OrderId::fresh(),
+                    by: order.by.clone(),
+                    what,
+                };
+                let taken = self.cx.journal.take(&order);
+                Some(taken.and_then(|_| self.order(&order)))
+            }
+            Err(why) => Some(Err(why)),
+        }
+    }
+
     fn order(&mut self, order: &Order) -> Result<(), Refused> {
         match &order.what {
             What::Say { .. } => self.wake.notify_one(),
@@ -571,7 +607,7 @@ impl Running for AtWork {
     }
 
     fn is_busy(&self) -> bool {
-        self.cx.jobs.is_busy() || self.wished.load(Ordering::SeqCst)
+        self.cx.jobs.is_busy() || self.wished.load(Ordering::SeqCst) || self.commands.is_busy()
     }
 }
 

@@ -39,7 +39,7 @@ struct Child {
     outcome: String,
     evidence: String,
     brief: String,
-    tier: String,
+    tier: Option<String>,
     paths: Vec<String>,
     role: Option<String>,
     check: Option<String>,
@@ -65,6 +65,7 @@ impl From<Child> for Brief {
             paths: child.paths,
             role: child.role,
             check: child.check.filter(|run| !run.trim().is_empty()),
+            up_to: None,
         }
     }
 }
@@ -75,7 +76,7 @@ impl Tool for Task {
     }
 
     fn about(&self) -> &'static str {
-        "Give independent work to a child, a session of its own in the same folder. `start` it with the `outcome` you want to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), a `tier` (T4 for grunt work, T3 for bounded judgement, T2 for work like your own) and the `paths` it may change, none for one that only looks. `check` is a command that must succeed when it is done: it is run for you, and a child that fails it is sent back to work. Its answer comes to you by itself: go on with your own work, and end your turn when there is none. No two at work share a path, and you leave theirs alone. `role` says what kind of work it is, which also chooses its account: `coding`, `researcher` (what a child without paths is), `documentation`, one of your named roles, or `reader`, which judges what this session has changed against the rules. When one asks something, its question comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
+        "Give independent work to a child, a session of its own in the same folder. `start` it with the `outcome` you want to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), and the `paths` it may change, none for one that only looks. `check` is a command that must succeed when it is done: it is run for you, and a child that fails it is sent back to work, then given a stronger model. Name one wherever a command can tell: the router chooses the model by how such work has ended here, and starts low only where a failure would be seen. `tier` (T4 grunt work, T3 bounded judgement, T2 hard work) is only for when the user named one or you know better. Its answer comes to you by itself: go on with your own work, and end your turn when there is none. No two at work share a path, and you leave theirs alone. `role` says what kind of work it is, which also chooses its account: `coding`, `researcher` (what a child without paths is), `documentation`, one of your named roles, or `reader`, which judges what this session has changed against the rules. When one asks something, its question comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
     }
 
     fn input(&self) -> Value {
@@ -91,7 +92,7 @@ impl Tool for Task {
                         "paths": { "type": "array", "items": text },
                         "role": text, "check": text
                     },
-                    "required": ["outcome", "evidence", "brief", "tier", "paths"]
+                    "required": ["outcome", "evidence", "brief", "paths"]
                 },
                 "tell": { "type": "object", "properties": { "id": text, "text": text }, "required": ["id", "text"] },
                 "answer": { "type": "object", "properties": { "question": text, "text": text }, "required": ["question", "text"] },
@@ -108,7 +109,7 @@ impl Tool for Task {
         let Ok(Input::Start(child)) = serde_json::from_value(input.clone()) else {
             return vec![];
         };
-        let tier = Tier::parse(&child.tier);
+        let tier = child.tier.as_deref().and_then(Tier::parse);
         // The lowest has no word of its own there.
         let family = tier
             .and_then(Tier::claude_family)
@@ -162,7 +163,7 @@ fn start(mut child: Child, cx: &Cx) -> Result<String, String> {
     }
     let start = Start {
         id,
-        tier: tier.to_string(),
+        tier: tier.map(|tier| tier.to_string()),
         // It may do what this session may, as it is now.
         set: Map::from_iter([(MODE.to_owned(), json!(cx.gate.mode().word()))]),
         brief: child.into(),
@@ -170,8 +171,8 @@ fn start(mut child: Child, cx: &Cx) -> Result<String, String> {
     send(&start, &words, cx)
 }
 
-/// The tier of a child that this session may start as it is asked for, or what is in the way.
-fn may_start(child: &Child, cx: &Cx) -> Result<Tier, String> {
+/// The tier named for a child that this session may start as it is asked for, or what is in the way.
+fn may_start(child: &Child, cx: &Cx) -> Result<Option<Tier>, String> {
     if cx.journal.opened().parent.is_some() {
         return Err("A child starts no children: do the work yourself.".to_owned());
     }
@@ -198,7 +199,12 @@ fn may_start(child: &Child, cx: &Cx) -> Result<Tier, String> {
             "{path} is outside the project, so no child changes it."
         ));
     }
-    Tier::parse(&child.tier).ok_or_else(|| "`tier` is T1 to T5.".to_owned())
+    match child.tier.as_deref() {
+        None => Ok(None),
+        Some(tier) => Tier::parse(tier)
+            .map(Some)
+            .ok_or_else(|| "`tier` is T1 to T5.".to_owned()),
+    }
 }
 
 fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
@@ -212,11 +218,25 @@ fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
     cx.journal.append(told).map_err(|error| error.to_string())?;
     let me = &cx.journal.opened().id;
     let sent = tokio::runtime::Handle::current().block_on(cx.team.start(me, start, words));
-    if let Err(why) = sent {
-        let _ = team::call_off(&cx.journal, &start.id, "");
-        return Err(format!("The child was not started: {why}."));
+    match sent {
+        Ok(placed) => Ok(format!("The child {} is at work{}.", start.id, at(&placed))),
+        Err(why) => {
+            let _ = team::call_off(&cx.journal, &start.id, "");
+            Err(format!("The child was not started: {why}."))
+        }
     }
-    Ok(format!("The child {} is at work.", start.id))
+}
+
+/// Where the router placed a child, and why.
+fn at(placed: &Value) -> String {
+    let word = |key: &str| placed.get(key).and_then(Value::as_str);
+    let (Some(tier), Some(why)) = (word("tier"), word("why")) else {
+        return String::new();
+    };
+    let up = word("up_to").map_or_else(String::new, |up| {
+        format!(", and up to {up} if its check fails")
+    });
+    format!(" at {tier} ({why}){up}")
 }
 
 /// What the person has asked for here, the last of it: a brief leaves out what its writer did not

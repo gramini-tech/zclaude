@@ -144,6 +144,7 @@ impl Harness for Agent {
             compact: false,
             images: self.row.images,
             wakes: false,
+            commands: false,
             gate: GateBy::Us,
         }
     }

@@ -97,6 +97,32 @@ async fn a_child_is_done_when_its_check_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_child_whose_check_goes_on_failing_gets_a_stronger_model_and_no_more_than_it_may() {
+    let mut given = brief(&["src"], None);
+    given.check = Some("cat src/ok".into());
+    given.up_to = Some("T3".into());
+    let tries = |n: usize| (0..n).map(|n| write("src/a.txt", &format!("{n}\n")));
+    // Each try changes something, or there would be nothing to check again.
+    let script = tries(5).flat_map(|edit| [edit, Says::Words("Done.")]);
+    let mut rig = Rig::born(&[], script.collect(), Some(&given));
+    let values = [("tier".to_owned(), json!("T4"))].into();
+    rig.order(What::Set { values }).unwrap();
+    rig.say("Outcome: a").await;
+    // Twice below, then three times with the strongest that it may have.
+    assert_eq!(checked(&rig), [false; 5]);
+    let requests = rig.requests();
+    let at = |tier: &str| {
+        let name = format!("\"model\":\"{tier}\"");
+        requests.iter().filter(|r| r.contains(&name)).count()
+    };
+    assert_eq!((at("T4"), at("T3"), at("T2")), (4, 6, 0));
+    assert!(requests[4].contains("You are a stronger model than the one"));
+    let events = rig.journal.events().unwrap();
+    let tries = crate::native::team::tries(&events.iter().collect::<Vec<_>>());
+    assert_eq!(tries, [("T4".to_owned(), false), ("T3".to_owned(), false)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_a_child_is_changing_is_left_to_it_and_it_knows_the_persons_words() {
     let mut rig = Rig::new(vec![
         start(&["src"], &json!({})),

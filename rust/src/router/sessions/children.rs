@@ -5,15 +5,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::{Given, Open, Sessions, answer_of, locked};
 use crate::model::api::{ApiError, Reply};
-use crate::native::team::{self, Answer, Start};
+use crate::native::team::{self, Start};
 use crate::session::container::{NONE, Room};
 use crate::session::event::{Author, Body, Opened};
-use crate::session::ids::{AskId, ItemId, OrderId, SessionId};
+use crate::session::ids::{AskId, SessionId};
 use crate::session::log;
 use crate::session::order::What;
 use crate::session::reading::{Glance, live};
@@ -39,46 +39,52 @@ impl Sessions {
     }
 
     /// Open a child of `parent`, on the word of the parent's worker.
-    pub async fn open_child(self: &Arc<Self>, parent: &SessionId, start: Start) -> Reply {
+    pub async fn open_child(self: &Arc<Self>, parent: &SessionId, mut start: Start) -> Reply {
         let from = self.opened(parent)?;
         if from.parent.is_some() {
             return Err(ApiError::invalid("a child starts no children"));
         }
-        self.let_the_first_go(parent, &start).await;
+        let placed = self.placed(parent, &start)?;
+        start.brief.up_to.clone_from(&placed.up_to);
+        self.let_the_first_go(parent, &start.id, &placed.tier).await;
         let sessions = Arc::clone(self);
         super::http::off(move || {
-            sessions.open(Open {
+            let mut opened = sessions.open(Open {
                 id: start.id,
                 cwd: from.cwd,
                 from: None,
                 harness: Some(from.harness),
                 profile: from.profile,
-                tier: Some(start.tier),
+                tier: Some(placed.tier.clone()),
                 room: Room::read(&sessions.home, &from.id),
                 // Never one of its own where the parent has none.
                 image: Some(from.image.unwrap_or_else(|| NONE.to_owned())),
                 set: start.set.into_iter().collect(),
                 born: Some((from.id, start.brief)),
-            })
+            })?;
+            if let Some(opened) = opened.as_object_mut() {
+                opened.insert("placed".to_owned(), json!(placed));
+            }
+            Ok(opened)
         })
         .await
     }
 
-    async fn let_the_first_go(&self, parent: &SessionId, start: &Start) {
+    async fn let_the_first_go(&self, parent: &SessionId, child: &SessionId, tier: &str) {
         let ahead = {
             let mut first = locked(&self.first);
             first.retain(|one| one.at.elapsed() < CACHED);
             let found = first
                 .iter()
-                .find(|one| one.parent == *parent && one.tier == start.tier);
+                .find(|one| one.parent == *parent && one.tier == tier);
             if let Some(one) = found {
                 Some(one.spoke.clone())
             } else {
                 first.push(First {
                     parent: parent.clone(),
-                    tier: start.tier.clone(),
+                    tier: tier.to_owned(),
                     at: Instant::now(),
-                    spoke: self.line(&start.id).spoke.subscribe(),
+                    spoke: self.line(child).spoke.subscribe(),
                 });
                 None
             }
@@ -130,75 +136,6 @@ impl Sessions {
             .ok_or_else(|| ApiError::invalid("that does not answer the question"))
     }
 
-    /// Say to a child's parent what the child answered, if it has and the parent waits for it.
-    /// Called whenever that may have come true: the answer has the number of the turn's end, so
-    /// the parent hears it once. What the child asks on its way is passed on in the same manner, and
-    /// so is what it does once that is answered.
-    pub(super) fn report(self: &Arc<Self>, child: &SessionId) {
-        if let Err(error) = self.try_report(child) {
-            tracing::error!(session = %child, %error, "its answer was not passed on");
-        }
-    }
-
-    fn try_report(self: &Arc<Self>, child: &SessionId) -> Result<(), log::LogError> {
-        let opened = log::ends(&log::dir_of(&self.home, child)?, 0)?.0;
-        let Some(parent) = &opened.parent else {
-            return Ok(());
-        };
-        let events = log::read(&self.home, child, 0)?;
-        let events = live(&events);
-        let mut news = team::questions(child, &events);
-        news.extend(team::answer(&opened, &events));
-        if news.is_empty() {
-            return Ok(());
-        }
-        let theirs = log::read(&self.home, parent, 0)?;
-        let glance = Glance::of(live(&theirs));
-        let waits = glance.children().get(child).is_some_and(|c| c.at_work)
-            || team::follows_an_answer(&events);
-        let heard: Vec<&ItemId> = theirs
-            .iter()
-            .filter_map(|event| match &event.body {
-                Body::Said { id, .. } => Some(id),
-                _ => None,
-            })
-            .collect();
-        if !waits {
-            return Ok(());
-        }
-        for one in news {
-            if !heard.contains(&&one.id) {
-                self.pass_on(child, parent, one);
-            }
-        }
-        Ok(())
-    }
-
-    fn pass_on(self: &Arc<Self>, child: &SessionId, parent: &SessionId, answer: Answer) {
-        let given = Given {
-            id: OrderId(answer.id.0),
-            at: String::new(),
-            what: What::Say {
-                content: answer.content,
-            },
-        };
-        let by = Author::Session {
-            session: child.clone(),
-        };
-        let line = self.line(parent);
-        // Nobody waits to hear that it was taken; the order stays until it is.
-        if line.leave(by, given) {
-            tracing::info!(session = %child, %parent, "told what it says");
-            self.ensure_worker(parent, &line);
-        }
-    }
-
-    /// The same beside everything else, since it reads two logs.
-    pub(super) fn report_soon(self: &Arc<Self>, child: &SessionId) {
-        let (sessions, child) = (Arc::clone(self), child.clone());
-        std::thread::spawn(move || sessions.report(&child));
-    }
-
     pub(super) fn is_child(&self, id: &SessionId) -> bool {
         self.opened(id).is_ok_and(|opened| opened.parent.is_some())
     }
@@ -221,23 +158,7 @@ mod tests {
     use super::*;
     use crate::model::env::Env;
     use crate::model::paths::Home;
-    use crate::native::team::Brief;
     use crate::session::worker::Feed;
-
-    fn start(id: &str, tier: &str) -> Start {
-        Start {
-            id: id.into(),
-            tier: tier.into(),
-            set: serde_json::Map::new(),
-            brief: Brief {
-                outcome: String::new(),
-                evidence: String::new(),
-                paths: vec![],
-                role: None,
-                check: None,
-            },
-        }
-    }
 
     #[test]
     fn a_parent_decides_what_a_session_may_and_leaves_leave_and_secrets_to_the_user() {
@@ -317,22 +238,22 @@ mod tests {
             spawn,
             Box::new(|_| {}),
         ));
-        let goes = async |start: Start| {
-            let parent = "p".into();
-            let first = sessions.let_the_first_go(&parent, &start);
+        let goes = async |child: &str, tier: &str| {
+            let (parent, child) = ("p".into(), child.into());
+            let first = sessions.let_the_first_go(&parent, &child, tier);
             tokio::time::timeout(Duration::from_millis(200), first)
                 .await
                 .is_ok()
         };
-        assert!(goes(start("a", "T4")).await);
-        assert!(goes(start("b", "T3")).await, "another model");
-        assert!(!goes(start("c", "T4")).await, "a has said nothing yet");
+        assert!(goes("a", "T4").await);
+        assert!(goes("b", "T3").await, "another model");
+        assert!(!goes("c", "T4").await, "a has said nothing yet");
         let word = serde_json::from_value(serde_json::json!({
             "live": [{ "item": "r", "kind": "text", "text": "Yes" }], "seq": 3
         }));
         let feed: Feed = word.unwrap();
         sessions.feed(&"a".into(), feed);
-        assert!(goes(start("d", "T4")).await);
+        assert!(goes("d", "T4").await);
     }
 
     #[test]

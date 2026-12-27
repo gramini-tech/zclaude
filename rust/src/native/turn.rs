@@ -11,31 +11,32 @@ use tokio::sync::Notify;
 
 use super::boot::Boot;
 use super::cancel::Cancel;
-use super::compact::{self, TOKEN};
+use super::compact;
 use super::drive::{Drive, Request, Wish};
 use super::facts;
 use super::gate::act::{Act, Kind};
 use super::gate::hooks::{self, Heard};
+use super::house;
 use super::model::{NoReply, Reply, Served, UNREADABLE};
 use super::opinion::rules::Book;
 use super::opinion::{Step, checks, claims, gates, signs};
 use super::prompt;
+use super::team;
 use super::tools::{self, Cx, Done, Touch};
 use super::wake;
 use super::window::Window;
 use crate::harness::Live;
-use crate::house;
 use crate::model::env::Env;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Call, Event, Fault, Kept, Part, Stop, TurnEnd, calls};
-use crate::session::ids::{ItemId, RequestId};
+use crate::session::ids::ItemId;
 use crate::session::journal::Journal;
 use crate::session::log::{LogError, Tail};
 use crate::session::options::Chosen;
 use crate::session::reading::{Reading as _, live};
 
 /// The tier a session works at when none was chosen.
-const TIER: &str = "T2";
+pub(super) const TIER: &str = "T2";
 /// The window of a model that says nothing of it.
 const WINDOW: u64 = 128_000;
 /// What a reply may have when nothing is known of the model.
@@ -69,6 +70,7 @@ pub(super) fn reply_limit(room: u64, size: u64, model: Option<u64>, person: Opti
 
 mod beside;
 mod child;
+mod goal;
 mod news;
 
 /// What a reply says that leaves something for later.
@@ -436,19 +438,12 @@ impl Loop {
         let wish = self.wish();
         for _ in 0..2 {
             let request = Request {
-                wish: &wish,
-                size: self.size(),
-                limit: SUMMARY,
                 say: Some(compact::ASK),
-                item: ItemId::fresh(),
-                id: RequestId::fresh(),
+                why: Some("summary"),
+                ..Request::new(&wish, self.size(), SUMMARY)
             };
-            // Its words are not shown: they are no reply to anybody.
-            let nobody = Live::default();
-            match (self.drive)
-                .ask(&mut self.window, &request, &nobody, cancel)
-                .await
-            {
+            let asked = self.drive.quietly(&mut self.window, &request, cancel);
+            match asked.await {
                 Ok(reply) => {
                     summary = text_of(&reply.parts);
                     if summary.is_some() {
@@ -506,7 +501,7 @@ impl Loop {
     fn size(&self) -> u64 {
         let weight = self.window.weight();
         let (known, then) = self.full.unwrap_or((0, 0));
-        known + (weight.saturating_sub(then) / TOKEN) as u64
+        known + compact::tokens(weight.saturating_sub(then))
     }
 
     /// Let hooks see what the person said and no request has read yet; the turn's end when they
@@ -527,42 +522,19 @@ impl Loop {
                     .append(facts::tell("hook", Value::Null, text, None))?;
             }
         }
-        self.house_hears().await
+        self.house_hears().await;
+        Ok(None)
     }
 
-    /// The person's word to the house needs no model; the turn's end when nothing else was said.
-    async fn house_hears(&mut self) -> Result<Option<TurnEnd>, LogError> {
+    /// The house remembers what the person says is to stand.
+    async fn house_hears(&self) {
         // A child's words are another session's.
         if self.journal.opened().parent.is_some() {
-            return Ok(None);
+            return;
         }
-        let is_alone = self.unread.len() == 1;
-        for (seq, (id, said)) in self.unread.clone() {
-            let (at, env, text) = (self.boot.places.clone(), self.env.clone(), say_all(&said));
-            let heard = tokio::task::spawn_blocking(move || house::start::hear(&text, &at, &env));
-            let Ok(Some(answer)) = heard.await else {
-                continue;
-            };
-            if is_alone {
-                self.journal.append(Body::Replied {
-                    id: ItemId::fresh(),
-                    upto: seq,
-                    parts: vec![Part::Text { text: answer }],
-                    stop: Stop::Done,
-                    request: None,
-                    kept: None,
-                })?;
-                self.catch_up()?;
-                return Ok(Some(TurnEnd::Done));
-            }
-            self.journal.append(facts::tell(
-                &prompt::key_of(&id),
-                Value::Bool(true),
-                answer,
-                None,
-            ))?;
+        for (_, said) in self.unread.values() {
+            house::hears(say_all(said), &self.boot.places, &self.env).await;
         }
-        Ok(None)
     }
 
     /// One request and what follows from its reply; the turn's end when there is one.
@@ -602,14 +574,7 @@ impl Loop {
         });
         let upto = self.window.seq();
         let wish = self.wish();
-        let request = Request {
-            wish: &wish,
-            size,
-            limit,
-            say: None,
-            item: ItemId::fresh(),
-            id: RequestId::fresh(),
-        };
+        let request = Request::new(&wish, size, limit);
         let began = Instant::now();
         let asked = (self.drive)
             .ask(&mut self.window, &request, &self.live, cancel)
@@ -762,17 +727,23 @@ impl Loop {
         cancel: &Cancel,
     ) -> Result<bool, LogError> {
         Ok(self.is_not_done(&mut mind.check).await?
-            || (mind.once.insert("short") && self.is_short_of(words, cancel).await?))
+            || (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
+            || self.is_short_of_goal(cancel).await?)
     }
 
     /// Look once a turn at what the final message claims beyond the commands, and at what it
     /// leaves open without a word; whether the model was told something to answer.
     async fn is_short_of(&self, message: &str, cancel: &Cancel) -> Result<bool, LogError> {
         let looked = self.cx.past.judge(&self.cx, |work| {
-            let open = checks::left_open(work, message);
+            let home = self.journal.home();
+            let notes = [
+                checks::left_open(work, message),
+                checks::from_memory(work, message),
+                checks::unchecked(work, |child| team::has_changed(home, child)),
+            ];
             (
                 checks::red_behind(work),
-                open,
+                notes,
                 claims::request(work, message),
             )
         });
@@ -782,7 +753,7 @@ impl Loop {
         for body in red {
             self.journal.append(body)?;
         }
-        let mut notes: Vec<_> = open.into_iter().collect();
+        let mut notes: Vec<_> = open.into_iter().flatten().collect();
         if let Some(request) = request {
             let asker = self.drive.asker();
             notes.extend(claims::check(asker, &request, claims::LIMIT, cancel).await);
@@ -817,7 +788,7 @@ impl Loop {
             return Ok(());
         }
         let ask = gates::is_it_production(&self.journal.opened().id);
-        if self.journal.knows(&ask.id) {
+        if self.journal.knows(&ask.id.0) {
             return Ok(());
         }
         let (id, value) = (ask.id.clone(), ask.recommended.clone().unwrap_or_default());
@@ -969,7 +940,7 @@ fn halted(why: &str) -> TurnEnd {
 }
 
 /// The words of a reply; `None` when it has none.
-fn text_of(parts: &[Part]) -> Option<String> {
+pub(super) fn text_of(parts: &[Part]) -> Option<String> {
     let words: Vec<&str> = parts
         .iter()
         .filter_map(|p| match p {

@@ -6,8 +6,10 @@ mod children;
 pub mod door;
 pub mod http;
 mod moving;
+mod placed;
 pub mod projects;
 pub mod removal;
+mod reports;
 pub mod shelf;
 #[cfg(test)]
 pub mod testkit;
@@ -903,15 +905,6 @@ pub fn answer_of(taken: Option<Result<(), Refused>>) -> Reply {
                 Refused::Invalid(_) | Refused::Cannot(_) => ApiError::invalid(message),
             })
         }
-    }
-}
-
-/// Whether an event ends the turn that `item` belongs to.
-#[must_use]
-pub fn ends<'a>(body: &'a Body, item: &str) -> Option<&'a TurnEnd> {
-    match body {
-        Body::Ended { said, how } if said.iter().any(|s| s.as_str() == item) => Some(how),
-        _ => None,
     }
 }
 

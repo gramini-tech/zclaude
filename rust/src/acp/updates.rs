@@ -8,6 +8,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use crate::harness::{Delta, DeltaOf};
+use crate::native::tools::about::summary;
 use crate::native::tools::look::{media_type, operations};
 use crate::native::tools::resolve;
 use crate::session::ask::{Ask, Field, FieldKind};
@@ -15,8 +16,7 @@ use crate::session::block::{Block, Ref, StepState};
 use crate::session::event::{Author, Body, Call, Event, Part, RunEnd, calls};
 use crate::session::ids::{CallId, ItemId, PileId};
 use crate::session::options::Chosen;
-use crate::session::reading::{Glance, ItemEnd, Reading as _};
-use crate::ui::blocks::summary;
+use crate::session::reading::{Glance, Item, ItemEnd, Reading as _};
 
 /// Reads a pile; `None` for one that is too large to show, or gone.
 pub(super) type Read<'a> = &'a dyn Fn(&PileId) -> Option<Vec<u8>>;
@@ -120,20 +120,7 @@ impl View {
             Body::Ran {
                 call, how, shown, ..
             } => vec![self.ran(call, how, shown, read)],
-            Body::Listed { .. } => {
-                let entries = self.glance.list().values();
-                self.planned(
-                    entries
-                        .map(|item| match &item.end {
-                            None => (item.text.clone(), "pending"),
-                            Some(ItemEnd::Closed { .. }) => (item.text.clone(), "completed"),
-                            Some(ItemEnd::Dropped { .. }) => {
-                                (format!("{} (dropped)", item.text), "completed")
-                            }
-                        })
-                        .collect(),
-                )
-            }
+            Body::Listed { .. } => self.planned(self.glance.list().values().map(entry).collect()),
             Body::Told { key, value, .. } if key == "plan" => self.steps(value),
             Body::Answered {
                 value,
@@ -149,6 +136,7 @@ impl View {
                 })
                 .into_iter()
                 .collect(),
+            Body::Shown { blocks, .. } => vec![note(&say_blocks(blocks))],
             Body::Rewound { .. } => vec![note(
                 "The conversation went back to before an earlier prompt: what came after it no longer counts.",
             )],
@@ -375,6 +363,20 @@ fn shown_of(words: &str) -> &str {
 /// Something this program says itself.
 pub(super) fn note(text: &str) -> Value {
     chunk("agent_message_chunk", &ItemId::fresh(), text)
+}
+
+/// An entry of the list, and how it stands.
+fn entry(item: &Item) -> (String, &'static str) {
+    match &item.end {
+        None => (item.text.clone(), "pending"),
+        Some(ItemEnd::Closed { .. }) => (item.text.clone(), "completed"),
+        Some(ItemEnd::Dropped { .. }) => (format!("{} (dropped)", item.text), "completed"),
+    }
+}
+
+fn say_blocks(blocks: &[Block]) -> String {
+    let words: Vec<String> = blocks.iter().map(|b| markdown(b, false)).collect();
+    words.join("\n\n")
 }
 
 /// What a call does, by what it was given: tools are not known here by name.

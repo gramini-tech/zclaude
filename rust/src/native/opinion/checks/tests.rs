@@ -457,3 +457,152 @@ fn a_formatter_is_for_the_files_of_this_work() {
     assert_eq!(notes[0].at, ["a.md", "b.md"]);
     assert!(notes[0].text.contains("2 files"), "{notes:?}");
 }
+
+#[test]
+fn a_tool_that_does_not_know_a_call_twice_is_looked_up_first() {
+    let says = |log: &mut Log, command: &str, shown: &str| {
+        let how = RunEnd::Failed { exit: Some(2) };
+        rules(&call(
+            log,
+            "shell",
+            json!({ "run": command }),
+            how,
+            shown,
+            vec![],
+        ))
+        .join(",")
+    };
+    let unknown = "error: Unknown option '--fancy'";
+    let mut log = Log::new();
+    assert_eq!(says(&mut log, "tool --fancy", unknown), "");
+    assert_eq!(says(&mut log, "tool --fancier", unknown), "08.3");
+    assert_eq!(says(&mut log, "tool --fanciest", unknown), "", "told once");
+    // The twins: its help, or its page, was read in between.
+    for (name, input) in [
+        ("shell", json!({ "run": "tool --help" })),
+        ("web", json!({ "fetch": "tool.dev/docs" })),
+    ] {
+        let mut log = Log::new();
+        says(&mut log, "tool --fancy", unknown);
+        call(&mut log, name, input, RunEnd::Ok, "--plain", vec![]);
+        assert_eq!(says(&mut log, "tool --fancier", unknown), "");
+    }
+    let mut log = Log::new();
+    says(&mut log, "make", "error: x is 3, not 4");
+    assert_eq!(says(&mut log, "make", "error: x is 3, not 4"), "");
+}
+
+#[test]
+fn a_dependency_at_a_remembered_version_is_looked_up() {
+    let was = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n[dependencies]\n";
+    let now = |line: &str| format!("{was}{line}\n");
+    let rule = |log: &mut Log, line: &str| {
+        rules(&edit(log, "Cargo.toml", Some(was), &now(line))).join(",")
+    };
+    for line in ["serde = \"1.0.1\"", "serde = { version = \"1\" }"] {
+        assert_eq!(rule(&mut Log::new(), line), "02.31", "{line}");
+    }
+    for line in [
+        "mine = { path = \"../mine2\" }",
+        "version = \"0.2.0\"",
+        "# serde 1",
+    ] {
+        assert_eq!(rule(&mut Log::new(), line), "", "{line}");
+    }
+    let mut log = Log::new();
+    let found = "serde = \"1.0.228\"    # A framework";
+    let input = json!({ "run": "cargo search serde" });
+    call(&mut log, "shell", input, RunEnd::Ok, found, vec![]);
+    assert_eq!(
+        rule(&mut log, "serde = \"1.0.228\""),
+        "",
+        "the registry was asked"
+    );
+    for (path, line) in [
+        ("web/package.json", "    \"left-pad\": \"^1.3.0\","),
+        ("requirements-dev.txt", "flask==3.0.0"),
+        ("go.mod", "\tgithub.com/a/b v1.2.3"),
+    ] {
+        let notes = edit(&mut Log::new(), path, Some(""), line);
+        assert_eq!(rules(&notes), ["02.31"], "{path}");
+    }
+    assert_eq!(
+        rules(&edit(&mut Log::new(), "a.md", Some(""), "flask==3.0.0")),
+        NONE
+    );
+}
+
+#[test]
+fn an_answer_says_what_it_has_only_from_memory() {
+    let mut log = Log::new();
+    log.said("Which version is it, and is http://localhost:3000 or 10.0.0.1 used?");
+    let input = json!({ "search": "tool release" });
+    call(
+        &mut log,
+        "web",
+        input,
+        RunEnd::Ok,
+        "tool 2.4.1: https://tool.dev/news",
+        vec![],
+    );
+    let at = |message: &str| from_memory(&log.work(), message).map(|note| note.at);
+    assert_eq!(at("It is 2.4.1, see https://tool.dev/news."), None);
+    assert_eq!(
+        at("On 2026.12.27, at 10.0.0.2, 2.5 times faster, http://localhost:9."),
+        None
+    );
+    let named = at("Use `v3.0.0` from [there](https://tool.dev/three).").unwrap();
+    assert_eq!(named, ["https://tool.dev/three", "v3.0.0"]);
+}
+
+#[test]
+fn what_several_children_changed_is_checked_as_a_whole() {
+    let child = |log: &mut Log, name: &str| {
+        let value = json!({ "outcome": name, "paths": [name] });
+        log.push(crate::native::facts::tell(
+            &format!("child.{name}"),
+            value,
+            String::new(),
+            None,
+        ));
+    };
+    let answers = |log: &mut Log, name: &str| {
+        log.push(Body::Said {
+            id: ItemId(format!("{name}#9")),
+            by: crate::session::event::Author::Session {
+                session: name.into(),
+            },
+            content: vec![Block::text("All green.")],
+        });
+    };
+    let all = |_: &crate::session::ids::SessionId| true;
+    let mut log = Log::new();
+    child(&mut log, "a");
+    child(&mut log, "b");
+    answers(&mut log, "a");
+    assert_eq!(unchecked(&log.work(), all), None, "the other is at work");
+    answers(&mut log, "b");
+    log.shell("cat a.rs", 0, "");
+    child(&mut log, "c");
+    assert_eq!(unchecked(&log.work(), all), None, "a third is at work");
+    log.events.pop();
+    let note = unchecked(&log.work(), all).unwrap();
+    assert!(note.text.starts_with("2 children have changed"), "{note:?}");
+    let one = |id: &crate::session::ids::SessionId| id.as_str() == "a";
+    assert_eq!(unchecked(&log.work(), one), None, "one of them only read");
+    // It is said once, and nothing more is wanted after a run of the whole.
+    let mut told = Log::new();
+    std::mem::swap(&mut told.events, &mut log.events);
+    told.push(note.told());
+    assert_eq!(unchecked(&told.work(), all), None);
+    told.events.pop();
+    told.shell("cargo test", 101, "1 failed");
+    assert_eq!(unchecked(&told.work(), all), None);
+    child(&mut told, "c");
+    answers(&mut told, "c");
+    assert_eq!(
+        unchecked(&told.work(), all),
+        None,
+        "one since the whole ran"
+    );
+}

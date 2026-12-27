@@ -2,13 +2,15 @@
 // sent while the line was down waits here and goes under the same id, so that
 // it is said once. Only what the harness can do is drawn.
 
-import { newId, sendOrder } from "../api.js";
+import { enc, newId, sendOrder } from "../api.js";
 import { fieldControl } from "../asks.js";
 import { button, el, statusLine } from "../dom.js";
 import { rewindCost, prompts } from "../reading.js";
 
 /** How long a second Esc counts as meaning it. */
 const AGAIN_MS = 2000;
+/** How many commands are offered at once. */
+const OFFERED = 8;
 /** How many stretches of the history one click looks through for another message of yours. */
 const LOOKS = 10;
 
@@ -28,6 +30,110 @@ function costLines(events, seq, rewind) {
 }
 
 /**
+ * The commands that go on from what is typed, `/` and the start of a name; those that hold it
+ * elsewhere come after. None once something follows the name.
+ */
+export function offeredFor(words, commands) {
+  const start = /^\/([\w:.-]*)$/u.exec(words)?.[1].toLowerCase();
+  if (start === undefined) return [];
+  const begins = commands.filter(({ name }) => name.toLowerCase().startsWith(start));
+  const holds = commands.filter(({ name }) => !begins.some((one) => one.name === name) && name.includes(start));
+  return [...begins, ...holds].slice(0, OFFERED);
+}
+
+/**
+ * The list over the box while a command is being typed. `take(name)` puts one into the box; the
+ * focus never leaves it, so a screen reader is told of the chosen row by `aria-activedescendant`.
+ */
+function createOffer({ api, session, box, take }) {
+  const node = el("ul", { class: "offer", id: "offer", role: "listbox", "aria-label": "Commands", hidden: true });
+  let commands = null;
+  let rows = [];
+  let at = 0;
+  box.setAttribute("aria-controls", "offer");
+
+  /** Asked for once, when the first `/` is typed; again after it could not be had. */
+  async function load() {
+    commands = [];
+    try {
+      commands = (await api.get(`sessions/${enc(session)}/commands`)).commands ?? [];
+      draw();
+    } catch {
+      commands = null;
+    }
+  }
+
+  function close() {
+    rows = [];
+    node.hidden = true;
+    node.replaceChildren();
+    box.removeAttribute("aria-activedescendant");
+  }
+
+  function mark() {
+    for (const [n, row] of [...node.children].entries()) row.setAttribute("aria-selected", String(n === at));
+    box.setAttribute("aria-activedescendant", `offer-${at}`);
+  }
+
+  function draw() {
+    const found = offeredFor(box.value, commands ?? []);
+    if (found.length === 0) {
+      close();
+      return;
+    }
+    rows = found;
+    at = 0;
+    node.replaceChildren(
+      ...rows.map(({ name, takes, about }, n) =>
+        el(
+          "li",
+          {
+            id: `offer-${n}`,
+            role: "option",
+            // Before the box loses the focus to it.
+            on: { mousedown: (event) => (event.preventDefault(), choose(n)) },
+          },
+          el("b", { text: `/${name}` }),
+          takes ? el("span", { class: "takes", text: ` ${takes}` }) : null,
+          el("span", { class: "muted", text: ` ${about ?? ""}` }),
+        ),
+      ),
+    );
+    node.hidden = false;
+    mark();
+  }
+
+  function choose(n) {
+    const { name } = rows[n];
+    close();
+    take(name);
+  }
+
+  return {
+    node,
+    close,
+    typed() {
+      if (box.value.startsWith("/") && commands === null) load();
+      draw();
+    },
+    /** Whether the key was for the list. Enter sends a name that is typed in full. */
+    key(event) {
+      if (rows.length === 0) return false;
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (step) {
+        at = (at + step + rows.length) % rows.length;
+        mark();
+      } else if (event.key === "Escape") close();
+      else if (event.key === "Tab" && !event.shiftKey) choose(at);
+      else if (event.key === "Enter" && !event.shiftKey && box.value !== `/${rows[at].name}`) choose(at);
+      else return false;
+      event.preventDefault();
+      return true;
+    },
+  };
+}
+
+/**
  * The composer of a session. `hooks`: `earlier()` and `hasEarlier()` for the
  * history before what is held. `draft` outlives the page: `{words, queue}`.
  */
@@ -37,6 +143,16 @@ export function createComposer({ api, session, reading, draft, hooks }) {
   const { node: note, say } = statusLine();
   const queued = el("div", { class: "queued" });
   const panel = el("div", { class: "rewind-panel", hidden: true });
+  const offer = createOffer({
+    api,
+    session,
+    box,
+    take(name) {
+      box.value = `/${name} `;
+      draft.words = box.value;
+      box.focus();
+    },
+  });
   let can = null;
   let sending = false;
   let stopArmed = 0;
@@ -85,6 +201,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
 
   async function submit() {
     const words = box.value.trim();
+    offer.close();
     if (!words) return;
     box.value = "";
     draft.words = "";
@@ -162,8 +279,11 @@ export function createComposer({ api, session, reading, draft, hooks }) {
 
   box.addEventListener("input", () => {
     draft.words = box.value;
+    if (can?.commands) offer.typed();
   });
+  box.addEventListener("blur", offer.close);
   box.addEventListener("keydown", (event) => {
+    if (!event.isComposing && offer.key(event)) return;
     if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing) {
       event.preventDefault();
       submit();
@@ -217,6 +337,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     panel,
     queued,
     held,
+    offer.node,
     box,
     el("div", { class: "actions" }, send, stop, compact, rewind, note),
   );

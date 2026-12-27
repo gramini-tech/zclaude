@@ -5,17 +5,17 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::lines;
 use crate::harness::{Delta, DeltaOf};
 use crate::native::opinion::FIRED;
+use crate::native::tools::about::summary;
 use crate::session::ask::Ask;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{
-    Author, Body, Event, Fault, ListChange, Part, RunEnd, Stop, TurnEnd, WakeResult, calls,
-};
+use crate::session::event::{Author, Body, Event, Fault, Part, RunEnd, Stop, TurnEnd, calls};
 use crate::session::ids::{AskId, CallId, ItemId};
 use crate::session::options::Chosen;
 use crate::session::reading::{CHILD, Glance, Reading as _, live};
-use crate::ui::blocks::{Look, folded, indent, render, render_all, summary};
+use crate::ui::blocks::{Look, folded, indent, render, render_all};
 use crate::ui::markdown::{self, BOLD, DIM, Face, Span, inked, row, wrap};
 use crate::ui::theme::Ink;
 
@@ -484,53 +484,27 @@ impl View {
             } => told(look, key, value, text),
             Body::Listed { item, change } => {
                 let text = self.glance.list().get(item).map_or("", |i| i.text.as_str());
-                let said = match change {
-                    ListChange::Add { text, .. } => format!("listed: {text}"),
-                    ListChange::Close { level, .. } => {
-                        let level = format!("{level:?}").to_lowercase();
-                        format!("done ({level}): {text}")
-                    }
-                    ListChange::Drop { owner_words } => format!("dropped: {text} ({owner_words})"),
-                };
-                note(look, dot, &said, DIM)
+                note(look, dot, &lines::listed(change, text), DIM)
+            }
+            Body::Shown { asked, blocks, .. } => {
+                let mut lines = note(look, look.mark("❯", ">"), asked, DIM);
+                lines.extend(indent(render_all(blocks, look.indented(2)), 2));
+                lines
             }
             Body::Noted { text, .. } => note(look, dot, &format!("noted: {text}"), DIM),
             Body::Later(later) => note(look, dot, &format!("will wake: {}", later.prompt), DIM),
-            Body::Woke { result, .. } => {
-                let word = match result {
-                    WakeResult::Nothing => return Vec::new(),
-                    WakeResult::Dropped => "called off",
-                    WakeResult::Progress => "progress",
-                    WakeResult::Done => "done",
-                    WakeResult::Blocked => "blocked",
-                    WakeResult::NeedsYou => "needs you",
-                };
-                note(look, dot, &format!("woke: {word}"), DIM)
-            }
-            Body::Set { values } => {
-                let all: Vec<String> = values
-                    .iter()
-                    .map(|(k, v)| {
-                        let v = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
-                        format!("{k} = {v}")
-                    })
-                    .collect();
-                note(look, dot, &format!("set {}", all.join(", ")), DIM)
-            }
+            Body::Woke { result, .. } => match lines::woken(*result) {
+                Some(word) => note(look, dot, &format!("woke: {word}"), DIM),
+                None => Vec::new(),
+            },
+            Body::Set { values } => note(look, dot, &lines::set(values), DIM),
             Body::Rewound { to, touched, left } => {
                 self.held.clear();
                 self.calls.clear();
                 // Going back to a going back undoes it.
                 let undone = (self.events.iter())
                     .any(|e| e.seq == *to && matches!(e.body, Body::Rewound { .. }));
-                let mut text = if undone { "undone" } else { "went back" }.to_owned();
-                if !touched.is_empty() {
-                    let paths: Vec<&str> = touched.iter().map(|t| t.path.as_str()).collect();
-                    text = format!("{text}; files put back: {}", paths.join(", "));
-                }
-                if !left.is_empty() {
-                    text = format!("{text}\nleft as they are: {}", left.join("; "));
-                }
+                let text = lines::gone_back(undone, touched, left);
                 note(look, look.mark("↶", "<"), &text, inked(Ink::Yellow))
             }
             Body::Closed => note(look, look.mark("■", "x"), "the session has ended", DIM),

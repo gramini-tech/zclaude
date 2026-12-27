@@ -117,6 +117,10 @@ export class FakeNode {
     return this.attributes[name] ?? null;
   }
 
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
   addEventListener(type, handler) {
     this.listeners[type] ??= [];
     this.listeners[type].push(handler);

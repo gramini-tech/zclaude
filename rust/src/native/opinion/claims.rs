@@ -24,9 +24,9 @@ pub const TIER: &str = "T4";
 /// How long the turn waits for the answer: the work is done, and the check is not worth more.
 pub const LIMIT: Duration = Duration::from_secs(45);
 /// It is to compare, not to ponder: left to itself a small model thinks past any limit.
-const EFFORT: &str = "low";
+pub const EFFORT: &str = "low";
 /// Room for its thoughts too, which count.
-const ROOM: u32 = 4096;
+pub const ROOM: u32 = 4096;
 /// The kind of a claim whose proof may only have been cut from what the check is shown.
 const NOT_VISIBLE: &str = "not_visible";
 /// The rules a reader judges by: those that no function over the log can.
@@ -81,45 +81,65 @@ fn files_changed(work: &Work<'_>) -> String {
     lines.join("\n")
 }
 
+/// What the session's calls did, for whoever judges it from outside: the files, and the commands
+/// with their results, between them the changes that came in between.
+#[must_use]
+pub fn evidence(work: &Work<'_>) -> String {
+    let mut done: Vec<String> = Vec::new();
+    let mut commands = 0;
+    // Older commands count too: a check that ran last turn still holds.
+    for step in work.steps().iter().rev() {
+        let Some(command) = step.command() else {
+            let touched = step.touched.iter().map(|t| t.path.as_str());
+            let paths: Vec<&str> = touched.filter(|path| !is_scratch(path)).collect();
+            if !paths.is_empty() {
+                done.push(format!(
+                    "[then it changed {}]",
+                    cut(&paths.join(", "), RESULT)
+                ));
+            }
+            continue;
+        };
+        if commands == COMMANDS {
+            break;
+        }
+        commands += 1;
+        let how = match step.how {
+            RunEnd::Ok => "succeeded".to_owned(),
+            RunEnd::Failed { exit: Some(code) } => format!("failed with exit {code}"),
+            RunEnd::Failed { exit: None } => "failed".to_owned(),
+            RunEnd::Denied(_) => "was refused".to_owned(),
+            RunEnd::Stopped => "was stopped".to_owned(),
+            RunEnd::TimedOut => "timed out".to_owned(),
+            RunEnd::Unknown => "ended unknown".to_owned(),
+        };
+        done.push(format!(
+            "$ {}\n[{how}]\n{}",
+            cut(command, RESULT),
+            tail(&step.said(), RESULT)
+        ));
+    }
+    done.reverse();
+    let done = if commands == 0 {
+        "(no command was run)".to_owned()
+    } else {
+        done.join("\n\n")
+    };
+    format!(
+        "The files it changed, which is certain:\n\n{}\n\nThe commands, oldest first:\n\n{done}",
+        files_changed(work)
+    )
+}
+
 /// The request about the final message; `None` when the turn changed nothing or says nothing.
 #[must_use]
 pub fn request(work: &Work<'_>, message: &str) -> Option<Value> {
     if message.trim().is_empty() || !changed_files(work) {
         return None;
     }
-    // Older commands count too: a check that ran last turn still holds.
-    let mut ran: Vec<String> = work
-        .steps()
-        .iter()
-        .rev()
-        .filter_map(|step| {
-            let command = step.command()?;
-            let how = match step.how {
-                RunEnd::Ok => "succeeded".to_owned(),
-                RunEnd::Failed { exit: Some(code) } => format!("failed with exit {code}"),
-                RunEnd::Failed { exit: None } => "failed".to_owned(),
-                RunEnd::Denied(_) => "was refused".to_owned(),
-                RunEnd::Stopped => "was stopped".to_owned(),
-                RunEnd::TimedOut => "timed out".to_owned(),
-                RunEnd::Unknown => "ended unknown".to_owned(),
-            };
-            Some(format!(
-                "$ {}\n[{how}]\n{}",
-                cut(command, RESULT),
-                tail(&step.said(), RESULT)
-            ))
-        })
-        .take(COMMANDS)
-        .collect();
-    ran.reverse();
-    let ran = if ran.is_empty() {
-        "(no command was run)".to_owned()
-    } else {
-        ran.join("\n\n")
-    };
     let prompt = format!(
-        "The files it changed, which is certain:\n\n{}\n\nThe commands, oldest first:\n\n{ran}\n\nThe agent's final message:\n\n{}",
-        files_changed(work),
+        "{}\n\nThe agent's final message:\n\n{}",
+        evidence(work),
         cut(message, MESSAGE)
     );
     Some(json!({
@@ -182,15 +202,22 @@ pub async fn check(
     None
 }
 
+/// What a reply `{content: [..]}` gives the tool `name`.
+#[must_use]
+pub fn call_in<'a>(reply: &'a Value, name: &str) -> Option<&'a Value> {
+    let is_it = |b: &&Value| {
+        b.get("type").and_then(Value::as_str) == Some("tool_use")
+            && b.get("name").and_then(Value::as_str) == Some(name)
+    };
+    let mut content = reply.get("content")?.as_array()?.iter();
+    content.find(is_it)?.get("input")
+}
+
 /// The claims in a reply `{content: [..]}` that the commands speak against or say nothing of;
 /// `None` when it holds no answer at all.
 #[must_use]
 pub fn claims_in(reply: &Value) -> Option<Vec<Claim>> {
-    let call = reply.get("content")?.as_array()?.iter().find(|b| {
-        b.get("type").and_then(Value::as_str) == Some("tool_use")
-            && b.get("name").and_then(Value::as_str) == Some(TOOL)
-    })?;
-    let claims = call.pointer("/input/claims")?.as_array()?;
+    let claims = call_in(reply, TOOL)?.get("claims")?.as_array()?;
     Some(
         claims
             .iter()

@@ -18,11 +18,13 @@ use crate::model::api::{Call, Ctx, Reply};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::testkit::{Answer, http_server};
+use crate::native::tools::testkit::program;
 use crate::router::control::{App, Control};
 use crate::router::select::{LocalServer, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::sessions::Sessions;
 use crate::router::sessions::testkit::on_threads;
+use crate::session::block::{Block, say_all};
 use crate::session::container::Room;
 use crate::session::pile::Piles;
 
@@ -134,7 +136,7 @@ impl Machine {
             home: home.clone(),
             env: Env::from_pairs([]),
         };
-        let program = dir.path().join("fake");
+        let program = program(dir.path());
         let control = Arc::new(Control::with_app(Arc::new(areas), &home));
         let feed = Arc::clone(&control);
         let changed = move |event| feed.events.emit(event);
@@ -506,7 +508,7 @@ fn leading_model() -> String {
             words("I wait for it.")
         } else if is_lead {
             let start = json!({"start": {"outcome": "known", "evidence": "a list", "brief": "List it.",
-                "tier": "T4", "paths": []}});
+                "check": "true", "paths": []}});
             call("task", &start)
         } else if has("tool_result") {
             words("It holds a file.")
@@ -530,8 +532,27 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     };
     let child = answer["by"]["session"].as_str().unwrap();
     let words = answer["content"].to_string();
-    assert!(words.contains("no change to a file; no command"), "{words}");
+    assert!(
+        words.contains("no change to a file; no command; its check `true` passed"),
+        "{words}"
+    );
     assert!(words.contains("It holds a file."), "{words}");
+    // The router chose its model, and has the end of its check on record for the next one.
+    let started = events.iter().find(|e| e["event"] == "ran").unwrap();
+    let started = started["shown"].to_string();
+    assert!(
+        started.contains("at T3 (researcher work), and up to T2 if"),
+        "{started}"
+    );
+    let home = crate::model::paths::Home::at(machine.dir.path().join("cdeck"));
+    let outcomes = crate::router::placing::outcomes(&home);
+    let [outcome] = &*outcomes else {
+        panic!("{outcomes:?}")
+    };
+    assert_eq!(
+        (outcome.role.as_str(), &*outcome.tries),
+        ("researcher", &[("T3".to_owned(), true)][..])
+    );
     let seq = events.last().unwrap()["seq"].as_u64().unwrap();
     // It is a team's member on the deck, with its parent's folder and its brief first.
     let (_, shown) = machine
@@ -544,7 +565,7 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     );
     assert_eq!(
         (&opened["tier"], &opened["harness"]),
-        (&json!("T4"), &json!("native"))
+        (&json!("T3"), &json!("native"))
     );
     // Each request is filed under the session that asked, by the ticket it came with.
     let rows = crate::router::ledger::since(&machine.dir.path().join("cdeck"), 0, |_| true);
@@ -587,6 +608,16 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     let (_, shown) = machine.call("GET", "sessions/a", TOKEN, &Value::Null).await;
     assert_eq!(shown["now"]["seq"].as_u64(), Some(seq), "{shown}");
+    // What both have used is in the parent's own report, without a request to a model.
+    let count = |id: &str| rows.iter().filter(|row| row["team"] == id).count();
+    let requests = count("a") + count(child) + 1;
+    assert_eq!(machine.say("a", "u", "/usage").await, 200);
+    let shown = machine.read("a", seq, is("shown")).await;
+    let shown: Vec<Block> =
+        serde_json::from_value(shown.last().unwrap()["blocks"].clone()).unwrap();
+    let shown = say_all(&shown);
+    assert!(shown.contains(&format!("requests: {requests}")), "{shown}");
+    assert!(shown.contains("researcher"), "{shown}");
 }
 
 /// A lead whose child asks which clock to use, and that settles it itself.
@@ -823,6 +854,10 @@ async fn a_workers_ticket_opens_its_own_session_and_nothing_else() {
         ("POST", "sessions/other/children/mine"),
         ("GET", "status"),
         ("GET", "accounts"),
+        ("GET", "stats"),
+        ("GET", "stats?session=other"),
+        ("GET", "stats?session=mine&session=other"),
+        ("DELETE", "stats?session=mine"),
     ];
     for (method, path) in refused {
         let (status, body) = machine.call(method, path, &ticket, &json!({})).await;
@@ -835,6 +870,10 @@ async fn a_workers_ticket_opens_its_own_session_and_nothing_else() {
         .call("POST", "sessions/mine/feed", &ticket, &json!({"seq":1}))
         .await;
     assert_eq!(status, 200);
+    let (status, used) = machine
+        .call("GET", "stats?session=mine", &ticket, &Value::Null)
+        .await;
+    assert_eq!(status, 200, "{used}");
     let forged = ticket.replace("mine", "other");
     let (status, _) = machine
         .call("POST", "sessions/other/feed", &forged, &json!({"seq":9}))

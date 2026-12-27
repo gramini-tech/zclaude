@@ -12,6 +12,7 @@ pub mod ledger;
 pub mod locks;
 pub mod machine;
 pub mod pace;
+pub mod placing;
 pub mod rank;
 pub mod ranker;
 pub mod safeguard;
@@ -22,6 +23,7 @@ mod signed;
 pub mod sse;
 pub mod terminate;
 pub mod translated;
+mod workers;
 
 #[cfg(test)]
 mod tests;

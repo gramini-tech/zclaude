@@ -11,9 +11,9 @@ use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::session::ask::Stops;
+use crate::session::ask::{Ask, Stops};
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Body, Event, Fault, Part, TurnEnd};
+use crate::session::event::{Body, Event, Fault, Part, RunEnd, TurnEnd};
 use crate::session::ids::{AskId, ItemId};
 use crate::session::options::{EFFORT, MODE, TIER};
 use crate::session::talk::Talk;
@@ -287,38 +287,38 @@ impl Watch {
             return true;
         }
         if self.json {
-            let mut out = std::io::stdout();
-            let _ = writeln!(out, "{value}");
-            let _ = out.flush();
+            print(&value);
         }
         let Ok(event) = serde_json::from_value::<Event>(value) else {
             return true;
         };
+        if let Some(how) = event.body.end_of(&self.item) {
+            self.end = Some(match self.open.pop() {
+                Some((_, title)) if *how == TurnEnd::Done => End::Asked(title),
+                _ => End::Turn(how.clone()),
+            });
+        }
         match event.body {
             Body::Replied { parts, .. } => self.reply(&parts),
-            Body::Asked(ask) => match ask.stops {
-                Stops::Nothing => {}
-                Stops::Item(_) => self.open.push((ask.id, ask.title)),
-                Stops::All => self.end = Some(End::Asked(ask.title)),
-            },
+            Body::Shown { id, blocks, .. } if id == self.item && !self.json => {
+                cli::out(&say_all(&blocks));
+            }
+            Body::Asked(ask) => self.asked(ask),
             Body::Answered { ask, .. } => self.open.retain(|(id, _)| *id != ask),
-            Body::Ended { said, how } if said.contains(&self.item) => {
-                self.end = Some(match self.open.pop() {
-                    Some((_, title)) if how == TurnEnd::Done => End::Asked(title),
-                    _ => End::Turn(how),
-                });
-            }
-            Body::Ran { how, shown, .. }
-                if self.steps && how != crate::session::event::RunEnd::Ok =>
-            {
-                let text = say_all(&shown);
-                cli::warn(text.lines().last().unwrap_or("it failed"));
-            }
+            Body::Ran { how, shown, .. } if self.steps && how != RunEnd::Ok => warn_of(&shown),
             // Ended from elsewhere: no word of the turn's end follows.
             Body::Closed => self.end = Some(End::Closed),
             _ => {}
         }
         self.end.is_none()
+    }
+
+    fn asked(&mut self, ask: Ask) {
+        match ask.stops {
+            Stops::Nothing => {}
+            Stops::Item(_) => self.open.push((ask.id, ask.title)),
+            Stops::All => self.end = Some(End::Asked(ask.title)),
+        }
     }
 
     fn reply(&self, parts: &[Part]) {
@@ -336,10 +336,26 @@ impl Watch {
     }
 }
 
+/// An event as a line of JSON.
+fn print(event: &Value) {
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{event}");
+    let _ = out.flush();
+}
+
+/// The last line of what a call that failed said.
+fn warn_of(shown: &[Block]) {
+    let text = say_all(shown);
+    cli::warn(text.lines().last().unwrap_or("it failed"));
+}
+
 /// A call as one line.
 fn step(name: &str, input: &Value) -> String {
     let here = std::env::current_dir().unwrap_or_default();
-    format!("{name} {}", crate::ui::blocks::summary(input, &here))
+    format!(
+        "{name} {}",
+        crate::native::tools::about::summary(input, &here)
+    )
 }
 
 #[cfg(test)]

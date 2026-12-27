@@ -37,6 +37,9 @@ pub struct Command {
     pub name: String,
     /// When to use it.
     pub about: String,
+    /// What may follow the name; empty where that is in what is said of it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub takes: String,
 }
 
 /// Where a session's harness shows itself.
@@ -99,6 +102,12 @@ pub trait Running: Send {
         Ok(())
     }
 
+    /// Whether `order` is a line that the harness answers itself, with [`Body::Shown`]; asked
+    /// before the journal has it. `None`: it is an order like any other.
+    fn command(&mut self, _: &Order) -> Option<Result<(), Refused>> {
+        None
+    }
+
     /// An order that the journal has taken ([`Journal::take`]): a prompt or an answer is in the
     /// log already, so what is left is to act on it.
     fn order(&mut self, order: &Order) -> Result<(), Refused>;
@@ -118,6 +127,10 @@ pub struct Ready {
 
 /// What a harness can do in a place. Surfaces draw nothing that would not work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a question of its own"
+)]
 pub struct Can {
     pub steer: Steer,
     pub rewind: Rewind,
@@ -126,6 +139,8 @@ pub struct Can {
     pub images: bool,
     /// Whether it wakes by itself for what it left for later.
     pub wakes: bool,
+    /// Whether it answers `/help` and what that lists itself, without a model.
+    pub commands: bool,
     pub gate: GateBy,
 }
 

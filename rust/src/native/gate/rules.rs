@@ -66,6 +66,13 @@ impl Rules {
         }
     }
 
+    /// The rules as they are written: what is refused, asked about and allowed.
+    #[must_use]
+    pub fn texts(&self) -> [Vec<String>; 3] {
+        [&self.deny, &self.ask, &self.allow]
+            .map(|rules| rules.iter().map(|rule| rule.text.clone()).collect())
+    }
+
     #[must_use]
     pub fn say(&self, act: &Act) -> Says {
         let hit = |rules: &[Rule], loosens: bool| {

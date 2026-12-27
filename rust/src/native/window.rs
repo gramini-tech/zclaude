@@ -17,6 +17,8 @@ use crate::session::event::{Body, Event, Kept, Part, RunEnd, Stop, calls};
 use crate::session::ids::{CallId, PileId, SessionId};
 use crate::session::pile::Piles;
 
+mod kinds;
+
 pub(super) const MARK: &str = r#","cache_control":{"type":"ephemeral"}}"#;
 
 /// What an image counts for beside text, in bytes: its price has nothing to do with its size.

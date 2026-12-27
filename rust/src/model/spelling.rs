@@ -43,6 +43,27 @@ pub fn worded(path: &Path) -> String {
     }
 }
 
+/// The longest name of a file that is made here.
+pub const NAME: usize = 60;
+
+/// A file's name from the first words of a text.
+#[must_use]
+pub fn slug(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let mut out: String = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(5)
+        .collect::<Vec<_>>()
+        .join("-");
+    out.truncate(NAME);
+    if out.is_empty() {
+        "note".to_owned()
+    } else {
+        out
+    }
+}
+
 /// A whole path for a test that needs one and no file there: on Windows it begins with a drive.
 #[cfg(test)]
 #[must_use]
@@ -57,6 +78,15 @@ pub fn whole(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_files_name_is_made_of_the_first_words() {
+        assert_eq!(
+            slug("Store needs the Emulator, always!"),
+            "store-needs-the-emulator-always"
+        );
+        assert_eq!(slug("---"), "note");
+    }
 
     #[test]
     fn a_path_made_whole_is_one_that_other_programs_know() {

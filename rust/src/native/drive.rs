@@ -32,16 +32,24 @@ pub struct Request<'a> {
     pub limit: u64,
     /// Said at its end, and not kept in the window.
     pub say: Option<&'a str>,
+    /// What the ledger says that it was for, when it is no turn.
+    pub why: Option<&'static str>,
     pub item: ItemId,
     pub id: RequestId,
 }
 
-impl Request<'_> {
-    /// What the ledger says that it was for, when it is no turn.
-    const fn why(&self) -> Option<&'static str> {
-        match self.say {
-            Some(_) => Some("summary"),
-            None => None,
+impl<'a> Request<'a> {
+    /// The next one of a turn.
+    #[must_use]
+    pub fn new(wish: &'a Wish, size: u64, limit: u64) -> Self {
+        Self {
+            wish,
+            size,
+            limit,
+            say: None,
+            why: None,
+            item: ItemId::fresh(),
+            id: RequestId::fresh(),
         }
     }
 }
@@ -158,7 +166,7 @@ impl Drive {
         }
         let mut refused: Vec<(String, Fault)> = Vec::new();
         let mut model = self.asker.model.clone().of_size(request.size);
-        if let Some(why) = request.why() {
+        if let Some(why) = request.why {
             model = model.for_a(why);
         }
         loop {
@@ -181,6 +189,17 @@ impl Drive {
         }
     }
 
+    /// [`Self::ask`] for a reply whose words are not shown while they come: they are none to
+    /// anybody.
+    pub async fn quietly(
+        &mut self,
+        window: &mut Window,
+        request: &Request<'_>,
+        cancel: &Cancel,
+    ) -> Result<Reply, NoReply> {
+        self.ask(window, request, &Live::default(), cancel).await
+    }
+
     /// Start the plan's program, where it left off if it was there before.
     async fn begin(
         &mut self,
@@ -199,7 +218,7 @@ impl Drive {
                 system: system.to_owned(),
                 tools: tools.to_owned(),
                 from: from.clone(),
-                why: request.why().map(str::to_owned),
+                why: request.why.map(str::to_owned),
                 agent: self.asker.model.agent().cloned(),
             };
             let program = self.asker.start(wanted).await?;

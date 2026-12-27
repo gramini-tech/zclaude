@@ -19,6 +19,7 @@ use crate::harness::{Delta, DeltaOf, Live};
 use crate::launch::{AGENT, SESSION, WHY};
 use crate::model::paths::{Home, hex};
 use crate::native::cancel::Cancel;
+use crate::native::commands;
 use crate::native::drive::Wish;
 use crate::native::model::{Broken, NoReply, Reader, Reply, Step, words_only};
 use crate::native::shell_env;
@@ -121,6 +122,28 @@ pub struct PlanProgram {
     has_spoken: bool,
 }
 
+/// The system text as a file, named by what is in it.
+fn written(place: &Place, system: &str) -> std::io::Result<PathBuf> {
+    let text = joined(system);
+    let name: String = hex(&Sha256::digest(&text)).chars().take(16).collect();
+    let file = place.folder.join(format!("system-{name}.txt"));
+    std::fs::write(&file, text)?;
+    Ok(file)
+}
+
+/// The conversation that it opens, or goes on with.
+fn goes_on<'a>(session: &'a str, wanted: &'a Wanted) -> Vec<&'a str> {
+    let Some(kept) = &wanted.from else {
+        return vec!["--session-id", session];
+    };
+    let mut args = vec!["--resume", session, "--resume-session-at", &kept.at];
+    // The conversation goes on without what was asked beside it.
+    if wanted.why.as_deref() == Some(commands::ASIDE) {
+        args.push("--fork-session");
+    }
+    args
+}
+
 /// What starts it. `session`: its own name for the conversation.
 pub(crate) fn command_for(
     place: &Place,
@@ -128,10 +151,7 @@ pub(crate) fn command_for(
     wanted: &Wanted,
 ) -> Result<Command, String> {
     let vars = shell_env::wait(&place.env).ok_or("the shell does not say its variables")?;
-    let text = joined(&wanted.system);
-    let name: String = hex(&Sha256::digest(&text)).chars().take(16).collect();
-    let system = place.folder.join(format!("system-{name}.txt"));
-    std::fs::write(&system, text).map_err(|e| e.to_string())?;
+    let system = written(place, &wanted.system).map_err(|error| error.to_string())?;
     let model = word_of(&place.home, &wanted.wish.tier);
     let mut command = Command::new(&place.cdeck);
     command
@@ -149,12 +169,8 @@ pub(crate) fn command_for(
                 .effort
                 .iter()
                 .flat_map(|effort| ["--effort", effort]),
-        );
-    match &wanted.from {
-        Some(kept) => command.args(["--resume", session, "--resume-session-at", &kept.at]),
-        None => command.args(["--session-id", session]),
-    };
-    command
+        )
+        .args(goes_on(session, wanted))
         .current_dir(&place.cwd)
         .env_clear()
         .envs(vars.iter().map(|(name, value)| (name, value)))

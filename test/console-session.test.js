@@ -95,7 +95,8 @@ function daemon(events, shown) {
     }
     if (init.method === "POST") orders.push({ path, ...JSON.parse(init.body) });
     else reads.push(path);
-    const reply = path.endsWith("/sessions/s1") ? is : { taken: true };
+    const known = { commands: is.commands, taken: true };
+    const reply = path.endsWith("/sessions/s1") ? is : known;
     return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
   };
   return { fetchFn, orders, reads, streams, tell };
@@ -280,6 +281,51 @@ test("session page: a question stands after the last line, is answered there, an
     assert.equal(log.byClass("ask").length, 0);
     assert.match(read(log), /\? Which one\? → the first \(you, at the console\)/u);
     assert.equal(page.node.byClass("held").length, 0, "and the box to write in is back");
+  } finally {
+    page.stop();
+  }
+});
+
+test("session page: a slash offers the commands of the session, and what is typed in full is sent", async () => {
+  const commands = [
+    { name: "context", about: "What fills the window" },
+    { name: "goal", about: "Work until this is so", takes: "<what>" },
+    { name: "own:go", about: "One of yours" },
+  ];
+  const can = { rewind: "no", commands: true };
+  const page = await open([{ event: "opened", ...opened() }, said], shown({ can, commands }));
+  try {
+    const [offer] = page.node.byClass("offer");
+    const box = page.node.byTag("TEXTAREA").at(-1);
+    const type = async (words) => {
+      box.value = words;
+      box.dispatch("input");
+      await wait(5);
+    };
+    const names = () => offer.children.map((row) => row.byTag("B")[0].textContent);
+    await type("go");
+    assert.ok(!page.reads.some((path) => path.endsWith("/commands")), "nobody asked for them yet");
+    await type("/go");
+    assert.deepEqual(names(), ["/goal", "/own:go"], "what begins so stands first");
+    assert.equal(box.getAttribute("aria-activedescendant"), "offer-0");
+    box.dispatch("keydown", { key: "ArrowDown" });
+    assert.deepEqual(
+      offer.children.map((row) => row.getAttribute("aria-selected")),
+      ["false", "true"],
+    );
+    box.dispatch("keydown", { key: "ArrowUp" });
+    box.dispatch("keydown", { key: "Enter" });
+    assert.equal(box.value, "/goal ", "it is put into the box, since something is to follow");
+    assert.equal(offer.hidden, true);
+    assert.equal(page.orders.length, 0);
+    await type("/context");
+    box.dispatch("keydown", { key: "Enter" });
+    await wait(5);
+    assert.equal(page.orders[0].content[0].text, "/context");
+    assert.equal(page.reads.filter((path) => path.endsWith("/commands")).length, 1, "asked for once");
+    await type("/go");
+    box.dispatch("keydown", { key: "Escape" });
+    assert.deepEqual([offer.hidden, box.value], [true, "/go"], "Esc closes the list and keeps the words");
   } finally {
     page.stop();
   }

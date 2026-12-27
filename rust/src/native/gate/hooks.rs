@@ -20,6 +20,8 @@ use crate::native::opinion::builtin;
 use crate::native::shell_env;
 use crate::native::tools::shell::ShellEnv;
 
+pub mod listed;
+
 const LIMIT: Duration = Duration::from_secs(60);
 /// The session is over: nobody waits longer for its hooks.
 const LIMIT_AT_END: Duration = Duration::from_secs(5);

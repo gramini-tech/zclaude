@@ -11,6 +11,7 @@
 pub mod ask;
 pub mod block;
 pub mod container;
+pub mod copy;
 pub mod event;
 pub mod handoff;
 pub mod ids;

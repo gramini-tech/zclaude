@@ -135,10 +135,65 @@ pub struct Row {
 }
 
 /// The table: rows longest word first, and the roles' tiers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Tiers {
     rows: Vec<Row>,
     roles: Vec<(String, Tier)>,
+    pub costs: Costs,
+}
+
+/// What work costs at each tier, against T3.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Costs(Vec<(Tier, f64)>);
+
+impl Costs {
+    fn read(table: &Value) -> Self {
+        let cost = |tier: Tier| Some((tier, table.get("costs")?.get(tier.as_str())?.as_f64()?));
+        Self(Tier::ALL.into_iter().filter_map(cost).collect())
+    }
+
+    fn lay_over(&mut self, extra: Self) {
+        self.0
+            .retain(|(tier, _)| extra.0.iter().all(|(other, _)| other != tier));
+        self.0.extend(extra.0);
+    }
+
+    #[must_use]
+    pub fn of(&self, tier: Tier) -> f64 {
+        let found = self.0.iter().find(|(t, _)| *t == tier);
+        found.map_or(1.0, |(_, cost)| *cost)
+    }
+}
+
+/// A row of the table in JSON.
+fn row_of(row: &Value) -> Result<Row, String> {
+    let text = |key: &str| row.get(key).and_then(Value::as_str);
+    let word = text("match").unwrap_or_default().to_ascii_lowercase();
+    if word.trim().is_empty() {
+        return Err(format!("a row has no match word: {row}"));
+    }
+    let tier = text("tier").and_then(Tier::parse);
+    Ok(Row {
+        provider: text("provider").unwrap_or_default().to_owned(),
+        tier: tier.ok_or_else(|| format!("{word}: no tier T1 to T5"))?,
+        anchor: row.get("anchor") == Some(&Value::Bool(true)),
+        word,
+    })
+}
+
+fn rows_in(table: &Value) -> Result<Vec<Row>, String> {
+    let rows = table.get("models").and_then(Value::as_array);
+    rows.into_iter().flatten().map(row_of).collect()
+}
+
+fn roles_in(table: &Value) -> Result<Vec<(String, Tier)>, String> {
+    let roles = table.get("roles").and_then(Value::as_object);
+    let one = |(role, tier): (&String, &Value)| {
+        let tier = tier.as_str().and_then(Tier::parse);
+        let tier = tier.ok_or_else(|| format!("role {role}: no tier T1 to T5"))?;
+        Ok((role.to_ascii_lowercase(), tier))
+    };
+    roles.into_iter().flatten().map(one).collect()
 }
 
 impl Tiers {
@@ -183,49 +238,11 @@ impl Tiers {
     /// The text is not JSON, or a row has no word or an unknown tier.
     pub fn parse(text: &str) -> Result<Self, String> {
         let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let mut rows = Vec::new();
-        for row in value
-            .get("models")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let word = row
-                .get("match")
-                .and_then(Value::as_str)
-                .map(str::to_ascii_lowercase)
-                .filter(|w| !w.trim().is_empty())
-                .ok_or_else(|| format!("a row has no match word: {row}"))?;
-            let tier = row
-                .get("tier")
-                .and_then(Value::as_str)
-                .and_then(Tier::parse)
-                .ok_or_else(|| format!("{word}: no tier T1 to T5"))?;
-            rows.push(Row {
-                provider: row
-                    .get("provider")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                word,
-                tier,
-                anchor: row.get("anchor").and_then(Value::as_bool) == Some(true),
-            });
-        }
-        let mut roles = Vec::new();
-        for (role, tier) in value
-            .get("roles")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-        {
-            let tier = tier
-                .as_str()
-                .and_then(Tier::parse)
-                .ok_or_else(|| format!("role {role}: no tier T1 to T5"))?;
-            roles.push((role.to_ascii_lowercase(), tier));
-        }
-        let mut tiers = Self { rows, roles };
+        let mut tiers = Self {
+            rows: rows_in(&value)?,
+            roles: roles_in(&value)?,
+            costs: Costs::read(&value),
+        };
         tiers.sort();
         Ok(tiers)
     }
@@ -239,6 +256,7 @@ impl Tiers {
             self.roles.retain(|(r, _)| *r != role);
             self.roles.push((role, tier));
         }
+        self.costs.lay_over(extra.costs);
         self.sort();
     }
 

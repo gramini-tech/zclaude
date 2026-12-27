@@ -17,6 +17,9 @@ use super::ids::{AskId, CallId, ItemId, SessionId};
 /// it is at work, `false` once it was called off.
 pub const CHILD: &str = "child.";
 
+/// What a session is called, where its first prompt does not say it: a value that is set.
+pub const TITLE: &str = "title";
+
 /// The key of the fact that says how full the window is, in percent.
 pub const ROOM: &str = "room";
 
@@ -209,6 +212,26 @@ pub enum ItemEnd {
 /// What a member's brief opens with, ahead of what is to come out of its work.
 pub const OUTCOME: &str = "Outcome: ";
 
+/// The last thing that a reply says in words.
+fn last_words(parts: &[Part]) -> Option<&str> {
+    parts.iter().rev().find_map(|part| match part {
+        Part::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+/// The title that a session is given, by a person or by the one it was moved from.
+fn title_in(body: &Body) -> Option<String> {
+    match body {
+        Body::Set { values } => values.get(TITLE)?.as_str().map(title_of),
+        Body::Told { key, value, .. } if key == super::handoff::SAID => {
+            let title = value.get("title").and_then(serde_json::Value::as_str);
+            Some(title.unwrap_or_default().to_owned())
+        }
+        _ => None,
+    }
+}
+
 /// The first line, at most 80 characters of it.
 fn title_of(text: &str) -> String {
     let line = text
@@ -297,8 +320,7 @@ impl Glance {
         &self.children
     }
 
-    fn take_child(&mut self, id: &str, value: &serde_json::Value) {
-        let id = SessionId::from(id);
+    fn take_child(&mut self, id: SessionId, value: &serde_json::Value) {
         if let Some(outcome) = value.get("outcome").and_then(serde_json::Value::as_str) {
             let child = Child {
                 outcome: outcome.to_owned(),
@@ -392,6 +414,9 @@ impl Reading for Glance {
         }
         self.seq = event.seq;
         self.at_ms = event.at_ms;
+        if let Some(title) = title_in(&event.body) {
+            self.title = title;
+        }
         match &event.body {
             Body::Opened(opened) => self.opened = Some(opened.clone()),
             Body::Said { id, by, content } => {
@@ -416,32 +441,23 @@ impl Reading for Glance {
                 self.said.push(id.clone());
                 self.said_at = event.seq;
             }
-            Body::Told { key, value, .. } if key == super::handoff::SAID => {
-                let title = value.get("title").and_then(serde_json::Value::as_str);
-                title.unwrap_or_default().clone_into(&mut self.title);
-            }
-            Body::Told { key, value, .. } if key == ROOM => self.room = value.as_u64(),
             Body::Folding { off } => self.folding = !off,
             Body::Window { .. } => {
                 self.room = None;
                 self.folding = false;
             }
             Body::Folded { .. } => self.room = None,
+            Body::Told { key, value, .. } if key == ROOM => self.room = value.as_u64(),
             Body::Told { key, value, .. } => {
                 if let Some(id) = key.strip_prefix(CHILD) {
-                    self.take_child(id, value);
+                    self.take_child(id.into(), value);
                 }
             }
             Body::Replied { parts, .. } => {
                 self.running
                     .extend(calls(parts).map(|c| (c.id.clone(), c.name.clone())));
-                let words = parts.iter().rev().find_map(|part| match part {
-                    Part::Text { text } if !text.trim().is_empty() => Some(text),
-                    _ => None,
-                });
-                if let Some(words) = words {
-                    self.last = title_of(words);
-                }
+                let last = std::mem::take(&mut self.last);
+                self.last = last_words(parts).map_or(last, title_of);
             }
             Body::Ran { call, .. } => {
                 self.running.remove(call);

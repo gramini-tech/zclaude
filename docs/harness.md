@@ -59,6 +59,7 @@ format number.
 | `folded`   | `summary`                                                                                                                   | the conversation up to here was folded up, and the harness goes on with this in its place                                                                                                                                                               |
 | `folding`  | `off?`                                                                                                                      | the conversation is being folded up, until the next `window`; `off`: nothing came of it                                                                                                                                                                 |
 | `said`     | `id`, `by`, `content` (blocks)                                                                                              | something said to the model                                                                                                                                                                                                                             |
+| `shown`    | `id`, `asked`, `blocks`                                                                                                     | the harness itself answered a line that began with `/`. No model reads it, and it is no item of the conversation                                                                                                                                        |
 | `replied`  | `id`, `upto`, `parts`, `stop`, `request?`                                                                                   | a model's whole reply, logged before any of its calls starts. `upto` is the last event its request held                                                                                                                                                 |
 | `ran`      | `call`, `how`, `shown` (blocks), `full?` (pile), `touched?`                                                                 | a call's end. `shown` is what the model saw; `full` has all of it when that is a part                                                                                                                                                                   |
 | `seen`     | `from`, `len`                                                                                                               | a byte range of another harness's own transcript; the API sends the event it stands for                                                                                                                                                                 |
@@ -96,15 +97,17 @@ An ACP agent's session has these `key`s of `told`: `agent` (what it is and what 
 session it keeps for this one), `plan` (a block of `steps`), `usage`, `notice`, `agent.update` (something it said that
 this version does not know, whole) and `set.<option>` (an option that was not set, and why).
 
-Native has eight kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what
-a child was given: `{"outcome","evidence","paths","role?","check?"}`. `check` in its log says how the command of its
+Native has eleven kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what
+a child was given: `{"outcome","evidence","paths","role?","check?","up_to?"}`, `up_to` being the strongest tier it may go on at. `check` in its log says how the command of its
 brief ended (`{"ran","ok"}`), each time that it was run. `child.<id>` in its parent's log says that it was started
 (`{"outcome","role","paths"}`), that it was told something more (`{"outcome"}`) or, with a value of `false`, that
 nothing more is waited for. `unheard` names the children at work when the person says something. `rule.<id>` is a rule
 that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck rules` counts them.
 `stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands. `area.<name>` is a rule file, or a rule of the project by
 its path, that was told because its subject came up, with the `value` `"left out"` where this window goes without it;
-`untold.<path>`, right after `window`, names a rule that this window goes without.
+`untold.<path>`, right after `window`, names a rule that this window goes without. `goal` is what the person set with
+`/goal` (`{"off":true}` once it is met, given up or cleared), `goal.round` a look at it that sent the model back to work, and
+`forked` the session that this one is a copy of.
 
 A session of a stock Claude Code has `taught`, the project's rules and the list of its facts as they were handed to it at
 the start, and the same `area.<path>` for a rule whose subject came up later.
@@ -134,7 +137,7 @@ looked at (`{"seen","out","spent"}`), and `house.sorted` that it is done.
 cost is not in the log. It is the row in `<home>/router/ledger/` whose `request` equals the reply's, with `usage`
 (`input`, `output`, `cacheRead`, `cacheCreation`), `attempts`, `status`, `ms`, `model`, `tier` and `role`. `team` is the
 session that asked, and `why` says what for where it was no turn of its own: `summary`, `claim check`, `command check`,
-`search` or `house`. There is one file a day (`YYYY-MM-DD.jsonl`, in UTC, by when the request started), kept for 90 days.
+`goal check`, `aside` (a question on the side), `search` or `house`. There is one file a day (`YYYY-MM-DD.jsonl`, in UTC, by when the request started), kept for 90 days.
 
 ### Reading it right
 
@@ -219,7 +222,7 @@ or 502.
 | `GET machines`                     |                                                                                                                                                                                                               | `api` (the version of the link), `machines`: `id`, `label`, `me`, `up`, `seen_ms`, `why`, `is` (`api`, `version`, `os`, `arch`, `cores`, `load`, `memory`, `teams`, `room`: how many more teams it takes), and `most_room`, the id of the machine with the most of it. What a machine cannot tell is null; `is` of one that is away is what it last said, and each of its `teams` has `at` (`id`, `label`, `up`, `seen_ms`) |
 | `… at/{machine}/{path}`            | as there                                                                                                                                                                                                      | a call to another machine, by its id or label: everything under `sessions`, `harnesses`, `projects` and `stats`. 502 when it is not reached                                                                                                                                                                                                                                                                                 |
 | `POST sync/remove`                 | `name`                                                                                                                                                                                                        | `removed`: the label of the machine that no other one talks to any more                                                                                                                                                                                                                                                                                                                                                     |
-| `GET stats?days=N&session=id`      |                                                                                                                                                                                                               | `since_ms` and `blocks`: what was used, by whom, what for, and who waited. `days` is 1 to 90 (7), `session` one session with its children                                                                                                                                                                                                                                                                                   |
+| `GET stats?days=N&session=id`      |                                                                                                                                                                                                               | `since_ms` and `blocks`: what was used, by whom, what for, who waited, and how the checks of children ended. `days` is 1 to 90 (7, and with `session` all that is kept), `session` one session with its children                                                                                                                                                                                                            |
 | `GET harnesses`                    |                                                                                                                                                                                                               | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                                                                                                                                                                                                                                                                                                                                           |
 | `PUT profiles/{name}/harness`      | `harness`: a name, or null for the usual one                                                                                                                                                                  | `name`, `harness`. `GET profiles/{name}` has `runs`: `on`, and what it `can` run on                                                                                                                                                                                                                                                                                                                                         |
 | `POST sessions`                    | `id`, `cwd` (absolute or `~/…`), `from?` (`url`, `branch`: where to clone it from when it is not there), `harness?` (`native`), `profile?`, `tier?`, `image?`, `set?` (options, as an order `set` takes them) | as `show`. The same id twice is one session, and its options are then left as they are                                                                                                                                                                                                                                                                                                                                      |
@@ -232,9 +235,10 @@ or 502.
 | `GET sessions/{id}/events?after=N` |                                                                                                                                                                                                               | a stream, below                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `GET sessions/{id}/piles/{pile}`   |                                                                                                                                                                                                               | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206                                                                                                                                                                                                                                                                                                                                                |
 | `POST sessions/{id}/piles`         | the bytes of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                                                                                                   | `pile`: name it in an `image` block of what is said next                                                                                                                                                                                                                                                                                                                                                                    |
-| `GET sessions/{id}/commands`       |                                                                                                                                                                                                               | what can be called up in it as `/name`: `name`, `about`                                                                                                                                                                                                                                                                                                                                                                     |
+| `GET sessions/{id}/commands`       |                                                                                                                                                                                                               | what can be called up in it as `/name`: `name`, `about`, and `takes`: what may follow the name                                                                                                                                                                                                                                                                                                                              |
 
-`work`, `feed` and `children` under a session belong to its worker alone, which has a ticket for them and for model calls.
+`work`, `feed` and `children` under a session belong to its worker alone, which has a ticket for them and for model
+calls. With it the worker may also ask `GET stats?session=<its own id>`, and nothing else.
 
 ### Between machines
 
@@ -271,6 +275,23 @@ lines of the same file.
 When a conversation is folded up, the next window gets the person's messages word for word, the model's summary, its own
 words and a line for each thing it did (the last 30,000 bytes), what is open, and the last 20,000 tokens as they were.
 
+### Commands
+
+A line that begins with `/` and the name of something in `GET sessions/{id}/commands` is for the harness. Native answers
+its own at once, also in the middle of a turn, with a `shown` that no model reads; a skill of yours with the same name
+wins. `/btw` asks a model with the conversation as it stands and leaves nothing in it. `/goal` is looked at whenever the
+model has nothing left to do: `check <command>` by running the command, a goal in words by a small model that is given
+what was run and what came of it, and not what the session's model says of itself. It sends the model back at most 25
+times before a person has to say something. `/fork` makes a session of its own out of the log up to here. An unknown
+name is answered with that; a path is a prompt.
+
+### In doubt
+
+Native's text tells the model to look up what changes outside the project before it goes by what it remembers, and to run
+what it found, since a page may be old too. Three checks hold that where it shows: a second call that a tool does not
+know in that form with nothing looked up between (`08.3`), a dependency written at a version that no command and no page
+named (`02.31`), and a last message that gives an address or a version which stands nowhere in the session.
+
 ### Children
 
 A child is a session with a `parent`: `GET sessions` lists it, and you can read it, speak to it and stop it like any
@@ -297,14 +318,27 @@ A child starts no children of its own, changes only the `paths` of its brief and
 repository. Rewinding the parent undoes what its children changed since then. No two children at work have a path in
 common, and their parent's edits there are refused until they have answered; what its commands write is not held.
 
+The daemon chooses the model of a child, by what is on record of such work here: `<home>/router/outcomes.jsonl` has one
+line for each child whose check was run, with its role, the tiers it worked at and whether the check passed at each. Of
+the tiers up to the parent's, a child with a `check` starts at the one with the lowest expected cost to a passed check.
+That counts the price of a try, the time that somebody waits for it, and the stronger tries that follow a failure; the
+last 30 tries of a role at a tier are weighed against a fixed belief worth six. Without a check nobody would see a
+failure, so the child starts at its role's own tier. A `tier` that the parent names is taken, but none above its own.
+`placed` in the answer to `POST sessions/{id}/children` has `tier`, `up_to` and `why`.
+
+When two or more children have changed files and no build or test has run since the last of them answered, the parent is
+sent back once before its turn ends: each check saw its own part only.
+
 `check` in a brief is a command that has to succeed. The child's worker runs it when the child ends its turn and has done
-something since the last time, for at most 15 minutes. A child whose check fails is told its output and goes on, twice at
-most; then the turn ends. The answer to the parent says how the check ended last, whatever the child says itself. The
+something since the last time, for at most 15 minutes. A child whose check fails is told its output and goes on, once on
+the model it has. When the check fails again a stronger model goes on, one tier up, in the same session with the same
+paths, up to `up_to`; there it is sent back twice, and then the turn ends. The answer to the parent says how the check ended last, whatever the child says itself. The
 parent's gate has judged the command, as it does for one that the parent runs. A child with `paths` is also told what
 the person said to its parent, the last 8,000 bytes of it.
 
 `can` is `steer` (`at_next_tool`, `next_turn`), `rewind` (`talk_and_files`, `talk`, `only_there`, `no`), `asks`
-(`all`, `{"some":words}`, `only_there`), `compact`, `images`, `wakes` and `gate` (`us`, `them`). Draw nothing that it says would
+(`all`, `{"some":words}`, `only_there`), `compact`, `images`, `wakes`, `commands` (it answers `/help` and what that lists
+itself) and `gate` (`us`, `them`). Draw nothing that it says would
 not work.
 
 `now` is worked out from the log on each call: `state` (`idle`, `queued` with the number of teams `before` it, `working` with `calls`, `waiting`, `failed` with

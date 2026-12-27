@@ -253,7 +253,7 @@ fn parse(status: &str) -> (String, BTreeMap<String, bool>) {
 }
 
 /// What a file was, and where that is kept.
-type Side<'a> = (&'a Was, &'a Piles);
+pub type Side<'a> = (&'a Was, &'a Piles);
 
 /// What a rewind did to the files.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -288,11 +288,9 @@ pub fn changes<'a>(
     })
 }
 
-/// Put back the files that `changes` made different, by however many sessions; what it takes to
-/// undo that is kept in `piles`. A file that is not as the last of them left it was changed by
-/// somebody else: it stays.
+/// What each file was before the first of `changes`, and what the last of them left.
 #[must_use]
-pub fn back(mut changes: Vec<Change<'_>>, cwd: &Path, piles: &Piles) -> Back {
+pub fn spans(mut changes: Vec<Change<'_>>) -> BTreeMap<&str, (Side<'_>, Side<'_>)> {
     changes.sort_by_key(|change| change.at_ms);
     let mut spans: BTreeMap<&str, (Side<'_>, Side<'_>)> = BTreeMap::new();
     for one in changes {
@@ -302,18 +300,31 @@ pub fn back(mut changes: Vec<Change<'_>>, cwd: &Path, piles: &Piles) -> Back {
             .and_modify(|(_, last)| *last = after)
             .or_insert(((&one.touched.before, one.piles), after));
     }
+    spans
+}
+
+/// What a file was: `None` where that was not kept, and `Some(None)` where there was none.
+#[must_use]
+pub fn bytes((was, piles): Side<'_>) -> Option<Option<Vec<u8>>> {
+    match was {
+        Was::Kept(pile) => std::fs::read(piles.path(pile)?).ok().map(Some),
+        Was::Absent => Some(None),
+        Was::Lost => None,
+    }
+}
+
+/// Put back the files that `changes` made different, by however many sessions; what it takes to
+/// undo that is kept in `piles`. A file that is not as the last of them left it was changed by
+/// somebody else: it stays.
+#[must_use]
+pub fn back(changes: Vec<Change<'_>>, cwd: &Path, piles: &Piles) -> Back {
     let keep = |bytes: &Option<Vec<u8>>| match bytes {
         None => Was::Absent,
         Some(bytes) => piles.keep(bytes).map_or(Was::Lost, Was::Kept),
     };
     let mut back = Back::default();
-    for (path, (first, last)) in spans {
+    for (path, (first, last)) in spans(changes) {
         let at = real(&cwd.join(path));
-        let bytes = |(was, piles): Side<'_>| match was {
-            Was::Kept(pile) => std::fs::read(piles.path(pile)?).ok().map(Some),
-            Was::Absent => Some(None),
-            Was::Lost => None,
-        };
         let now = std::fs::read(&at).ok();
         let (Some(first_bytes), Some(last_bytes)) = (bytes(first), bytes(last)) else {
             back.left

@@ -4,7 +4,10 @@
 //! orders with ids, and what a harness can do is what its `can` says.
 
 pub mod asks;
+mod choices;
+mod commands;
 pub mod compose;
+mod lines;
 pub mod run;
 pub mod view;
 
@@ -195,7 +198,7 @@ pub fn osc52(text: &str) -> String {
 const HELP: &str = "Enter send (while it works: steer) · Alt-Enter or Ctrl-J new line · Up, Down history\n\
 Esc clear; twice while it works: stop · Ctrl-C stop, or twice to leave · Ctrl-D leave · Ctrl-] or Alt-Z menu\n\
 1-9 answer a question · Tab on an empty line: back to the question\n\
-/new /resume /rewind /model /compact /copy /help · /show 12: all of output #12 · other /names go to the session as text\n\
+/new /resume /rewind /model /compact /copy /help · /show 12: all of output #12 · the other /names are the session's own (/help lists them)\n\
 Leaving never ends the session.";
 
 pub struct Deck {
@@ -350,6 +353,10 @@ impl Deck {
             && matches!(by, Author::Owner { .. })
         {
             self.composer.remember(&say_all(content));
+            self.sending.retain(|s| s.order != id.as_str());
+        }
+        if let Body::Shown { id, asked, .. } = &event.body {
+            self.composer.remember(asked);
             self.sending.retain(|s| s.order != id.as_str());
         }
         if let Body::Answered { ask, .. } = &event.body {
@@ -723,51 +730,6 @@ impl Deck {
         out
     }
 
-    /// The screen's own commands. `None`: not one of them, so it goes to the session as text.
-    fn command(&mut self, text: &str, now: Instant) -> Option<Vec<Out>> {
-        let (name, rest) = text.split_once(' ').unwrap_or((text, ""));
-        let rest = rest.trim();
-        Some(match name {
-            "/help" => {
-                for line in HELP.lines() {
-                    self.print_note(line);
-                }
-                Vec::new()
-            }
-            "/new" => self.new_session(now),
-            "/resume" => {
-                self.resume(now);
-                Vec::new()
-            }
-            "/rewind" => {
-                self.rewind(now);
-                Vec::new()
-            }
-            "/compact" if self.can.get("compact") == Some(&Value::Bool(true)) => {
-                vec![self.own_order(&What::Compact)]
-            }
-            "/compact" => {
-                self.say_notice("This session cannot be folded up from here.", now);
-                Vec::new()
-            }
-            "/copy" => self.copy(now),
-            "/show" => {
-                let pile = PileId::from(rest.trim_start_matches('#'));
-                if pile.as_str().is_empty() {
-                    self.say_notice("Which output? /show 12", now);
-                    return Some(Vec::new());
-                }
-                vec![Out::Show(pile)]
-            }
-            "/model" | "/effort" | "/mode" if rest.is_empty() => {
-                self.settings(now);
-                Vec::new()
-            }
-            "/model" | "/effort" | "/mode" => self.set(rest, now),
-            _ => return None,
-        })
-    }
-
     fn output(&mut self, pile: &PileId, bytes: &[u8]) {
         self.print_note(&format!("output #{pile}"));
         let text = clean(&String::from_utf8_lossy(bytes));
@@ -775,122 +737,6 @@ impl Deck {
         if bytes.len() >= OUTPUT_MAX {
             self.print_note("It goes on; this is its beginning.");
         }
-    }
-
-    fn new_session(&mut self, now: Instant) -> Vec<Out> {
-        let Some(opened) = self.view.glance().opened() else {
-            self.say_notice("This session is not read yet.", now);
-            return Vec::new();
-        };
-        vec![Out::Open(json!({
-            "id": SessionId::fresh(), "cwd": opened.cwd, "harness": opened.harness,
-            "profile": opened.profile, "tier": opened.tier, "image": opened.image,
-        }))]
-    }
-
-    fn resume(&mut self, now: Instant) {
-        // One in which nothing was said is nothing to go back to. This folder's come first.
-        let others = (self.teams.iter())
-            .filter(|t| t.root == t.id && t.id != self.id.as_str() && !t.title.is_empty());
-        let cwd = self.view.glance().opened().map(|o| o.cwd.clone());
-        let is_here = |t: &Team| cwd.as_deref() == Some(std::path::Path::new(&t.cwd));
-        let (here, elsewhere): (Vec<&Team>, Vec<&Team>) = others.partition(|t| is_here(t));
-        let mut options: Vec<(String, String)> = here
-            .iter()
-            .map(|t| (t.id.clone(), format!("{} · {}", t.title, t.state)))
-            .collect();
-        options.extend(elsewhere.iter().map(|t| {
-            let words = format!("{} · {} · {}", t.title, t.state, t.cwd);
-            (t.id.clone(), words)
-        }));
-        if options.is_empty() {
-            self.say_notice("There is no other session on this machine.", now);
-            return;
-        }
-        let panel = picker("Which session?", options, None);
-        self.put_up(Purpose::Resume, panel, now);
-    }
-
-    fn rewind(&mut self, now: Instant) {
-        let why = match self.can.get("rewind").and_then(Value::as_str) {
-            Some("talk_and_files" | "talk") if self.view.working() => {
-                "Stop the turn first (Esc twice)."
-            }
-            Some("talk_and_files" | "talk") => "",
-            Some("only_there") => "Going back is done in this session's own window.",
-            Some(_) => "This session cannot go back.",
-            None => "What this session can do is not known yet.",
-        };
-        if !why.is_empty() {
-            self.say_notice(why, now);
-            return;
-        }
-        let options: Vec<(String, String)> = self
-            .view
-            .prompts()
-            .into_iter()
-            .rev()
-            .map(|(seq, text)| {
-                let line = text.lines().next().unwrap_or_default().to_owned();
-                (seq.to_string(), line)
-            })
-            .collect();
-        if options.is_empty() {
-            self.say_notice("There is no prompt to go back to.", now);
-            return;
-        }
-        let panel = picker("Go back to before which prompt?", options, None);
-        self.put_up(Purpose::Rewind, panel, now);
-    }
-
-    fn copy(&mut self, now: Instant) -> Vec<Out> {
-        let reply = self.view.reply();
-        let (notice, out) = if reply.is_empty() {
-            ("There is no reply to copy yet.", Vec::new())
-        } else if reply.len() > COPY_MAX {
-            (
-                "The reply is too long for the terminal's clipboard.",
-                Vec::new(),
-            )
-        } else {
-            ("Copied the last reply.", vec![Out::Raw(osc52(reply))])
-        };
-        self.say_notice(notice, now);
-        out
-    }
-
-    /// `/model T2`: the word says by itself which setting it is for. An agent whose settings are
-    /// not known beforehand is asked for a model of that name.
-    fn set(&mut self, word: &str, now: Instant) -> Vec<Out> {
-        let mut offered = self.options.iter().flat_map(|field| match &field.is {
-            FieldKind::Choice { options, .. } => options
-                .iter()
-                .map(|o| (field.key.clone(), o.value.clone()))
-                .collect(),
-            _ => Vec::new(),
-        });
-        let found = offered.find(|(_, value)| value.eq_ignore_ascii_case(word));
-        let (key, value) = match found {
-            Some(found) => found,
-            None if self.options.is_empty() => ("model".to_owned(), word.to_owned()),
-            None => {
-                self.say_notice(format!("There is no `{word}`; `/model` shows them."), now);
-                return Vec::new();
-            }
-        };
-        vec![self.own_order(&What::Set {
-            values: [(key, json!(value))].into(),
-        })]
-    }
-
-    fn settings(&mut self, now: Instant) {
-        let fields = self.view.chosen().told_in(self.options.clone());
-        if fields.is_empty() {
-            self.say_notice("Nothing to choose here; `/model name` sets one.", now);
-            return;
-        }
-        let panel = own_ask("Settings", fields);
-        self.put_up(Purpose::Settings, panel, now);
     }
 
     /// A line typed in plain mode.

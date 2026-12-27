@@ -140,6 +140,13 @@ pub enum Body {
     Set {
         values: std::collections::BTreeMap<String, Value>,
     },
+    /// The harness itself answered a line of the person's that began with `/`. No model reads it.
+    Shown {
+        /// That of the line, which is no item of the conversation.
+        id: ItemId,
+        asked: String,
+        blocks: Vec<Block>,
+    },
     /// A turn ended, with everything that was said for it.
     Ended {
         said: Vec<ItemId>,
@@ -393,6 +400,17 @@ impl Fault {
 }
 
 impl Body {
+    /// How the turn that `item` was said in has ended, when this says so. A line that the harness
+    /// answered itself has no turn, and is over with its answer.
+    #[must_use]
+    pub fn end_of(&self, item: &ItemId) -> Option<&TurnEnd> {
+        match self {
+            Self::Ended { said, how } if said.contains(item) => Some(how),
+            Self::Shown { id, .. } if id == item => Some(&TurnEnd::Done),
+            _ => None,
+        }
+    }
+
     /// Whether the log must be on the disk before anything goes on: what a person said or
     /// decided, and what a model answered.
     #[must_use]

@@ -270,20 +270,16 @@ pub fn command(line: &str, at: &Places, env: &Env) -> Option<Result<String, Stri
     Some(answer.map_err(|fault| fault.what))
 }
 
-/// What the person says in a session: the house's answer when it is for the house. A standing
-/// word in anything else is remembered at once. Blocking.
-#[must_use]
-pub fn hear(text: &str, at: &Places, env: &Env) -> Option<String> {
-    if let Some(line) = text.trim().strip_prefix('/') {
-        return command(line, at, env).map(|answer| answer.unwrap_or_else(|why| why));
+/// What the person says in a session: a standing word in it is remembered at once. What starts
+/// with `/` is a command and never comes here. Blocking.
+pub fn hear(text: &str, at: &Places, env: &Env) {
+    if percent(at).is_none() || super::learn::standing_in(text).is_empty() {
+        return;
     }
-    if percent(at).is_some() && !super::learn::standing_in(text).is_empty() {
-        let house = House::new(at.clone(), Home::at(&at.home));
-        if let Err(fault) = house.heard(text, &Rig::here((), at, env)) {
-            tracing::warn!(why = fault.what, "a standing word was not remembered");
-        }
+    let house = House::new(at.clone(), Home::at(&at.home));
+    if let Err(fault) = house.heard(text, &Rig::here((), at, env)) {
+        tracing::warn!(why = fault.what, "a standing word was not remembered");
     }
-    None
 }
 
 fn report(house: &House) -> Result<String, crate::session::event::Fault> {
@@ -434,10 +430,14 @@ mod tests {
     fn what_is_said_to_the_house_is_done_and_can_be_taken_back() {
         let at = scratch("");
         let (places, env) = (&at.places, Env::default());
-        let say = |line: &str| hear(line, places, &env);
-        assert_eq!(say("Fix the form."), None);
+        let say = |line: &str| {
+            command(line.trim_start_matches('/'), places, &env)
+                .map(|answer| answer.unwrap_or_else(|why| why))
+        };
+        hear("Fix the form.", places, &env);
+        assert!(!places.own().exists());
         assert_eq!(say("/plan the export"), None, "a skill's");
-        assert_eq!(say("Never commit the lock file."), None);
+        hear("Never commit the lock file.", places, &env);
         let path = places.own().join("rules/never-commit-the-lock-file.md");
         assert!(path.is_file());
         let listed = say("/rules").unwrap();
@@ -465,7 +465,7 @@ mod tests {
         // Switched off, it learns nothing by itself and still does what it is told.
         project::set(&places.own(), SETTING, "false").unwrap();
         assert_eq!(percent(places), None);
-        say("Always squash.");
+        hear("Always squash.", places, &env);
         assert!(!places.own().join("rules/always-squash.md").exists());
         assert!(
             say("/remember Always squash.")

@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use super::Source;
 use super::look::{self, Finding, Kind as Found};
-use super::write::{self, Note, Origin, is_name, slug};
+use super::write::{self, Note, Origin, is_name};
+use crate::model::spelling::slug;
 use crate::native::boot::taught::Entry;
 use crate::native::gate::mark;
 use crate::native::opinion::rules::When;

@@ -1,8 +1,9 @@
 //! What a check that passed still says. It holds until something that it looks at changes, so one
 //! that is asked for again is answered from the log, and one that ran again for nothing is named.
 
+use super::Note;
+use super::formatted::formats;
 use super::same::Red;
-use super::{Note, formats};
 use crate::native::command::parts;
 use crate::native::opinion::{FIRED, Shows, Step, Wants, Work, is_scratch, shows, words};
 use crate::native::tools::resolve;

@@ -1,0 +1,267 @@
+//! What a person calls up as `/name`. The session's worker answers most of these itself, with
+//! [`Body::Shown`], which no model reads: so they cost nothing, work while a turn is running, and
+//! are the same from every surface and from every machine. The names are those of Claude Code;
+//! beside them stand those that other harnesses have shown to be of use.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use serde_json::json;
+use tokio::task::JoinSet;
+
+use self::table::{Does, ELSEWHERE, Report, Row, find, split};
+use super::boot::Places;
+use super::drive::Asker;
+use super::goal;
+use super::tools::Cx;
+use super::window::Window;
+use crate::model::env::Env;
+use crate::session::block::{Block, say_all};
+use crate::session::event::{Author, Body, Event};
+use crate::session::ids::ItemId;
+use crate::session::journal::Journal;
+use crate::session::log::LogError;
+use crate::session::order::{Order, Refused, What};
+use crate::session::reading::{TITLE, live};
+
+mod aside;
+mod diff;
+mod export;
+mod fork;
+mod memory;
+mod reports;
+mod settings;
+mod table;
+#[cfg(test)]
+mod tests;
+
+pub use self::aside::WHY as ASIDE;
+pub use self::table::listed;
+
+/// What an answer consists of, or why there is none.
+type Shown = Result<Vec<Block>, String>;
+
+/// What a command is answered from.
+#[derive(Clone)]
+pub struct At {
+    pub cx: Cx,
+    pub asker: Asker,
+    pub env: Env,
+}
+
+impl At {
+    fn events(&self) -> Result<Vec<Event>, String> {
+        self.cx.journal.events().map_err(|error| error.to_string())
+    }
+
+    fn places(&self) -> Places {
+        self.cx.gate.laws().places.clone()
+    }
+
+    /// The conversation that `events` make, as a model is given it.
+    fn window(&self, events: &[&Event]) -> Result<Window, String> {
+        let mut window = Window::new(self.cx.piles.clone());
+        let taken = events.iter().try_for_each(|event| window.take(event));
+        taken.map_err(|error| error.to_string())?;
+        let is_open = window.is_open();
+        is_open
+            .then_some(window)
+            .ok_or_else(|| "Nothing has been said to a model here yet.".to_owned())
+    }
+
+    fn show(&self, line: &Line, answer: Shown) {
+        let shown = Body::Shown {
+            id: line.id.clone(),
+            asked: line.asked.clone(),
+            blocks: answer.unwrap_or_else(|why| vec![Block::text(why)]),
+        };
+        if let Err(error) = self.cx.journal.append(shown) {
+            tracing::error!(%error, "the answer to a command is lost");
+        }
+    }
+
+    fn say(&self, line: &Line, text: impl Into<String>) {
+        self.show(line, Ok(vec![Block::text(text.into())]));
+    }
+}
+
+/// A line that calls something up.
+#[derive(Debug, Clone)]
+struct Line {
+    id: ItemId,
+    asked: String,
+    name: String,
+    rest: String,
+}
+
+impl Line {
+    /// `None` for what is said to the model: also what another session says, and a child's words.
+    fn of(order: &Order, journal: &Journal) -> Option<Self> {
+        let What::Say { content } = &order.what else {
+            return None;
+        };
+        let is_theirs = matches!(order.by, Author::Owner { .. });
+        let is_plain = content.iter().all(|b| matches!(b, Block::Text { .. }));
+        let is_child = journal.opened().parent.is_some();
+        if !is_theirs || !is_plain || is_child || journal.is_closed() {
+            return None;
+        }
+        let asked = say_all(content);
+        let (name, rest) = split(&asked)?;
+        Some(Self {
+            id: ItemId(order.id.0.clone()),
+            asked: asked.trim().to_owned(),
+            name: name.to_owned(),
+            rest: rest.to_owned(),
+        })
+    }
+}
+
+/// What is left for the session to do about a command.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Left {
+    Nothing,
+    /// Carry this out, as if a surface had asked for it.
+    Order(What),
+    /// It is a prompt like any other.
+    Prompt,
+}
+
+/// Those whose answer is still to come.
+type Open = Arc<Mutex<BTreeSet<ItemId>>>;
+
+pub struct Commands {
+    at: At,
+    open: Open,
+    /// Ended with the session.
+    asides: JoinSet<()>,
+}
+
+impl Commands {
+    #[must_use]
+    pub fn new(at: At) -> Self {
+        Self {
+            at,
+            open: Arc::default(),
+            asides: JoinSet::new(),
+        }
+    }
+
+    /// Whether an answer is still to come.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        !locked(&self.open).is_empty()
+    }
+
+    /// Answer `order` if it calls something up.
+    pub fn take(&mut self, order: &Order) -> Result<Left, Refused> {
+        let Some(line) = Line::of(order, &self.at.cx.journal) else {
+            return Ok(Left::Prompt);
+        };
+        if self.at.cx.more.skills().iter().any(|s| s.name == line.name) {
+            return Ok(Left::Prompt);
+        }
+        if self.at.cx.journal.knows(&line.id.0) || locked(&self.open).contains(&line.id) {
+            return Ok(Left::Nothing);
+        }
+        match find(&line.name) {
+            Some(row) => self.answer(&line, row).map_err(unwritten),
+            None => Ok(self.unknown(&line)),
+        }
+    }
+
+    fn unknown(&self, line: &Line) -> Left {
+        let name = &line.name;
+        let elsewhere = ELSEWHERE.iter().find(|(other, _)| other == name);
+        // A path that somebody talks about.
+        if elsewhere.is_none() && Path::new("/").join(name).exists() {
+            return Left::Prompt;
+        }
+        let none = || format!("There is nothing called /{name} here. /help lists what there is.");
+        self.at
+            .say(line, elsewhere.map_or_else(none, |(_, how)| (*how).into()));
+        Left::Nothing
+    }
+
+    fn answer(&mut self, line: &Line, row: &Row) -> Result<Left, LogError> {
+        let (at, rest) = (self.at.clone(), line.rest.clone());
+        match row.does {
+            Does::There(how) => at.say(line, how),
+            Does::Show(report) => self.show_later(line, report),
+            Does::Used => self.ask_later(line, async move { reports::usage(&at).await }),
+            Does::Aside => self.ask_later(line, async move { aside::ask(&at, &rest).await }),
+            Does::Rename => rename(&at, line)?,
+            Does::Compact => {
+                at.say(line, "The conversation is being folded up.");
+                return Ok(Left::Order(What::Compact));
+            }
+            Does::Set(key) => return settings::set(&at, line, key),
+            Does::Goal => return set_goal(&at, line),
+        }
+        Ok(Left::Nothing)
+    }
+
+    /// The orders of the session do not wait for a report.
+    fn show_later(&self, line: &Line, report: Report) {
+        let (at, line, open) = (self.at.clone(), line.clone(), Arc::clone(&self.open));
+        locked(&open).insert(line.id.clone());
+        std::thread::spawn(move || {
+            let made = catch_unwind(AssertUnwindSafe(|| report(&at, &line.rest)));
+            let broke = |_| Err("This could not be put together; the log says why.".to_owned());
+            at.show(&line, made.unwrap_or_else(broke));
+            locked(&open).remove(&line.id);
+        });
+    }
+
+    /// Nor for somebody else's answer.
+    fn ask_later(&mut self, line: &Line, answer: impl Future<Output = Shown> + Send + 'static) {
+        let (at, line, open) = (self.at.clone(), line.clone(), Arc::clone(&self.open));
+        locked(&open).insert(line.id.clone());
+        while self.asides.try_join_next().is_some() {}
+        self.asides.spawn(async move {
+            at.show(&line, answer.await);
+            locked(&open).remove(&line.id);
+        });
+    }
+}
+
+fn rename(at: &At, line: &Line) -> Result<(), LogError> {
+    let name = &line.rest;
+    if name.is_empty() {
+        at.say(line, "Say the name: /rename <name>");
+        return Ok(());
+    }
+    let values = BTreeMap::from([(TITLE.to_owned(), json!(name))]);
+    at.cx.journal.append(Body::Set { values })?;
+    at.say(line, format!("This session is called {name} now."));
+    Ok(())
+}
+
+fn set_goal(at: &At, line: &Line) -> Result<Left, LogError> {
+    let journal = &at.cx.journal;
+    let said = goal::said(&line.rest, &live(&journal.events()?));
+    let (body, text) = match said {
+        goal::Said::Show(text) => (None, Some(text)),
+        goal::Said::End(body, text) => (Some(body), Some(text)),
+        goal::Said::Begin(body) => (Some(body), None),
+    };
+    if let Some(body) = body {
+        journal.append(body)?;
+    }
+    // What the goal is, is what the model works on next.
+    Ok(text.map_or(Left::Prompt, |text| {
+        at.say(line, text);
+        Left::Nothing
+    }))
+}
+
+fn locked(open: &Mutex<BTreeSet<ItemId>>) -> std::sync::MutexGuard<'_, BTreeSet<ItemId>> {
+    open.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "for `map_err`")]
+fn unwritten(error: LogError) -> Refused {
+    Refused::Invalid(error.to_string())
+}

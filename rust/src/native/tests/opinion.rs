@@ -139,16 +139,15 @@ async fn the_house_answers_for_itself_and_hears_a_standing_word() {
         content: vec![Block::text("/remember Always use tabs here.")],
     })
     .unwrap();
-    rig.quiet(0).await;
-    assert_eq!(rig.end(), TurnEnd::Done);
+    let is_kept = |body: &Body| {
+        matches!(body, Body::Shown { blocks, .. }
+        if crate::session::block::say_all(blocks).contains("Remembered: added always-use-tabs-here"))
+    };
+    rig.until(|rig| rig.bodies().iter().any(is_kept)).await;
     assert!(rig.seen.lock().unwrap().is_empty(), "no model is asked");
     rig.say("Fix the form. Never touch the lock file.").await;
     assert_eq!(rig.requests().len(), 1);
-    let words = rig.last_words();
-    assert!(
-        words.contains("Remembered: added always-use-tabs-here"),
-        "{words}"
-    );
+    assert!(!rig.last_words().contains("Remembered"));
     let rules = rig.home.root().join("projects");
     let mut found = Vec::new();
     for entry in ignore::WalkBuilder::new(rules).build().flatten() {

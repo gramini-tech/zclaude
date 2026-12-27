@@ -12,7 +12,8 @@ use crate::native::opinion::is_scratch;
 use crate::native::tools::{resolve, shown_path};
 use crate::session::event::{Body, Event};
 use crate::session::ids::SessionId;
-use crate::session::reading::{CHILD, Glance};
+use crate::session::options::Chosen;
+use crate::session::reading::{CHILD, Glance, Reading as _};
 
 /// The fact in a child's log that says what it was started for.
 pub const BRIEF: &str = "brief";
@@ -34,6 +35,9 @@ pub struct Brief {
     /// A command that has to succeed when it is done, whatever it says of its work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<String>,
+    /// The strongest tier that it may go on at when its check fails, as the router placed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_to: Option<String>,
 }
 
 impl Brief {
@@ -67,7 +71,7 @@ impl Brief {
     #[must_use]
     pub fn told(&self) -> Body {
         let paths = if self.paths.is_empty() {
-            "You change no file.".to_owned()
+            "You change no file. With what you found outside the project give its address, and the version or date that it holds for.".to_owned()
         } else {
             format!(
                 "You may change only {}; drafts go into tmp/.",
@@ -144,6 +148,33 @@ pub fn in_the_way(
             "the child {id} is at work on {shared} ({outcome}), and two would undo each other's changes there"
         ))
     })
+}
+
+/// Each tier that a child worked at in its last turn, and whether its check passed there in the end.
+#[must_use]
+pub fn tries(events: &[&Event]) -> Vec<(String, bool)> {
+    let mut chosen = Chosen::default();
+    let tiers = events.iter().map(|event| {
+        chosen.take(event);
+        chosen.tier.clone().unwrap_or_default()
+    });
+    in_the_last_turn(events.iter().copied().zip(tiers))
+}
+
+/// The same, of events with the tier that the child worked at.
+fn in_the_last_turn<'a>(events: impl Iterator<Item = (&'a Event, String)>) -> Vec<(String, bool)> {
+    let (mut now, mut last) = (Vec::new(), Vec::new());
+    for (event, tier) in events {
+        match &event.body {
+            Body::Told { key, value, .. } if key == CHECKED => {
+                now.retain(|(at, _)| *at != tier);
+                now.push((tier, value.get("ok") == Some(&Value::Bool(true))));
+            }
+            Body::Ended { .. } => last = std::mem::take(&mut now),
+            _ => {}
+        }
+    }
+    last
 }
 
 /// How the check of a child's brief ended last in a turn.

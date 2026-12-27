@@ -27,6 +27,7 @@ use crate::model::paths::Home;
 use crate::native::boot::Places;
 use crate::native::boot::taught::Entry;
 use crate::native::cancel::Cancel;
+use crate::native::compact::tokens;
 use crate::native::gate::{mark, trust};
 use crate::native::model::Model;
 use crate::native::undo;
@@ -132,14 +133,9 @@ pub fn request(tier: &str, system: &str, user: &str) -> String {
     .to_string()
 }
 
-/// About how many tokens a text is.
-fn tokens(text: &str) -> u64 {
-    u64::try_from(text.len()).unwrap_or(u64::MAX) / 3
-}
-
 /// What a request can cost at most, in weighted tokens.
 fn worst(body: &str) -> u64 {
-    tokens(body).saturating_add(REPLY * 5)
+    tokens(body.len()).saturating_add(REPLY * 5)
 }
 
 /// What one run has: the model, the clock, the budget, and what is private here.

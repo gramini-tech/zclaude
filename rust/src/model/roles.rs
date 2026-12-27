@@ -96,6 +96,23 @@ pub fn from_value(value: Option<&Value>) -> Vec<Role> {
     roles
 }
 
+impl std::fmt::Display for Role {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Role {
+    /// The tier it works at: as the owner set it, else as the tier table lists it, else its default.
+    #[must_use]
+    pub fn tier_in(self, settings: &Settings, listed: Option<Tier>) -> Tier {
+        let own = settings.tiers.iter().find(|(role, _)| *role == self);
+        own.map(|(_, tier)| *tier)
+            .or(listed)
+            .unwrap_or_else(|| self.default_tier())
+    }
+}
+
 /// Names given by a person (`master,coding` or several words): every one must be a role.
 pub fn parse_list<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Vec<Role>, String> {
     let mut roles = Vec::new();

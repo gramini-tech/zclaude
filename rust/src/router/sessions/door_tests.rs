@@ -129,6 +129,7 @@ impl Machine {
             paths: vec![],
             role: None,
             check: None,
+            up_to: None,
         };
         let open = Open {
             id: id.into(),
