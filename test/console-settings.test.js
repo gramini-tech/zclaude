@@ -56,7 +56,10 @@ test("settings reads the mode, the kill switch, the schedule, the shims, the lis
   const text = read(main);
   assert.match(text, /^Settings Permission mode/u);
   assert.match(text, /Kill switch/u);
-  assert.match(text, /Scheduled with launchd since .*\. Last run .* Quarantined side/u);
+  assert.match(
+    text,
+    /The daemon renews your logins every hour\. For when it is down there is a job of launchd since .*\. Last run .* Quarantined side/u,
+  );
   assert.match(
     text,
     /Shims shims installed .* Folder \/z\/bin Wrapper \/z\/bin\/claude On PATH no: open a new terminal/u,

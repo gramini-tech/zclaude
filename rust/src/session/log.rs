@@ -54,12 +54,14 @@ pub struct Writer {
     file: File,
     next: u64,
     /// Held as long as the writer lives; the system drops it when the process ends, however.
-    _lock: File,
+    lock: File,
 }
 
 impl Drop for Writer {
     fn drop(&mut self) {
         let _ = fs::remove_file(self.dir.join(PLACE));
+        // Closing it is not enough: a process that is just being started has a copy of it.
+        let _ = self.lock.unlock();
     }
 }
 
@@ -106,7 +108,7 @@ impl Writer {
             dir,
             file,
             next,
-            _lock: lock,
+            lock,
         })
     }
 
@@ -189,7 +191,7 @@ impl Writer {
 }
 
 /// Lock it. It can be taken for an instant by who looks whether the session is open, and by a
-/// process that is just being started where the last writer was; neither is a writer.
+/// process that was just being started when the last writer was killed; neither is a writer.
 fn locked(lock: &File) -> bool {
     for _ in 0..20 {
         if lock.try_lock().is_ok() {
@@ -552,8 +554,11 @@ mod tests {
             "{error}"
         );
         let dir = first.dir().to_owned();
+        // A process that is being started at that moment has a copy of the lock.
+        let copy = first.lock.try_clone().unwrap();
         drop(first);
         assert!(!is_live(&dir));
+        drop(copy);
         let mut again = Writer::open(&home, opened("s")).unwrap();
         assert_eq!(
             again.append(said("x")).unwrap().seq,

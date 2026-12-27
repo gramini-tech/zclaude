@@ -535,7 +535,7 @@ impl Client {
 
     fn open(&self) -> Result<TcpStream, ApiError> {
         let stream = TcpStream::connect_timeout(&self.address, Duration::from_secs(2))
-            .map_err(|e| unreachable_daemon(&e))?;
+            .map_err(|e| not_reached(&e))?;
         stream
             .set_read_timeout(Some(self.timeout))
             .and_then(|()| stream.set_nodelay(true))
@@ -556,6 +556,12 @@ fn unreachable_daemon(error: &std::io::Error) -> ApiError {
         )
         .with_hint("`cdeck router status` shows whether it runs.");
     }
+    not_reached(error)
+}
+
+/// Nothing was asked: also where the way to it ran into the limit, as on Windows, which tries a
+/// closed port for two seconds.
+fn not_reached(error: &std::io::Error) -> ApiError {
     ApiError::new(
         ErrorKind::Upstream,
         format!("could not reach the cdeck daemon: {error}"),
