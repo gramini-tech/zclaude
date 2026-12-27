@@ -16,7 +16,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -611,17 +611,11 @@ impl Client {
     pub fn send(&self, method: &str, params: &Value) -> Result<Request, AcpError> {
         let (tx, rx) = oneshot::channel();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.waiting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, tx);
+        open(&self.waiting).insert(id, tx);
         if let Err(error) = self.write(&json!({
             "jsonrpc": "2.0", "id": id, "method": method, "params": params,
         })) {
-            self.waiting
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
+            open(&self.waiting).remove(&id);
             return Err(error);
         }
         Ok(Request {
@@ -717,16 +711,15 @@ impl Client {
             if let Some(heard) = self.routed(&line) {
                 return Some(heard);
             }
+            // Whoever got an answer takes it before the end of the stream, which may be there too.
+            tokio::task::yield_now().await;
         }
     }
 
     /// The stream is at its end: nobody who waits for an answer will get one.
     fn over(&mut self, why: AcpError) -> Heard {
         self.ended = true;
-        self.waiting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        open(&self.waiting).clear();
         Heard::Gone(why)
     }
 
@@ -767,25 +760,8 @@ impl Client {
             }),
             (Some(_), None) => Some(Heard::Note(message)),
             (None, Some(id)) => {
-                let answer = match message.get("error") {
-                    Some(error) => Err(AcpError::of(
-                        error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                        error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default(),
-                        &self.auth_methods,
-                    )),
-                    None => Ok(message
-                        .get_mut("result")
-                        .map(Value::take)
-                        .unwrap_or_default()),
-                };
-                let waiter = self
-                    .waiting
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&id.as_u64().unwrap_or(u64::MAX));
+                let answer = answer_in(&mut message, &self.auth_methods);
+                let waiter = open(&self.waiting).remove(&id.as_u64().unwrap_or(u64::MAX));
                 if let Some(waiter) = waiter {
                     // Whoever asked no longer waits: the answer is nothing to anyone.
                     let _ = waiter.send(answer);
@@ -824,6 +800,23 @@ impl Client {
     pub const fn last_heard(&self) -> Instant {
         self.last_heard
     }
+}
+
+/// What an answer says: its result, or the error it is.
+fn answer_in(message: &mut Value, auth_methods: &[String]) -> Result<Value, AcpError> {
+    let Some(error) = message.get("error") else {
+        return Ok(message
+            .get_mut("result")
+            .map(Value::take)
+            .unwrap_or_default());
+    };
+    let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
+    let words = error.get("message").and_then(Value::as_str);
+    Err(AcpError::of(code, words.unwrap_or_default(), auth_methods))
+}
+
+fn open(waiting: &Mutex<Waiting>) -> MutexGuard<'_, Waiting> {
+    waiting.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What opening a session gave: its id at the agent, and what the session offers.

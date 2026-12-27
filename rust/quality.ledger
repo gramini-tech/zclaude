@@ -336,11 +336,10 @@ src/former/adopt.rs move_secret: nexits = 7.0
 src/former/adopt_tests.rs ARCHITECTURE layer former ↛ admin via crate::admin::editor::fake::FakeEditors: layer import rule
 src/former/adopt_tests.rs World::new: abc = 47.5
 src/former/ledger.rs take_in: nexits = 9.0
-src/harness/agent/client.rs <file>: loc.ploc = 711.0
+src/harness/agent/client.rs <file>: loc.ploc = 700.0
 src/harness/agent/client.rs Client: nom = 30.0
-src/harness/agent/client.rs Client: wmc = 51.0
+src/harness/agent/client.rs Client: wmc = 49.0
 src/harness/agent/client.rs Client::initialize: halstead.effort = 60516.7
-src/harness/agent/client.rs Client::routed: halstead.effort = 58790.0
 src/harness/agent/client.rs Transport::spawn: halstead.effort = 85120.1
 src/harness/agent/client.rs Transport::spawn: nexits = 6.0
 src/harness/agent/client.rs VIOLATION logic + calls  in Client::initialize

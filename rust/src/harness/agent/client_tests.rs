@@ -240,6 +240,21 @@ async fn an_agent_that_dies_mid_turn_is_heard_as_gone_and_the_answer_with_it() {
 }
 
 #[tokio::test]
+async fn an_agent_that_answers_and_ends_at_once_has_answered() {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Option<String>>();
+    let (out, _keep) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let mut client = Client::new(Transport::from_channels(rx, out));
+    let answer = json!({ "jsonrpc": "2.0", "id": 1, "result": "done" });
+    tx.send(Some(answer.to_string())).unwrap();
+    tx.send(None).unwrap();
+    assert_eq!(client.call("ask", json!({})).await, Ok(json!("done")));
+    assert!(matches!(
+        client.heard().await,
+        Some(Heard::Gone(AcpError::Died(_)))
+    ));
+}
+
+#[tokio::test]
 async fn a_call_keeps_what_was_heard_meanwhile() {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Option<String>>();
     let (out, _keep) = tokio::sync::mpsc::unbounded_channel::<String>();
