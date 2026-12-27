@@ -36,8 +36,8 @@ pub enum State {
     Blocked(Vec<Why>),
     /// It takes longer than it was given.
     TimedOut,
-    /// Nothing has moved for a while.
-    Idle,
+    /// Nothing has moved for a while; with what it waits for, where it could not go on.
+    Idle(Vec<Why>),
     /// Nobody works on it.
     Orphaned,
 }
@@ -49,7 +49,7 @@ impl State {
             Self::Is(stage) => stage.word(),
             Self::Blocked(_) => "blocked",
             Self::TimedOut => "timed out",
-            Self::Idle => "idle",
+            Self::Idle(_) => "idle",
             Self::Orphaned => "orphaned",
         }
     }
@@ -57,10 +57,11 @@ impl State {
     /// Whether its owner can work on it.
     #[must_use]
     pub const fn is_ready(&self) -> bool {
-        matches!(
-            self,
-            Self::Is(Stage::New | Stage::Going) | Self::TimedOut | Self::Idle
-        )
+        match self {
+            Self::Is(Stage::New | Stage::Going) | Self::TimedOut => true,
+            Self::Idle(why) => why.is_empty(),
+            _ => false,
+        }
     }
 }
 
@@ -116,10 +117,14 @@ impl Moment<'_> {
             return State::Is(item.stage);
         }
         let why = self.stopped_by(item);
-        if !why.is_empty() {
-            return State::Blocked(why);
-        }
         let is_idle = matches!(item.notice, Some(Notice::Idle { .. }));
+        if !why.is_empty() {
+            return if is_idle {
+                State::Idle(why)
+            } else {
+                State::Blocked(why)
+            };
+        }
         if item.stage == Stage::New && !is_idle {
             return State::Is(Stage::New);
         }
@@ -131,7 +136,7 @@ impl Moment<'_> {
         };
         match () {
             () if is_late => State::TimedOut,
-            () if is_idle => State::Idle,
+            () if is_idle => State::Idle(why),
             () => State::Is(Stage::Going),
         }
     }

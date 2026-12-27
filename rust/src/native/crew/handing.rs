@@ -77,7 +77,7 @@ pub async fn given(cx: &Cx, item: &Item, to: &str) -> Result<(), String> {
         let now = list.get(&item.id);
         now.is_some_and(|item| item.stage == Stage::Given)
     });
-    if is_given { Ok(()) } else { said }
+    if is_given { Ok(()) } else { said.map(|_| ()) }
 }
 
 /// The item with which somebody else goes on with this one, if it may be given away.

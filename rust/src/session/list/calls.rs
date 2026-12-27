@@ -21,7 +21,9 @@ impl<'a> Moment<'a> {
             },
             Owner::Child(_) => match state {
                 State::Is(Stage::Complete) => is_for_the_lead(item),
-                State::Is(Stage::Errored) | State::Orphaned | State::TimedOut | State::Idle => true,
+                State::Is(Stage::Errored) | State::Orphaned | State::TimedOut | State::Idle(_) => {
+                    true
+                }
                 // A child has made it urgent for itself: does it hold for all?
                 _ => {
                     stuck.contains(&&item.id)

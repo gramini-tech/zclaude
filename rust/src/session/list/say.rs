@@ -101,7 +101,8 @@ impl Moment<'_> {
 
 fn why(item: &Item, state: &State) -> Option<String> {
     match state {
-        State::Blocked(why) => {
+        State::Idle(why) if why.is_empty() => Some("no sign of life".to_owned()),
+        State::Blocked(why) | State::Idle(why) => {
             let why: Vec<String> = why.iter().map(Why::to_string).collect();
             Some(why.join(", "))
         }
@@ -111,10 +112,6 @@ fn why(item: &Item, state: &State) -> Option<String> {
         State::Is(Stage::Given) => item.end.as_ref().map(|to| format!("to {to}")),
         // Sent back: what was wrong with it.
         State::Is(Stage::New | Stage::Going) => item.seen.as_ref().map(|(_, shown)| shown.clone()),
-        State::Idle => match item.notice {
-            Some(Notice::Idle { .. }) => Some("no sign of life".to_owned()),
-            _ => None,
-        },
         _ => None,
     }
     .filter(|why| !why.is_empty())

@@ -25,6 +25,7 @@ mod change;
 mod circle;
 mod clock;
 mod cover;
+mod idle;
 mod item;
 mod may;
 mod names;

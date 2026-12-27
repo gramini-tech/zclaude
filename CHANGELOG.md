@@ -19,7 +19,9 @@ The program, its folder, its variables, its services and its extension are calle
 - The question before the first change is asked once a request, also after the window was folded up or the worker started again. With a small
   window it came again after each fold, stopped the change it came before, and the turn never got further.
 - A child whose worker hangs is idle after 10 minutes also where it had not begun yet, or hangs with a command open; its worker says every
-  20 seconds that a command runs, so a long build is not taken for that.
+  20 seconds that a command runs, so a long build is not taken for that. One that waits for what nobody works at is idle too, and its lead is told once.
+- What a lead says of a child's item is answered with how the item stands after it, no longer as it stood before. The item of a stopped child that
+  cannot answer comes off the list at once; before, `cancel` was answered with "ok" and changed nothing.
 - An item that only you can release ("once I say go") is done with your words as evidence, looked up in the log.
 - A child is held to what it changed itself: files that a sibling wrote while its command ran are no longer put down to it.
 - A Z.ai account whose window is used up is no longer offered small work, which it refused once a minute until its reset; and the check

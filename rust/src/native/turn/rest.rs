@@ -44,7 +44,10 @@ fn choices(item: &Item, state: &State) -> &'static str {
         State::TimedOut => {
             "give it more time (`within`), `tell` its child what helps, give it `to` another, or stop it; without a word it goes on"
         }
-        State::Idle => "`tell` its child something, stop it, or give the item `to` another",
+        State::Idle(why) if !why.is_empty() => {
+            "nobody works at what it waits for: see to that, give its child something else, or stop the child, which frees its paths and its place"
+        }
+        State::Idle(_) => "`tell` its child something, stop it, or give the item `to` another",
         State::Blocked(_) => {
             "what it needs will not come: change its `needs`, or `cancel` it with the reason"
         }

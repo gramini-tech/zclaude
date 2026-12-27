@@ -15,6 +15,7 @@ use crate::session::order::What;
 use crate::session::reading::live;
 
 pub mod handing;
+mod heard;
 pub mod keeper;
 pub mod person;
 
@@ -95,31 +96,38 @@ const fn wakes(change: &ListChange) -> bool {
     )
 }
 
+/// Whether nobody has the item after it, not even whoever had it.
+const fn over(change: &ListChange) -> bool {
+    matches!(change, ListChange::Cancel { .. } | ListChange::Give { .. })
+}
+
 /// Whether `change` can be said of `item`, or why not.
 pub fn may(cx: &Cx, item: &Item, change: &ListChange, by: Option<&Author>) -> Result<(), String> {
     let may = cx.journal.list(|list| list.may(&item.id, change, by));
     may.map_err(|why| format!("{why}."))
 }
 
-/// Say `change` of `item`, here or to the child whose it is.
+/// Say `change` of `item`, here or to the child whose it is; what there is to add where that has
+/// not taken it up.
 pub async fn say_of(
     cx: &Cx,
     item: &Item,
     change: ListChange,
     by: Option<Author>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let Owner::Child(child) = &item.owner else {
         let said = cx.journal.say_of(&item.id, change, by);
-        return said.map_err(|why| format!("{why}."));
+        return said.map(|()| None).map_err(|why| format!("{why}."));
     };
     may(cx, item, &change, by.as_ref())?;
+    let since = cx.journal.list(List::seq);
+    let sent = |change| order(cx, child, Some(&item.id), change, by);
     if wakes(&change) {
-        return lead(child, item.text(), cx, |_| {
-            order(cx, child, Some(&item.id), change, by)
-        })
-        .await;
+        lead(child, item.text(), cx, |_| sent(change.clone())).await?;
+    } else {
+        sent(change.clone()).await?;
     }
-    order(cx, child, Some(&item.id), change, by).await
+    heard::comes_back(cx, child, &item.id, change, since).await
 }
 
 /// Whoever has it goes on with it.

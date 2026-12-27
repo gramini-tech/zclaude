@@ -112,7 +112,7 @@ These are never written. The first that fits is shown in place of the stage, for
 | orphaned  | whoever had it has answered or was stopped, or gave it back, and nobody goes on with it                                                                                       | the event that ended that         | the lead                                      |
 | blocked   | an item that it needs is not verified, a question about it is open, something was said to be in the way (`hold`, perhaps until a time), or something urgent is open elsewhere | the event that blocked it         | the lead, only if nobody will free it         |
 | timed out | work on this attempt took longer than its `within`                                                                                                                            | the minute at which that was over | the lead, and again when the time has doubled |
-| idle      | begun, or to be begun by a child at work, and for 10 minutes no event, no word of the model and no command that its worker says runs                                          | the last sign of life             | the lead                                      |
+| idle | begun, or to be begun by a child at work, or waiting for what nobody works at, and for 10 minutes no event, no word of the model and no command that its worker says runs | the last sign of life | the lead |
 
 A late or idle item may still be completed. The clock informs; it stops nobody.
 
@@ -225,11 +225,14 @@ in those paths; a new child; itself. An item goes from one child to another at m
 | its check fails                                      | the same model once more, then a stronger one with a clean window     | once that is over: cut it in two, mend the check if that is wrong, ask   |
 | its time is over                                     | it goes on                                                            | more time, a hint, somebody else, or stop it                             |
 | 10 minutes without a sign of life                    | the daemon starts a dead worker again                                 | say something to it, stop it, or give the item away                      |
+| a child has waited 10 minutes for what nobody works at | idle, with what it waits for; it costs nothing but holds its paths and its place | see to what it waits for, give it something else, or stop it |
 
 ## G. When things break
 
 - A `needs` that would close a circle is refused, and the answer names the circle.
 - Every message between sessions has an id made from its event, so a second one has no effect.
+- What a lead says of a child's item counts once the child's log has it; the answer waits a second for that and says where it has not come. A child
+  that was stopped and does not answer cannot write the end of its item: `cancel` and `to` are then written in the lead's log.
 - `give` first makes the new item, then tells the old owner. Cut short between the two, both have it until the round after; never nobody.
 - A rewound session has the list that it had then. Its children's changes are told to it again.
 - `cdeck move` takes the open items along with priority, needs, check, words and time.

@@ -528,6 +528,43 @@ fn a_child_that_never_began_is_idle_too() {
     assert_eq!(story.word("a/i1"), "in progress");
 }
 
+/// Which item of the child `k` is named when it has been silent.
+fn idles_at(story: &Story) -> Option<String> {
+    let owner = Owner::Child("k".into());
+    story.see(|moment, _| moment.idles_at(&owner).map(|item| item.id.0.clone()))
+}
+
+#[test]
+fn a_child_that_waits_for_what_nobody_works_at_is_idle() {
+    let mut story = Story::new(None);
+    story.starts("k");
+    story.say("i1", add(ranked(5)));
+    story.hears("k", 3, "a/i1", add(needing(5, &["i1"])));
+    assert_eq!(idles_at(&story), None, "the lead gets to i1");
+    let hold = Some(Hold {
+        why: "waits for the user".into(),
+        until_ms: None,
+    });
+    story.say(
+        "i1",
+        ListChange::Set(Changed {
+            hold,
+            ..Changed::default()
+        }),
+    );
+    assert_eq!(idles_at(&story).as_deref(), Some("a/i1"));
+    let since_ms = story.now;
+    let idle = ListChange::Noticed(Notice::Idle { since_ms });
+    story.say_by(Author::Harness, "a/i1", idle);
+    assert_eq!(story.decides(), [("a/i1".to_owned(), "idle")]);
+    let line = story.see(|moment, list| moment.line(list.get(&"a/i1".into()).unwrap()));
+    assert!(line.contains("idle") && line.contains("needs i1"), "{line}");
+    story.hears("k", 4, "a/i2", add(needing(5, &["i1"])));
+    let idle = ListChange::Noticed(Notice::Idle { since_ms });
+    story.say_by(Author::Harness, "a/i1", idle);
+    assert_eq!(idles_at(&story), None, "one of its items was named");
+}
+
 #[test]
 fn an_older_log_reads_as_verified_and_cancelled() {
     let mut story = Story::new(None);

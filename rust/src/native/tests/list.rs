@@ -281,6 +281,46 @@ async fn a_new_item_from_the_lead_wakes_a_child_that_has_answered() {
     );
 }
 
+/// The child itself answers nothing here: its daemon only takes notes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_a_child_does_not_take_up_is_said_so_and_an_end_counts_once_it_was_stopped() {
+    let mut rig = Rig::new(vec![
+        start(&["src"], &json!({})),
+        Says::Words("It is on its way."),
+        list(json!({"set": {"item": "a/i1", "rank": 2}})),
+        Says::Call("task", json!({"stop": "a"})),
+        list(json!({"set": {"item": "a/i1", "cancel": "it does not move"}})),
+        Says::Words("It is off the list."),
+    ]);
+    rig.tell("make it fast");
+    let child = rig.waiting(2).await;
+    let added = Added::new("the parser is fast").of(Kind::Development);
+    let add = Order {
+        id: OrderId(format!("{child}#3")),
+        by: Author::Session { session: child },
+        what: What::List {
+            item: Some("a/i1".into()),
+            change: ListChange::Add(added),
+            of: None,
+            heard: Some(3),
+        },
+    };
+    assert_eq!(rig.journal.take(&add), Ok(Taken::New));
+    held(rig.running.as_mut().unwrap().order(&add)).unwrap();
+    rig.tell("stop it");
+    rig.until(|rig| rig.requests().len() == 6).await;
+    let results = rig.results();
+    let set = results.iter().find(|said| said.contains("a/i1 (5)"));
+    let set = set.unwrap_or_else(|| panic!("{results:#?}"));
+    assert!(
+        set.contains("a has been told, and has not taken it up yet"),
+        "{set}"
+    );
+    assert_eq!(stage(&rig, "a/i1"), Stage::Cancelled);
+    let last = results.last().unwrap();
+    assert!(last.contains("cancelled (it does not move)"), "{last}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_child_leaves_is_put_before_the_lead_once() {
     let mut rig = Rig::new(vec![

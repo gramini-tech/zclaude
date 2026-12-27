@@ -17,8 +17,8 @@ use crate::session::options::WITHIN;
 /// Say `change` of an item, here or, where it is a child's, to that child.
 async fn tell(cx: &Cx, name: &str, change: ListChange, by: Option<Author>) -> Said {
     let item = item_of(cx, name)?;
-    crew::say_of(cx, &item, change, by).await?;
-    Ok(line_of(cx, &item.id))
+    let more = crew::say_of(cx, &item, change, by).await?;
+    Ok(line_of(cx, &item.id) + &more.unwrap_or_default())
 }
 
 pub(super) async fn start(item: &str, cx: &Cx) -> Said {
