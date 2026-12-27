@@ -45,6 +45,12 @@ fn request(work: &Work<'_>) -> (u64, String) {
     (since, said.collect::<Vec<_>>().join("\n\n"))
 }
 
+/// A point as it is named: without its line breaks, and not all of a long one.
+fn in_a_line(point: &str) -> String {
+    let words: Vec<&str> = point.split_whitespace().collect();
+    words.join(" ").chars().take(LONG).collect()
+}
+
 /// Whether the model was told `key` about that request, with a value that `is_it`. The log knows it
 /// also after the window was folded up or the worker started again.
 fn was_told(work: &Work<'_>, key: &str, is_it: impl Fn(&Value) -> bool) -> bool {
@@ -86,8 +92,7 @@ impl Loop {
             let (_, request) = request(work);
             let quotes: Vec<&str> = quotes.iter().map(String::as_str).collect();
             let left = uncovered(&request, &quotes).into_iter();
-            left.map(|point| point.chars().take(LONG).collect())
-                .collect()
+            left.map(in_a_line).collect()
         };
         let left = self.cx.blocking(move |cx| cx.past.judge(cx, look)).await;
         left.unwrap_or_default()

@@ -20,6 +20,9 @@ The program, its folder, its variables, its services and its extension are calle
   window it came again after each fold, stopped the change it came before, and the turn never got further.
 - A child whose worker hangs is idle after 10 minutes also where it had not begun yet, or hangs with a command open; its worker says every
   20 seconds that a command runs, so a long build is not taken for that. One that waits for what nobody works at is idle too, and its lead is told once.
+- Every sentence of a request counts among its points, also beside a list. "It must work for whatever file is there" stood before six numbered
+  points and was never named as unanswered.
+- What waits for another item can no longer be put on hold for the same reason. The hold did not end with the wait, and a child gave its item back.
 - What a lead says of a child's item is answered with how the item stands after it, no longer as it stood before. The item of a stopped child that
   cannot answer comes off the list at once; before, `cancel` was answered with "ok" and changed nothing.
 - An item that only you can release ("once I say go") is done with your words as evidence, looked up in the log.

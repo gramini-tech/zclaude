@@ -1,6 +1,8 @@
 //! What a request asks for that no item of the list answers. An item quotes the words that it
 //! answers, so this is a comparison of words, and nobody's opinion.
 
+use super::asked::points;
+
 /// A request of fewer points needs no list.
 const POINTS: usize = 3;
 /// So many words in a row are a quote; the whole of a shorter point or quote.
@@ -36,66 +38,6 @@ fn is_quoted(point: &[String], quote: &[String]) -> bool {
     let run = RUN.min(point.len()).min(quote.len());
     let is_in_quote = |words: &[String]| quote.windows(run).any(|own| own == words);
     run > 0 && point.windows(run).any(is_in_quote)
-}
-
-/// The entries of a request's lists, or its sentences where it has none.
-#[must_use]
-pub fn points(request: &str) -> Vec<&str> {
-    let mut is_code = false;
-    let lines: Vec<&str> = request
-        .lines()
-        .map(str::trim)
-        .filter(|line| {
-            let is_fence = line.starts_with("```") || line.starts_with("~~~");
-            is_code ^= is_fence;
-            !is_fence && !is_code && !line.is_empty()
-        })
-        .collect();
-    let entries: Vec<&str> = lines.iter().filter_map(|line| entry(line)).collect();
-    if entries.len() >= POINTS {
-        return entries;
-    }
-    let sentences = lines.iter().flat_map(|line| sentences(line));
-    // A greeting or a heading asks for nothing.
-    sentences.filter(|one| words(one).len() >= 3).collect()
-}
-
-/// The text of a line that is an entry of a list.
-fn entry(line: &str) -> Option<&str> {
-    if let Some(rest) = line.strip_prefix(['-', '*', '•']) {
-        return rest.starts_with(' ').then(|| rest.trim());
-    }
-    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
-    let is_numbered = rest.len() < line.len();
-    let rest = rest.strip_prefix(['.', ')'])?;
-    (is_numbered && rest.starts_with(' ')).then(|| rest.trim())
-}
-
-/// A line cut after each full stop, question mark or the like that a space follows, and never within
-/// `code`.
-fn sentences(line: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    // A sign without its second one quotes nothing.
-    let mut signs = line.matches('`').count() / 2 * 2;
-    let mut is_code = false;
-    let mut marks = line.char_indices().peekable();
-    while let Some((at, c)) = marks.next() {
-        if c == '`' && signs > 0 {
-            signs -= 1;
-            is_code = !is_code;
-        }
-        let is_wide = matches!(c, '。' | '？' | '！');
-        let is_end = matches!(c, '.' | '?' | '!' | ';') && marks.peek().is_some_and(|n| n.1 == ' ');
-        if !is_code && (is_wide || is_end) {
-            let end = at + c.len_utf8();
-            out.push(line.get(from..end).unwrap_or_default().trim());
-            from = end;
-        }
-    }
-    out.push(line.get(from..).unwrap_or_default().trim());
-    out.retain(|one| !one.is_empty());
-    out
 }
 
 /// Words that make a sentence a limit on how something is done.
@@ -136,6 +78,23 @@ mod tests {
         );
         assert_eq!(uncovered(request, &[request]), Vec::<&str>::new());
         assert_eq!(uncovered(request, &[]).len(), 3);
+    }
+
+    #[test]
+    fn what_stands_beside_a_list_is_asked_for_too() {
+        let request = "# The export\nIt must work for whatever file is there\nwhen it runs. Keep \
+                       these:\n1. the old flag\n2. the order of the rows,\n   also of empty \
+                       ones\n\nDo not add a dependency.";
+        assert_eq!(
+            points(request),
+            [
+                "It must work for whatever file is there\nwhen it runs.",
+                "the old flag",
+                "the order of the rows,\n   also of empty ones",
+                "Do not add a dependency."
+            ]
+        );
+        assert_eq!(limits(request), ["Do not add a dependency."]);
     }
 
     #[test]

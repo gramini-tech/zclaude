@@ -256,6 +256,40 @@ fn items_may_name_each_other_before_they_are_there_and_never_in_a_circle() {
 }
 
 #[test]
+fn what_waits_for_another_item_is_not_held_too() {
+    let (_dir, cx) = cx();
+    let add = json!({"add": [{"text": "the lexer", "check": "true"},
+        {"text": "the parser", "check": "true", "needs": ["i1"]}]});
+    says(&list(&cx, &add), true, &["i2 added"]);
+    let held = list(
+        &cx,
+        &json!({"set": {"item": "i2", "hold": "waits for i1", "status": "nothing yet"}}),
+    );
+    says(
+        &held,
+        true,
+        &["i2 begins by itself once i1 is verified: no hold is needed"],
+    );
+    let item = cx
+        .journal
+        .list(|list| list.get(&"i2".into()).unwrap().clone());
+    assert!(item.hold.is_none() && item.status.is_some(), "{item:?}");
+    says(
+        &list(&cx, &json!({"set": {"item": "i2", "hold": "waits for i1"}})),
+        true,
+        &["no hold is needed"],
+    );
+    list(
+        &cx,
+        &json!({"set": {"item": "i1", "hold": "once I say go"}}),
+    );
+    let item = cx
+        .journal
+        .list(|list| list.get(&"i1".into()).unwrap().clone());
+    assert!(item.hold.is_some());
+}
+
+#[test]
 fn what_makes_no_sense_is_said_and_a_note_is_kept() {
     let (_dir, cx) = cx();
     says(

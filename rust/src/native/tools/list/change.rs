@@ -3,6 +3,7 @@
 use futures_util::future::OptionFuture;
 use serde_json::json;
 
+use super::hold::without_a_second_hold;
 use super::input::{End, Note, Set, Verdict};
 use super::quote::speaker_of;
 use super::{Said, item_of, judged, line_of, named, rank_of};
@@ -60,8 +61,16 @@ async fn ended(name: &str, end: End, cx: &Cx) -> Said {
 
 async fn altered(name: &str, changed: Changed, cx: &Cx) -> Said {
     let item = item_of(cx, name)?;
+    let (changed, more) = without_a_second_hold(&item, changed, cx);
+    let said = changed.map(|changed| weighed(&item, changed, cx));
+    let said = OptionFuture::from(said).await.transpose()?;
+    Ok(said.unwrap_or_else(|| line_of(cx, &item.id)) + &more)
+}
+
+/// Say the change, with what follows from another kind of work.
+async fn weighed(item: &Item, changed: Changed, cx: &Cx) -> Said {
     let kind = changed.kind.filter(|kind| item.add.kind != Some(*kind));
-    let hint = OptionFuture::from(kind.map(|kind| crew::fits(cx, &item, kind))).await;
+    let hint = OptionFuture::from(kind.map(|kind| crew::fits(cx, item, kind))).await;
     let said = tell(cx, &item.id.0, ListChange::Set(changed), None).await?;
     Ok(said + &hint.unwrap_or_default())
 }

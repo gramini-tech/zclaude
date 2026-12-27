@@ -215,6 +215,8 @@ in those paths; a new child; itself. An item goes from one child to another at m
 | only what waits for your answer                       | it waits for you                                                                                            |
 | something that nobody will free                       | the lead is told once                                                                                       |
 
+An item that waits for another begins by itself, so a `hold` on top of its `needs` is not recorded.
+
 ## F. Errored, timed out, idle
 
 | What happened                                        | By itself                                                             | What the lead can do                                                     |

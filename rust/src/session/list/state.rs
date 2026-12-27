@@ -99,6 +99,13 @@ impl List {
         self.items.get(at).map(|item| item.stage)
     }
 
+    /// The first item that `item` waits for.
+    #[must_use]
+    pub fn waits_for<'a>(&'a self, item: &'a Item) -> Option<&'a ItemId> {
+        let at = self.open_needs(item).next()?;
+        self.items.get(at).map(|need| &need.id)
+    }
+
     /// The items that `item` waits for and that are not over.
     pub(super) fn open_needs<'a>(&'a self, item: &'a Item) -> impl Iterator<Item = usize> + 'a {
         let needs = item.add.needs.iter().filter_map(|need| self.now_of(need));
