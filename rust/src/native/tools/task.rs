@@ -14,10 +14,14 @@ use crate::native::gate::act::Act;
 use crate::native::opinion::{claims, rules::Book};
 use crate::native::team::{self, Brief, MOST, READER, Start};
 use crate::session::block::Block;
-use crate::session::event::{Author, Body};
+use crate::session::event::{Author, Body, Event};
+use crate::session::handoff::{last_within, numbered, said_until};
 use crate::session::ids::SessionId;
 use crate::session::options::MODE;
-use crate::session::reading::OUTCOME;
+use crate::session::reading::{OUTCOME, live};
+
+/// How much of the person's words goes along with a child's brief, in bytes.
+const ASKED: usize = 8_000;
 
 pub struct Task;
 
@@ -38,6 +42,7 @@ struct Child {
     tier: String,
     paths: Vec<String>,
     role: Option<String>,
+    check: Option<String>,
 }
 
 impl Child {
@@ -52,13 +57,25 @@ impl Child {
     }
 }
 
+impl From<Child> for Brief {
+    fn from(child: Child) -> Self {
+        Self {
+            outcome: child.outcome,
+            evidence: child.evidence,
+            paths: child.paths,
+            role: child.role,
+            check: child.check.filter(|run| !run.trim().is_empty()),
+        }
+    }
+}
+
 impl Tool for Task {
     fn name(&self) -> &'static str {
         "task"
     }
 
     fn about(&self) -> &'static str {
-        "Give independent work to a child, a session of its own in the same folder. `start` it with the `outcome` you want to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), a `tier` (T4 for grunt work, T3 for bounded judgement, T2 for work like your own) and the `paths` it may change, none for one that only looks. Its answer comes to you by itself: go on with your own work, and end your turn when there is none. Give two children no path in common. `role` says what kind of work it is, which also chooses its account: `coding`, `researcher` (what a child without paths is), `documentation`, one of your named roles, or `reader`, which judges what this session has changed against the rules. When one asks something, its question comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
+        "Give independent work to a child, a session of its own in the same folder. `start` it with the `outcome` you want to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), a `tier` (T4 for grunt work, T3 for bounded judgement, T2 for work like your own) and the `paths` it may change, none for one that only looks. `check` is a command that must succeed when it is done: it is run for you, and a child that fails it is sent back to work. Its answer comes to you by itself: go on with your own work, and end your turn when there is none. No two at work share a path, and you leave theirs alone. `role` says what kind of work it is, which also chooses its account: `coding`, `researcher` (what a child without paths is), `documentation`, one of your named roles, or `reader`, which judges what this session has changed against the rules. When one asks something, its question comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
     }
 
     fn input(&self) -> Value {
@@ -72,7 +89,7 @@ impl Tool for Task {
                         "outcome": text, "evidence": text, "brief": text,
                         "tier": { "enum": ["T1", "T2", "T3", "T4", "T5"] },
                         "paths": { "type": "array", "items": text },
-                        "role": text
+                        "role": text, "check": text
                     },
                     "required": ["outcome", "evidence", "brief", "tier", "paths"]
                 },
@@ -102,7 +119,10 @@ impl Tool for Task {
             "subagent_type": child.role.as_deref().unwrap_or("general-purpose"),
             "model": family,
         });
-        vec![Act::harmless("Agent", given)]
+        let check = child.check.as_deref().filter(|run| !run.trim().is_empty());
+        let mut acts = vec![Act::harmless("Agent", given)];
+        acts.extend(check.map(|run| Act::run(run, None)));
+        acts
     }
 
     fn run(&self, input: &Value, cx: &Cx) -> Done {
@@ -118,26 +138,7 @@ impl Tool for Task {
 }
 
 fn start(mut child: Child, cx: &Cx) -> Result<String, String> {
-    let me = cx.journal.opened();
-    if me.parent.is_some() {
-        return Err("A child starts no children: do the work yourself.".to_owned());
-    }
-    for (name, text) in [
-        ("outcome", &child.outcome),
-        ("evidence", &child.evidence),
-        ("brief", &child.brief),
-    ] {
-        if text.trim().is_empty() {
-            return Err(format!("`{name}` is empty."));
-        }
-    }
-    let tier = Tier::parse(&child.tier).ok_or("`tier` is T1 to T5.")?;
-    let at_work = cx.journal.children_at_work().len();
-    if at_work >= MOST {
-        return Err(format!(
-            "{at_work} children are at work, which is the most there may be. Do something yourself, or end your turn: you go on when they have answered."
-        ));
-    }
+    let tier = may_start(&child, cx)?;
     match child.role.as_deref() {
         None => {}
         Some(READER) => read_all(&mut child, cx)?,
@@ -147,37 +148,94 @@ fn start(mut child: Child, cx: &Cx) -> Result<String, String> {
             }
         }
     }
-    for path in &child.paths {
-        let at = crate::native::gate::act::real(&resolve(&cx.cwd, path));
-        if !cx.gate.laws().fence.may_write(&at) {
-            return Err(format!(
-                "{path} is outside the project, so no child changes it."
-            ));
-        }
+    let id = SessionId::fresh();
+    let events = cx.journal.events().map_err(|error| error.to_string())?;
+    let events = live(&events);
+    if let Some(why) = team::in_the_way(&events, &id, Some(&child.paths), &cx.cwd) {
+        return Err(format!(
+            "It was not started: {why}. Give this one other paths, or start it when that one has answered."
+        ));
     }
-    let words = child.words();
+    let mut words = child.words();
+    if !child.paths.is_empty() {
+        words.push_str(&asked(&events));
+    }
     let start = Start {
-        id: SessionId::fresh(),
+        id,
         tier: tier.to_string(),
         // It may do what this session may, as it is now.
         set: Map::from_iter([(MODE.to_owned(), json!(cx.gate.mode().word()))]),
-        brief: Brief {
-            outcome: child.outcome,
-            evidence: child.evidence,
-            paths: child.paths,
-            role: child.role,
-        },
+        brief: child.into(),
     };
+    send(&start, &words, cx)
+}
+
+/// The tier of a child that this session may start as it is asked for, or what is in the way.
+fn may_start(child: &Child, cx: &Cx) -> Result<Tier, String> {
+    if cx.journal.opened().parent.is_some() {
+        return Err("A child starts no children: do the work yourself.".to_owned());
+    }
+    let given = [
+        ("outcome", &child.outcome),
+        ("evidence", &child.evidence),
+        ("brief", &child.brief),
+    ];
+    if let Some((name, _)) = given.iter().find(|(_, text)| text.trim().is_empty()) {
+        return Err(format!("`{name}` is empty."));
+    }
+    let at_work = cx.journal.children_at_work().len();
+    if at_work >= MOST {
+        return Err(format!(
+            "{at_work} children are at work, which is the most there may be. Do something yourself, or end your turn: you go on when they have answered."
+        ));
+    }
+    let is_outside = |path: &&String| {
+        let at = crate::native::gate::act::real(&resolve(&cx.cwd, path));
+        !cx.gate.laws().fence.may_write(&at)
+    };
+    if let Some(path) = child.paths.iter().find(is_outside) {
+        return Err(format!(
+            "{path} is outside the project, so no child changes it."
+        ));
+    }
+    Tier::parse(&child.tier).ok_or_else(|| "`tier` is T1 to T5.".to_owned())
+}
+
+fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
     // First here: an answer finds somebody who waits for it.
-    let value = json!({ "outcome": start.brief.outcome, "role": start.brief.role });
+    let value = json!({
+        "outcome": start.brief.outcome,
+        "role": start.brief.role,
+        "paths": start.brief.paths,
+    });
     let told = crate::native::facts::tell(&team::key(&start.id), value, String::new(), None);
     cx.journal.append(told).map_err(|error| error.to_string())?;
-    let runtime = tokio::runtime::Handle::current();
-    if let Err(why) = runtime.block_on(cx.team.start(&me.id, &start, &words)) {
+    let me = &cx.journal.opened().id;
+    let sent = tokio::runtime::Handle::current().block_on(cx.team.start(me, start, words));
+    if let Err(why) = sent {
         let _ = team::call_off(&cx.journal, &start.id, "");
         return Err(format!("The child was not started: {why}."));
     }
     Ok(format!("The child {} is at work.", start.id))
+}
+
+/// What the person has asked for here, the last of it: a brief leaves out what its writer did not
+/// think of, and a limit that the person set holds for whoever changes files for them.
+fn asked(events: &[&Event]) -> String {
+    let all = said_until(events, u64::MAX);
+    let said = last_within(&all, ASKED);
+    if said.is_empty() {
+        return String::new();
+    }
+    let before = if said.len() == all.len() {
+        ""
+    } else {
+        ", without the oldest"
+    };
+    format!(
+        "\n\nWhat the user said to the session that started you{before}. Your work is the outcome above and nothing more of this; the limits in it hold for you too:\n\n{}",
+        numbered(said)
+    )
 }
 
 /// What is written for a role; `None` for a kind of work, which says no more than its name.
@@ -260,6 +318,10 @@ where
 {
     let was_at_work = cx.journal.children_at_work().contains(id);
     if !was_at_work {
+        let events = cx.journal.events().map_err(|error| error.to_string())?;
+        if let Some(why) = team::in_the_way(&live(&events), id, None, &cx.cwd) {
+            return Err(why);
+        }
         let outcome: String = words.trim().chars().take(200).collect();
         let value = json!({ "outcome": outcome });
         let told = crate::native::facts::tell(&team::key(id), value, String::new(), None);

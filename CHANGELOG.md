@@ -45,6 +45,20 @@ The program, its folder, its variables, its services and its extension are calle
 - A question, its options and a plan are drawn as they were written: bold, code, lists and tables, with an option's
   preview under it. A paragraph that was wrapped by hand flows, and a line that was ended on purpose stays one. VS Code's
   message says only the sentence that asks.
+- Native repeats fewer checks. Linters and type checkers of one reply run at the same time. A check that passed is
+  answered from the log while nothing has changed since; asked for once more, it runs. When checks ran again though no
+  file in their folder had changed, the result says so.
+- Native does not send the same lines of a file twice into one conversation: a read of what stands there already, and is
+  the same, says where it is. Asked for once more, it is sent.
+- When a Native conversation is folded up, the model's own words stay as it wrote them, in order, with a line for each
+  command, edit and child and the number that opens its output. Up to now a summary stood for all of that, and what had
+  been tried and ruled out was the first thing to get lost.
+- A child of a Native session can be given a `check`, a command that has to succeed. The harness runs it when the child
+  says that it is done, sends the child back up to two times when it fails, and tells the parent how it ended.
+- Two children never work on the same path at one time, and their parent leaves those files alone until they have
+  answered. A child that changes files gets your own words along with its brief, so a limit that the brief left out
+  holds for it too. When you say something while children are at work, their parent is told which of them have not
+  heard it.
 - What a child of a Native session cannot decide reaches the session that started it as well as you, and either may answer;
   a permission and a secret stay yours. Its answer ends with what it chose alone and what it still asks.
 - A child of a Native session works on an account that holds its role, once roles are given out and the mode is balance;

@@ -128,6 +128,7 @@ impl Machine {
             evidence: String::new(),
             paths: vec![],
             role: None,
+            check: None,
         };
         let open = Open {
             id: id.into(),

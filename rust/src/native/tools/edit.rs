@@ -129,7 +129,7 @@ impl Tool for Edit {
             Err(why) => return Done::failed(format!("{why}\nNothing was changed.")),
         };
         if let Some(then) = then.as_deref().filter(|t| !t.trim().is_empty()) {
-            let check = shell::Shell.run(&json!({ "run": then }), cx);
+            let check = shell::run(&json!({ "run": then }), cx);
             done.shown.extend(check.shown);
             done.touched.extend(check.touched);
             done.how = check.how;

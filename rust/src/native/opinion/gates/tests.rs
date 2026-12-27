@@ -202,7 +202,7 @@ fn gits_writing_words_are_told_from_those_that_show() {
     let at = scratch("");
     let root = &at.places.root;
     std::fs::create_dir_all(root.join("sub")).unwrap();
-    let held = |run: &str| git_is_the_parents(root, &root.join("sub"), run).is_some();
+    let held = |run: &str| children::git_is_the_parents(root, &root.join("sub"), run).is_some();
     for run in [
         "git commit -m x",
         "make && git -c a=b --no-pager add .",

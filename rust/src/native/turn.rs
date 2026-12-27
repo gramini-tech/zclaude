@@ -13,7 +13,7 @@ use super::boot::Boot;
 use super::cancel::Cancel;
 use super::compact::{self, TOKEN};
 use super::drive::{Drive, Request, Wish};
-use super::facts::{self, Here, Sources};
+use super::facts;
 use super::gate::act::{Act, Kind};
 use super::gate::hooks::{self, Heard};
 use super::model::{NoReply, Reply, Served, UNREADABLE};
@@ -66,6 +66,10 @@ pub(super) fn reply_limit(room: u64, size: u64, model: Option<u64>, person: Opti
         .min(room.saturating_sub(size + room / 50))
         .max(1000)
 }
+
+mod beside;
+mod child;
+mod news;
 
 /// What a reply says that leaves something for later.
 const PROMISES: [&str; 9] = [
@@ -139,6 +143,8 @@ struct Mind {
     last: Option<(String, Value, String)>,
     repeats: u32,
     has_called: bool,
+    /// Of a child: the check of its brief.
+    check: child::Check,
 }
 
 /// What the checks say of a call that has just run: the lines for its result, and their records.
@@ -559,48 +565,6 @@ impl Loop {
         Ok(None)
     }
 
-    /// Tell what is new before a request.
-    async fn tell_facts(&mut self) -> Result<(), LogError> {
-        let unread = std::mem::take(&mut self.unread);
-        let (boot, cx) = (Arc::clone(&self.boot), self.cx.clone());
-        let (served, ran) = (self.served.clone(), std::mem::take(&mut self.ran));
-        let used = self.room().map(|room| self.size() * 100 / room.max(1));
-        let told = self.window.told().clone();
-        let news = tokio::task::spawn_blocking(move || {
-            let now = Sources::read(&boot);
-            let mut news: Vec<Body> = unread
-                .values()
-                .flat_map(|(id, said)| prompt::attached(id, said, &now.skills, &cx))
-                .collect();
-            if *cx.more.skills() != now.skills {
-                cx.more.set_skills(now.skills.clone());
-            }
-            if *cx.more.roles() != now.roles {
-                cx.more.set_roles(now.roles.clone());
-            }
-            let here = Here {
-                boot: &boot,
-                cx: &cx,
-                served: served.as_ref(),
-                used,
-                ran,
-                now,
-            };
-            let mut facts = facts::news(&told, &here);
-            facts.append(&mut news);
-            facts
-        });
-        match news.await {
-            Ok(news) => {
-                for body in news {
-                    self.journal.append(body)?;
-                }
-            }
-            Err(error) => tracing::error!(%error, "what is new was not told"),
-        }
-        self.catch_up()
-    }
-
     /// One request and what follows from its reply; the turn's end when there is one.
     async fn step(
         &mut self,
@@ -768,11 +732,8 @@ impl Loop {
         mind: &mut Mind,
         cancel: &Cancel,
     ) -> Result<Option<TurnEnd>, LogError> {
-        if mind.once.insert("short")
-            && self
-                .is_short_of(&text_of(parts).unwrap_or_default(), cancel)
-                .await?
-        {
+        let words = text_of(parts).unwrap_or_default();
+        if self.is_sent_back(&words, mind, cancel).await? {
             return Ok(None);
         }
         let more = json!({
@@ -791,6 +752,17 @@ impl Loop {
         self.tell("hook", &heard.reason)?;
         self.tell("account", ACCOUNT)?;
         Ok(None)
+    }
+
+    /// Whether what the log shows sends the model back to work.
+    async fn is_sent_back(
+        &self,
+        words: &str,
+        mind: &mut Mind,
+        cancel: &Cancel,
+    ) -> Result<bool, LogError> {
+        Ok(self.is_not_done(&mut mind.check).await?
+            || (mind.once.insert("short") && self.is_short_of(words, cancel).await?))
     }
 
     /// Look once a turn at what the final message claims beyond the commands, and at what it
@@ -904,20 +876,17 @@ impl Loop {
             .map(|_| ())
     }
 
-    /// Run a reply's calls: those that only read all at once, the others one by one, in order.
+    /// Run a reply's calls: those that only read or lint all at once, the others one by one, in
+    /// order.
     async fn run(
         &mut self,
         called: Vec<Call>,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
         self.before(&called)?;
+        mind.check.is_open = true;
         self.ran |= called.iter().any(is_running);
-        let mut called = called.into_iter().peekable();
-        while let Some(first) = called.next() {
-            let mut group = vec![first];
-            while group.iter().all(is_reading) && called.peek().is_some_and(is_reading) {
-                group.extend(called.next());
-            }
+        for group in beside::groups(called) {
             let mut running = tokio::task::JoinSet::new();
             for call in group {
                 let (cx, journal) = (self.cx.clone(), Arc::clone(&self.journal));

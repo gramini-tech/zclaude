@@ -13,27 +13,28 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use self::shown::WHOLE;
+use self::shown::excerpt;
 use super::{Cx, Done, Tool, Touch};
 use crate::native::command::{only_answers, only_reads};
 use crate::native::fence;
 use crate::native::gate::act::Act;
 use crate::native::heavy;
+use crate::native::opinion::checks::stands;
+use crate::native::opinion::{Wants, fired, squeezed};
 use crate::native::shell_env;
 use crate::session::block::Block;
 use crate::session::event::RunEnd;
 use crate::session::ids::PileId;
 use crate::session::pile::Piles;
 
-/// Shown of a command's output: the start says what ran, the end how it went.
-const HEAD: usize = 2 * 1024;
-const TAIL: usize = 6 * 1024;
-/// Output no longer than this is shown whole.
-pub const WHOLE: u64 = (HEAD + TAIL) as u64;
 /// A pile that grows past this ends its command: a runaway one would fill the disk.
 const PILE_MAX: u64 = 2 * 1024 * 1024 * 1024;
 const SECONDS_DEFAULT: u64 = 120;
 /// How long a stopped command gets before the call returns without it.
 const STOP_WAIT: Duration = Duration::from_secs(4);
+
+mod shown;
 
 pub struct Shell;
 
@@ -105,53 +106,89 @@ impl Tool for Shell {
     }
 
     fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let input: Input = match serde_json::from_value(input.clone()) {
-            Ok(input) => input,
-            Err(error) => return Done::failed(format!("{error}")),
-        };
-        if let Some(job) = &input.job {
-            return on_job(&number(job), &input, cx);
-        }
-        let Some(run) = input.run.as_deref().filter(|r| !r.trim().is_empty()) else {
-            return Done::failed("`run` is missing.");
-        };
-        let from = match input.from.as_ref().map(number) {
-            None => None,
-            Some(pile) => match cx.piles.path(&pile).filter(|p| p.is_file()) {
-                Some(path) => Some(path),
-                None => return Done::failed(format!("There is no output #{pile}.")),
-            },
-        };
-        // What a command in the background changes is not known: other work goes on beside it.
-        let before = (!input.background && !only_reads(run))
-            .then(|| cx.undo.state(&cx.cwd, &cx.piles))
-            .flatten();
-        let start = std::time::SystemTime::now();
-        let job = match cx.jobs.start(run, from, input.outside.is_none(), true, cx) {
-            Ok(job) => job,
-            Err(error) => return Done::failed(format!("The command did not start: {error}")),
-        };
-        if input.background {
-            return Done {
-                full: Some(job.pile.clone()),
-                ..Done::ok(vec![
-                    Block::text(format!("Running in the background as #{}.", job.pile)),
-                    Block::Output {
-                        pile: job.pile.clone(),
-                        from: 0,
-                        len: 0,
-                        exit: None,
-                    },
-                ])
-            };
-        }
-        let seconds = input.seconds.map_or(SECONDS_DEFAULT, whole_seconds);
-        let mut done = follow(&job, Duration::from_secs(seconds), cx);
-        if let Some(before) = before {
-            done.touched = cx.undo.since(&before, &cx.cwd, &cx.piles);
-        }
-        cx.files.ran_since(start);
-        done
+        stood(input, cx).unwrap_or_else(|| run(input, cx))
+    }
+}
+
+/// The answer to a plain line of checks that has passed, where nothing has changed since.
+fn stood(input: &Value, cx: &Cx) -> Option<Done> {
+    let given = |key: &str| {
+        input
+            .get(key)
+            .is_some_and(|v| !v.is_null() && *v != json!(false))
+    };
+    if ["job", "from", "background", "outside"]
+        .into_iter()
+        .any(given)
+    {
+        return None;
+    }
+    let command = input.get("run")?.as_str()?;
+    let said = cx.past.judge(cx, |work| stands::answer(work, command))??;
+    let counted = fired(stands::UNCHANGED, Wants::Leave, &[squeezed(command)], "");
+    if let Err(error) = cx.journal.append(counted) {
+        tracing::warn!(%error, "it is not counted that a check was not run");
+    }
+    Some(Done::ok(vec![Block::text(said)]))
+}
+
+/// Run a command, whatever ran before it: what follows an edit has something new to look at.
+#[must_use]
+pub fn run(input: &Value, cx: &Cx) -> Done {
+    let input: Input = match serde_json::from_value(input.clone()) {
+        Ok(input) => input,
+        Err(error) => return Done::failed(format!("{error}")),
+    };
+    if let Some(job) = &input.job {
+        return on_job(&number(job), &input, cx);
+    }
+    let Some(run) = input.run.as_deref().filter(|r| !r.trim().is_empty()) else {
+        return Done::failed("`run` is missing.");
+    };
+    match started(run, &input, cx) {
+        Ok(done) => done,
+        Err(why) => Done::failed(why),
+    }
+}
+
+fn started(run: &str, input: &Input, cx: &Cx) -> Result<Done, String> {
+    let pile = input.from.as_ref().map(number);
+    let kept = pile.map(|pile| {
+        let path = cx.piles.path(&pile).filter(|p| p.is_file());
+        path.ok_or_else(|| format!("There is no output #{pile}."))
+    });
+    let from = kept.transpose()?;
+    // What a command in the background changes is not known: other work goes on beside it.
+    let before = (!input.background && !only_reads(run))
+        .then(|| cx.undo.state(&cx.cwd, &cx.piles))
+        .flatten();
+    let start = std::time::SystemTime::now();
+    let job = cx.jobs.start(run, from, input.outside.is_none(), true, cx);
+    let job = job.map_err(|error| format!("The command did not start: {error}"))?;
+    if input.background {
+        return Ok(goes_on(&job.pile));
+    }
+    let seconds = input.seconds.map_or(SECONDS_DEFAULT, whole_seconds);
+    let mut done = follow(&job, Duration::from_secs(seconds), cx);
+    if let Some(before) = before {
+        done.touched = cx.undo.since(&before, &cx.cwd, &cx.piles);
+    }
+    cx.files.ran_since(start);
+    Ok(done)
+}
+
+/// What is said of a command that was started in the background.
+fn goes_on(pile: &PileId) -> Done {
+    let output = Block::Output {
+        pile: pile.clone(),
+        from: 0,
+        len: 0,
+        exit: None,
+    };
+    let said = Block::text(format!("Running in the background as #{pile}."));
+    Done {
+        full: Some(pile.clone()),
+        ..Done::ok(vec![said, output])
     }
 }
 
@@ -277,64 +314,6 @@ fn finished(job: &Job, cx: &Cx) -> Done {
         full: Some(job.pile.clone()),
         touched: vec![],
     }
-}
-
-/// The start and the end of a pile, whole lines, with how much is left out between them.
-fn excerpt(piles: &Piles, pile: &PileId, len: u64) -> String {
-    let text = |from: u64, max: usize| {
-        let bytes = piles.read(pile, from, max).unwrap_or_default();
-        crate::model::logger::redact_shown(&clean(&String::from_utf8_lossy(&bytes)))
-    };
-    if len <= WHOLE {
-        return text(0, HEAD + TAIL);
-    }
-    let head = text(0, HEAD);
-    let tail = text(len - TAIL as u64, TAIL);
-    let head = head
-        .rfind('\n')
-        .map_or(head.as_str(), |n| head.get(..=n).unwrap_or(&head));
-    let tail = tail
-        .find('\n')
-        .map_or(tail.as_str(), |n| tail.get(n + 1..).unwrap_or(&tail));
-    let head = head
-        .get(..head.floor_char_boundary(HEAD))
-        .unwrap_or_default()
-        .trim_end_matches('\n');
-    let left = len.saturating_sub((head.len() + tail.len()) as u64);
-    format!("{head}\n[{left} bytes left out; all of it is #{pile}]\n{tail}")
-}
-
-/// Output as a reader sees it: without colour codes, and of a line that was redrawn (a progress
-/// bar) only its last state.
-fn clean(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    let mut line = 0;
-    while let Some(c) = chars.next() {
-        match c {
-            '\u{1b}' => match chars.next() {
-                // CSI: up to its final letter.
-                Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
-                // OSC: up to BEL or ESC \.
-                Some(']') => {
-                    while let Some(c) = chars.next() {
-                        if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            '\r' if chars.peek().is_some_and(|c| *c != '\n') => out.truncate(line),
-            '\r' => {}
-            '\n' => {
-                out.push('\n');
-                line = out.len();
-            }
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 /// Who is the parent of a command.
@@ -699,7 +678,7 @@ mod tests {
         let (_dir, cx) = cx();
         let done = Shell.run(&json!({"run": "seq 1 100000"}), &cx);
         let text = say_all(&done.shown);
-        assert!(text.len() < HEAD + TAIL + 200, "{}", text.len());
+        assert!(text.len() < 8 * 1024 + 200, "{}", text.len());
         assert!(text.contains("\n1\n2\n") && text.contains("\n100000\n"));
         let pile = done.full.unwrap();
         assert!(text.contains(&format!("all of it is #{pile}")));
@@ -748,12 +727,5 @@ mod tests {
         let before = alive();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(alive(), before, "the grandchild is gone too");
-    }
-
-    #[test]
-    fn output_is_shown_as_a_person_would_see_it() {
-        assert_eq!(clean("\u{1b}[31mred\u{1b}[0m\r\n"), "red\n");
-        assert_eq!(clean("10%\r50%\r100%\ndone"), "100%\ndone");
-        assert_eq!(clean("a\u{1b}]8;;http://x\u{7}b\u{1b}]8;;\u{1b}\\c"), "abc");
     }
 }

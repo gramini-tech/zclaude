@@ -10,93 +10,33 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::opinion::claims;
-use super::opinion::{command_of, is_scratch};
-use super::tools::{resolve, shown_path};
+use self::brief::checked;
+pub use self::brief::{BRIEF, Brief, CHECKED, PLAIN, at_work, in_the_way};
+use super::gate::act::real;
+use super::opinion::{claims, is_scratch, steps};
 use crate::harness::Models;
 use crate::session::ask::{Ask, FieldKind, Stops, Want};
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Body, Event, Opened, Part, RunEnd, TurnEnd, calls};
+use crate::session::event::{Body, Event, Opened, Part, RunEnd, TurnEnd};
 use crate::session::ids::{AskId, ItemId, OrderId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
 use crate::session::pile::Piles;
 use crate::session::reading::{CHILD, Glance, Reading as _, live};
 
-/// The fact in a child's log that says what it was started for.
-pub const BRIEF: &str = "brief";
+mod brief;
+
 /// The role of a child that judges a batch and changes nothing.
 pub const READER: &str = "reader";
-/// That of a child without one, as hooks know it.
-pub const PLAIN: &str = "general-purpose";
-/// The kind that a child without a role is, where it changes nothing.
-const LOOKER: &str = "Explore";
 /// Alive at once, of one session.
 pub const MOST: usize = 8;
 /// How long the daemon may take: it lets the first of several children go ahead.
 const LIMIT: Duration = Duration::from_secs(60);
 /// Commands and files named in an answer.
 const NAMED: usize = 30;
-
-/// What a child was started for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Brief {
-    pub outcome: String,
-    pub evidence: String,
-    /// What it may change, from the session's folder.
-    pub paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-}
-
-impl Brief {
-    /// Of a child's log; `None` for a session that a person started.
-    #[must_use]
-    pub fn of<'a>(events: impl IntoIterator<Item = &'a Event>) -> Option<Self> {
-        events.into_iter().find_map(|event| match &event.body {
-            Body::Told { key, value, .. } if key == BRIEF => {
-                serde_json::from_value(value.clone()).ok()
-            }
-            _ => None,
-        })
-    }
-
-    /// Whether it may change `path`. Drafts are no part of the work.
-    #[must_use]
-    pub fn covers(&self, path: &Path, cwd: &Path) -> bool {
-        let shown = shown_path(cwd, path);
-        let is_inside = |own: &String| path.starts_with(super::gate::act::real(&resolve(cwd, own)));
-        is_scratch(&shown) || self.paths.iter().any(is_inside)
-    }
-
-    /// The kind of session it makes, as roles.json names kinds: that says whose account it works on.
-    #[must_use]
-    pub fn kind(&self) -> &str {
-        let plain = if self.paths.is_empty() { LOOKER } else { PLAIN };
-        self.role.as_deref().unwrap_or(plain)
-    }
-
-    /// The first thing its model is told.
-    #[must_use]
-    pub fn told(&self) -> Body {
-        let paths = if self.paths.is_empty() {
-            "You change no file.".to_owned()
-        } else {
-            format!(
-                "You may change only {}; drafts go into tmp/.",
-                self.paths.join(", ")
-            )
-        };
-        Body::Told {
-            key: BRIEF.to_owned(),
-            value: json!(self),
-            text: format!(
-                "Another session has started you for one piece of its work and speaks to you as the user does. {paths} Git is its own to write: you commit nothing. You start no children. What you cannot decide yourself you ask with `ask`: the session that started you is told, and so is the user. Your last message is your answer to it, and it sees nothing else of what you did: say what you found or changed, what you ran and how that ended, and what you did not verify."
-            ),
-            quoted: None,
-        }
-    }
-}
+/// In place of the words of a child that has ended without any.
+const SILENT: &str =
+    "It said nothing about its work: look at what it changed before you count on it.";
 
 /// The key of the fact about a child in its parent's log.
 #[must_use]
@@ -129,31 +69,37 @@ pub fn answer(opened: &Opened, events: &[&Event]) -> Option<Answer> {
     };
     let from = before.iter().rposition(is_end).map_or(0, |at| at + 1);
     let turn = before.get(from..).unwrap_or_default();
-    let id = &opened.id;
-    let how = match how {
+    let (id, cwd) = (&opened.id, &opened.cwd);
+    let brief = Brief::of(events.iter().copied());
+    let shown = format!("{} {}", ended(id, how), did(turn, brief.as_ref(), cwd));
+    let words = words(turn, how, brief.as_ref(), cwd);
+    let content = [Some(shown), words, undecided(&glance)];
+    Some(Answer {
+        id: ItemId(format!("{id}#{}", end.seq)),
+        content: content.into_iter().flatten().map(Block::text).collect(),
+    })
+}
+
+fn ended(id: &SessionId, how: &TurnEnd) -> String {
+    match how {
         TurnEnd::Done => format!("The child {id} has answered."),
         TurnEnd::Stopped => format!("The child {id} was stopped before it was done."),
         TurnEnd::Refused => format!("The model of the child {id} refused to go on."),
         TurnEnd::Failed(fault) => format!("The child {id} could not go on: {fault}."),
-    };
-    let brief = Brief::of(events.iter().copied());
-    let mut content = vec![Block::text(format!(
-        "{how} {}",
-        did(turn, brief.as_ref(), &opened.cwd)
-    ))];
-    let said = last_words(turn);
-    let is_reader = brief.is_some_and(|brief| brief.role.as_deref() == Some(READER));
-    if !said.is_empty() {
-        content.push(Block::text(if is_reader {
-            findings(&said, &opened.cwd)
-        } else {
-            said
-        }));
     }
-    content.extend(undecided(&glance).map(Block::text));
-    Some(Answer {
-        id: ItemId(format!("{id}#{}", end.seq)),
-        content,
+}
+
+/// Its own words at the end, or that there are none where it says that it is done.
+fn words(turn: &[&Event], how: &TurnEnd, brief: Option<&Brief>, cwd: &Path) -> Option<String> {
+    let said = last_words(turn);
+    if said.is_empty() {
+        return (*how == TurnEnd::Done).then(|| SILENT.to_owned());
+    }
+    let is_reader = brief.is_some_and(|brief| brief.role.as_deref() == Some(READER));
+    Some(if is_reader {
+        findings(&said, cwd)
+    } else {
+        said
     })
 }
 
@@ -278,63 +224,52 @@ fn findings(said: &str, cwd: &Path) -> String {
 
 /// What its log shows of a turn, which its own words need not say.
 fn did(turn: &[&Event], brief: Option<&Brief>, cwd: &Path) -> String {
-    let mut files: Vec<&str> = Vec::new();
-    let mut asked = Vec::new();
-    let mut ran: Vec<String> = Vec::new();
-    for event in turn {
-        match &event.body {
-            Body::Replied { parts, .. } => asked.extend(calls(parts)),
-            Body::Ran {
-                call, how, touched, ..
-            } => {
-                for one in touched.iter().filter(|one| !is_scratch(&one.path)) {
-                    if !files.contains(&one.path.as_str()) {
-                        files.push(&one.path);
-                    }
-                }
-                let of = asked.iter().find(|asked| asked.id == *call);
-                let command = of.and_then(|call| command_of(&call.name, &call.input));
-                ran.extend(command.map(|command| said_of(command, how)));
-            }
-            _ => {}
-        }
-    }
-    let outside: Vec<&str> = files
-        .iter()
-        .filter(|file| {
-            brief.is_some_and(|b| !b.covers(&super::gate::act::real(&cwd.join(file)), cwd))
-        })
-        .copied()
-        .collect();
-    let listed = |all: &[String]| {
-        let more = all.len().saturating_sub(NAMED);
-        let from = all.len() - all.len().min(NAMED);
-        let last = all.get(from..).unwrap_or_default().join(", ");
-        if more == 0 {
-            last
-        } else {
-            format!("{last} (and {more} more before)")
-        }
+    let (files, ran) = done_in(turn);
+    let is_outside = |file: &&String| brief.is_some_and(|b| !b.covers(&real(&cwd.join(file)), cwd));
+    let outside: Vec<String> = files.iter().filter(is_outside).cloned().collect();
+    let some = |before: &str, all: &[String]| {
+        (!all.is_empty()).then(|| format!("{before} {}", listed(all)))
     };
-    let names: Vec<String> = files.iter().map(|&f| f.to_owned()).collect();
-    let mut out = vec![match names.as_slice() {
-        [] => "Its log shows no change to a file".to_owned(),
-        names => format!("Its log shows changes to {}", listed(names)),
-    }];
-    if !outside.is_empty() {
-        out.push(format!(
-            "outside what it was to change: {}",
-            outside.join(", ")
-        ));
-    }
-    out.push(match ran.as_slice() {
-        [] => "no command".to_owned(),
-        ran => format!("the commands {}", listed(ran)),
-    });
+    let check = brief.and_then(|brief| brief.check.as_deref());
+    let out = [
+        some("Its log shows changes to", &files)
+            .or_else(|| Some("Its log shows no change to a file".to_owned())),
+        some("outside what it was to change:", &outside),
+        some("the commands", &ran).or_else(|| Some("no command".to_owned())),
+        check.map(|check| checked(turn, check)),
+    ];
+    let out: Vec<String> = out.into_iter().flatten().collect();
     format!("{}.", out.join("; "))
 }
 
-fn said_of(command: &str, how: &RunEnd) -> String {
+/// The files that a turn changed, each once, and the commands that it ran with their ends.
+fn done_in(turn: &[&Event]) -> (Vec<String>, Vec<String>) {
+    let mut files: Vec<String> = Vec::new();
+    let mut ran = Vec::new();
+    for step in steps(turn) {
+        for one in step.touched.iter().filter(|one| !is_scratch(&one.path)) {
+            if !files.contains(&one.path) {
+                files.push(one.path.clone());
+            }
+        }
+        ran.extend(step.command().map(|command| said_of(command, step.how)));
+    }
+    (files, ran)
+}
+
+/// The last of them, and how many more there were.
+fn listed(all: &[String]) -> String {
+    let more = all.len().saturating_sub(NAMED);
+    let last = all.get(more..).unwrap_or_default().join(", ");
+    match more {
+        0 => last,
+        more => format!("{last} (and {more} more before)"),
+    }
+}
+
+/// A command and how it ended, in a few words.
+#[must_use]
+pub fn said_of(command: &str, how: &RunEnd) -> String {
     let line: String = command
         .lines()
         .next()
@@ -559,6 +494,7 @@ mod tests {
             evidence: "y".into(),
             paths: vec!["src".into()],
             role: role.map(str::to_owned),
+            check: None,
         }
     }
 
@@ -593,7 +529,19 @@ mod tests {
             ]
         );
         // The next turn is another answer, of what was done in it.
+        log.events[1].body = Brief {
+            check: Some("make fast".into()),
+            ..brief(None)
+        }
+        .told();
+        let checked = json!({ "ran": "make fast", "ok": false });
         log.said("once more");
+        log.push(super::super::facts::tell(
+            CHECKED,
+            checked,
+            String::new(),
+            None,
+        ));
         assert_eq!(words(&opened, &log), None);
         end(&mut log, TurnEnd::Failed(Fault::new("no account has room")));
         let (id, said) = words(&opened, &log).unwrap();
@@ -601,7 +549,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                "The child k could not go on: no account has room. Its log shows no change to a file; no command."
+                "The child k could not go on: no account has room. Its log shows no change to a file; no command; its check `make fast` failed at the end, so it is not done."
             ]
         );
     }
@@ -707,7 +655,7 @@ mod tests {
         one.role = None;
         assert_eq!(one.kind(), PLAIN);
         one.paths.clear();
-        assert_eq!(one.kind(), LOOKER);
+        assert_eq!(one.kind(), "Explore");
     }
 
     #[test]

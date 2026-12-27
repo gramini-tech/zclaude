@@ -1,0 +1,160 @@
+//! What a child is held to: the paths it may change, the check it has to pass, and that no two at
+//! work write the same files.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::native::gate::act::real;
+use crate::native::opinion::is_scratch;
+use crate::native::tools::{resolve, shown_path};
+use crate::session::event::{Body, Event};
+use crate::session::ids::SessionId;
+use crate::session::reading::{CHILD, Glance};
+
+/// The fact in a child's log that says what it was started for.
+pub const BRIEF: &str = "brief";
+/// The fact in a child's log that says how the check of its brief ended.
+pub const CHECKED: &str = "check";
+/// That of a child without one, as hooks know it.
+pub const PLAIN: &str = "general-purpose";
+/// The kind that a child without a role is, where it changes nothing.
+const LOOKER: &str = "Explore";
+/// What a child was started for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    pub outcome: String,
+    pub evidence: String,
+    /// What it may change, from the session's folder.
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// A command that has to succeed when it is done, whatever it says of its work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+}
+
+impl Brief {
+    /// Of a child's log; `None` for a session that a person started.
+    #[must_use]
+    pub fn of<'a>(events: impl IntoIterator<Item = &'a Event>) -> Option<Self> {
+        events.into_iter().find_map(|event| match &event.body {
+            Body::Told { key, value, .. } if key == BRIEF => {
+                serde_json::from_value(value.clone()).ok()
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether it may change `path`. Drafts are no part of the work.
+    #[must_use]
+    pub fn covers(&self, path: &Path, cwd: &Path) -> bool {
+        let shown = shown_path(cwd, path);
+        let is_inside = |own: &String| path.starts_with(real(&resolve(cwd, own)));
+        is_scratch(&shown) || self.paths.iter().any(is_inside)
+    }
+
+    /// The kind of session it makes, as roles.json names kinds: that says whose account it works on.
+    #[must_use]
+    pub fn kind(&self) -> &str {
+        let plain = if self.paths.is_empty() { LOOKER } else { PLAIN };
+        self.role.as_deref().unwrap_or(plain)
+    }
+
+    /// The first thing its model is told.
+    #[must_use]
+    pub fn told(&self) -> Body {
+        let paths = if self.paths.is_empty() {
+            "You change no file.".to_owned()
+        } else {
+            format!(
+                "You may change only {}; drafts go into tmp/.",
+                self.paths.join(", ")
+            )
+        };
+        let check = self.check.as_ref().map_or_else(String::new, |check| {
+            format!(" When you say that you are done, `{check}` is run, and its end goes to whoever started you.")
+        });
+        Body::Told {
+            key: BRIEF.to_owned(),
+            value: json!(self),
+            text: format!(
+                "Another session has started you for one piece of its work and speaks to you as the user does. {paths} Git is its own to write: you commit nothing. You start no children. What you cannot decide yourself you ask with `ask`: the session that started you is told, and so is the user. Your last message is your answer to it, and it sees nothing else of what you did: say what you found or changed, what you ran and how that ended, and what you did not verify.{check}"
+            ),
+            quoted: None,
+        }
+    }
+}
+
+/// What each child was started to change, from its parent's log.
+fn paths_of(events: &[&Event]) -> BTreeMap<SessionId, Vec<String>> {
+    let given = events.iter().filter_map(|event| match &event.body {
+        Body::Told { key, value, .. } => {
+            let paths = value.get("paths")?.as_array()?.iter();
+            let paths = paths.filter_map(Value::as_str).map(str::to_owned);
+            Some((key.strip_prefix(CHILD)?.into(), paths.collect()))
+        }
+        _ => None,
+    });
+    given.collect()
+}
+
+/// The children at work, each with its outcome and what it may change.
+#[must_use]
+pub fn at_work(events: &[&Event]) -> Vec<(SessionId, String, Vec<String>)> {
+    let mut paths = paths_of(events);
+    if paths.is_empty() {
+        return vec![];
+    }
+    let glance = Glance::of(events.iter().copied());
+    let children = glance.children().iter().filter(|(_, child)| child.at_work);
+    children
+        .map(|(id, child)| {
+            let own = paths.remove(id).unwrap_or_default();
+            (id.clone(), child.outcome.clone(), own)
+        })
+        .collect()
+}
+
+/// Who else is at work on something of what a child is to change, when `child` is given `paths`, or
+/// goes on with those it has. Two that write one file undo each other's work, and neither sees it.
+#[must_use]
+pub fn in_the_way(
+    events: &[&Event],
+    child: &SessionId,
+    paths: Option<&[String]>,
+    cwd: &Path,
+) -> Option<String> {
+    let own = paths.map_or_else(
+        || paths_of(events).remove(child).unwrap_or_default(),
+        <[String]>::to_vec,
+    );
+    let at = |path: &String| real(&resolve(cwd, path));
+    let own: Vec<_> = own.iter().map(at).collect();
+    let others = at_work(events).into_iter().filter(|(id, ..)| id != child);
+    others.into_iter().find_map(|(id, outcome, theirs)| {
+        let shared = theirs.iter().find(|path| {
+            let path = at(path);
+            own.iter()
+                .any(|own| own.starts_with(&path) || path.starts_with(own))
+        })?;
+        Some(format!(
+            "the child {id} is at work on {shared} ({outcome}), and two would undo each other's changes there"
+        ))
+    })
+}
+
+/// How the check of a child's brief ended last in a turn.
+pub(super) fn checked(turn: &[&Event], check: &str) -> String {
+    let ended = turn.iter().rev().find_map(|event| match &event.body {
+        Body::Told { key, value, .. } if key == CHECKED => value.get("ok")?.as_bool(),
+        _ => None,
+    });
+    match ended {
+        Some(true) => format!("its check `{check}` passed at the end"),
+        Some(false) => format!("its check `{check}` failed at the end, so it is not done"),
+        None => format!("its check `{check}` was not run"),
+    }
+}

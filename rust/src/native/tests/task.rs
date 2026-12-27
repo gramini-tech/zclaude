@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn start(paths: &[&str], more: &Value) -> Says {
+pub(super) fn start(paths: &[&str], more: &Value) -> Says {
     let mut start = json!({
         "outcome": "the parser is fast", "evidence": "the benchmark", "brief": "Look at parse.rs.",
         "tier": "T4", "paths": paths,
@@ -16,12 +16,12 @@ fn start(paths: &[&str], more: &Value) -> Says {
 
 impl Rig {
     /// Say something without waiting for the turn's end.
-    fn tell(&mut self, text: &str) {
+    pub(super) fn tell(&mut self, text: &str) {
         let content = vec![Block::text(text)];
         self.order(What::Say { content }).unwrap();
     }
 
-    async fn until(&self, what: impl Fn(&Self) -> bool) {
+    pub(super) async fn until(&self, what: impl Fn(&Self) -> bool) {
         let until = std::time::Instant::now() + Duration::from_secs(20);
         while !what(self) {
             assert!(std::time::Instant::now() < until, "{:#?}", self.bodies());
@@ -30,7 +30,7 @@ impl Rig {
     }
 
     /// What the daemon was asked about children: where, and with what.
-    fn posted(&self) -> Vec<(String, Value)> {
+    pub(super) fn posted(&self) -> Vec<(String, Value)> {
         let seen = self.seen.lock().unwrap();
         let ours = seen.iter().filter(|r| r.target.contains(CHILDREN));
         ours.map(|r| {
@@ -41,7 +41,7 @@ impl Rig {
     }
 
     /// Wait until the model has nothing to do itself and one child is at work.
-    async fn waiting(&self, requests: usize) -> SessionId {
+    pub(super) async fn waiting(&self, requests: usize) -> SessionId {
         self.until(|rig| {
             let is_done = matches!(rig.bodies().last(), Some(Body::Replied { stop, .. })
                 if *stop == crate::session::event::Stop::Done);
@@ -66,7 +66,7 @@ impl Rig {
         self.running.as_mut().unwrap().order(&order).unwrap();
     }
 
-    fn results(&self) -> Vec<String> {
+    pub(super) fn results(&self) -> Vec<String> {
         let bodies = self.bodies().into_iter();
         bodies
             .filter_map(|b| match b {
@@ -80,12 +80,13 @@ impl Rig {
     }
 }
 
-fn brief(paths: &[&str], role: Option<&str>) -> Brief {
+pub(super) fn brief(paths: &[&str], role: Option<&str>) -> Brief {
     Brief {
         outcome: "the parser is fast".into(),
         evidence: "the benchmark".into(),
         paths: paths.iter().map(|&p| p.to_owned()).collect(),
         role: role.map(str::to_owned),
+        check: None,
     }
 }
 
@@ -108,7 +109,7 @@ async fn a_turn_is_over_when_its_child_has_answered() {
     assert_eq!(opened["set"]["mode"], "edits");
     assert_eq!(
         said["content"][0]["text"],
-        "Outcome: the parser is fast\nEvidence: the benchmark\n\nLook at parse.rs."
+        "Outcome: the parser is fast\nEvidence: the benchmark\n\nLook at parse.rs.\n\nWhat the user said to the session that started you. Your work is the outcome above and nothing more of this; the limits in it hold for you too:\n\n1. make it fast"
     );
     // The model has nothing to do, the work goes on, and no request is made for that.
     tokio::time::sleep(Duration::from_millis(200)).await;

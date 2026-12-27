@@ -1,0 +1,140 @@
+//! What is not done twice, and what holds a child to its work.
+
+use super::task::{brief, start};
+use super::*;
+
+fn shell(run: &str) -> (&'static str, Value) {
+    ("shell", json!({ "run": run }))
+}
+
+fn one(call: (&'static str, Value)) -> Says {
+    Says::Call(call.0, call.1)
+}
+
+/// A script in the session's folder, beside a folder for drafts.
+fn script(rig: &Rig, name: &str, text: &str) {
+    std::fs::create_dir_all(rig.work.join("tmp")).unwrap();
+    let path = rig.work.join(name);
+    std::fs::write(&path, format!("#!/bin/bash\n{text}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_passed_runs_again_after_a_change_or_when_it_is_asked_for_twice() {
+    let edit = json!({ "changes": [{ "path": "b.txt", "create": "b\n" }], "then": "./lint.sh" });
+    let mut rig = Rig::new(vec![
+        one(shell("./lint.sh")),
+        one(shell("./lint.sh | tail -3")),
+        one(shell("./lint.sh")),
+        // What follows an edit has something new to look at.
+        Says::Call("edit", edit),
+        one(shell("./lint.sh")),
+    ]);
+    script(&rig, "lint.sh", "echo ran >> tmp/runs");
+    rig.say("go").await;
+    let results = rig.results();
+    let not_run: Vec<bool> = results.iter().map(|r| r.starts_with("Not run: ")).collect();
+    let want = [false, true, false, false, true];
+    assert_eq!(not_run, want, "{results:#?}");
+    let runs = std::fs::read_to_string(rig.work.join("tmp/runs")).unwrap();
+    assert_eq!(runs.lines().count(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn linters_of_one_reply_run_at_the_same_time() {
+    let both = vec![shell("./lint-a.sh"), shell("./lint-b.sh")];
+    let mut rig = Rig::new(vec![Says::Calls(both)]);
+    for (own, other) in [("a", "b"), ("b", "a")] {
+        let wait = format!(
+            "touch tmp/{own}; for n in $(seq 100); do [ -e tmp/{other} ] && exit 0; sleep 0.05; done; exit 1"
+        );
+        script(&rig, &format!("lint-{own}.sh"), &wait);
+    }
+    rig.say("go").await;
+    let ends = rig.bodies().into_iter().filter_map(|b| match b {
+        Body::Ran { how, .. } => Some(how),
+        _ => None,
+    });
+    assert_eq!(ends.collect::<Vec<_>>(), [RunEnd::Ok, RunEnd::Ok]);
+}
+
+/// How the check of a child's brief ended, each time that it was run.
+fn checked(rig: &Rig) -> Vec<bool> {
+    let ends = rig.bodies().into_iter().filter_map(|b| match b {
+        Body::Told { key, value, .. } if key == crate::native::team::CHECKED => {
+            value["ok"].as_bool()
+        }
+        _ => None,
+    });
+    ends.collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_is_done_when_its_check_says_so() {
+    let mut given = brief(&["src"], None);
+    given.check = Some("cat src/ok".into());
+    let script = vec![
+        Says::Words("All done."),
+        write("src/ok", "it is\n"),
+        Says::Words("Now it is."),
+    ];
+    let mut rig = Rig::born(&[], script, Some(&given));
+    rig.say("Outcome: a").await;
+    assert_eq!(checked(&rig), [false, true]);
+    let requests = rig.requests();
+    assert!(requests[0].contains("`cat src/ok` is run"));
+    assert!(requests[1].contains("The check of your brief, `cat src/ok`, does not succeed"));
+    assert_eq!((requests.len(), rig.end()), (3, TurnEnd::Done));
+    // One that does nothing about it is heard, and its parent learns how the check ended.
+    let script = vec![Says::Words("All done."), Says::Words("It cannot be done.")];
+    let mut rig = Rig::born(&[], script, Some(&given));
+    rig.say("Outcome: a").await;
+    assert_eq!((checked(&rig), rig.requests().len()), (vec![false], 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_child_is_changing_is_left_to_it_and_it_knows_the_persons_words() {
+    let mut rig = Rig::new(vec![
+        start(&["src"], &json!({})),
+        start(&["src/parse"], &json!({})),
+        write("src/a.txt", "one\n"),
+        write("docs/a.md", "two\n"),
+        start(&["lib"], &json!({ "check": "cat lib/ok" })),
+        Says::Words("Both are at work."),
+        Says::Words("I have passed it on."),
+    ]);
+    rig.tell("Make it fast, and never touch the vault.");
+    rig.waiting(6).await;
+    let results = rig.results();
+    assert!(
+        results[1].contains("is at work on src (the parser is fast)"),
+        "{}",
+        results[1]
+    );
+    assert!(
+        results[2].contains("`tell` it what has to change"),
+        "{}",
+        results[2]
+    );
+    assert!(!rig.work.join("src/a.txt").exists() && rig.work.join("docs/a.md").exists());
+    let posted = rig.posted();
+    let words = posted[1].1["content"][0]["text"].as_str().unwrap();
+    assert!(
+        words.ends_with("1. Make it fast, and never touch the vault."),
+        "{words}"
+    );
+    assert_eq!(posted[2].1["brief"]["check"], "cat lib/ok");
+    assert_eq!(rig.journal.now().children, 2);
+    assert!(!rig.last_words().contains("not told of what"));
+    rig.tell("Keep the old names.");
+    rig.until(|rig| rig.requests().len() == 7).await;
+    let words = rig.last_words();
+    assert!(
+        words.contains("At work, and not told of what the user says now: "),
+        "{words}"
+    );
+}

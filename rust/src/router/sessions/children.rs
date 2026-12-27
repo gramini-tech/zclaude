@@ -234,6 +234,7 @@ mod tests {
                 evidence: String::new(),
                 paths: vec![],
                 role: None,
+                check: None,
             },
         }
     }

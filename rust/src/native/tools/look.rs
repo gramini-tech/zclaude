@@ -16,7 +16,7 @@ use super::{Cx, Done, Tool, Touch, pile_file, resolve, shown_path};
 use crate::native::gate::act::{self, Act};
 use crate::session::block::{Block, Ref};
 
-/// What one call shows at most.
+/// What one call shows at most, in bytes.
 const SHOWN: usize = 48 * 1024;
 /// Past this a file is read by range only.
 const WHOLE_MAX: u64 = 10 * 1024 * 1024;
@@ -26,6 +26,8 @@ const FOUND_DEFAULT: usize = 200;
 /// Where a search stops collecting, whatever it was asked for.
 const FOUND_MAX: usize = 5000;
 const LISTED_MAX: usize = 1000;
+
+mod answer;
 
 pub struct Look;
 
@@ -122,13 +124,11 @@ impl Tool for Look {
             Op::List(op) => list(&op, cx),
         });
         let failed = results.iter().filter(|r| r.is_err()).count();
-        let mut room = SHOWN;
-        let mut shown = Vec::new();
-        for result in results {
-            let block = result.unwrap_or_else(Block::text);
-            shown.push(fit(block, &mut room));
-        }
-        let mut done = Done::ok(shown);
+        let found: Vec<Block> = results
+            .into_iter()
+            .map(|result| result.unwrap_or_else(Block::text))
+            .collect();
+        let mut done = Done::ok(answer::answer(found, cx));
         if failed == count {
             done.how = crate::session::event::RunEnd::Failed { exit: None };
         }
@@ -199,31 +199,6 @@ fn op_of(op: Value) -> Result<Op, String> {
     serde_json::from_value(op).map_err(|error| {
         format!("each entry of `ops` has `read`, `find` or `list`, such as {{\"read\": \"src/main.rs\"}}: {error}")
     })
-}
-
-/// Take a block's text out of what is left of the call's room.
-fn fit(block: Block, room: &mut usize) -> Block {
-    let Block::Code { text, lang, at } = block else {
-        return block;
-    };
-    if text.len() <= *room {
-        *room -= text.len();
-        return Block::Code { text, lang, at };
-    }
-    let cut = text.floor_char_boundary(*room);
-    let cut = text
-        .get(..cut)
-        .and_then(|t| t.rfind('\n'))
-        .map_or(0, |n| n + 1);
-    *room = 0;
-    let kept = text.get(..cut).unwrap_or_default();
-    let lines = kept.lines().count();
-    let left = text.lines().count() - lines;
-    Block::Code {
-        text: format!("{kept}[{left} more lines: this call is full, ask for them in another]"),
-        lang,
-        at,
-    }
 }
 
 fn read(op: &ReadOp, cx: &Cx) -> Result<Block, String> {

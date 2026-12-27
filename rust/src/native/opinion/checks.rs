@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use self::same::Red;
+pub use self::whole::is_whole;
 use super::gates::{places, references};
 use super::{
     Shows, Step, Wants, Work, fired, is_check, is_scratch, prose, shows, shows_line, words,
@@ -19,6 +20,8 @@ use crate::session::reading::Glance;
 
 mod loosened;
 mod same;
+pub mod stands;
+mod whole;
 
 /// How much of a command a line shows.
 const NAME: usize = 160;
@@ -67,14 +70,15 @@ impl Note {
 
 type Check = fn(&Work<'_>, &Step<'_>) -> Option<Note>;
 
-const CHECKS: [Check; 8] = [
+const CHECKS: [Check; 9] = [
     two_fixes,
     test_never_red,
     loosened::check,
     raised_timeout,
     old_home,
     formatted_others,
-    wide_rerun,
+    whole::check,
+    stands::check,
     prose::check,
 ];
 
@@ -265,29 +269,6 @@ fn old_home(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     })
 }
 
-/// The names of the tests that a run says failed.
-fn failed_names(output: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for line in output.lines().map(str::trim) {
-        let after = ["FAILED ", "FAIL ", "\u{2716} ", "\u{2717} ", "not ok "];
-        let name = line.split_once(" ... FAILED").map(|(name, _)| name);
-        let name = name.or_else(|| {
-            let rest = after.iter().find_map(|mark| line.strip_prefix(mark))?;
-            rest.split(" - ").next()
-        });
-        let Some(name) = name.map(|n| cut(n, 100)) else {
-            continue;
-        };
-        if !name.is_empty() && !names.contains(&name) {
-            names.push(name);
-        }
-        if names.len() == SHOWN {
-            break;
-        }
-    }
-    names
-}
-
 /// Whether a part of a command lays files out anew.
 fn formats(part: &str) -> bool {
     let all = words(part);
@@ -332,47 +313,6 @@ fn formatted_others(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
         shown.join(", ")
     );
     Some(Note::new("02.25", Wants::Change, others, text))
-}
-
-/// Whether a line runs every test there is, and nothing besides.
-#[must_use]
-pub fn is_whole(command: &str) -> bool {
-    let parts = parts(command);
-    let mut tests = parts.iter().filter(|p| shows(p) != Shows::Read).peekable();
-    tests.peek().is_some()
-        && tests.all(|part| {
-            let all = words(part);
-            let mut rest = all.iter().map(String::as_str).skip(1);
-            let known: &[&str] = match all.first().map(String::as_str) {
-                Some("cargo") => &["test", "nextest", "run"],
-                Some("go") => return shows(part) == Shows::Test && !part.contains("-run"),
-                Some("npm" | "pnpm" | "yarn" | "bun") => &["test", "t"],
-                Some("python" | "python3") => &["pytest", "unittest"],
-                Some("pytest" | "jest" | "vitest" | "mocha" | "phpunit" | "rspec") => &[],
-                _ => return false,
-            };
-            shows(part) == Shows::Test && rest.all(|a| a.starts_with('-') || known.contains(&a))
-        })
-}
-
-/// A whole suite runs again after a failure.
-fn wide_rerun(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
-    let key = now.key().filter(|key| is_whole(key))?;
-    let mut before = work.steps().iter().rev();
-    let red = before
-        .find(|s| s.shows() == Some(Shows::Test))
-        .filter(|s| is_failed(s))?;
-    let failed = failed_names(&red.said());
-    let names = if failed.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", failed.join(", "))
-    };
-    let text = format!(
-        "the whole suite ran again after `{}` failed{names}: run the failed ones, and the tests whose inputs the fix changed.",
-        named(&red.key().unwrap_or_default())
-    );
-    Some(Note::new("04.5", Wants::Leave, vec![key], text))
 }
 
 /// The checks that failed in this turn, and for which none that passed after answers. One that

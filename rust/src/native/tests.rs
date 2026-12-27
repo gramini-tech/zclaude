@@ -19,6 +19,7 @@ use crate::session::ids::{ItemId, OrderId, RequestId, SessionId};
 use crate::session::journal::Taken;
 use crate::session::log::{self, Writer};
 
+mod held;
 mod later;
 mod opinion;
 mod plan;
@@ -35,6 +36,8 @@ const CHILDREN: &str = "/children";
 enum Says {
     Words(&'static str),
     Call(&'static str, Value),
+    /// Several in one reply.
+    Calls(Vec<(&'static str, Value)>),
     TooLong,
     /// No account has room until so many milliseconds from now.
     Full(u64),
@@ -42,37 +45,53 @@ enum Says {
     Program(&'static str),
 }
 
-fn stream(says: &Says) -> Answer {
-    let (block, delta) = match says {
-        Says::Words(text) => (
-            json!({"type":"text","text":""}),
-            json!({"type":"text_delta","text":text}),
-        ),
-        Says::Call(name, input) => (
+/// The blocks of a reply, each with what fills it; the answer in place of one where there is none.
+fn blocks(says: &Says) -> Result<Vec<(Value, Value)>, Answer> {
+    let call = |name: &str, input: &Value| {
+        (
             json!({"type":"tool_use","id":RequestId::fresh(),"name":name,"input":{}}),
             json!({"type":"input_json_delta","partial_json":input.to_string()}),
-        ),
+        )
+    };
+    match says {
+        Says::Words(text) => Ok(vec![(
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":text}),
+        )]),
+        Says::Call(name, input) => Ok(vec![call(name, input)]),
+        Says::Calls(all) => Ok(all.iter().map(|(name, input)| call(name, input)).collect()),
         Says::TooLong => {
             let error = json!({"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 9 tokens > 8 maximum"}});
-            return Answer::status(400, &error.to_string());
+            Err(Answer::status(400, &error.to_string()))
         }
         Says::Full(ms) => {
             let at = (wake::now_ms() + ms).to_string();
             let text = json!({"error":{"message":"nobody has room"}}).to_string();
-            return Answer::status(503, &text).with_header("x-cdeck-again", &at);
+            Err(Answer::status(503, &text).with_header("x-cdeck-again", &at))
         }
-        Says::Program(plan) => {
-            return Answer::status(421, "{}").with_header("x-cdeck-program", plan);
-        }
+        Says::Program(plan) => Err(Answer::status(421, "{}").with_header("x-cdeck-program", plan)),
+    }
+}
+
+fn stream(says: &Says) -> Answer {
+    let blocks = match blocks(says) {
+        Ok(blocks) => blocks,
+        Err(answer) => return answer,
     };
-    let events = [
+    let mut events = vec![
         json!({"type":"message_start","message":{"id":"m","model":"m-1","usage":{"input_tokens":900}}}),
-        json!({"type":"content_block_start","index":0,"content_block":block}),
-        json!({"type":"content_block_delta","index":0,"delta":delta}),
-        json!({"type":"content_block_stop","index":0}),
+    ];
+    for (at, (block, delta)) in blocks.into_iter().enumerate() {
+        events.extend([
+            json!({"type":"content_block_start","index":at,"content_block":block}),
+            json!({"type":"content_block_delta","index":at,"delta":delta}),
+            json!({"type":"content_block_stop","index":at}),
+        ]);
+    }
+    events.extend([
         json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}),
         json!({"type":"message_stop"}),
-    ];
+    ]);
     let mut body = String::new();
     for event in events {
         let _ = write!(body, "data: {event}\n\n");

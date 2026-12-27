@@ -954,7 +954,7 @@ src/native/opinion/builtin.rs hooks: halstead.effort = 64683.0
 src/native/opinion/builtin.rs install_from: halstead.effort = 85230.6
 src/native/opinion/builtin.rs install_from: nexits = 6.0
 src/native/opinion/builtin.rs unpack: nexits = 7.0
-src/native/opinion/checks.rs SRP_MODULE lines = 385.0
+src/native/opinion/checks.rs SRP_MODULE lines = 331.0
 src/native/opinion/checks.rs test_never_red: nexits = 7.0
 src/native/opinion/checks/loosened.rs words: halstead.effort = 62333.1
 src/native/opinion/checks/same.rs Check: wmc = 42.0
@@ -964,10 +964,8 @@ src/native/opinion/checks/same.rs VIOLATION logic + calls  in Red::is_over
 src/native/opinion/checks/tests.rs call: nargs = 6.0
 src/native/opinion/claims.rs diff: halstead.effort = 51381.0
 src/native/opinion/claims.rs request: halstead.effort = 52790.5
-src/native/opinion/gates.rs SRP_MODULE lines = 438.0
 src/native/opinion/gates.rs VIOLATION logic + calls  in deletion
 src/native/opinion/gates.rs VIOLATION logic + calls  in references
-src/native/opinion/gates.rs git_is_the_parents: halstead.effort = 59716.3
 src/native/opinion/gates.rs references: cognitive = 21.0
 src/native/opinion/gates.rs references: halstead.effort = 56822.3
 src/native/opinion/gates/signals.rs VIOLATION logic + calls  in named
@@ -998,11 +996,9 @@ src/native/prompt.rs attached: halstead.effort = 62483.0
 src/native/shell_env.rs VIOLATION logic + calls  in ask
 src/native/shell_env.rs VIOLATION logic + calls  in command
 src/native/team.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
-src/native/team.rs SRP_MODULE lines = 461.0
+src/native/team.rs SRP_MODULE lines = 400.0
 src/native/team.rs SRP_STRUCT Team: LCOM4=2
 src/native/team.rs VIOLATION logic + calls  in logs_since
-src/native/team.rs answer: halstead.effort = 58010.1
-src/native/team.rs did: halstead.effort = 85324.5
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tests.rs Rig: nom = 22.0
@@ -1028,8 +1024,8 @@ src/native/tools/list.rs SRP_MODULE lines = 412.0
 src/native/tools/list.rs VIOLATION logic + calls  in change
 src/native/tools/list.rs shown_by: halstead.effort = 117052.9
 src/native/tools/list.rs shown_by: nexits = 9.0
-src/native/tools/look.rs <file>: loc.ploc = 679.0
-src/native/tools/look.rs SRP_MODULE lines = 679.0
+src/native/tools/look.rs <file>: loc.ploc = 655.0
+src/native/tools/look.rs SRP_MODULE lines = 655.0
 src/native/tools/look.rs VIOLATION logic + calls  in apart
 src/native/tools/look.rs VIOLATION logic + calls  in read
 src/native/tools/look.rs apart: cognitive = 22.0
@@ -1057,40 +1053,33 @@ src/native/tools/more.rs shown: cognitive = 16.0
 src/native/tools/more.rs shown: halstead.effort = 53758.6
 src/native/tools/shell.rs Jobs::start: abc = 60.6
 src/native/tools/shell.rs Jobs::start: halstead.effort = 183991.5
-src/native/tools/shell.rs SRP_MODULE lines = 547.0
-src/native/tools/shell.rs Shell::run: halstead.effort = 69160.8
-src/native/tools/shell.rs Shell::run: nexits = 6.0
-src/native/tools/shell.rs clean: cognitive = 21.0
+src/native/tools/shell.rs SRP_MODULE lines = 527.0
 src/native/tools/shell.rs finished: halstead.effort = 56339.4
+src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/task.rs VIOLATION logic + calls  in known
 src/native/tools/task.rs VIOLATION logic + calls  in start
-src/native/tools/task.rs start: abc = 42.4
-src/native/tools/task.rs start: halstead.effort = 82451.0
-src/native/tools/task.rs start: nexits = 9.0
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs SRP_MODULE lines = 268.0
 src/native/tools/web.rs fetch: abc = 61.3
 src/native/tools/web.rs fetch: halstead.effort = 115851.5
 src/native/tools/web.rs fetch: nexits = 8.0
-src/native/turn.rs <file>: loc.ploc = 921.0
+src/native/turn.rs <file>: loc.ploc = 887.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/turn.rs ARCHITECTURE layer native ↛ house via crate::house: layer import rule
-src/native/turn.rs Loop: nom = 62.0
-src/native/turn.rs Loop: wmc = 190.0
+src/native/turn.rs Loop: nom = 59.0
+src/native/turn.rs Loop: wmc = 181.0
 src/native/turn.rs Loop::after: nexits = 6.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
 src/native/turn.rs Loop::roll: halstead.effort = 75855.7
 src/native/turn.rs Loop::roll: nexits = 8.0
-src/native/turn.rs Loop::run: cognitive = 17.0
-src/native/turn.rs Loop::run: halstead.effort = 101849.7
+src/native/turn.rs Loop::run: halstead.effort = 81621.2
 src/native/turn.rs Loop::run: nexits = 7.0
 src/native/turn.rs Loop::step: abc = 65.2
 src/native/turn.rs Loop::step: cognitive = 16.0
 src/native/turn.rs Loop::step: cyclomatic = 18.0
 src/native/turn.rs Loop::step: halstead.effort = 165980.1
 src/native/turn.rs Loop::step: nexits = 16.0
-src/native/turn.rs Loop::tell_facts: halstead.effort = 68958.7
 src/native/turn.rs Loop::turn: cognitive = 16.0
 src/native/turn.rs Loop::turn: nexits = 9.0
 src/native/turn.rs SRP_STRUCT Loop: LCOM4=1
@@ -1103,6 +1092,7 @@ src/native/turn.rs VIOLATION logic + calls  in Loop::roll
 src/native/turn.rs VIOLATION logic + calls  in Loop::step
 src/native/turn.rs VIOLATION logic + calls  in Loop::submit
 src/native/turn.rs VIOLATION logic + calls  in Loop::turn
+src/native/turn/news.rs Loop::tell_facts: halstead.effort = 59867.9
 src/native/undo.rs Undo::since: abc = 42.9
 src/native/undo.rs Undo::since: cyclomatic = 18.0
 src/native/undo.rs Undo::since: halstead.effort = 172685.0

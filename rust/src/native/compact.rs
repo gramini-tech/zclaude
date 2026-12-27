@@ -1,13 +1,17 @@
 //! Rolling the window. When the next request would not fit, the conversation is folded up: what
 //! the person said stays word for word, the last stretch stays as it was, and a summary stands
-//! for the rest. The log keeps everything.
+//! for the rest, beside the model's own words and what it did. The log keeps everything.
 
 use std::collections::BTreeSet;
+
+use course::course;
 
 use super::window::{Message, Role, carried_out, fact, weight, words};
 use crate::session::event::{Body, Event, calls};
 use crate::session::handoff::{numbered, said_until};
 use crate::session::reading::{Glance, Item};
+
+mod course;
 
 /// What stays as it was at the end, in tokens.
 const TAIL: usize = 20_000;
@@ -20,7 +24,7 @@ const FILES: usize = 60;
 
 /// Asks for the summary. The request is the normal one with this after it, so that all of it but
 /// this is read from the cache.
-pub const ASK: &str = "This conversation is about to be folded up to make room: you will go on with your summary, the user's own messages word for word, and the last few exchanges. Write that summary now, as text and without calling a tool. Say what whoever goes on cannot find out from the files: what was decided and why; what was tried and failed, and what it showed; the state of the work, file by file where it matters; what is running; what was being done just now, and the next step. Give exact names, paths, commands and values. Leave out what no longer matters.";
+pub const ASK: &str = "This conversation is about to be folded up to make room: you will go on with your summary, the user's own messages word for word, what you wrote between your calls with a line for each command and edit, and the last few exchanges. Write that summary now, as text and without calling a tool. Say what whoever goes on cannot find out from the files: what was decided and why; what was tried and ruled out, and what showed it; the state of the work, file by file where it matters; what is running; what was being done just now, the next step, and what is left after it. Give exact names, paths, commands and values. Leave out what no longer matters.";
 
 const INTRO: &str = "The conversation so far was folded up to make room. All of it is still in the session's log; this is what you go on with.";
 
@@ -45,6 +49,13 @@ pub fn carried(events: &[&Event], messages: &[Message], summary: Option<&str>) -
         None => blocks.push(fact(
             "No summary could be made. Find out how things stand from the files, git and the session's list before you go on.",
         )),
+    }
+    let own = course(events, upto);
+    if !own.is_empty() {
+        blocks.push(fact(
+            "What you wrote and did until then, in order, without what you read. It was so when you wrote it: look before you build on it. A number such as #12 opens that output with `look`.",
+        ));
+        blocks.push(words(&own));
     }
     let rest = standing(events);
     if !rest.is_empty() {

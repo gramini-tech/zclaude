@@ -16,7 +16,7 @@ const LOUD: [&str; 8] = ["-q", "-qq", "-v", "-vv", "-s", "-x", "-p", "--quiet"];
 const LESS: [&str; 5] = ["select", "ignore", "exclude", "exit-zero", "rule"];
 
 /// One check of a line.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Check {
     folder: String,
     kind: Shows,
@@ -106,12 +106,32 @@ impl Check {
     }
 }
 
-/// What is left of the checks of a line that failed.
+/// What is left of the checks of a line, such as one that failed.
+#[derive(Clone)]
 pub(super) struct Red(Vec<Check>);
 
 impl Red {
     pub fn of(command: &str) -> Self {
         Self(Check::all(parts(command), &mut String::new()))
+    }
+
+    /// Its checks one by one.
+    pub fn each(self) -> impl Iterator<Item = Self> {
+        self.0.into_iter().map(|check| Self(vec![check]))
+    }
+
+    /// Where the first of them runs, from the session's folder.
+    pub fn folder(&self) -> &str {
+        self.0.first().map_or("", |check| check.folder.as_str())
+    }
+
+    /// What a note calls them.
+    pub fn name(&self) -> String {
+        let named = self.0.iter().map(|check| match check.folder.as_str() {
+            "" => format!("`{}`", check.name.join(" ")),
+            folder => format!("`{}` in {folder}", check.name.join(" ")),
+        });
+        named.collect::<Vec<_>>().join(", ")
     }
 
     /// Take away what a line that passed answers for; whether nothing is left. Only the end of a

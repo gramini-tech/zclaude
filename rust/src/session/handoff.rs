@@ -121,6 +121,17 @@ pub fn said_until(events: &[&Event], upto: u64) -> Vec<String> {
     out
 }
 
+/// The last of `texts` that fit into so many bytes together.
+#[must_use]
+pub fn last_within(texts: &[String], mut room: usize) -> &[String] {
+    let fits = texts.iter().rev().take_while(|text| {
+        let left = room.checked_sub(text.len());
+        room = left.unwrap_or(0);
+        left.is_some()
+    });
+    texts.get(texts.len() - fits.count()..).unwrap_or_default()
+}
+
 #[must_use]
 pub fn numbered(said: &[String]) -> String {
     let said = said.iter().enumerate();

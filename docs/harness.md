@@ -96,10 +96,12 @@ An ACP agent's session has these `key`s of `told`: `agent` (what it is and what 
 session it keeps for this one), `plan` (a block of `steps`), `usage`, `notice`, `agent.update` (something it said that
 this version does not know, whole) and `set.<option>` (an option that was not set, and why).
 
-Native has six kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what a
-child was given: `{"outcome","evidence","paths","role?"}`. `child.<id>` in its parent's log says that it was started
-(`{"outcome","role"}`) or, with a value of `false`, that nothing more is waited for. `rule.<id>` is a
-rule that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck rules` counts them.
+Native has eight kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what
+a child was given: `{"outcome","evidence","paths","role?","check?"}`. `check` in its log says how the command of its
+brief ended (`{"ran","ok"}`), each time that it was run. `child.<id>` in its parent's log says that it was started
+(`{"outcome","role","paths"}`), that it was told something more (`{"outcome"}`) or, with a value of `false`, that
+nothing more is waited for. `unheard` names the children at work when the person says something. `rule.<id>` is a rule
+that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck rules` counts them.
 `stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands. `area.<name>` is a rule file, or a rule of the project by
 its path, that was told because its subject came up, with the `value` `"left out"` where this window goes without it;
 `untold.<path>`, right after `window`, names a rule that this window goes without.
@@ -258,6 +260,17 @@ out of the queue. `room` counts by the same rule, and by the load: one team for 
 Heavy commands of Native (whole test suites, builds of everything, and what `heavy = ["make release"]` in the project's
 `.cdeck/project.toml` names) run one at a time on a machine. One that waits says so in its output.
 
+### What is not done twice
+
+Native answers a line that only checks (linters, type checkers, tests) from the log when every check in it has passed,
+and since then no file of the project was changed, no other program ran, no child was at work and the person said
+nothing. The result begins with "Not run:". The same line once more is run, since something outside the project may be
+different. What follows an edit in `then` always runs. A read is answered the same way when this window holds the same
+lines of the same file.
+
+When a conversation is folded up, the next window gets the person's messages word for word, the model's summary, its own
+words and a line for each thing it did (the last 30,000 bytes), what is open, and the last 20,000 tokens as they were.
+
 ### Children
 
 A child is a session with a `parent`: `GET sessions` lists it, and you can read it, speak to it and stop it like any
@@ -281,7 +294,14 @@ given out, a profile without `master` serves no session of its own accord. `acco
 answered the session's last request.
 
 A child starts no children of its own, changes only the `paths` of its brief and never writes the project's git
-repository. Rewinding the parent undoes what its children changed since then.
+repository. Rewinding the parent undoes what its children changed since then. No two children at work have a path in
+common, and their parent's edits there are refused until they have answered; what its commands write is not held.
+
+`check` in a brief is a command that has to succeed. The child's worker runs it when the child ends its turn and has done
+something since the last time, for at most 15 minutes. A child whose check fails is told its output and goes on, twice at
+most; then the turn ends. The answer to the parent says how the check ended last, whatever the child says itself. The
+parent's gate has judged the command, as it does for one that the parent runs. A child with `paths` is also told what
+the person said to its parent, the last 8,000 bytes of it.
 
 `can` is `steer` (`at_next_tool`, `next_turn`), `rewind` (`talk_and_files`, `talk`, `only_there`, `no`), `asks`
 (`all`, `{"some":words}`, `only_there`), `compact`, `images`, `wakes` and `gate` (`us`, `them`). Draw nothing that it says would

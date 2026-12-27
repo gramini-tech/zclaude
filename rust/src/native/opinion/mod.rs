@@ -124,7 +124,7 @@ impl Past {
         };
         while let Some(mut event) = tail.event()? {
             match &mut event.body {
-                Body::Window { .. } | Body::Seen { .. } | Body::Set { .. } => continue,
+                Body::Seen { .. } | Body::Set { .. } => continue,
                 Body::Replied { parts, .. } => {
                     parts.retain(|p| {
                         !matches!(p, Part::Thinking { .. } | Part::RedactedThinking { .. })
@@ -307,7 +307,17 @@ impl<'a> Work<'a> {
     }
 }
 
-fn steps<'a>(events: &[&'a Event]) -> Vec<Step<'a>> {
+/// With which event the window began that the model has before it.
+#[must_use]
+pub fn window_since(events: &[&Event]) -> u64 {
+    let mut back = events.iter().rev();
+    let began = back.find(|e| matches!(e.body, Body::Window { .. }));
+    began.map_or(0, |e| e.seq)
+}
+
+/// The calls among `events` that have their result.
+#[must_use]
+pub fn steps<'a>(events: &[&'a Event]) -> Vec<Step<'a>> {
     let mut asked = BTreeMap::new();
     let mut steps = Vec::new();
     for event in events {
