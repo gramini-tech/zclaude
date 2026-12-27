@@ -406,7 +406,7 @@ src/harness/claude_code/seat/clerk.rs Clerk::hear: nexits = 6.0
 src/harness/claude_code/seat/clerk.rs VIOLATION logic + calls  in Clerk::look
 src/harness/claude_code/seat/clerk.rs work: nargs = 6.0
 src/harness/claude_code/seat/mod.rs SRP_STRUCT Seat: LCOM4=2
-src/harness/claude_code/seat/sitting.rs <file>: loc.ploc = 757.0
+src/harness/claude_code/seat/sitting.rs <file>: loc.ploc = 748.0
 src/harness/claude_code/seat/sitting.rs SRP_STRUCT Sitting: LCOM4=1
 src/harness/claude_code/seat/sitting.rs Sitting: nom = 59.0
 src/harness/claude_code/seat/sitting.rs Sitting: wmc = 165.0
@@ -878,8 +878,8 @@ src/native/gate/trust.rs question: halstead.effort = 61511.6
 src/native/heavy.rs turn: nexits = 6.0
 src/native/house.rs ARCHITECTURE layer native ↛ house via crate::house: layer import rule
 src/native/keep.rs VIOLATION logic + calls  in keep
-src/native/keep.rs keep: abc = 44.0
-src/native/keep.rs keep: halstead.effort = 74585.9
+src/native/keep.rs keep: abc = 42.8
+src/native/keep.rs keep: halstead.effort = 66832.9
 src/native/keep.rs keep: nexits = 7.0
 src/native/mcp.rs <file>: loc.ploc = 609.0
 src/native/mcp.rs Client: nom = 21.0
@@ -920,7 +920,7 @@ src/native/mod.rs begin: abc = 46.9
 src/native/mod.rs begin: halstead.effort = 102383.0
 src/native/mod.rs begin: nexits = 6.0
 src/native/mod.rs prepare: abc = 87.3
-src/native/mod.rs prepare: halstead.effort = 203716.0
+src/native/mod.rs prepare: halstead.effort = 183733.3
 src/native/mod.rs recover: abc = 48.5
 src/native/mod.rs recover: halstead.effort = 73934.2
 src/native/mod.rs recover: nexits = 11.0
@@ -986,7 +986,6 @@ src/native/opinion/tally.rs Tally::ran: halstead.effort = 51220.5
 src/native/prompt.rs attached: cognitive = 16.0
 src/native/prompt.rs attached: halstead.effort = 62483.0
 src/native/shell_env.rs VIOLATION logic + calls  in ask
-src/native/shell_env.rs VIOLATION logic + calls  in command
 src/native/team.rs SRP_MODULE lines = 333.0
 src/native/team.rs VIOLATION logic + calls  in logs_since
 src/native/team/way.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
@@ -1469,14 +1468,14 @@ src/router/sessions/http.rs VIOLATION logic + calls  in piece
 src/router/sessions/http.rs answer: halstead.effort = 73015.0
 src/router/sessions/http.rs whole: halstead.effort = 54431.2
 src/router/sessions/http.rs write: nexits = 8.0
-src/router/sessions/mod.rs <file>: loc.ploc = 770.0
+src/router/sessions/mod.rs <file>: loc.ploc = 766.0
 src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
 src/router/sessions/mod.rs Following::next: halstead.effort = 66366.7
 src/router/sessions/mod.rs Sessions: nom = 53.0
 src/router/sessions/mod.rs Sessions: wmc = 116.0
-src/router/sessions/mod.rs Sessions::open: abc = 56.4
+src/router/sessions/mod.rs Sessions::open: abc = 54.4
 src/router/sessions/mod.rs Sessions::open: cyclomatic = 16.0
-src/router/sessions/mod.rs Sessions::open: halstead.effort = 150202.4
+src/router/sessions/mod.rs Sessions::open: halstead.effort = 144860.5
 src/router/sessions/mod.rs Sessions::open: nexits = 10.0
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::check_account
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::go_on
@@ -1488,7 +1487,6 @@ src/router/sessions/moving.rs Sessions::begin: halstead.effort = 51663.1
 src/router/sessions/moving.rs Sessions::begin: nexits = 6.0
 src/router/sessions/moving.rs Sessions::go_elsewhere: halstead.effort = 51403.5
 src/router/sessions/moving.rs Sessions::go_elsewhere: nexits = 6.0
-src/router/sessions/moving.rs Sessions::opened_for: halstead.effort = 55105.1
 src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::begin
 src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::go_elsewhere
 src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::opened_for
@@ -1642,11 +1640,9 @@ src/service/wsl/ini.rs put: halstead.effort = 73722.9
 src/service/wsl/look.rs VIOLATION logic + calls  in Facts::of
 src/service/wsl/mod.rs SRP_STRUCT Kept: LCOM4=2
 src/service/wsl/mod.rs VIOLATION logic + calls  in Patient::run
-src/service/wsl/mod.rs Windows<'_>::bring_up: halstead.effort = 51359.9
-src/service/wsl/mod.rs Windows<'_>::bring_up: nexits = 9.0
 src/service/wsl/mod.rs run: nexits = 6.0
-src/service/wsl/usb.rs command: abc = 51.6
-src/service/wsl/usb.rs command: halstead.effort = 98709.2
+src/service/wsl/usb.rs command: abc = 51.0
+src/service/wsl/usb.rs command: halstead.effort = 97308.5
 src/service/wsl/usb.rs command: nexits = 13.0
 src/session/ask.rs Ask: wmc = 49.0
 src/session/ask.rs check_field: halstead.effort = 52259.4

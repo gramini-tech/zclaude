@@ -152,6 +152,17 @@ fn reach(start: &Start, env: &Arc<tools::shell::ShellEnv>) -> Option<plan::Reach
     }))
 }
 
+/// The session as hooks are told of it.
+fn who(opened: &crate::session::event::Opened, brief: Option<&Brief>) -> hooks::Who {
+    hooks::Who {
+        id: opened.id.0.clone(),
+        parent: opened.parent.as_ref().map(|parent| hooks::Parent {
+            id: parent.0.clone(),
+            role: brief.map_or(team::PLAIN, Brief::kind).to_owned(),
+        }),
+    }
+}
+
 /// Read what a session starts from, and make what its tools need.
 pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, tools::Cx), Fault> {
     let opened = start.journal.opened();
@@ -165,7 +176,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     let unpacked = builtin::install(&places.home);
     let mut boot = Boot::read(places, &start.env)?;
     boot.notes.extend(unpacked.err());
-    let env = shell_env::find(&start.env, boot.settings.env());
+    let env = shell_env::find(&start.env, opened.terminal_path(), boot.settings.env());
     let events = start.journal.events().map_err(fault)?;
     let brief = Brief::of(&events);
     let models = Models {
@@ -180,13 +191,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
             program: start.program.clone(),
             headless: start.place == Place::Headless,
             contained: opened.image.is_some(),
-            who: hooks::Who {
-                id: opened.id.0.clone(),
-                parent: opened.parent.as_ref().map(|parent| hooks::Parent {
-                    id: parent.0.clone(),
-                    role: brief.as_ref().map_or(team::PLAIN, Brief::kind).to_owned(),
-                }),
-            },
+            who: who(opened, brief.as_ref()),
             shell_env: Arc::clone(&env),
             asker: Some(asker.clone()),
             events: &events,

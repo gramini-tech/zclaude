@@ -16,9 +16,9 @@ use crate::harness::claude_code::asks::{self, Pending};
 use crate::harness::claude_code::transcript::{self, Calls, Line, Lines, Record};
 use crate::harness::claude_code::{BEHIND, SOON, content_of, text, uuid_of};
 use crate::harness::{self, Running};
-use crate::model::router_state::{RouterState, hostname};
+use crate::model::router_state::RouterState;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, FORMAT, Fault, Opened, Part, Stop, TurnEnd, calls};
+use crate::session::event::{Author, Body, Fault, Opened, Part, Stop, TurnEnd, calls};
 use crate::session::ids::{AskId, CallId, ItemId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError, Writer};
@@ -767,19 +767,10 @@ impl Sitting {
 }
 
 fn opened(desk: &Desk, id: SessionId, cwd: &Path) -> Opened {
+    let harness = harness::Harness::id(&crate::harness::claude_code::ClaudeCode);
     Opened {
-        format: FORMAT,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        root: id.clone(),
-        id,
-        parent: None,
-        moved_from: None,
-        machine: hostname(),
-        cwd: cwd.to_owned(),
-        harness: harness::Harness::id(&crate::harness::claude_code::ClaudeCode).to_owned(),
         profile: Some(desk.profile.clone()),
-        tier: None,
-        image: None,
+        ..Opened::here(id, harness, cwd.to_owned())
     }
 }
 

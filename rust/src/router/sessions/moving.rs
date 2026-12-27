@@ -14,7 +14,7 @@ use crate::harness::{self, Place};
 use crate::model::api::{ApiError, Reply};
 use crate::session::block::Block;
 use crate::session::container::Room;
-use crate::session::event::{Author, Body, Event, FORMAT, Opened};
+use crate::session::event::{Author, Body, Event, Opened};
 use crate::session::handoff;
 use crate::session::ids::{ItemId, OrderId, SessionId};
 use crate::session::log::{self, Writer};
@@ -113,22 +113,16 @@ impl Sessions {
         };
         let profile = to.profile.clone().or_else(kept);
         Ok(Opened {
-            format: FORMAT,
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            id: to.id.clone(),
-            parent: old.parent.clone(),
             root: if old.root == old.id {
                 to.id.clone()
             } else {
                 old.root.clone()
             },
+            parent: old.parent.clone(),
             moved_from: Some(old.id.clone()),
-            machine: crate::model::router_state::hostname(),
-            cwd: old.cwd.clone(),
-            harness: known.id().to_owned(),
             profile,
             tier: to.tier.clone().or(had.tier),
-            image: old.image.clone(),
+            ..old.again(to.id.clone(), known.id())
         })
     }
 

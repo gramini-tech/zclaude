@@ -139,6 +139,7 @@ impl Machine {
             profile: None,
             tier: None,
             image: Some("none".into()),
+            path: None,
             room: None,
             set: std::collections::BTreeMap::new(),
             born: parent.map(|parent| (parent.into(), brief)),

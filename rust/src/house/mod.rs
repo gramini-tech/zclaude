@@ -34,7 +34,7 @@ use crate::native::undo;
 use crate::router::ledger;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{
-    Author, Body, Event, FORMAT, Fault, ListChange, Opened, Part, RunEnd, Stop, Was,
+    Author, Body, Event, Fault, ListChange, Opened, Part, RunEnd, Stop, Was,
 };
 use crate::session::ids::{CallId, ItemId, RequestId, SessionId};
 use crate::session::log::{self, LogError, Writer};
@@ -369,20 +369,7 @@ impl House {
 
     #[must_use]
     pub fn opened(&self) -> Opened {
-        Opened {
-            format: FORMAT,
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            id: self.id.clone(),
-            parent: None,
-            root: self.id.clone(),
-            moved_from: None,
-            machine: gethostname::gethostname().to_string_lossy().into_owned(),
-            cwd: self.places.root.clone(),
-            harness: HARNESS.to_owned(),
-            profile: None,
-            tier: None,
-            image: None,
-        }
+        Opened::here(self.id.clone(), HARNESS, self.places.root.clone())
     }
 
     /// Take the house's lock: one at a time. With `wait`, a note or an undo waits for a run.

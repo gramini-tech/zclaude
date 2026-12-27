@@ -191,6 +191,47 @@ pub struct Opened {
     /// The container image it works in; without one it works on the machine itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// The `PATH` of the terminal that opened it on this machine: its commands find the same programs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl Opened {
+    /// One of its own on this machine; what else is known of it is filled in by who opens it.
+    #[must_use]
+    pub fn here(id: SessionId, harness: &str, cwd: PathBuf) -> Self {
+        Self {
+            format: FORMAT,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            root: id.clone(),
+            id,
+            parent: None,
+            moved_from: None,
+            machine: crate::model::router_state::hostname(),
+            cwd,
+            harness: harness.to_owned(),
+            profile: None,
+            tier: None,
+            image: None,
+            path: None,
+        }
+    }
+
+    /// What goes on with its work, in the same folder and container.
+    #[must_use]
+    pub fn again(&self, id: SessionId, harness: &str) -> Self {
+        Self {
+            image: self.image.clone(),
+            path: self.path.clone(),
+            ..Self::here(id, harness, self.cwd.clone())
+        }
+    }
+
+    /// The `PATH` for its commands: a container has its own.
+    #[must_use]
+    pub fn terminal_path(&self) -> Option<String> {
+        self.path.clone().filter(|_| self.image.is_none())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -466,6 +507,7 @@ mod tests {
                 profile: Some("work".into()),
                 tier: None,
                 image: None,
+                path: None,
             }),
             Body::Window {
                 system: "a".into(),

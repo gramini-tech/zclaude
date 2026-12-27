@@ -86,9 +86,33 @@ done
 while read -r name size _; do
   [ "$name" = MemTotal: ] && echo "memory=$size"
 done < /proc/meminfo
+echo "processors=$(getconf _NPROCESSORS_ONLN)"
+df -Pk / | while read -r _ size _; do echo "disk=$size"; done
 [ -x "$HOME/.cdeck/bin/cdeck" ] && echo "cdeck=$("$HOME/.cdeck/bin/cdeck" --version </dev/null 2>/dev/null | head -n 1)"
 echo end=yes
 "#;
+
+/// As root: the person's account, made where nobody has one yet, with the ranges of ids that
+/// podman needs. It has no password: from Windows `wsl -u root` is the administrator in there.
+pub fn account(name: &str) -> String {
+    format!(
+        r#"
+set -e
+name=
+while IFS=: read -r who _ id _; do
+  if [ "$id" -ge 1000 ] && [ "$id" -lt 60000 ]; then name=$who; break; fi
+done < /etc/passwd
+if [ -z "$name" ]; then
+  name={name}
+  while getent passwd "$name" >/dev/null; do name="${{name}}1"; done
+  useradd -m -s /bin/bash "$name" >&2
+fi
+grep -q "^$name:" /etc/subuid 2>/dev/null ||
+  usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$name" >&2
+echo "account=$name"
+"#
+    )
+}
 
 /// As root, with whichever package manager the distribution has.
 pub const PACKAGES: &str = r"
@@ -139,6 +163,9 @@ pub struct Facts {
     pub has_gpu: bool,
     /// In kilobytes.
     pub memory: Option<u64>,
+    pub processors: Option<u64>,
+    /// How large its disk takes itself to be, in kilobytes.
+    pub disk: Option<u64>,
     pub cdeck: Option<String>,
 }
 
@@ -156,12 +183,24 @@ impl Facts {
                 "has" => facts.has.push(value.to_owned()),
                 "gpu" => facts.has_gpu = true,
                 "memory" => facts.memory = value.parse().ok(),
+                "processors" => facts.processors = value.parse().ok(),
+                "disk" => facts.disk = value.parse().ok(),
                 "cdeck" => facts.cdeck = Some(value.to_owned()),
                 "end" => is_whole = true,
                 _ => {}
             }
         }
         (is_whole && !facts.user.is_empty()).then_some(facts)
+    }
+
+    /// Whether only root has an account in it: nobody has opened it yet.
+    pub fn is_new(&self) -> bool {
+        self.uid == Some(0)
+    }
+
+    /// Whether nothing in it waits for a restart.
+    pub fn is_ready(&self) -> bool {
+        self.has_systemd && !self.is_new()
     }
 
     /// Whether the person's session bus is up, over which podman asks systemd for limits.
@@ -178,10 +217,15 @@ impl Facts {
 
     /// For the person, at the end.
     pub fn lines(&self) -> Vec<(&'static str, String)> {
-        let memory = self.memory.map_or_else(
-            || "unknown".to_owned(),
-            |kilobytes| format!("{} GB", (kilobytes + (1 << 19)) >> 20),
-        );
+        let gigabytes = |kilobytes: Option<u64>| {
+            kilobytes.map_or_else(
+                || "unknown".to_owned(),
+                |kilobytes| format!("{} GB", (kilobytes + (1 << 19)) >> 20),
+            )
+        };
+        let processors = self
+            .processors
+            .map_or_else(|| "unknown".to_owned(), |count| count.to_string());
         let gpu = if self.has_gpu {
             "the machine's own, through Windows' driver"
         } else {
@@ -190,7 +234,9 @@ impl Facts {
         vec![
             ("cdeck", self.cdeck.clone().unwrap_or_default()),
             ("account", self.user.clone()),
-            ("memory", memory),
+            ("cores", processors),
+            ("memory", gigabytes(self.memory)),
+            ("disk", format!("up to {}", gigabytes(self.disk))),
             ("GPU", gpu.to_owned()),
         ]
     }

@@ -16,7 +16,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::{ChildStdin, ExitCode, Stdio};
+use std::process::{Child, ChildStdin, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -47,6 +47,31 @@ fn say(line: &str) {
 struct Kept {
     leader: Option<u32>,
     stdin: Option<ChildStdin>,
+    /// What came before the command was there to hear it.
+    early: Vec<u8>,
+}
+
+impl Kept {
+    /// The command is there: it hears first what came while it was started.
+    fn begin(&mut self, child: &mut Child) {
+        self.leader = Some(child.id());
+        self.stdin = child.stdin.take();
+        let early = std::mem::take(&mut self.early);
+        self.hand_on(&early);
+    }
+
+    fn hand_on(&mut self, piece: &[u8]) {
+        if self.leader.is_none() {
+            self.early.extend_from_slice(piece);
+            return;
+        }
+        // One that does not listen any more is ended by the end of this input all the same.
+        if let Some(to) = &mut self.stdin
+            && to.write_all(piece).is_err()
+        {
+            self.stdin = None;
+        }
+    }
 }
 
 fn keep(args: &[OsString]) -> std::io::Result<()> {
@@ -84,11 +109,8 @@ fn keep(args: &[OsString]) -> std::io::Result<()> {
         // The end of the pipe waits until there is something to end.
         let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
         let mut child = child.spawn()?;
+        kept.begin(&mut child);
         let leader = child.id();
-        *kept = Kept {
-            leader: Some(leader),
-            stdin: child.stdin.take(),
-        };
         (child, leader)
     };
     let status = child.wait()?;
@@ -122,13 +144,7 @@ fn watch(kept: Arc<Mutex<Kept>>) {
         let held = || kept.lock().unwrap_or_else(PoisonError::into_inner);
         let mut piece = [0u8; 16 * 1024];
         while let Ok(n @ 1..) = std::io::stdin().read(&mut piece) {
-            let mut kept = held();
-            // One that does not listen any more is ended by the end of this input all the same.
-            if let Some(to) = &mut kept.stdin
-                && to.write_all(piece.get(..n).unwrap_or_default()).is_err()
-            {
-                kept.stdin = None;
-            }
+            held().hand_on(piece.get(..n).unwrap_or_default());
         }
         let mut kept = held();
         kept.stdin = None;
@@ -226,5 +242,27 @@ pub(crate) mod group {
 
     pub fn code(status: ExitStatus) -> i32 {
         status.code().unwrap_or(-1)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_said_before_the_command_is_there_reaches_it() {
+        let mut kept = Kept::default();
+        kept.hand_on(b"first, ");
+        let mut cat = std::process::Command::new("cat");
+        let mut child = cat
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        kept.begin(&mut child);
+        kept.hand_on(b"then");
+        kept.stdin = None;
+        let heard = child.wait_with_output().unwrap().stdout;
+        assert_eq!(String::from_utf8_lossy(&heard), "first, then");
     }
 }

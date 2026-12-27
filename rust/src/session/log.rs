@@ -468,6 +468,7 @@ pub(crate) mod testkit {
             profile: None,
             tier: None,
             image: None,
+            path: None,
         }
     }
 }

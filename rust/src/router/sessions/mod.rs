@@ -37,7 +37,7 @@ use crate::model::registry::Registry;
 use crate::native::team::Brief;
 use crate::native::tools::look::media_type;
 use crate::session::container::{self, Room};
-use crate::session::event::{Author, Body, FORMAT, Fault, Opened, TurnEnd};
+use crate::session::event::{Author, Body, Fault, Opened, TurnEnd};
 use crate::session::ids::{AskId, ItemId, OrderId, PileId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError, Tail, Writer};
@@ -203,6 +203,8 @@ pub struct Open {
     pub tier: Option<String>,
     /// The container image to work in, or `none`; without it, what the project says.
     pub image: Option<String>,
+    /// The `PATH` that its commands find programs by, before what the person's shell adds.
+    pub path: Option<String>,
     /// The container of the session that this one comes from: its own is the same.
     #[serde(skip)]
     pub room: Option<Room>,
@@ -329,18 +331,13 @@ impl Sessions {
         // A child starts none, so this is all there is above it.
         let root = parent.clone().unwrap_or_else(|| open.id.clone());
         let opened = Opened {
-            format: FORMAT,
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            id: open.id.clone(),
             parent,
             root,
-            moved_from: None,
-            machine: crate::model::router_state::hostname(),
-            cwd: open.cwd,
-            harness: known.id().to_owned(),
             profile: open.profile,
             tier: open.tier,
             image: works_in.as_ref().map(|room| room.image.clone()),
+            path: open.path,
+            ..Opened::here(open.id.clone(), known.id(), open.cwd)
         };
         match Writer::open(&self.home, opened) {
             // Only the first time: opened again, it is the same session, as it is by now.

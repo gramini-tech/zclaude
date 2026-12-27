@@ -3,10 +3,13 @@
 //! everything else, and commands that start before it answered run with what there is.
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+mod bash;
+pub use bash::{bash, command};
 
 use super::tools::shell::ShellEnv;
 use crate::model::env::Env;
@@ -16,17 +19,41 @@ const LIMIT: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_mins(1);
 const MARK: &str = "cdeck-env-begins";
 
-/// Begin to find out; `more` is added to them, and wins.
+/// Begin to find out. `path` is that of the terminal the session was opened in, and goes before the
+/// shell's: an activated environment, or a container's image, is in it and in no start-up file.
+/// `more` is added to them, and wins.
 #[must_use]
-pub fn find(env: &Env, more: Vec<(String, String)>) -> Arc<ShellEnv> {
+pub fn find(env: &Env, path: Option<String>, more: Vec<(String, String)>) -> Arc<ShellEnv> {
     let found: Arc<ShellEnv> = Arc::default();
     let (slot, env) = (Arc::clone(&found), env.clone());
     std::thread::spawn(move || {
         let mut all = whole(&env);
+        if let Some(first) = path {
+            put_before(&mut all, &first);
+        }
         all.extend(more.into_iter().map(|(k, v)| (k.into(), v.into())));
         let _ = slot.set(all);
     });
     found
+}
+
+/// `first`'s folders, then those of the `PATH` in `all` that it lacks.
+fn put_before(all: &mut Vec<(OsString, OsString)>, first: &str) {
+    let is_path = |(name, _): &(OsString, OsString)| name.eq_ignore_ascii_case("PATH");
+    let mut folders: Vec<PathBuf> = std::env::split_paths(first).collect();
+    let rest = all.iter().find(|one| is_path(one));
+    for folder in rest
+        .iter()
+        .flat_map(|(_, path)| std::env::split_paths(path))
+    {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(folders) {
+        all.retain(|one| !is_path(one));
+        all.push(("PATH".into(), path));
+    }
 }
 
 /// Those found, once they are: they say where programs are. `None` when that takes too long.
@@ -74,82 +101,6 @@ pub fn whole(env: &Env) -> Vec<(OsString, OsString)> {
             .filter(|(name, _)| !is_of_a_session(name))
             .collect()
     })
-}
-
-/// The bash that commands run in. Windows has none on its PATH, or has the one of its Linux
-/// subsystem, for which this machine's files and programs are elsewhere: there it is the one that
-/// comes with Git, or the one that Claude Code is told of.
-#[must_use]
-pub fn bash() -> &'static OsStr {
-    static FOUND: OnceLock<OsString> = OnceLock::new();
-    FOUND.get_or_init(|| {
-        let near = if cfg!(windows) {
-            let told = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH");
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            beside_git(told, &path, std::env::var_os("ProgramFiles"))
-        } else {
-            None
-        };
-        near.map_or_else(|| "bash".into(), PathBuf::into_os_string)
-    })
-}
-
-fn beside_git(told: Option<OsString>, path: &OsStr, programs: Option<OsString>) -> Option<PathBuf> {
-    // Git's own folder on the PATH is `cmd` or `bin`, or `mingw64/bin` within its shell.
-    let gits = std::env::split_paths(path).filter(|folder| folder.join("git.exe").is_file());
-    let homes = gits.flat_map(|folder| {
-        let above = folder.ancestors().skip(1).take(2);
-        above.map(Path::to_owned).collect::<Vec<_>>()
-    });
-    let usual = programs.map(|folder| Path::new(&folder).join("Git"));
-    told.map(PathBuf::from)
-        .into_iter()
-        .chain(
-            homes
-                .chain(usual)
-                .map(|home| home.join("bin").join("bash.exe")),
-        )
-        .find(|program| program.is_file())
-}
-
-/// `program` with `args`, each of which reaches it as it is. Windows hands a program one line, and
-/// the bash that comes with Git takes it apart by rules of its own, where `\\` becomes `\`.
-#[must_use]
-pub fn command(program: &OsStr, args: &[OsString]) -> Command {
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        let name = Path::new(program).file_stem().unwrap_or_default();
-        if ["bash", "sh"]
-            .iter()
-            .any(|shell| name.eq_ignore_ascii_case(shell))
-        {
-            for arg in args {
-                command.raw_arg(quoted(&arg.to_string_lossy()));
-            }
-            return command;
-        }
-    }
-    command.args(args);
-    command
-}
-
-/// `arg` as Cygwin's runtime, which is in Git's bash, reads it back (`globify` in its `dcrt0.cc`).
-#[cfg(any(windows, test))]
-fn quoted(arg: &str) -> String {
-    // It leaves alone what begins like a path, so the first letter of one stands by itself.
-    let is_path = match arg.as_bytes() {
-        [drive, b':', ..] => drive.is_ascii_alphabetic(),
-        bytes => bytes.starts_with(br"\\"),
-    };
-    let (first, rest) = arg.split_at(usize::from(is_path));
-    let first = match first {
-        "" => String::new(),
-        first => format!("'{}'", first.replace('\\', r"\\")),
-    };
-    let rest = rest.replace('\\', r"\\").replace('"', r#"\""#);
-    format!("{first}\"{rest}\"")
 }
 
 fn shell_of(env: &Env) -> String {
@@ -220,61 +171,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn on_windows_bash_is_the_one_that_comes_with_git() {
-        let dir = tempfile::tempdir().unwrap();
-        let (git, other) = (dir.path().join("Git"), dir.path().join("System32"));
-        for file in ["Git/cmd/git.exe", "Git/bin/bash.exe", "System32/bash.exe"] {
-            let file = dir.path().join(file);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, "").unwrap();
-        }
-        let path = std::env::join_paths([other.clone(), git.join("cmd")]).unwrap();
-        let found = git.join("bin").join("bash.exe");
-        assert_eq!(beside_git(None, &path, None), Some(found.clone()));
-        let told = other.join("bash.exe");
-        assert_eq!(
-            beside_git(Some(told.clone().into()), &path, None),
-            Some(told)
-        );
-        let away = Some(dir.path().into());
-        assert_eq!(
-            beside_git(Some("gone".into()), OsStr::new(""), away),
-            Some(found)
-        );
-        assert_eq!(beside_git(None, other.as_os_str(), None), None);
-    }
-
-    #[test]
-    fn what_bash_is_given_reaches_it_as_it_is() {
-        let given = [
-            r"a\b \d+ \\ c",
-            r#"say "hi" \"x\" 'y' $HOME `z`"#,
-            "two\nlines *.txt {a,b} ~",
-            r"ends in \",
-            r"C:\a b\c.sh",
-            r#"C:\a\b.exe "x y""#,
-            r"\\host\share",
-            "",
-        ];
-        for one in given {
-            let script = r#"printf '%s' "$1""#;
-            let args = ["-c", script, "bash", one].map(OsString::from);
-            let ran = command(bash(), &args).output().unwrap();
-            let got = String::from_utf8(ran.stdout).unwrap();
-            assert_eq!(got, one);
-        }
-    }
-
-    #[test]
-    fn an_argument_is_quoted_as_git_s_bash_reads_it() {
-        for (arg, line) in [
-            (r"s/\\d/x/", r#""s/\\\\d/x/""#),
-            (r#"a "b""#, r#""a \"b\"""#),
-            (r#"C:\a "b""#, r#"'C'":\\a \"b\"""#),
-            (r"\\host\share", r#"'\\'"\\host\\share""#),
-        ] {
-            assert_eq!(quoted(arg), line);
-        }
+    #[cfg(unix)]
+    fn the_terminal_s_programs_come_before_the_shell_s() {
+        let mut all = vec![("PATH".into(), "/usr/bin:/opt/brew/bin:/bin".into())];
+        put_before(&mut all, "/venv/bin:/usr/bin:/bin");
+        let path = "/venv/bin:/usr/bin:/bin:/opt/brew/bin";
+        assert_eq!(all, [("PATH".into(), OsString::from(path))]);
     }
 
     #[test]

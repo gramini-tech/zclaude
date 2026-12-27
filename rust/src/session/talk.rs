@@ -48,6 +48,10 @@ impl Talk {
         let id = SessionId::fresh();
         if let Some(open) = open.as_object_mut() {
             open.insert("id".to_owned(), json!(id));
+            // Another machine has other folders.
+            if open.get("at").is_none_or(Value::is_null) {
+                open.insert("path".to_owned(), json!(std::env::var("PATH").ok()));
+            }
         }
         let client = Client::connect(home)?.with_timeout(START);
         let opened = client.post("start", &open)?;

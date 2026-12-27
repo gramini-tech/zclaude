@@ -218,6 +218,7 @@ impl Host {
             tier: None,
             born: None,
             image: Some(crate::session::container::NONE.to_owned()),
+            path: None,
             room: None,
             // It reads; a change or a command is refused without asking anyone.
             set: [(MODE.to_owned(), json!("plan"))].into(),

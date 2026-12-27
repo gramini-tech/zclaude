@@ -30,6 +30,16 @@ The program, its folder, its variables, its services and its extension are calle
   is left out, and a tool that a provider cannot run is refused in the same words everywhere.
 - Native no longer asks before `pkill` where nothing foreign can be hit: a process that has already ended, and the
   children of what the same command started. With nobody there to answer, such a question ended the work.
+- `cdeck setup wsl` needs nothing typed into Linux first: it installs Debian where no distribution is there, makes your
+  account in one that only root has opened, and leaves Windows an eighth of the processors, a quarter of the memory and
+  a share of the drive. WSL gives each distribution a disk of a terabyte whatever the drive holds, and Windows stops
+  when its drive is full.
+- A session finds the programs that the terminal it was started in finds. A login shell that sets its own search path, as
+  in many containers, hid them, and `claude` was "not found" there.
+- What is typed or sent to a command before it is up reaches it. On a busy machine Native's first words to `claude` were
+  lost, and it waited five minutes for an answer.
+- `rust/bench/swe/` runs Native on the tasks of public benchmarks through Harbor. The container holds no credential and
+  has no network: its model requests leave through a socket of the host's daemon.
 - On Windows the daemon knows its user's home folder. Windows starts it without `HOME`, so a new profile was refused with
   "Access is denied". A profile that could not be made leaves no folder behind.
 - On Windows the background sync that a join starts is registered without administrator's rights, and a background job

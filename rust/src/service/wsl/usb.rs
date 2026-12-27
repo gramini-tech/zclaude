@@ -4,8 +4,8 @@
 
 use serde_json::Value;
 
-use super::look::said;
-use super::{Kept, Windows};
+use super::windows::Windows;
+use super::{Kept, failed};
 use crate::model::cli::{self, CliError, Outcome};
 use crate::model::paths::Home;
 use crate::service::manager::Run;
@@ -110,14 +110,12 @@ pub fn command(
         folder: std::path::Path::new(""),
         tell: &cli::info,
     };
-    let user = side.facts(&kept.distribution)?.user;
-    let ruled = side.script(&kept.distribution, true, &rules(&user));
+    let inside = side.inside(&kept.distribution);
+    let user = inside.facts()?.user;
+    let ruled = inside.script(true, &rules(&user));
     if !ruled.ok {
-        return Err(CliError::usage(format!(
-            "Devices could not be made {user}'s in {}.",
-            kept.distribution
-        ))
-        .with_hint(said(&ruled)));
+        let what = format!("Devices could not be made {user}'s in {}.", inside.name);
+        return Err(failed(&what, &ruled));
     }
     if !kept.usb.iter().any(|p| p == port) {
         kept.usb.push(port.to_owned());

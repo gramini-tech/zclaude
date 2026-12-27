@@ -997,12 +997,24 @@ cdeck setup wsl usb              # what is plugged in; "usb 4-4" gives that port
 wsl -d Debian                    # then `cdeck sync login`, and the machine is on your deck
 ```
 
-It turns systemd on, installs podman, crun, git and cdeck in the distribution, raises WSL's share of the memory from a
-half to three quarters where you have set no limit, and adds one service to Windows that keeps the distribution awake
-from your sign-in on: without it WSL ends it 15 seconds after its last window closes, with the sessions in it. What
-only you can do is said with its command: installing WSL (as administrator, once), choosing a distribution and an account
-in it, and sharing a USB device (`usbipd bind`, as administrator, once for each). When WSL has to restart and something
-runs in it, it asks for `--restart` first.
+It takes the distribution that is there, or installs Debian, and makes your account in it, after your folder in Windows
+and without a password (`wsl -d Debian -u root` is the administrator there). It turns systemd on, installs podman, crun,
+git and cdeck, and adds one service to Windows that keeps the distribution awake from your sign-in on: without it WSL
+ends it 15 seconds after its last window closes, with the sessions in it. What only you can do is said with its command:
+installing WSL (as administrator, once) and sharing a USB device (`usbipd bind`, as administrator, once for each). When
+WSL has to restart and something runs in it, it asks for `--restart` first.
+
+Work in there may use the whole machine, and Windows keeps enough to go on:
+
+| | The distribution gets | Windows keeps |
+|---|---|---|
+| Memory | up to three quarters; what it does not use goes back | a quarter |
+| Processors | seven of eight | one of eight, at least one |
+| Disk | up to what is free on the drive | a twentieth of the drive (20 GB or more) and room for the swap file |
+| GPU | all of it, through Windows' driver | shares it |
+
+A limit that you wrote in `.wslconfig` stays. The disk is held so only in a distribution that nobody has used yet: WSL
+gives each a disk of a terabyte, whatever the drive has. For one with your files on it, it says the command.
 
 The machine's address needs nothing: a machine that others cannot dial, as this one behind Windows, dials out to them.
 Keep projects in the distribution's home folder; under `/mnt/c` every file goes through Windows and is slow. Windows

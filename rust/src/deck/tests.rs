@@ -85,6 +85,7 @@ fn opened() -> Body {
         profile: Some("side".into()),
         tier: None,
         image: None,
+        path: None,
     })
 }
 

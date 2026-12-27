@@ -59,6 +59,7 @@ impl Sessions {
                 room: Room::read(&sessions.home, &from.id),
                 // Never one of its own where the parent has none.
                 image: Some(from.image.unwrap_or_else(|| NONE.to_owned())),
+                path: from.path,
                 set: start.set.into_iter().collect(),
                 born: Some((from.id, start.brief)),
             })?;
