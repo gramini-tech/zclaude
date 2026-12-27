@@ -35,10 +35,12 @@ The program, its folder, its variables, its services and its extension are calle
   a share of the drive. WSL gives each distribution a disk of a terabyte whatever the drive holds, and Windows stops
   when its drive is full. The daemon in there listens on port 34318: Windows passes 34317 on to Linux, and the one in
   Linux answered in place of Windows' own. An installer that leaves no cdeck there is an error with its reason.
-- Native's own text holds the rules of good work: the request taken apart into what is to be delivered, which reading
-  counts where there are two, neighbours and their tests read first, tests in the request's words. They were told in up
+- Native's own text holds the rules of good work in eight lines: the request's exact words, which reading counts where
+  there are two, neighbours read first, public names kept, a few short tests in the request's words. They were told in up
   to ten pieces of 2,000 tokens each when their subject came up; now only those of special subjects (data, security,
   hardware and the like) are.
+- A goal set in words is looked at by a stronger model when the smallest does not answer in time.
+- Native is told that its background commands end with the session, and how a server stays up afterwards.
 - Native is told when an edit takes away a public name of a Python, JavaScript, TypeScript, Go or Rust file that the
   request does not mention, and once more at the end where its message has no word of it.
 - What you ask for opens the guard that waits for your word: with "work in a new branch" Native makes one. Your hooks get

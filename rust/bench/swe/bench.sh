@@ -26,7 +26,7 @@ case "$1" in
     export SWE_MODELS=${SWE_MODELS:-$HOME/.cdeck/models.json} PYTHONPATH=$HERE
     exec "$SWE/venv/bin/harbor" run --path "$SWE/deep-swe/tasks" "${picked[@]}" --agent-import-path "agents:$arm" --model "$model" \
       --agent-kwarg "effort=$effort" --jobs-dir "$SWE/jobs" --job-name "$job" --n-concurrent "${AT_ONCE:-3}" --n-attempts "${ATTEMPTS:-1}" \
-      --mounts "[{\"type\":\"bind\",\"source\":\"$SWE/bench\",\"target\":\"/opt/cdeck-bench\",\"read_only\":true}]" --yes
+      --mounts "[{\"type\":\"bind\",\"source\":\"${BENCH_DIR:-$SWE/bench}\",\"target\":\"/opt/cdeck-bench\",\"read_only\":true}]" --yes
     ;;
   *)
     sed -n 2,4p "$0"

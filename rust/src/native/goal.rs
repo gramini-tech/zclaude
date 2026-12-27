@@ -23,6 +23,8 @@ pub const ROUNDS: usize = 25;
 pub const LIMIT: Duration = Duration::from_mins(15);
 /// The ledger's word for the look of a small model.
 const WHY: &str = "goal check";
+/// Who looks when the first did not answer in time.
+const AGAIN: &str = "T3";
 
 const TOOL: &str = "record_goal";
 const POLICY: &str = "You decide whether a goal is reached, for a user who is not there. You are \
@@ -169,15 +171,29 @@ pub fn request(work: &Work<'_>, goal: &Goal) -> Value {
 
 /// Have a [`request`] answered.
 pub async fn judge(asker: &Asker, request: &Value, cancel: &Cancel) -> Look {
-    let look = asker.once(WHY, request, cancel);
-    match tokio::time::timeout(claims::LIMIT, look).await {
-        Ok(Ok(reply)) => found(&json!({ "content": reply.parts })),
-        Ok(Err(no)) => {
-            tracing::warn!(?no, "the goal was not looked at");
-            Look::Unknown("no model could be asked".to_owned())
+    let stronger = stronger(request);
+    for request in [request, &stronger] {
+        let look = asker.once(WHY, request, cancel);
+        match tokio::time::timeout(claims::LIMIT, look).await {
+            Ok(Ok(reply)) => return found(&json!({ "content": reply.parts })),
+            Ok(Err(no)) => {
+                tracing::warn!(?no, "the goal was not looked at");
+                return Look::Unknown("no model could be asked".to_owned());
+            }
+            Err(_) => tracing::warn!("the look at the goal took too long"),
         }
-        Err(_) => Look::Unknown("the look at it took too long".to_owned()),
     }
+    Look::Unknown("the look at it took too long, twice".to_owned())
+}
+
+/// The same question for the next tier: the smallest model may be one of this house's own that is
+/// busy or slow, and a goal that nobody judged leaves the session standing.
+fn stronger(request: &Value) -> Value {
+    let mut request = request.clone();
+    if let Some(model) = request.get_mut("model") {
+        *model = json!(AGAIN);
+    }
+    request
 }
 
 /// What a reply `{content: [..]}` says; anything that is no plain yes is none.

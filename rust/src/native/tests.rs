@@ -635,7 +635,8 @@ async fn calls_that_were_written_as_text_are_asked_for_again_once() {
 }
 
 /// Three and a half letters are a token in this text, near enough. The rules of good work stand in
-/// it since a measured run was told 20,700 tokens of them by subject, in ten pieces along the way.
+/// it since a measured run was told 20,700 tokens of them by subject, in ten pieces along the way;
+/// a text twice as long made the model do about half as much again for no better result.
 #[test]
 fn what_every_session_starts_with_stays_small() {
     let dir = tempfile::tempdir().unwrap();
@@ -648,7 +649,7 @@ fn what_every_session_starts_with_stays_small() {
     );
     let tokens = (system.len() + tools.len()) * 2 / 7;
     assert!(
-        tokens <= 3900,
+        tokens <= 3600,
         "{tokens}: {} and {}",
         system.len(),
         tools.len()
