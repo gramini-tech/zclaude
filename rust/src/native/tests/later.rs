@@ -87,7 +87,7 @@ async fn a_check_asks_no_model_until_it_succeeds() {
             every_ms: Some(100),
         }))
         .unwrap();
-    rig.restart();
+    rig.restart_after(vec![]);
     let count = |rig: &Rig| {
         let text = std::fs::read_to_string(rig.work.join("runs")).unwrap_or_default();
         text.lines().count()
@@ -161,7 +161,7 @@ async fn a_stop_calls_wakes_off_and_so_does_the_model() {
 async fn a_turn_that_failed_leaves_its_wake_blocked() {
     let mut rig = Rig::new(vec![Says::TooLong, Says::TooLong, Says::TooLong]);
     rig.journal.append(overdue("w1", 0)).unwrap();
-    rig.restart();
+    rig.restart_after(vec![]);
     woken(&rig, 1).await;
     assert_eq!(results(&rig), [("w1".to_owned(), WakeResult::Blocked)]);
 }
@@ -194,7 +194,7 @@ async fn work_that_no_account_had_room_for_goes_on_by_itself_and_only_once() {
     // The time comes, twice.
     for (id, results) in [("room2", 2), ("room4", 4)] {
         rig.journal.append(overdue(id, 0)).unwrap();
-        rig.restart();
+        rig.restart_after(vec![]);
         woken(&rig, results).await;
     }
     assert_eq!(ends(&rig).last(), Some(&TurnEnd::Done));
@@ -237,7 +237,7 @@ async fn going_back_does_not_start_a_wake_that_is_long_over() {
         },
     };
     rig.journal.take(&order).unwrap();
-    rig.restart();
+    rig.restart_after(vec![]);
     woken(&rig, 1).await;
     let to = rig.seq_of("first");
     rig.order(What::Rewind { to }).unwrap();
@@ -317,6 +317,6 @@ async fn a_check_ends_with_its_session() {
         .unwrap();
     appears(&rig, "begun").await;
     let began = std::time::Instant::now();
-    rig.restart();
+    rig.restart_after(vec![]);
     assert!(began.elapsed() < Duration::from_secs(20), "its log is free");
 }

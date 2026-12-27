@@ -39,42 +39,53 @@ pub struct Move {
     pub tier: Option<String>,
 }
 
+/// What a new session starts with.
+struct Going {
+    opened: Opened,
+    /// The wakes of the old one, or the items that stand for them.
+    kept: Vec<Body>,
+    can_wake: bool,
+    was_unfinished: bool,
+}
+
 impl Sessions {
     pub async fn go_elsewhere(self: &Arc<Self>, from: &SessionId, to: Move) -> Reply {
-        let whole = from.clone();
-        let old = self.beside(move |all| all.whole(&whole)).await?;
-        let opened = self.opened_for(&old.0, read::<Chosen>(&old.1), &to)?;
-        let was_unfinished = handoff::is_unfinished(&old.1);
-        // Those that the new harness cannot keep are items of its list.
-        let laters = Glance::of(live(&old.1)).laters().clone();
-        let can_wake = harness::find(&opened.harness).is_some_and(|h| h.can(Place::Headless).wakes);
-        let kept: Vec<Body> = laters
-            .into_values()
-            .map(|later| {
-                if can_wake {
-                    Body::Later(later)
-                } else {
-                    handoff::listed(later)
-                }
-            })
-            .collect();
-        let has_wakes = !kept.is_empty();
-        if was_unfinished || has_wakes {
-            self.stop_and_wait(from, &to.at).await?;
+        let (id, at, old) = (to.id.clone(), to.at.clone(), from.clone());
+        let going = self.beside(move |all| all.going(&old, &to)).await?;
+        if going.was_unfinished || !going.kept.is_empty() {
+            self.stop_and_wait(from, &at).await?;
         }
-        let (from, id) = (from.clone(), to.id);
-        self.beside(move |all| {
+        let goes_on = going.was_unfinished || (going.can_wake && !going.kept.is_empty());
+        let (from, new) = (from.clone(), id.clone());
+        let arriving = move |all: &Arc<Self>| {
             // With what it did while it was being stopped.
             let (from, events) = all.whole(&from)?;
-            all.begin(opened, &from, &events, kept, was_unfinished)
-        })
-        .await?;
-        let shown = self.show(&id)?;
+            all.begin(going, &from, &events)?;
+            all.show(&new)
+        };
+        let shown = self.beside(arriving).await?;
         (self.changed)(json!({ "kind": "session", "id": id }));
-        if was_unfinished || (has_wakes && can_wake) {
+        if goes_on {
             self.want_worker(&id, &self.line(&id)).await;
         }
         Ok(shown)
+    }
+
+    /// What would go to the new session as the old one is now.
+    fn going(&self, from: &SessionId, to: &Move) -> Result<Going, ApiError> {
+        let (old, events) = self.whole(from)?;
+        let opened = self.opened_for(&old, read::<Chosen>(&events), to)?;
+        let can_wake = harness::find(&opened.harness).is_some_and(|h| h.can(Place::Headless).wakes);
+        let laters = Glance::of(live(&events)).laters().clone();
+        Ok(Going {
+            opened,
+            kept: laters
+                .into_values()
+                .map(|later| handoff::wake(later, can_wake))
+                .collect(),
+            can_wake,
+            was_unfinished: handoff::is_unfinished(&events),
+        })
     }
 
     /// Who a session is, and all of its events with nothing pointing elsewhere.
@@ -128,7 +139,9 @@ impl Sessions {
         let until = Instant::now() + STOPS;
         let mut is_told = false;
         while Instant::now() < until {
-            let glance = Glance::of(live(&log::read(&self.home, id, 0)?));
+            let whole = id.clone();
+            let read = move |all: &Arc<Self>| log::read(&all.home, &whole, 0);
+            let glance = Glance::of(live(&self.beside(read).await?));
             if glance.is_closed() || (glance.unanswered().is_empty() && glance.laters().is_empty())
             {
                 return Ok(());
@@ -151,14 +164,8 @@ impl Sessions {
     }
 
     /// Write the new session's first events. One that was begun before gets those it lacks.
-    fn begin(
-        &self,
-        opened: Opened,
-        from: &Opened,
-        events: &[Event],
-        wakes: Vec<Body>,
-        goes_on: bool,
-    ) -> Result<(), ApiError> {
+    fn begin(&self, going: Going, from: &Opened, events: &[Event]) -> Result<(), ApiError> {
+        let opened = going.opened;
         let id = opened.id.clone();
         let moved_from = opened.moved_from.clone();
         let mut writer = match Writer::open(&self.home, opened) {
@@ -173,8 +180,8 @@ impl Sessions {
             return Err(ApiError::conflict(format!("{id} is another session.")));
         }
         let mut first = handoff::left_by(from, events);
-        first.extend(wakes);
-        if goes_on {
+        first.extend(going.kept);
+        if going.was_unfinished {
             first.push(Body::Said {
                 id: ItemId::from(format!("go on from {}", from.id).as_str()),
                 by: Author::Harness,

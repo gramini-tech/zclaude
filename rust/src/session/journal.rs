@@ -2,7 +2,8 @@
 //! writes what happens, orders become events here, and whoever follows is told that it grew.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::fs::File;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 use tokio::sync::watch;
@@ -18,10 +19,17 @@ use super::reading::{Glance, Item, Now, Reading as _, live};
 use crate::harness::Place;
 use crate::model::paths::Home;
 
+mod disk;
+
+pub use disk::OnDisk;
+
 #[derive(Debug)]
 pub struct Journal {
     inner: Mutex<Inner>,
     grew: watch::Sender<u64>,
+    file: Arc<File>,
+    /// The last event that is known to be on the disk.
+    on_disk: tokio::sync::Mutex<u64>,
     piles: Piles,
     opened: Opened,
     home: Home,
@@ -30,6 +38,8 @@ pub struct Journal {
 #[derive(Debug)]
 struct Inner {
     log: Writer,
+    /// The last event that has to reach the disk before anything follows from it.
+    must_last: u64,
     glance: Glance,
     /// Every item id used, so that a repeat has no effect.
     items: HashSet<ItemId>,
@@ -78,6 +88,9 @@ impl Inner {
 
     fn took(&mut self, event: Event) -> Result<Event, LogError> {
         self.note(&event);
+        if event.body.must_last() {
+            self.must_last = event.seq;
+        }
         if matches!(event.body, Body::Rewound { .. }) {
             self.glance = Glance::of(live(&self.log.read()?));
         }
@@ -105,6 +118,7 @@ impl Journal {
             answered: HashSet::new(),
             asked: HashMap::new(),
             assumed: HashMap::new(),
+            must_last: 0,
             log,
         };
         let events = inner.log.read()?;
@@ -119,6 +133,8 @@ impl Journal {
             .ok_or_else(|| LogError::Missing(id.0.clone()))?;
         let last = inner.log.last();
         Ok(Self {
+            file: Arc::new(inner.log.file()?),
+            on_disk: tokio::sync::Mutex::new(0),
             inner: Mutex::new(inner),
             grew: watch::Sender::new(last),
             piles,
@@ -294,11 +310,6 @@ impl Journal {
         }
     }
 
-    /// Every event so far, also those that a rewind took back.
-    pub fn events(&self) -> Result<Vec<Event>, LogError> {
-        self.lock().log.read()
-    }
-
     /// Whether something with this id was said, shown or asked already, answered or not.
     #[must_use]
     pub fn knows(&self, id: &str) -> bool {
@@ -350,27 +361,6 @@ impl Journal {
         let id = ask.id.clone();
         let asked = self.append(Body::Asked(ask))?.seq;
         self.answer_to(&id, asked).await
-    }
-
-    /// The answer to an ask that is open or was, made at event `asked` or after it.
-    pub async fn answer_to(&self, id: &AskId, asked: u64) -> Result<Option<Value>, LogError> {
-        let mut grew = self.grew.subscribe();
-        loop {
-            if self.lock().glance.ask(id).is_none() {
-                break;
-            }
-            if grew.changed().await.is_err() {
-                return Ok(None);
-            }
-        }
-        let answer = super::log::read(&self.home, &self.opened.id, asked)?
-            .into_iter()
-            .rev()
-            .find_map(|event| match event.body {
-                Body::Answered { ask, value, .. } if ask == *id => Some(value),
-                _ => None,
-            });
-        Ok(answer)
     }
 
     /// Told the last event's number each time the log grows.
@@ -467,7 +457,7 @@ impl Journal {
 }
 
 #[allow(clippy::needless_pass_by_value)] // for `map_err`
-fn unwritten(error: LogError) -> Refused {
+pub(super) fn unwritten(error: LogError) -> Refused {
     Refused::Invalid(format!("it could not be written: {error}"))
 }
 
@@ -496,7 +486,7 @@ mod tests {
     use super::super::log::testkit::opened;
     use super::*;
 
-    fn journal() -> (tempfile::TempDir, Journal) {
+    pub(super) fn journal() -> (tempfile::TempDir, Journal) {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
         drop(Writer::open(&home, opened("s")).unwrap());
@@ -514,7 +504,7 @@ mod tests {
         }
     }
 
-    fn say(id: &str) -> Order {
+    pub(super) fn say(id: &str) -> Order {
         order(
             id,
             What::Say {

@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 
+use super::pool;
+
 /// What a finished (or killed) program left.
 #[derive(Debug, Default)]
 pub struct Ran {
@@ -69,6 +71,7 @@ fn kill(child: &mut std::process::Child) {
 /// A command given its own process group (unix, `process_group(0)`) has that whole group
 /// killed, so a grandchild holding the pipes does not hold the caller past the limit.
 pub fn run(command: &mut Command, input: Option<&str>, limit: Duration) -> std::io::Result<Ran> {
+    pool::holds_its_thread();
     raw(command, input, limit).map(Ran::from)
 }
 
@@ -133,6 +136,7 @@ impl Drop for Group {
 
 /// What a command printed, byte for byte; `None` when it failed.
 pub fn output(command: &mut Command, limit: Duration) -> std::io::Result<Option<Vec<u8>>> {
+    pool::holds_its_thread();
     let raw = raw(command, None, limit)?;
     Ok((raw.code == Some(0)).then_some(raw.stdout))
 }
@@ -213,6 +217,7 @@ pub fn sh_quote(value: &str) -> String {
 /// `work` on every item at once, the answers in the items' order. For a handful of things that each
 /// wait on another program (a Keychain read per account), not for computing.
 pub fn side_by_side<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    pool::holds_its_thread();
     let work = &work;
     std::thread::scope(|scope| {
         let running: Vec<_> = items

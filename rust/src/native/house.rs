@@ -9,7 +9,7 @@ use crate::session::block::Block;
 pub async fn hears(text: String, places: &Places, env: &Env) {
     let (at, env) = (places.clone(), env.clone());
     // It says itself in the log why it could not.
-    let _ = tokio::task::spawn_blocking(move || house::start::hear(&text, &at, &env)).await;
+    let _ = crate::model::pool::begin(move || house::start::hear(&text, &at, &env)).await;
 }
 
 /// The answer to `/remember`, `/rules` or `/house`, which it reads as they are typed in a terminal.

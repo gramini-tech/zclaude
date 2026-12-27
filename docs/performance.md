@@ -35,6 +35,11 @@ For comparison, the Node router cdeck replaced held about 155 MB resident.
 - **Async Rust end to end.** One tokio runtime, hyper for the server, reqwest on rustls for upstream. A streamed
   reply is forwarded frame by frame as it arrives; nothing re-buffers it. The tap that reads usage from the stream
   keeps a few counters and at most the one event that straddles two chunks, never the reply.
+- **What waits holds no thread.** A session waits for models, commands, hooks, MCP servers and people, often for many of
+  them at once. All of that is awaited. What reads the disk or computes goes to the blocking pool in one short piece,
+  through `model/pool.rs` and nowhere else. The log is written at once, and synced off the runtime before a request goes
+  out or a tool runs: one sync serves all that was written by then, and `Request::new` cannot be called without the proof
+  of it. A whole session with a worker, 24 commands and 24 calls of a server runs on one thread beside one pool thread.
 - **Nothing on the request path touches disk or spawns a process.** Each account's access token is held in memory
   and refilled when its login changes, so a routed turn never reads a file or runs `security`. The account order is
   a snapshot swapped in whole; a request reads it under a short lock and never waits on a re-rank.
@@ -77,6 +82,10 @@ A pre-commit hook judges only the staged paths, in about 30 seconds, and runs no
   `rust/rustqual.toml`. A new or worse breach stops the commit. What was there when the gate came stands in
   `rust/quality.ledger`, one line a breach, and that file can only shrink: `scripts/quality.py less` strikes off what
   is fixed, no command adds a line, and a comment that switches a rule off in the source is refused. It takes 7 seconds.
+- `scripts/async-core.py`: in the folders that serve or wait (`native`, `session`, `harness`, `router`, `house`), no
+  blocking call: a sleep, a thread, a condition variable, a blocking channel or socket, a program run to its end, a
+  runtime entered again. The few places where one is right (a process of its own, a lock at a log's opening) stand in the
+  script with their number and reason; one more is a fault, and so is one less. It takes a second.
 - eslint and prettier on staged JavaScript; the shell lint on staged shell scripts.
 
 The tools, once: `cargo install --locked big-code-analysis-cli@2.7.0 rustqual@1.12.1`. Without them the commit is refused.
@@ -94,6 +103,12 @@ The tools, once: `cargo install --locked big-code-analysis-cli@2.7.0 rustqual@1.
 Text that is parsed or collected is too much for Kani; there a test tries every short input
 (`nothing_typed_is_lost_whatever_it_is`). The script names the command that installs each tool, with its version. Both gates
 have a `selftest` that plants a fault for each rule or tool and sees it caught; it runs when the gate itself changes.
+
+### In every test and debug build
+
+`pool::holds_its_thread()` stands in what reads whole logs or settings and in what runs a program to its end. Called from a
+task of the runtime, it stops there and names the place. `native/tests/stall.rs` runs a session on two threads where each
+wait ends only after both have had a turn, so a wait that holds one never ends, whatever else the machine is doing.
 
 ### Before a release
 

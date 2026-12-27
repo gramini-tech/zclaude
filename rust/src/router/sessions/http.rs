@@ -86,10 +86,14 @@ impl Asked {
     }
 }
 
+fn named<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|value| value.to_str().ok())
+}
+
 /// The ticket a request carries, as a bearer or in the header that model calls use.
 #[must_use]
 pub fn ticket_of(headers: &HeaderMap) -> Option<&str> {
-    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let text = |name: &str| named(headers, name);
     text("x-cdeck-token")
         .or_else(|| text("authorization").and_then(|v| v.strip_prefix("Bearer ")))
         .map(str::trim)
@@ -115,7 +119,7 @@ pub async fn answer(
     request: Request<Incoming>,
 ) -> Response<Body> {
     match asked {
-        Asked::Harnesses => said(Ok(harnesses())),
+        Asked::Harnesses => said(off(|| Ok(known())).await),
         Asked::Projects => {
             let sessions = Arc::clone(sessions);
             said(off(move || sessions.projects()).await)
@@ -132,20 +136,12 @@ pub async fn answer(
         Asked::Image(id) => said(image(sessions, id, request).await),
         Asked::Events(id) => {
             // A browser that reconnects by itself says how far it was.
-            let last = request
-                .headers()
-                .get("last-event-id")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse().ok());
+            let last = named(request.headers(), "last-event-id").and_then(|v| v.parse().ok());
             let after = last.unwrap_or_else(|| number(request.uri().query(), "after"));
             events(sessions, &id, after)
         }
         Asked::Pile(id, pile) => {
-            let range = request
-                .headers()
-                .get(header::RANGE)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
+            let range = named(request.headers(), "range").map(str::to_owned);
             let sessions = Arc::clone(sessions);
             let Some(range) = range else {
                 return whole(sessions, id, pile).await;
@@ -217,20 +213,21 @@ async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Va
 pub(crate) async fn off<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
+    crate::model::pool::begin(work)
         .await
         .unwrap_or_else(|_| Err(ApiError::internal("the call failed inside the daemon")))
 }
 
-fn harnesses() -> Value {
+/// The harnesses, each with whether it can work here.
+fn known() -> Value {
     let env = Env::process();
-    let all: Vec<Value> = harness::all()
+    let all = harness::all();
+    let all: Vec<_> = all
         .iter()
         .map(|h| {
-            let ready = match h.ready(Place::Headless, &env) {
-                Ok(ready) => json!({ "ready": ready }),
-                Err(fault) => json!({ "fault": fault }),
-            };
+            let told = |ready| json!({ "ready": ready });
+            let ready = (h.ready(Place::Headless, &env))
+                .map_or_else(|fault| json!({ "fault": fault }), told);
             json!({
                 "id": h.id(),
                 "state": ready,

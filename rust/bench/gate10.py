@@ -15,6 +15,8 @@ and of a session's worker (a native session asking the same fake):
   order to its first request (process, boot, replay)  <= 60 ms
   resident memory, idle                               <= 25 MB
   resident memory while a reply streams               <= 40 MB
+  threads, idle and while 20 commands are waited for  <= 12, and at most 8 more
+  what a tool call costs beside its command           <= 25 ms, median (reply kept, judged, run, next request)
 
 Usage: python3 rust/bench/gate10.py [--binary rust/target/release/cdeck] [--requests 400] [--idle 30]
 Prints one table and exits non-zero when a budget is missed. Never touches ~/.cdeck or port 34317.
@@ -61,8 +63,27 @@ WORKER_REPLY = [
     frame("message_delta", {"delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 20}}),
     frame("message_stop", {}),
 ]
-# When a worker's request arrived, by `time.perf_counter`.
+# When a worker's request arrived and when its reply had gone out, by `time.perf_counter`.
 ASKED: list[float] = []
+REPLIED: list[float] = []
+# The commands that the next replies to a worker call, a list for each reply; words once there is none.
+CALLS: list[list[str]] = []
+WAITS = 20
+
+
+def calling(commands: list[str]) -> list[bytes]:
+    """A reply that calls the shell once for each command."""
+    calls = []
+    for index, command in enumerate(commands):
+        block = {"type": "tool_use", "id": f"toolu_{len(ASKED)}_{index}", "name": "shell", "input": {}}
+        given = {"type": "input_json_delta", "partial_json": json.dumps({"run": command})}
+        calls += [
+            frame("content_block_start", {"index": index, "content_block": block}),
+            frame("content_block_delta", {"index": index, "delta": given}),
+            frame("content_block_stop", {"index": index}),
+        ]
+    end = {"delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 20}}
+    return [WORKER_REPLY[0], *calls, frame("message_delta", end), WORKER_REPLY[-1]]
 
 
 class FakeServer(ThreadingHTTPServer):
@@ -84,15 +105,20 @@ class FakeAnthropic(BaseHTTPRequestHandler):
         worker = b'"tools"' in body
         if worker:
             ASKED.append(time.perf_counter())
+        reply = WORKER_REPLY if worker else [START, *([EVENT] * CHUNKS), STOP]
+        if worker and CALLS:
+            reply = calling(CALLS.pop(0))
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.send_header("transfer-encoding", "chunked")
         self.end_headers()
-        for piece in WORKER_REPLY if worker else [START, *([EVENT] * CHUNKS), STOP]:
+        for piece in reply:
             self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
             self.wfile.flush()
             time.sleep(CHUNK_GAP_S)
         self.wfile.write(b"0\r\n\r\n")
+        if worker:
+            REPLIED.append(time.perf_counter())
 
 
 def first_byte_ms(port: int) -> float:
@@ -128,6 +154,13 @@ def percentiles(samples: list[float]) -> tuple[float, float]:
 def rss_mb(pid: int) -> float:
     out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, check=True)
     return int(out.stdout.strip()) / 1024
+
+
+def threads(pid: int) -> int:
+    if sys.platform == "linux":
+        return len(os.listdir(f"/proc/{pid}/task"))
+    out = subprocess.run(["ps", "-M", "-p", str(pid)], capture_output=True, text=True, check=True)
+    return len(out.stdout.splitlines()) - 1
 
 
 def cpu_seconds(pid: int) -> float:
@@ -185,8 +218,8 @@ def worker_pid(session: str) -> int | None:
     return None
 
 
-def said_and_ended(home: Path, port: int, session: str, item: str) -> tuple[float, float]:
-    """Say one thing and wait for the turn's end: ms to the worker's request, and its peak MB meanwhile."""
+def said_and_ended(home: Path, port: int, session: str, item: str, measure=rss_mb) -> tuple[float, float]:  # noqa: ANN001
+    """Say one thing and wait for the turn's end: ms to the worker's request, and the most of a measure meanwhile."""
     asked_before, peak = len(ASKED), 0.0
     began = time.perf_counter()
     api(home, port, f"sessions/{session}/orders",
@@ -195,7 +228,7 @@ def said_and_ended(home: Path, port: int, session: str, item: str) -> tuple[floa
     while time.perf_counter() - began < 30:
         pid = pid or worker_pid(session)
         if pid and worker_pid(session) == pid:
-            peak = max(peak, rss_mb(pid))
+            peak = max(peak, measure(pid))
         now = api(home, port, f"sessions/{session}")["now"]
         if len(ASKED) > asked_before and now["state"] in ("idle", "failed"):
             if now["state"] == "failed":
@@ -224,13 +257,23 @@ def worker_rows(home: Path, port: int, upstream: int) -> list[tuple[str, str, st
     if pid is None:
         raise RuntimeError("the worker ended before it could be measured idle")
     time.sleep(1)
-    idle = rss_mb(pid)
+    idle, resting = rss_mb(pid), threads(pid)
     _, peak = said_and_ended(home, port, session, "two")
+    CALLS.append([f"sleep 1.{one}" for one in range(WAITS)])
+    _, waiting = said_and_ended(home, port, session, "three", threads)
+    first_call = len(ASKED)
+    CALLS.extend([f"echo {one}"] for one in range(WAITS))
+    said_and_ended(home, port, session, "four")
+    costs = [asked - replied for asked, replied in zip(ASKED[first_call + 1 :], REPLIED[first_call:])]
+    cost, _ = percentiles([ms * 1000 for ms in costs])
     api(home, port, f"sessions/{session}/orders", {"id": "end", "at": "terminal", "do": "end"})
     return [
         ("worker: order to request", f"{start_ms:.1f} ms", "<= 60 ms", start_ms <= 60),
         ("worker: resident, idle", f"{idle:.1f} MB", "<= 25 MB", idle <= 25),
         ("worker: resident, streaming", f"{peak:.1f} MB", "<= 40 MB", 0 < peak <= 40),
+        ("worker: threads, idle", str(resting), "<= 12", resting <= 12),
+        (f"worker: threads, {WAITS} waits", f"{waiting:.0f}", "<= idle + 8", waiting <= resting + 8),
+        ("worker: a tool call's cost", f"{cost:.1f} ms", "<= 25 ms", cost <= 25),
     ]
 
 

@@ -231,7 +231,7 @@ pub async fn run(
             () = cancel.cancelled() => {
                 // Said before the turn began, the thread itself stops it.
                 if let Some(talk) = talk {
-                    let _ = tokio::task::spawn_blocking(move || Talk::stop(&talk)).await;
+                    let _ = crate::model::pool::begin(move || Talk::stop(&talk)).await;
                 }
                 return None;
             }

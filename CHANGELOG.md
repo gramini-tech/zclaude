@@ -40,9 +40,11 @@ The program, its folder, its variables, its services and its extension are calle
 - Native waits for nothing on a thread. A command, a hook, an MCP server, a web page, a question and a member's answer are
   awaited side by side, and a stop reaches each of them at once, also one that comes before the command has begun. The
   sessions' processes, the daemon that looks after them and the other harnesses that it speaks to work the same way.
-- Native's own text holds the rules of good work in eight lines: the request's exact words, which reading counts where
-  there are two, neighbours read first, public names kept, new things put where callers look already, a few short
-  tests in the request's words. They were told in up to ten pieces of 2,000 tokens each when their subject came up;
+  The log is no exception: a line is written at once, and the disk is waited for, off the threads that serve, before
+  anything follows from what the line says. The compiler holds that order, a lint in the commit hook finds a wait that
+  would hold a thread, and a build for tests stops at a long read or a program run where others need the thread.
+- Native's own text holds the rules of good work in a few lines: the request's exact words, which reading counts where
+  there are two, neighbours read first, public names kept, a few short tests in the request's words. They were told in up to ten pieces of 2,000 tokens each when their subject came up;
   now only those of special subjects (data, security, hardware and the like) are.
 - Native reads its own change before a commit and at the end of a turn, for what an agent leaves behind: a comment that
   tells the change or says the code again, a value written several times, a machine's own path, an option or a document

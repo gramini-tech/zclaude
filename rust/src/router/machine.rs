@@ -14,6 +14,7 @@ use crate::model::credentials::{self, Login, SystemSecurity};
 use crate::model::env::Env;
 use crate::model::lock;
 use crate::model::paths::Home;
+use crate::model::pool::{beside, in_place};
 use crate::model::registry::{Profile, Registry};
 use crate::model::tiers::{Tier, Tiers};
 use crate::model::usage::{Observed, ObservedWindow, UsageCache};
@@ -325,17 +326,6 @@ pub struct Machine {
 /// A token this close to its expiry is read afresh (the renewal may have replaced it).
 const TOKEN_MARGIN_MS: f64 = 60_000.0;
 
-/// Run blocking work (a file, a subprocess) from async code without stalling a
-/// runtime worker: `block_in_place` on the daemon's multi-thread runtime.
-fn blocking<T>(work: impl FnOnce() -> T) -> T {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
-            tokio::task::block_in_place(work)
-        }
-        _ => work(),
-    }
-}
-
 /// A reading is written when a window moved by this many points (Node's `OBSERVE_STEP`)...
 const OBSERVE_STEP: f64 = 1.0;
 /// ...or this long after the last write (Node's `OBSERVE_MS`).
@@ -517,7 +507,7 @@ impl Machine {
             (driver(profile.provider).billing(&Value::Null), serves)
         };
         let signed_out = state.is_some_and(|s| SIGNED_OUT.contains(&s))
-            || blocking(|| self.keeper().signed_out(registry, profile));
+            || in_place(|| self.keeper().signed_out(registry, profile));
         AccountState {
             name: profile.name.clone(),
             provider: profile.provider,
@@ -812,7 +802,7 @@ impl Machine {
         if unread && (key.is_none() || !had_none) {
             return false;
         }
-        let read = blocking(|| crate::service::models::read(&self.home, &self.env, key, false));
+        let read = in_place(|| crate::service::models::read(&self.home, &self.env, key, false));
         let Some(zai) = read.into_iter().find(|c| c.provider == "zai") else {
             return false;
         };
@@ -855,7 +845,7 @@ impl Machine {
         }
         let url = self.env.pick("CDECK_MODELS_URL");
         let url = url.unwrap_or(keyed::models::SOURCE);
-        if let Err(why) = blocking(|| keyed::models::refresh(&self.home, url, now)) {
+        if let Err(why) = in_place(|| keyed::models::refresh(&self.home, url, now)) {
             tracing::warn!(%why, "the models' prices and limits were not read");
         }
     }
@@ -872,7 +862,7 @@ impl Machine {
                 Ok(Vec::new())
             } else {
                 Logins::access(self, profile.provider, Some(&profile.name))
-                    .and_then(|at| blocking(|| driver(profile.provider).catalog(&at)))
+                    .and_then(|at| in_place(|| driver(profile.provider).catalog(&at)))
             };
             let mut models = match listed {
                 Ok(models) => models,
@@ -925,7 +915,7 @@ impl Machine {
         let room: HashMap<String, bool> = crate::harness::agent::logins::read(&self.home, &machine)
             .into_iter()
             .map(|login| {
-                let has = blocking(|| login.has_room());
+                let has = in_place(|| login.has_room());
                 (login.profile, has)
             })
             .collect();
@@ -994,7 +984,7 @@ impl Logins for Machine {
                 .copied()
                 .filter(|_| *at == self.registry_changed())
         };
-        seen.or_else(|| blocking(|| self.registry().get(profile).map(|p| p.provider)))
+        seen.or_else(|| in_place(|| self.registry().get(profile).map(|p| p.provider)))
     }
 
     fn token(&self, profile: &str) -> Result<String, String> {
@@ -1016,7 +1006,7 @@ impl Logins for Machine {
         if let Some(token) = cached {
             return Ok(token);
         }
-        let (token, expires) = blocking(|| self.read_token(profile))?;
+        let (token, expires) = in_place(|| self.read_token(profile))?;
         if expires.is_some_and(|at| at <= now) {
             return Err(format!(
                 "{profile}'s token has expired; its renewal will refresh it"
@@ -1067,7 +1057,7 @@ impl Logins for Machine {
             _ => {
                 let registry = self.registry();
                 let profile = Self::profile_of(&registry, provider, profile)?;
-                blocking(|| self.keeper().access(&registry, &profile))
+                in_place(|| self.keeper().access(&registry, &profile))
             }
         }
     }
@@ -1075,7 +1065,7 @@ impl Logins for Machine {
     fn again(&self, provider: ProviderId, profile: Option<&str>, refused: &str) -> bool {
         let registry = self.registry();
         Self::profile_of(&registry, provider, profile)
-            .is_ok_and(|profile| blocking(|| self.keeper().again(&registry, &profile, refused)))
+            .is_ok_and(|profile| in_place(|| self.keeper().again(&registry, &profile, refused)))
     }
 
     /// Z.ai's selectors (`latest`, `latest:fast`) resolve through its catalogue.
@@ -1155,7 +1145,7 @@ impl Logins for Machine {
             seen.insert(key.clone(), (now, five, weekly));
         }
         let home = self.home.clone();
-        std::thread::spawn(move || {
+        beside(move || {
             let _ = crate::model::usage::observe(&home, &key, &reading);
         });
     }

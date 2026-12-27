@@ -205,7 +205,7 @@ async fn a_rule_is_held_by_its_sign_also_in_a_window_that_goes_without_its_words
         "Never build the world.",
         "sign: make world\nfrom: you\nrefuse: yes",
     );
-    rig.restart();
+    rig.restart_after(vec![]);
     rig.say("go").await;
     let request: Value = serde_json::from_str(&rig.requests()[0]).unwrap();
     let system = request["system"].to_string();

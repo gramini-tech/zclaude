@@ -343,7 +343,7 @@ async fn work(
     inner: &mut turn::Loop,
     open: &mut Option<(CallId, Ask)>,
     wakes: &mut wake::Wakes,
-    journal: &Journal,
+    journal: &Arc<Journal>,
     cancel: &Mutex<Cancel>,
     wished: &AtomicBool,
 ) -> Result<(), LogError> {
@@ -557,7 +557,7 @@ fn keep(cx: &tools::Cx, ask: &AskId, value: &Value) {
 impl Running for AtWork {
     fn command<'a>(&'a mut self, order: &'a Order) -> BoxFuture<'a, Option<Result<(), Refused>>> {
         Box::pin(async move {
-            match self.commands.take(order) {
+            match self.commands.take(order).await {
                 Ok(Left::Prompt) => None,
                 Ok(Left::Nothing) => Some(Ok(())),
                 Ok(Left::Order(what)) => {

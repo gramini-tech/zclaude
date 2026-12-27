@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::pool::begin;
 use crate::router::machine::Machine;
 use crate::router::server::Router;
 
@@ -52,7 +53,7 @@ pub async fn run(router: Arc<Router>, machine: Arc<Machine>, home: Home, watchin
         }
         let reader = Arc::clone(&machine);
         let mut due = None;
-        if let Ok(snapshot) = tokio::task::spawn_blocking(move || reader.snapshot()).await {
+        if let Ok(snapshot) = begin(move || reader.snapshot()).await {
             let now = crate::model::time::now_ms().unsigned_abs();
             let mut view = {
                 let mut routing = router
@@ -148,7 +149,7 @@ async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
         let whole = tick.is_multiple_of(720);
         if whole || tick.is_multiple_of(10) {
             let wake = Arc::clone(&router.rerank);
-            tokio::task::spawn_blocking(move || {
+            begin(move || {
                 let mut came = reader.refresh_catalogues(!whole);
                 reader.refresh_model_facts();
                 came |= reader.refresh_account_models(!whole);
@@ -165,7 +166,7 @@ async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
                 crate::model::env::Env::process(),
                 Arc::clone(&router.rerank),
             );
-            tokio::task::spawn_blocking(move || {
+            begin(move || {
                 crate::ops::usage::poll_for_ranking(&home_now, &env_now);
                 wake.notify_one();
             });
@@ -180,7 +181,7 @@ async fn keep(router: Arc<Router>, machine: Arc<Machine>, home: Home) {
             .changed();
         let file = home.router_dir().join("affinity.json");
         let saver = Arc::clone(&machine);
-        let _ = tokio::task::spawn_blocking(move || {
+        let _ = begin(move || {
             if let Some(text) = bindings {
                 crate::router::affinity::write(&file, &text);
             }

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::Loop;
+use crate::model::pool::begin;
 use crate::native::boot::Boot;
 use crate::native::facts::{self, Here, Sources};
 use crate::native::tools::Cx;
@@ -25,16 +26,16 @@ impl Loop {
         let unheard = if unread.is_empty() {
             None
         } else {
-            self.unheard()?
+            self.unheard().await?
         };
         let (boot, cx) = (Arc::clone(&self.boot), self.cx.clone());
         let (served, ran) = (self.served.clone(), std::mem::take(&mut self.ran));
-        let used = self.room().map(|room| self.size() * 100 / room.max(1));
+        let used = self.used();
         let told = self.window.told().clone();
         let of = Arc::clone(&boot);
         let now = cx.blocking(move |cx| reread(&of, cx)).await;
         let given = prompt::attached_to_all(&unread, &now.skills, &cx).await;
-        let news = tokio::task::spawn_blocking(move || {
+        let news = begin(move || {
             let here = Here {
                 boot: &boot,
                 cx: &cx,
@@ -52,15 +53,20 @@ impl Loop {
         for body in news.into_iter().chain(given).chain(unheard) {
             self.journal.append(body)?;
         }
-        self.catch_up()
+        self.catch_up().await
+    }
+
+    /// How much of the window is used, in percent.
+    fn used(&self) -> Option<u64> {
+        self.room().map(|room| self.size() * 100 / room.max(1))
     }
 
     /// Name the children at work when the person has said something: they have not heard it.
-    fn unheard(&self) -> Result<Option<Body>, LogError> {
+    async fn unheard(&self) -> Result<Option<Body>, LogError> {
         if self.journal.children_at_work().is_empty() {
             return Ok(None);
         }
-        let events = self.journal.events()?;
+        let events = self.journal.history().await?;
         let names = team::at_work(&live(&events)).into_iter();
         let names: Vec<String> = names
             .map(|(id, outcome, _)| format!("{id} ({outcome})"))

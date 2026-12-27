@@ -238,13 +238,13 @@ impl Lead {
     }
 
     /// What was said and is in no prompt yet, and the event that has the last of it.
-    fn waiting_to_go(&self) -> Result<Option<(u64, Vec<Block>)>, LogError> {
+    async fn waiting_to_go(&self) -> Result<Option<(u64, Vec<Block>)>, LogError> {
         let waits = self.journal.unanswered();
         if waits.is_empty() {
             return Ok(None);
         }
         let mut found: Option<(u64, Vec<Block>)> = None;
-        for event in self.journal.events()? {
+        for event in self.journal.history().await? {
             if let Body::Said { id, content, .. } = event.body
                 && event.seq > self.sent
                 && waits.contains(&id)
@@ -284,7 +284,7 @@ impl Lead {
         if self.turn.is_some() {
             return Ok(false);
         }
-        let Some((upto, content)) = self.waiting_to_go()? else {
+        let Some((upto, content)) = self.waiting_to_go().await? else {
             return Ok(false);
         };
         self.sent = upto;
@@ -294,10 +294,7 @@ impl Lead {
             self.journal.end(Some(upto), TurnEnd::Failed(fault))?;
             return Ok(false);
         }
-        let Some(client) = &self.client else {
-            return Ok(false);
-        };
-        let Some(session) = &self.session else {
+        let (Some(client), Some(session)) = (&self.client, &self.session) else {
             return Ok(false);
         };
         let mut blocks = super::updates::prompt(

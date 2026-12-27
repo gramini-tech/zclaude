@@ -108,7 +108,7 @@ impl World {
 
     async fn leave(&mut self) {
         let taken = self.taken.take().unwrap();
-        tokio::task::spawn_blocking(move || taken.leave())
+        crate::model::pool::begin(move || taken.leave())
             .await
             .unwrap();
     }
@@ -154,7 +154,7 @@ impl World {
         more["cwd"] = json!(self.machine.work());
         more["transcript_path"] = json!(self.record(uuid));
         let at = self.at.clone();
-        let said = tokio::task::spawn_blocking(move || door::call(&at, more));
+        let said = crate::model::pool::begin(move || door::call(&at, more));
         String::from_utf8(said.await.unwrap().unwrap()).unwrap()
     }
 

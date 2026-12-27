@@ -5,13 +5,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::watch;
 
 use super::{Given, Open, Sessions, answer_of, locked};
 use crate::model::api::{ApiError, Reply};
 use crate::native::team::{self, Start};
-use crate::session::container::{NONE, Room};
 use crate::session::event::{Author, Body, Opened};
 use crate::session::ids::{AskId, SessionId};
 use crate::session::log;
@@ -40,35 +39,12 @@ impl Sessions {
 
     /// Open a child of `parent`, on the word of the parent's worker.
     pub async fn open_child(self: &Arc<Self>, parent: &SessionId, mut start: Start) -> Reply {
-        let from = self.opened(parent)?;
-        if from.parent.is_some() {
-            return Err(ApiError::invalid("a child starts no children"));
-        }
-        let placed = self.placed(parent, &start)?;
+        let (of, asked) = (parent.clone(), start.clone());
+        let (from, placed) = self.beside(move |all| all.place(&of, &asked)).await?;
         start.brief.up_to.clone_from(&placed.up_to);
         self.let_the_first_go(parent, &start.id, &placed.tier).await;
-        let sessions = Arc::clone(self);
-        super::http::off(move || {
-            let mut opened = sessions.open(Open {
-                id: start.id,
-                cwd: from.cwd,
-                from: None,
-                harness: Some(from.harness),
-                profile: from.profile,
-                tier: Some(placed.tier.clone()),
-                room: Room::read(&sessions.home, &from.id),
-                // Never one of its own where the parent has none.
-                image: Some(from.image.unwrap_or_else(|| NONE.to_owned())),
-                path: from.path,
-                set: start.set.into_iter().collect(),
-                born: Some((from.id, start.brief)),
-            })?;
-            if let Some(opened) = opened.as_object_mut() {
-                opened.insert("placed".to_owned(), json!(placed));
-            }
-            Ok(opened)
-        })
-        .await
+        self.beside(move |all| all.open_placed(from, start, &placed))
+            .await
     }
 
     async fn let_the_first_go(&self, parent: &SessionId, child: &SessionId, tier: &str) {
@@ -100,8 +76,25 @@ impl Sessions {
         self: &Arc<Self>,
         parent: &SessionId,
         child: &SessionId,
-        mut given: Given,
+        given: Given,
     ) -> Reply {
+        let (of, id) = (parent.clone(), child.clone());
+        let given = self
+            .beside(move |all| all.for_child(&of, &id, given))
+            .await?;
+        let by = Author::Session {
+            session: parent.clone(),
+        };
+        answer_of(self.order(child, by, given).await?)
+    }
+
+    /// The order as the child is to have it.
+    fn for_child(
+        &self,
+        parent: &SessionId,
+        child: &SessionId,
+        mut given: Given,
+    ) -> Result<Given, ApiError> {
         if self.opened(child)?.parent.as_ref() != Some(parent) {
             return Err(ApiError::not_found(format!("There is no child {child}.")));
         }
@@ -114,10 +107,7 @@ impl Sessions {
                 ));
             }
         }
-        let by = Author::Session {
-            session: parent.clone(),
-        };
-        answer_of(self.order(child, by, given).await?)
+        Ok(given)
     }
 
     /// What a parent's words answer to the question `ask` of its child. A permission is not its to

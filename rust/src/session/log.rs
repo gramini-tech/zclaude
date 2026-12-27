@@ -11,6 +11,7 @@ use super::ids::SessionId;
 use super::pile::Piles;
 use crate::harness::Place;
 use crate::model::paths::Home;
+use crate::model::pool;
 
 pub const LOG: &str = "log.jsonl";
 const LOCK: &str = "writer.lock";
@@ -74,6 +75,7 @@ impl Writer {
         let mut writer = Self::attach(dir, &opened.id)?;
         if writer.next == 1 {
             writer.append(Body::Opened(opened))?;
+            writer.file.sync_data()?;
         }
         Ok(writer)
     }
@@ -112,8 +114,10 @@ impl Writer {
         })
     }
 
-    /// Write what happened. It is out of this process when this returns, and on the disk when it
-    /// is something that must not be lost ([`Body::is_synced`]).
+    /// Write what happened. It is out of this process when this returns; [`Journal::settled`] waits
+    /// for the disk.
+    ///
+    /// [`Journal::settled`]: super::journal::Journal::settled
     pub fn append(&mut self, body: Body) -> Result<Event, LogError> {
         self.append_timed(body, None)
     }
@@ -138,14 +142,7 @@ impl Writer {
         let mut line = serde_json::to_vec(&event).map_err(io::Error::other)?;
         line.push(b'\n');
         let start = self.file.stream_position()?;
-        let wrote = self.file.write_all(&line).and_then(|()| {
-            if event.body.is_synced() {
-                self.file.sync_data()
-            } else {
-                Ok(())
-            }
-        });
-        if let Err(error) = wrote {
+        if let Err(error) = self.file.write_all(&line) {
             // A full disk may leave half a line: take it back, so that the log stays whole and the
             // event did not happen.
             let _ = self.file.set_len(start);
@@ -154,6 +151,11 @@ impl Writer {
         }
         self.next += 1;
         Ok(event)
+    }
+
+    /// The log itself, for whoever waits until it is on the disk.
+    pub fn file(&self) -> Result<File, LogError> {
+        Ok(self.file.try_clone()?)
     }
 
     /// Say that the session is at work in `place`, until this writer is gone.
@@ -252,6 +254,7 @@ pub fn read(home: &Home, id: &SessionId, after: u64) -> Result<Vec<Event>, LogEr
 }
 
 fn read_file(path: &Path, after: u64) -> Result<Vec<Event>, LogError> {
+    pool::holds_its_thread();
     let mut tail = Tail::after(path.to_owned(), after)?;
     let mut events = Vec::new();
     while let Some(event) = tail.event()? {

@@ -55,7 +55,7 @@ pub async fn keep(links: Arc<Links>, router: Arc<Router>) {
             stamp = now;
             asked = Instant::now();
             let of = Arc::clone(&links);
-            let read = tokio::task::spawn_blocking(move || of.read()).await;
+            let read = crate::model::pool::begin(move || of.read()).await;
             match read {
                 Ok(read) => links.set(read, &router),
                 Err(error) => tracing::error!(%error, "the list of machines was not read"),

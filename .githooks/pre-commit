@@ -27,6 +27,8 @@ if [ -n "$staged_rust" ]; then
     # shellcheck disable=SC2086
     rustfmt --edition 2024 --check $rs_files
   fi
+  # What waits in the core is awaited, and holds no thread.
+  python3 scripts/async-core.py
   # Complexity, size and structure, beside clippy: no new breach, and the ledger of the old ones only shrinks.
   python3 scripts/quality.py check & quality=$!
   cargo clippy --manifest-path rust/Cargo.toml --all-targets --quiet -- -D warnings
@@ -38,6 +40,9 @@ fi
 # The gate itself: one planted breach of each kind is still caught.
 if printf '%s\n' "$staged" | grep -qxE 'scripts/quality\.py|rust/(bca|rustqual)\.toml'; then
   python3 scripts/quality.py selftest
+fi
+if printf '%s\n' "$staged" | grep -qxF scripts/async-core.py; then
+  python3 scripts/async-core.py selftest
 fi
 if printf '%s\n' "$staged" | grep -qxF scripts/proofs.py; then
   python3 scripts/proofs.py selftest

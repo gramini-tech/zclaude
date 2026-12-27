@@ -2,11 +2,16 @@
 //! the person said stays word for word, the last stretch stays as it was, and a summary stands
 //! for the rest, beside the model's own words and what it did. The log keeps everything.
 
+use std::ops::ControlFlow;
+
+use super::cancel::Cancel;
+use super::drive::{Drive, Request};
+use super::model::NoReply;
 use std::collections::BTreeSet;
 
 use course::course;
 
-use super::window::{Message, Role, carried_out, fact, weight, words};
+use super::window::{Message, Role, Window, carried_out, fact, weight, words};
 use crate::session::event::{Body, Event, calls};
 use crate::session::handoff::{numbered, said_until};
 use crate::session::reading::{Glance, Item};
@@ -159,6 +164,28 @@ fn standing(events: &[&Event]) -> String {
         ));
     }
     out.join("\n\n")
+}
+
+/// Ask for a summary, once more when nothing came. None when the model has none to give; a break
+/// when it was stopped.
+pub async fn summary<'a>(
+    drive: &mut Drive,
+    window: &mut Window,
+    request: impl Fn() -> Request<'a>,
+    cancel: &Cancel,
+) -> ControlFlow<(), Option<String>> {
+    for _ in 0..2 {
+        match drive.quietly(window, &request(), cancel).await {
+            Ok(Some(summary)) => return ControlFlow::Continue(Some(summary)),
+            Ok(None) => {}
+            Err(NoReply::Cancelled(_)) => return ControlFlow::Break(()),
+            Err(NoReply::TooLong | NoReply::Program(_)) => break,
+            Err(NoReply::Failed(fault)) => {
+                tracing::warn!(%fault, "no summary of the conversation");
+            }
+        }
+    }
+    ControlFlow::Continue(None)
 }
 
 #[cfg(test)]

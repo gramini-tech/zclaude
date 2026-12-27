@@ -13,6 +13,7 @@ use crate::harness::plan::{PlanProgram, Reach, Wanted};
 use crate::harness::{Delta, DeltaOf, Live};
 use crate::session::event::{Fault, Kept};
 use crate::session::ids::{CallId, ItemId, RequestId};
+use crate::session::journal::OnDisk;
 
 /// Who is to answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,13 +37,16 @@ pub struct Request<'a> {
     pub why: Option<&'static str>,
     pub item: ItemId,
     pub id: RequestId,
+    /// What it asks about cannot be lost any more.
+    pub on_disk: OnDisk,
 }
 
 impl<'a> Request<'a> {
     /// The next one of a turn.
     #[must_use]
-    pub fn new(wish: &'a Wish, size: u64, limit: u64) -> Self {
+    pub fn new(wish: &'a Wish, size: u64, limit: u64, on_disk: OnDisk) -> Self {
         Self {
+            on_disk,
             wish,
             size,
             limit,
@@ -195,8 +199,9 @@ impl Drive {
         window: &mut Window,
         request: &Request<'_>,
         cancel: &Cancel,
-    ) -> Result<Reply, NoReply> {
-        self.ask(window, request, &Live::default(), cancel).await
+    ) -> Result<Option<String>, NoReply> {
+        let reply = self.ask(window, request, &Live::default(), cancel).await?;
+        Ok(super::turn::text_of(&reply.parts))
     }
 
     /// Start the plan's program, where it left off if it was there before.

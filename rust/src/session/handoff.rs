@@ -70,9 +70,13 @@ pub fn left_by(from: &Opened, events: &[Event]) -> Vec<Body> {
     out
 }
 
-/// A wake, for a harness that has none: what it was for stays on the list.
+/// A wake of the old session's for the new one. Where that `can` not wake, what it was for stays
+/// on the list.
 #[must_use]
-pub fn listed(later: Later) -> Body {
+pub fn wake(later: Later, can: bool) -> Body {
+    if can {
+        return Body::Later(later);
+    }
     let what = match later.check {
         None => String::new(),
         Some(check) => format!(" (once `{check}` succeeds)"),

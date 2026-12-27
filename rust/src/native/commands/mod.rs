@@ -155,7 +155,7 @@ impl Commands {
     }
 
     /// Answer `order` if it calls something up.
-    pub fn take(&mut self, order: &Order) -> Result<Left, Refused> {
+    pub async fn take(&mut self, order: &Order) -> Result<Left, Refused> {
         let Some(line) = Line::of(order, &self.at.cx.journal) else {
             return Ok(Left::Prompt);
         };
@@ -166,7 +166,7 @@ impl Commands {
             return Ok(Left::Nothing);
         }
         match find(&line.name) {
-            Some(row) => self.answer(&line, row).map_err(unwritten),
+            Some(row) => self.answer(&line, row).await.map_err(unwritten),
             None => Ok(self.unknown(&line)),
         }
     }
@@ -184,7 +184,7 @@ impl Commands {
         Left::Nothing
     }
 
-    fn answer(&mut self, line: &Line, row: &Row) -> Result<Left, LogError> {
+    async fn answer(&mut self, line: &Line, row: &Row) -> Result<Left, LogError> {
         let (at, rest) = (self.at.clone(), line.rest.clone());
         match row.does {
             Does::There(how) => at.say(line, how),
@@ -196,8 +196,8 @@ impl Commands {
                 at.say(line, "The conversation is being folded up.");
                 return Ok(Left::Order(What::Compact));
             }
-            Does::Set(key) => return settings::set(&at, line, key),
-            Does::Goal => return set_goal(&at, line),
+            Does::Set(key) => return settings::set(&at, line, key).await,
+            Does::Goal => return set_goal(&at, line).await,
         }
         Ok(Left::Nothing)
     }
@@ -209,7 +209,7 @@ impl Commands {
         tokio::spawn(async move {
             at.cx.gate.laws().fence.ready().await;
             let (on, rest) = (at.clone(), line.rest.clone());
-            let made = tokio::task::spawn_blocking(move || report(&on, &rest)).await;
+            let made = crate::model::pool::begin(move || report(&on, &rest)).await;
             let broke = |_| Err("This could not be put together; the log says why.".to_owned());
             at.show(&line, made.unwrap_or_else(broke));
             locked(&open).remove(&line.id);
@@ -240,9 +240,10 @@ fn rename(at: &At, line: &Line) -> Result<(), LogError> {
     Ok(())
 }
 
-fn set_goal(at: &At, line: &Line) -> Result<Left, LogError> {
+async fn set_goal(at: &At, line: &Line) -> Result<Left, LogError> {
     let journal = &at.cx.journal;
-    let said = goal::said(&line.rest, &live(&journal.events()?));
+    let events = journal.history().await?;
+    let said = goal::said(&line.rest, &live(&events));
     let (body, text) = match said {
         goal::Said::Show(text) => (None, Some(text)),
         goal::Said::End(body, text) => (Some(body), Some(text)),

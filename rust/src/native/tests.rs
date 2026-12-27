@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::harness::{Live, Models};
 use crate::model::paths::Home;
-use crate::model::testkit::{Answer, Requests, http_server};
+use crate::model::testkit::{Answer, Requests, Seen, http_server};
 use crate::native::tools::testkit::held;
 use crate::session::event::{Author, Was};
 use crate::session::ids::{ItemId, OrderId, RequestId, SessionId};
@@ -25,6 +25,7 @@ mod held;
 mod later;
 mod opinion;
 mod plan;
+mod stall;
 mod task;
 
 /// What only a request that checks a final message holds.
@@ -37,6 +38,8 @@ const CHILDREN: &str = "/children";
 #[derive(Clone)]
 enum Says {
     Words(&'static str),
+    /// The same once there is a file `open` in this folder; it is told by a file of its own.
+    Once(PathBuf, &'static str),
     Call(&'static str, Value),
     /// Several in one reply.
     Calls(Vec<(&'static str, Value)>),
@@ -56,7 +59,7 @@ fn blocks(says: &Says) -> Result<Vec<(Value, Value)>, Answer> {
         )
     };
     match says {
-        Says::Words(text) => Ok(vec![(
+        Says::Words(text) | Says::Once(_, text) => Ok(vec![(
             json!({"type":"text","text":""}),
             json!({"type":"text_delta","text":text}),
         )]),
@@ -114,6 +117,27 @@ struct Rig {
     orders: u32,
 }
 
+type Script = Mutex<VecDeque<Says>>;
+
+fn replied(request: &Seen, script: &Script, checks: &Script) -> Answer {
+    if request.body.contains(CHECK) {
+        let next = checks.lock().unwrap().pop_front();
+        let none = Says::Call("record_claims", json!({ "claims": [] }));
+        return stream(&next.unwrap_or(none));
+    }
+    if request.target.contains(CHILDREN) {
+        return Answer::status(200, "{}");
+    }
+    let next = script.lock().unwrap().pop_front();
+    if let Some(Says::Once(at, _)) = &next {
+        std::fs::write(at.join("model"), "").unwrap();
+        while !at.join("open").exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    stream(&next.unwrap_or(Says::Words("done")))
+}
+
 impl Rig {
     /// A session whose model says `script`, and "done" once that is over.
     fn new(script: Vec<Says>) -> Self {
@@ -149,18 +173,7 @@ impl Rig {
         let script = Mutex::new(VecDeque::from(script));
         let checks: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let of_claims = Arc::clone(&checks);
-        let (base, seen) = http_server(move |request| {
-            if request.body.contains(CHECK) {
-                let next = of_claims.lock().unwrap().pop_front();
-                let none = Says::Call("record_claims", json!({ "claims": [] }));
-                return stream(&next.unwrap_or(none));
-            }
-            if request.target.contains(CHILDREN) {
-                return Answer::status(200, "{}");
-            }
-            let next = script.lock().unwrap().pop_front();
-            stream(&next.unwrap_or(Says::Words("done")))
-        });
+        let (base, seen) = http_server(move |request| replied(request, &script, &of_claims));
         let journal = Arc::new(Journal::resume(&home, &"s".into()).unwrap());
         let mut rig = Self {
             dir,
@@ -200,11 +213,6 @@ impl Rig {
         self.running = Some(begin(start, Keeper::Here).unwrap_or_else(|f| panic!("{f}")));
     }
 
-    /// The worker ends and another one goes on.
-    fn restart(&mut self) {
-        self.restart_after(vec![]);
-    }
-
     /// Start again with what was logged while nothing ran.
     fn restart_after(&mut self, logged: Vec<Body>) {
         self.running = None;
@@ -224,6 +232,10 @@ impl Rig {
     }
 
     fn order(&mut self, what: What) -> Result<(), Refused> {
+        held(self.ordered(what))
+    }
+
+    async fn ordered(&mut self, what: What) -> Result<(), Refused> {
         self.orders += 1;
         let order = Order {
             id: OrderId(format!("o{}", self.orders)),
@@ -232,11 +244,11 @@ impl Rig {
         };
         let running = self.running.as_mut().unwrap();
         // As a worker carries it out.
-        if let Some(done) = held(running.command(&order)) {
+        if let Some(done) = running.command(&order).await {
             return done;
         }
         assert_eq!(self.journal.take(&order), Ok(Taken::New));
-        held(running.order(&order))
+        running.order(&order).await
     }
 
     /// Wait until nothing is left to do and `seen` requests were made.
@@ -257,7 +269,7 @@ impl Rig {
     async fn say(&mut self, text: &str) {
         let before = self.seen.lock().unwrap().len();
         let content = vec![Block::text(text)];
-        self.order(What::Say { content }).unwrap();
+        self.ordered(What::Say { content }).await.unwrap();
         self.quiet(before + 1).await;
     }
 
@@ -269,10 +281,8 @@ impl Rig {
     /// The requests of the conversation as they were sent, without their cache marks.
     fn requests(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
-        let plain = |r: &crate::model::testkit::Seen| r.body.replace(window::MARK, "}");
-        let is_ours = |r: &&crate::model::testkit::Seen| {
-            !r.body.contains(CHECK) && !r.target.contains(CHILDREN)
-        };
+        let plain = |r: &Seen| r.body.replace(window::MARK, "}");
+        let is_ours = |r: &&Seen| !r.body.contains(CHECK) && !r.target.contains(CHILDREN);
         let ours = seen.iter().filter(is_ours);
         ours.map(plain).collect()
     }
@@ -319,7 +329,7 @@ async fn killed_while_it_asks() -> Rig {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     std::fs::write(&log, then).unwrap();
-    rig.restart();
+    rig.restart_after(vec![]);
     rig
 }
 
@@ -395,7 +405,7 @@ async fn each_request_starts_with_the_one_before_also_after_a_restart() {
         Says::Call("shell", json!({"run":"cat a.txt"})),
     ]);
     rig.say("make a file").await;
-    rig.restart();
+    rig.restart_after(vec![]);
     rig.say("and show it").await;
     assert_eq!(rig.end(), TurnEnd::Done);
     let requests = rig.requests();
@@ -484,7 +494,7 @@ async fn each_request_says_its_size_as_the_model_last_counted_it() {
     rig.say(&"word ".repeat(3_000)).await;
     let sizes: Vec<u64> = {
         let seen = rig.seen.lock().unwrap();
-        let of = |r: &crate::model::testkit::Seen| r.header("x-cdeck-size")?.parse().ok();
+        let of = |r: &Seen| r.header("x-cdeck-size")?.parse().ok();
         seen.iter().filter_map(of).collect()
     };
     assert_eq!(sizes.len(), 2, "{sizes:?}");
@@ -538,7 +548,7 @@ async fn folding_up_that_comes_to_nothing_is_over_and_said_to_be() {
     assert_eq!(folds(&rig), [Body::Folding { off: true }]);
     // The worker went away in the middle of it.
     rig.journal.append(Body::Folding { off: false }).unwrap();
-    rig.restart();
+    rig.restart_after(vec![]);
     rig.quiet(0).await;
     assert!(!rig.journal.is_folding(), "{:?}", folds(&rig));
 }
@@ -589,7 +599,7 @@ async fn the_end_of_a_background_command_wakes_the_model_and_a_lost_one_is_said(
     while rig.end() != TurnEnd::Done || asked(&rig) < 5 || !rig.journal.unanswered().is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    rig.restart();
+    rig.restart_after(vec![]);
     rig.say("how is it?").await;
     assert!(
         rig.last_words()
@@ -691,7 +701,7 @@ async fn hooks_are_heard_at_each_moment_of_a_turn() {
     assert_eq!(rig.end(), TurnEnd::Done);
     assert!(!rig.last_words().contains("forbidden"));
     // A session that goes on hears the same words only once.
-    rig.restart();
+    rig.restart_after(vec![]);
     rig.say("and now").await;
     assert_eq!(rig.last_words().matches("the house has rules").count(), 1);
     rig.order(What::End).unwrap();
@@ -719,7 +729,7 @@ async fn what_a_project_brings_waits_for_a_yes() {
     rig.say("again").await;
     assert!(rig.last_words().contains("the project says no"));
     // The same question is not asked again.
-    rig.restart();
+    rig.restart_after(vec![]);
     assert_eq!(rig.journal.now().asks, vec![]);
 }
 
@@ -782,7 +792,7 @@ async fn the_model_and_its_effort_follow_what_was_set_last() {
     rig.say("two").await;
     assert_eq!(asked(&rig), (json!("T1"), json!({ "effort": "max" })));
     // Another worker knows it from the log.
-    rig.restart();
+    rig.restart_after(vec![]);
     rig.say("three").await;
     assert_eq!(asked(&rig), (json!("T1"), json!({ "effort": "max" })));
 }

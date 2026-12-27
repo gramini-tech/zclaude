@@ -3,6 +3,7 @@
 //! the wake's own id, so it comes once, also after a restart; one that was missed comes late.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::cancel::Cancel;
@@ -201,7 +202,7 @@ fn is_for_room(later: &Later) -> bool {
 
 /// A turn ends as `how`: one that no account had room for goes on by itself once one may have it,
 /// and any other end leaves nothing to wait for. A child's is over: its parent has the answer.
-pub fn for_room(journal: &Journal, how: &mut TurnEnd) -> Result<(), LogError> {
+pub async fn for_room(journal: &Arc<Journal>, how: &mut TurnEnd) -> Result<(), LogError> {
     for later in journal.laters().iter().filter(|later| is_for_room(later)) {
         journal.append(Body::Woke {
             later: later.id.clone(),
@@ -219,7 +220,7 @@ pub fn for_room(journal: &Journal, how: &mut TurnEnd) -> Result<(), LogError> {
         "It goes on by itself at {}, when an account may have room again. Stop calls that off.",
         crate::model::time::local_clock(due_ms, now_ms())
     );
-    let events = journal.events()?;
+    let events = journal.history().await?;
     let laters = events.iter().filter(|e| matches!(e.body, Body::Later(_)));
     journal.append(Body::Later(Later {
         id: ItemId(format!("{ROOM}{}", laters.count() + 1)),

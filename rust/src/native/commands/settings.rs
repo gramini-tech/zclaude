@@ -26,10 +26,10 @@ fn choices(field: &Field) -> Vec<Block> {
     vec![reports::pairs(&field.label, "", rows)]
 }
 
-pub fn set(at: &At, line: &Line, key: &'static str) -> Result<Left, LogError> {
+pub async fn set(at: &At, line: &Line, key: &'static str) -> Result<Left, LogError> {
     let fields = options::fields();
     if line.rest.is_empty() {
-        let chosen = read::<Chosen>(&at.cx.journal.events()?);
+        let chosen = read::<Chosen>(&at.cx.journal.history().await?);
         let fields = chosen.told_in(fields);
         let field = fields.iter().find(|field| field.key == key);
         at.show(line, Ok(field.map(choices).unwrap_or_default()));

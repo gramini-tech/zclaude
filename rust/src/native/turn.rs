@@ -12,15 +12,14 @@ use tokio::sync::Notify;
 use super::boot::Boot;
 use super::cancel::Cancel;
 use super::compact;
-use super::drive::{Drive, Request, Wish};
+use super::drive::{Drive, Wish};
 use super::facts;
 use super::gate::act::{Act, Kind};
 use super::gate::hooks::{self, Heard};
 use super::house;
-use super::model::{NoReply, Reply, Served};
+use super::model::Served;
+use super::opinion::gates;
 use super::opinion::rules::Book;
-use super::opinion::{gates, signs};
-use super::prompt;
 use super::tools::{self, Cx, Touch};
 use super::wake;
 use super::window::Window;
@@ -29,12 +28,12 @@ use crate::model::env::Env;
 use crate::model::pool::blocking;
 use crate::session::account;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, Call, Event, Fault, Kept, Part, Stop, TurnEnd, calls};
+use crate::session::event::{Author, Body, Call, Fault, Part, Stop, TurnEnd, calls};
 use crate::session::ids::ItemId;
 use crate::session::journal::Journal;
 use crate::session::log::{LogError, Tail};
 use crate::session::options::Chosen;
-use crate::session::reading::{Reading as _, live};
+use crate::session::reading::live;
 
 /// The tier a session works at when none was chosen.
 pub(super) const TIER: &str = "T2";
@@ -44,8 +43,6 @@ const WINDOW: u64 = 128_000;
 const REPLY: u64 = 16_000;
 /// The room that is kept free for a reply, before the window is rolled.
 const RESERVE: u64 = 20_000;
-/// What a summary may have.
-const SUMMARY: u64 = 12_000;
 /// How often a reply that ran into its limit is asked to go on.
 const GO_ON: u32 = 3;
 /// The same call with the same result this often gets a word, and this often ends the turn.
@@ -65,10 +62,12 @@ pub(super) fn reply_limit(room: u64, size: u64, model: Option<u64>, person: Opti
         .max(1000)
 }
 
+mod ask;
 mod beside;
 mod child;
 mod goal;
 mod news;
+mod roll;
 mod short;
 
 /// What a reply says that leaves something for later.
@@ -176,10 +175,10 @@ impl Loop {
     pub async fn turn(&mut self, cancel: &Cancel) -> Result<(), LogError> {
         self.cx.cancel = cancel.clone();
         let mut mind = Mind::default();
-        let mut was_done = self.was_done()?;
+        let mut was_done = self.was_done().await?;
         loop {
             let mut how = if std::mem::take(&mut was_done) {
-                self.catch_up()?;
+                self.catch_up().await?;
                 TurnEnd::Done
             } else {
                 match self.step(cancel, &mut mind).await? {
@@ -190,7 +189,7 @@ impl Loop {
             if how == TurnEnd::Done {
                 how = self.hear_children(cancel).await?;
             }
-            wake::for_room(&self.journal, &mut how)?;
+            wake::for_room(&self.journal, &mut how).await?;
             if let TurnEnd::Failed(fault) = &how {
                 let more = json!({ "error": fault.what });
                 self.moment(hooks::STOP_FAILURE, "", more).await;
@@ -199,22 +198,30 @@ impl Loop {
             let upto = (how == TurnEnd::Done).then(|| self.window.seq());
             if self.journal.end(upto, how.clone())? {
                 wake::settle(&self.journal, &how, mind.has_called)?;
-                if let Some(to) = self.refused.take() {
-                    self.journal.append(Body::Rewound {
-                        to,
-                        touched: vec![],
-                        left: vec![],
-                    })?;
-                }
-                return Ok(());
+                return self.take_back().await;
             }
         }
     }
 
+    /// Take a prompt that a hook refused out of the conversation.
+    async fn take_back(&mut self) -> Result<(), LogError> {
+        let Some(to) = self.refused.take() else {
+            return Ok(());
+        };
+        let journal = Arc::clone(&self.journal);
+        let rewound = Body::Rewound {
+            to,
+            touched: vec![],
+            left: vec![],
+        };
+        // What was open before it is read from the log again.
+        blocking(move || journal.append(rewound).map(|_| ())).await
+    }
+
     /// Whether the model had finished when the worker before this one ended: it is not asked
     /// again for what it has said.
-    fn was_done(&self) -> Result<bool, LogError> {
-        let events = self.journal.events()?;
+    async fn was_done(&self) -> Result<bool, LogError> {
+        let events = self.journal.history().await?;
         let last = live(&events)
             .into_iter()
             .rev()
@@ -331,140 +338,6 @@ impl Loop {
         Ok(true)
     }
 
-    /// Roll the window now, because the person said so.
-    pub async fn compact(&mut self, cancel: &Cancel) -> Result<(), LogError> {
-        self.catch_up()?;
-        if self.window.messages().len() > 1 {
-            self.roll(cancel, "manual").await?;
-        } else {
-            self.journal.append(Body::Folding { off: true })?;
-        }
-        self.wished.store(false, Ordering::SeqCst);
-        Ok(())
-    }
-
-    /// Bring the window up to the log.
-    fn catch_up(&mut self) -> Result<(), LogError> {
-        loop {
-            while let Some(event) = self.tail.event()? {
-                if matches!(event.body, Body::Rewound { .. }) {
-                    self.again()?;
-                } else {
-                    self.take(&event)?;
-                }
-            }
-            if self.window.is_open() {
-                return Ok(());
-            }
-            self.open(None, 0)?;
-        }
-    }
-
-    fn take(&mut self, event: &Event) -> Result<(), LogError> {
-        self.chosen.take(event);
-        match &event.body {
-            Body::Said { id, by, content } if by.leads(self.journal.opened().parent.as_ref()) => {
-                self.unread.insert(event.seq, (id.clone(), content.clone()));
-            }
-            Body::Told { key, .. } => self.unread.retain(|_, (id, _)| *key != prompt::key_of(id)),
-            Body::Replied { upto, .. } => self.unread.retain(|seq, _| seq > upto),
-            _ => {}
-        }
-        self.window.take(event)?;
-        if matches!(event.body, Body::Replied { .. })
-            && let Some(used) = self.served.as_ref().and_then(|s| s.used)
-        {
-            self.full = Some((used, self.window.weight()));
-        }
-        Ok(())
-    }
-
-    /// Read the log from its start: a rewind took something back.
-    fn again(&mut self) -> Result<(), LogError> {
-        let events = self.journal.events()?;
-        self.window = Window::new(self.journal.piles().clone());
-        self.unread.clear();
-        for event in live(&events) {
-            self.take(event)?;
-        }
-        self.full = None;
-        let last = events.last().map_or(0, |e| e.seq);
-        self.tail = Tail::of(self.journal.home(), &self.journal.opened().id, last)?;
-        Ok(())
-    }
-
-    /// Freeze a prefix, and start a window with it.
-    fn open(&self, carried: Option<String>, upto: u64) -> Result<(), LogError> {
-        let piles = self.journal.piles();
-        let session = &self.journal.opened().id;
-        let left_out = if self.cx.past.is_off() {
-            BTreeSet::new()
-        } else {
-            signs::left_out(&self.boot.taught, session.as_str(), upto)
-        };
-        self.journal.append(Body::Window {
-            system: piles.keep(self.boot.system(&left_out).to_string().as_bytes())?,
-            tools: piles.keep(tools::definitions().to_string().as_bytes())?,
-            carried: match carried {
-                Some(carried) => Some(piles.keep(carried.as_bytes())?),
-                None => None,
-            },
-            upto,
-        })?;
-        for body in signs::untold(&left_out) {
-            self.journal.append(body)?;
-        }
-        Ok(())
-    }
-
-    /// Fold the conversation up. `false`: it was stopped, and nothing has changed.
-    async fn roll(&mut self, cancel: &Cancel, by: &str) -> Result<bool, LogError> {
-        self.journal.append(Body::Folding { off: false })?;
-        let _ = self
-            .moment(hooks::COMPACT, by, json!({ "trigger": by }))
-            .await;
-        let mut summary = None;
-        let wish = self.wish();
-        for _ in 0..2 {
-            let request = Request {
-                say: Some(compact::ASK),
-                why: Some("summary"),
-                ..Request::new(&wish, self.size(), SUMMARY)
-            };
-            let asked = self.drive.quietly(&mut self.window, &request, cancel);
-            match asked.await {
-                Ok(reply) => {
-                    summary = text_of(&reply.parts);
-                    if summary.is_some() {
-                        break;
-                    }
-                }
-                Err(NoReply::Cancelled(_)) => {
-                    self.journal.append(Body::Folding { off: true })?;
-                    return Ok(false);
-                }
-                Err(NoReply::TooLong | NoReply::Program(_)) => break,
-                Err(NoReply::Failed(fault)) => {
-                    tracing::warn!(%fault, "no summary of the conversation");
-                }
-            }
-        }
-        if let Some(summary) = &summary {
-            self.journal.append(Body::Folded {
-                summary: summary.clone(),
-            })?;
-        }
-        let upto = self.window.seq();
-        let carried = carried(&self.journal, &mut self.window, summary.as_deref())?;
-        // The next window starts from the files as they are now.
-        self.reread().await;
-        self.open(Some(carried), upto)?;
-        self.full = None;
-        self.catch_up()?;
-        self.begin("compact").await?;
-        Ok(true)
-    }
-
     /// Which model is asked for, and how hard it is to think: as the session is set, else as the
     /// person's settings have it.
     fn wish(&self) -> Wish {
@@ -535,7 +408,7 @@ impl Loop {
         if self.cx.gate.take_stale() {
             self.reread().await;
         }
-        self.catch_up()?;
+        self.catch_up().await?;
         self.begin_once().await?;
         if let Some(end) = self.submit().await? {
             return Ok(Some(end));
@@ -554,78 +427,7 @@ impl Loop {
         let limit = room.map_or(REPLY, |room| {
             reply_limit(room, size, output, self.boot.settings.reply())
         });
-        let upto = self.window.seq();
-        let wish = self.wish();
-        let request = Request::new(&wish, size, limit);
-        let began = Instant::now();
-        let asked = (self.drive)
-            .ask(&mut self.window, &request, &self.live, cancel)
-            .await;
-        let ms = millis(began);
-        let (item, id) = (request.item, request.id);
-        let replied = |parts: Vec<Part>, stop: Stop, kept: Option<Kept>| Body::Replied {
-            id: item,
-            upto,
-            parts,
-            stop,
-            // A program asks by itself, once or more often, and names no request.
-            request: kept.is_none().then_some(id),
-            kept,
-        };
-        let Reply {
-            parts,
-            stop,
-            served,
-            kept,
-        } = match asked {
-            Ok(reply) => reply,
-            Err(NoReply::Cancelled(parts)) => {
-                if !parts.is_empty() {
-                    self.journal
-                        .append_timed(replied(parts, Stop::Cut, None), Some(ms))?;
-                }
-                return Ok(Some(TurnEnd::Stopped));
-            }
-            Err(NoReply::TooLong) => return self.too_long(cancel, mind).await,
-            Err(NoReply::Program(plan)) => {
-                let fault = Fault::new(format!("{plan} could not be used."));
-                return Ok(Some(TurnEnd::Failed(fault)));
-            }
-            Err(NoReply::Failed(fault)) => return Ok(Some(TurnEnd::Failed(fault))),
-        };
-        self.served = Some(served);
-        if matches!(stop, Stop::Empty | Stop::Written) {
-            return self.no_reply(&stop, mind);
-        }
-        if stop == Stop::TooLong {
-            return self.too_long(cancel, mind).await;
-        }
-        (mind.was_none, mind.has_rolled) = (false, false);
-        self.journal
-            .append_timed(replied(parts.clone(), stop.clone(), kept), Some(ms))?;
-        self.after(&parts, &stop, mind, cancel).await
-    }
-
-    /// A reply that is none is not kept, and is asked for once more: only reasoning cannot be sent
-    /// back, and calls written as text would teach the model to write the next ones so too.
-    fn no_reply(&mut self, stop: &Stop, mind: &mut Mind) -> Result<Option<TurnEnd>, LogError> {
-        let is_written = *stop == Stop::Written;
-        if std::mem::replace(&mut mind.was_none, true) {
-            let why = if is_written {
-                "The model wrote its tool calls as text, twice: nothing of them ran."
-            } else {
-                "The model answered twice with nothing."
-            };
-            let next = "Say it in other words, or choose another model.";
-            return Ok(Some(TurnEnd::Failed(Fault::new(why).with_next(next))));
-        }
-        if is_written {
-            self.tell(
-                "written",
-                "Your last reply wrote its tool calls out as text, so none of them ran, and it was left out here. Make them again as real tool calls.",
-            )?;
-        }
-        Ok(None)
+        self.ask(size, limit, mind, cancel).await
     }
 
     /// What a reply asks for.
@@ -765,27 +567,6 @@ impl Loop {
             && !self.journal.is_waiting_for_a_wake()
     }
 
-    async fn rolled(&mut self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {
-        let done = self.roll(cancel, "auto").await?;
-        Ok((!done).then_some(TurnEnd::Stopped))
-    }
-
-    /// The conversation did not fit: roll the window, and when that did not help, say so.
-    async fn too_long(
-        &mut self,
-        cancel: &Cancel,
-        mind: &mut Mind,
-    ) -> Result<Option<TurnEnd>, LogError> {
-        if std::mem::replace(&mut mind.has_rolled, true) {
-            return Ok(Some(TurnEnd::Failed(
-                Fault::new("The conversation does not fit the model, even folded up.").with_next(
-                    "Start a new session for the rest, or choose a model with a larger window.",
-                ),
-            )));
-        }
-        self.rolled(cancel).await
-    }
-
     fn tell(&self, key: &str, text: &str) -> Result<(), LogError> {
         self.journal
             .append(Body::Told {
@@ -797,6 +578,12 @@ impl Loop {
             .map(|_| ())
     }
 
+    async fn ready_for(&self, called: &[Call]) -> Result<(), LogError> {
+        self.before(called)?;
+        // Nothing takes effect before the reply that asks for it is kept.
+        self.journal.settled().await.map(|_| ())
+    }
+
     /// Run a reply's calls: those that only read or lint all at once, the others one by one, in
     /// order.
     async fn run(
@@ -804,7 +591,7 @@ impl Loop {
         called: Vec<Call>,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
-        self.before(&called)?;
+        self.ready_for(&called).await?;
         mind.check.is_open = true;
         self.ran |= called.iter().any(is_running);
         for group in beside::groups(called) {
@@ -858,19 +645,6 @@ impl Loop {
             ))
         }))
     }
-}
-
-/// What the next window has of this one.
-fn carried(
-    journal: &Journal,
-    window: &mut Window,
-    summary: Option<&str>,
-) -> Result<String, LogError> {
-    let events = journal.events()?;
-    let mut counted = live(&events);
-    let upto = window.seq();
-    counted.retain(|event| event.seq <= upto);
-    Ok(compact::carried(&counted, window.messages(), summary))
 }
 
 fn halted(why: &str) -> TurnEnd {

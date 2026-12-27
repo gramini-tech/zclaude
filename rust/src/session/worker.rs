@@ -20,7 +20,7 @@ use super::ask::Field;
 use super::container;
 use super::event::{Body, Fault, Opened, TurnEnd};
 use super::ids::{AskId, SessionId};
-use super::journal::{Journal, Taken};
+use super::journal::{Journal, Taken, unwritten};
 use super::log::{self, LogError};
 use super::options;
 use super::order::{Order, Refused, What};
@@ -256,13 +256,23 @@ async fn tell_ahead(home: &Home, id: &SessionId, dial: &Dial, text: String) -> a
 async fn open(home: &Home, id: &SessionId) -> Result<Journal, LogError> {
     let until = Instant::now() + HELD;
     loop {
-        match Journal::resume(home, id) {
+        let (home, id) = (home.clone(), id.clone());
+        match blocking(move || Journal::resume(&home, &id)).await {
             Err(LogError::Held { .. }) if Instant::now() < until => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             other => return other,
         }
     }
+}
+
+fn started(start: Start) -> Result<Box<dyn Running>, Fault> {
+    let name = &start.journal.opened().harness;
+    let Some(harness) = harness::find(name) else {
+        let text = format!("There is no harness {name:?} in this version.");
+        return Err(Fault::new(text));
+    };
+    harness.open(start)
 }
 
 /// Be the worker of session `id` until there is nothing left to do. With a `fault` known already,
@@ -290,14 +300,13 @@ pub async fn work(
         env,
         program,
     };
-    let name = journal.opened().harness.clone();
+    let harness = harness::find(&journal.opened().harness);
     let opened = match fault {
         Some(fault) => Err(fault),
-        None => harness::find(&name)
-            .ok_or_else(|| Fault::new(format!("There is no harness {name:?} in this version.")))
-            .and_then(|harness| harness.open(start)),
+        // It reads all that the session starts from.
+        None => blocking(move || started(start)).await,
     };
-    let offered = harness::find(&name).map_or(vec![], |harness| harness.options(dial.place));
+    let offered = harness.map_or(vec![], |harness| harness.options(dial.place));
     let mut idle = dial.idle_ms.map_or(IDLE, Duration::from_millis);
     let mut running: Box<dyn Running> = match opened {
         Ok(running) => running,
@@ -418,7 +427,10 @@ async fn carry_out(
     }
     running.can_take(order)?;
     match journal.take(order)? {
-        Taken::New => running.order(order).await,
+        Taken::New => {
+            journal.settled().await.map_err(unwritten)?;
+            running.order(order).await
+        }
         Taken::Again => Ok(()),
     }
 }
@@ -448,6 +460,13 @@ impl Running for Broken {
     }
 }
 
+/// Nobody is told of what a power cut could take back.
+async fn settle(journal: &Journal) {
+    if let Err(error) = journal.settled().await {
+        tracing::error!(%error, "the log does not reach the disk");
+    }
+}
+
 /// Tell the daemon that the log grew, and pass on the words as they come.
 async fn feed(link: Link, journal: Arc<Journal>, live: Live) {
     let mut grew = journal.follow();
@@ -469,6 +488,7 @@ async fn feed(link: Link, journal: Arc<Journal>, live: Live) {
         }
         feed.seq = *grew.borrow_and_update();
         if feed.seq > last {
+            settle(&journal).await;
             feed.tell(&journal.now());
         }
         if feed.seq > last || !feed.live.is_empty() {
@@ -527,6 +547,7 @@ impl Link {
     }
 
     async fn say_last(&self, journal: &Journal) {
+        settle(journal).await;
         let now = journal.now();
         let mut feed = Feed {
             seq: now.seq,

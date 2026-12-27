@@ -2,6 +2,7 @@
 //! little: what was said before is in the provider's cache. Nothing of it enters the conversation.
 
 use super::{At, Shown};
+use crate::model::pool::blocking;
 use crate::native::boot::settings::Settings;
 use crate::native::cancel::Cancel;
 use crate::native::compact::tokens;
@@ -73,19 +74,22 @@ fn why_not(no: NoReply) -> String {
 
 pub async fn ask(at: &At, question: &str) -> Shown {
     let say = worded(question)?;
-    let events = at.events()?;
+    let on_pool = at.clone();
+    let events = blocking(move || on_pool.events()).await?;
     let mut window = at.window(&settled(&events))?;
     let wish = wish(at, &events);
+    let on_disk = at.cx.journal.settled().await;
+    let on_disk = on_disk.map_err(|error| error.to_string())?;
     let request = Request {
         say: Some(&say),
         why: Some(WHY),
-        ..Request::new(&wish, tokens(window.weight()), ROOM)
+        ..Request::new(&wish, tokens(window.weight()), ROOM, on_disk)
     };
     let mut drive = Drive::new(at.asker.clone());
     // It is ended with the session, and by nothing before.
     let never = Cancel::default();
     let reply = drive.quietly(&mut window, &request, &never).await;
-    let words = turn::text_of(&reply.map_err(why_not)?.parts);
+    let words = reply.map_err(why_not)?;
     let none = "The model gave no answer in words. Ask it in the conversation.";
     words
         .map(|text| vec![Block::text(text.trim())])

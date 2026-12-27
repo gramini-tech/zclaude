@@ -506,10 +506,8 @@ impl Team {
         }
         // What the person's shell sets, since the program's hooks and servers are theirs too.
         let vars = crate::native::shell_env::whole(&self.env).await;
-        let events = self
-            .journal
-            .events()
-            .map_err(|e| Fault::new(e.to_string()))?;
+        let events = self.journal.history().await;
+        let events = events.map_err(|e| Fault::new(e.to_string()))?;
         let chosen = read::<Chosen>(&events);
         let mode = chosen.mode.as_deref().and_then(Mode::of);
         let mode = mode.map(|mode| mode.theirs().to_owned());

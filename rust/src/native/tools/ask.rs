@@ -3,6 +3,7 @@
 //! change it later; if not, only what the question is about stands still.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
@@ -189,7 +190,7 @@ fn made(input: Input, cx: &Cx) -> ask::Ask {
 async fn wait(ask: ask::Ask, cx: &Cx) -> Done {
     let asked = ask.clone();
     let answer = hear(ask, cx).await;
-    heard(&asked, answer, &cx.journal)
+    heard(&asked, answer, &cx.journal).await
 }
 
 /// The question that a call of this tool stood still for when its worker ended: the last call
@@ -213,14 +214,14 @@ pub fn left_open(journal: &Journal, events: &[&Event]) -> Option<(CallId, ask::A
 pub async fn wait_on(
     call: CallId,
     ask: ask::Ask,
-    journal: &Journal,
+    journal: &Arc<Journal>,
     cancel: &Cancel,
 ) -> Result<(), LogError> {
     let answer = tokio::select! {
         answer = journal.answer_to(&ask.id, 0) => answer.map(|a| a.map_or(Answer::Nobody, Answer::Given)),
         () = cancel.cancelled() => journal.void(&ask.id).map(|()| Answer::Stopped),
     };
-    let done = heard(&ask, answer, journal);
+    let done = heard(&ask, answer, journal).await;
     journal.append(Body::Ran {
         call,
         how: done.how,
@@ -231,11 +232,11 @@ pub async fn wait_on(
     Ok(())
 }
 
-fn heard(asked: &ask::Ask, answer: Result<Answer, LogError>, journal: &Journal) -> Done {
+async fn heard(asked: &ask::Ask, answer: Result<Answer, LogError>, journal: &Arc<Journal>) -> Done {
     match answer {
         Ok(Answer::Given(answer)) => Done::ok(vec![Block::text(format!(
             "{} answered: {}",
-            who(&asked.id, journal),
+            who(&asked.id, journal).await,
             asked.say(&answer)
         ))]),
         Ok(Answer::Nobody) => Done::failed("Nobody answered."),
@@ -245,8 +246,8 @@ fn heard(asked: &ask::Ask, answer: Result<Answer, LogError>, journal: &Journal) 
 }
 
 /// Who gave the answer that counts.
-fn who(ask: &AskId, journal: &Journal) -> &'static str {
-    let events = journal.events().unwrap_or_default();
+async fn who(ask: &AskId, journal: &Arc<Journal>) -> &'static str {
+    let events = journal.history().await.unwrap_or_default();
     let by_session = events.iter().rev().find_map(|event| match &event.body {
         Body::Answered { ask: of, by, .. } if of == ask => {
             Some(matches!(by, Author::Session { .. }))

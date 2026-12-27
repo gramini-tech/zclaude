@@ -1,7 +1,6 @@
 //! One session while Claude Code has it open at the seat.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +10,7 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 
-use super::clerk::{Desk, Place};
+use super::clerk::Desk;
 use super::{Dialog, Input};
 use crate::harness::claude_code::asks::{self, Pending};
 use crate::harness::claude_code::transcript::{self, Calls, Line, Lines, Record};
@@ -19,10 +18,10 @@ use crate::harness::claude_code::{BEHIND, SOON, content_of, text, uuid_of};
 use crate::harness::{self, Running};
 use crate::model::router_state::RouterState;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, Fault, Opened, Part, Stop, TurnEnd, calls};
+use crate::session::event::{Author, Body, Fault, Part, Stop, TurnEnd, calls};
 use crate::session::ids::{AskId, CallId, ItemId, SessionId};
 use crate::session::journal::Journal;
-use crate::session::log::{self, LogError, Writer};
+use crate::session::log::{self, LogError};
 use crate::session::order::{self, Refused, What};
 use crate::session::worker::{self, Attended, Dial};
 
@@ -50,6 +49,8 @@ const WRITING: &str = "Somebody is writing there now. Say it again when the line
 const ASKING: &str = "It is starting there, or asks something that only its own window shows.";
 /// Said of a turn that nobody's words began: a hook that sends it back, or a wake it set itself.
 const BY_ITSELF: &str = "It went on by itself.";
+
+mod down;
 
 /// An order that the log has.
 pub enum Order {
@@ -134,17 +135,6 @@ pub struct Sitting {
     answered: Option<Instant>,
 }
 
-/// The session on the deck that Claude Code knows as `uuid`.
-fn known_as(desk: &Desk, uuid: &str) -> SessionId {
-    let dirs = std::fs::read_dir(desk.home.sessions())
-        .into_iter()
-        .flatten();
-    dirs.flatten()
-        .filter_map(|dir| dir.file_name().into_string().ok())
-        .find(|name| uuid_of(name) == uuid)
-        .map_or_else(|| SessionId(uuid.to_owned()), SessionId)
-}
-
 /// Words without how they are spaced, which a box may change.
 fn bare(words: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -157,73 +147,6 @@ fn shows(box_of: &str, words: &str) -> bool {
 }
 
 impl Sitting {
-    /// Open the session's log, and bring it up to what the record holds.
-    pub async fn down(desk: &Desk, place: &Place) -> Result<Self, LogError> {
-        let id = known_as(desk, &place.uuid);
-        let journal = match Journal::resume(&desk.home, &id) {
-            Err(held @ LogError::Held { .. }) => {
-                log::want(&desk.home, &id)?;
-                return Err(held);
-            }
-            Err(LogError::Missing(_)) => {
-                drop(Writer::open(
-                    &desk.home,
-                    opened(desk, id.clone(), &place.cwd),
-                )?);
-                Journal::resume(&desk.home, &id)?
-            }
-            other => other?,
-        };
-        journal.sits_in(desk.hands.place())?;
-        let events = journal.events()?;
-        let record = Record::of(
-            place.uuid.clone(),
-            &desk.home,
-            &desk.env,
-            &place.cwd,
-            &events,
-        )
-        .in_file(&place.record);
-        let mut sitting = Self {
-            desk: desk.clone(),
-            journal: Arc::new(journal),
-            attended: None,
-            ask_daemon: Instant::now(),
-            record,
-            calls: Calls::default(),
-            agents: HashMap::new(),
-            asks: HashMap::new(),
-            given: vec![],
-            read: 0,
-            unread: None,
-            last: None,
-            forget: None,
-            stopping: None,
-            stands: None,
-            answered: None,
-        };
-        // Whoever waited is gone, and so is the turn that was under way.
-        sitting.journal.void_all()?;
-        let mut is_old = true;
-        while let Some(line) = sitting.record.next()? {
-            if is_old && line.from >= place.had {
-                is_old = false;
-                sitting.journal.end(None, sitting.old_end())?;
-            }
-            if is_old {
-                sitting.end_of_old_turn(&line)?;
-            }
-            sitting.took(&line)?;
-        }
-        // Its last turn is one of the past, or came to its end before anybody sat here.
-        if is_old || (sitting.unread.is_none() && sitting.old_end() == TurnEnd::Done) {
-            sitting.unread = None;
-            sitting.journal.end(None, sitting.old_end())?;
-        }
-        sitting.meet_daemon().await;
-        Ok(sitting)
-    }
-
     #[must_use]
     pub fn id(&self) -> &SessionId {
         &self.journal.opened().id
@@ -244,16 +167,6 @@ impl Sitting {
     pub fn was_told(&self, bodies: Vec<Body>) -> Result<(), LogError> {
         for body in bodies {
             self.journal.append(body)?;
-        }
-        Ok(())
-    }
-
-    /// Before a prompt of the past: the turn that it came after is over.
-    fn end_of_old_turn(&self, line: &Line) -> Result<(), LogError> {
-        let is_said = matches!(transcript::meaning(&line.value), Some(Body::Said { .. }));
-        if is_said && !matches!(self.last, Some((Stop::Calls, _))) {
-            let at = transcript::at_ms(&line.value);
-            self.journal.end_at(Some(at), None, self.old_end())?;
         }
         Ok(())
     }
@@ -759,14 +672,6 @@ impl Sitting {
             std::fs::remove_dir_all(log::dir_of(&self.desk.home, self.id())?)?;
         }
         Ok(())
-    }
-}
-
-fn opened(desk: &Desk, id: SessionId, cwd: &Path) -> Opened {
-    let harness = harness::Harness::id(&crate::harness::claude_code::ClaudeCode);
-    Opened {
-        profile: Some(desk.profile.clone()),
-        ..Opened::here(id, harness, cwd.to_owned())
     }
 }
 

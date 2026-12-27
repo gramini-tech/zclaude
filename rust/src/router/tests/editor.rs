@@ -137,7 +137,7 @@ async fn with_editor(
     forms: bool,
     what: impl FnOnce(&Machine, &mut Editor) + Send + 'static,
 ) {
-    let done = tokio::task::spawn_blocking(move || {
+    let done = crate::model::pool::begin(move || {
         let mut editor = Editor::start(&machine, forms);
         what(&machine, &mut editor);
     });

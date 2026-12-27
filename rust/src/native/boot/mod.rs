@@ -130,6 +130,7 @@ pub struct Boot {
 
 impl Boot {
     pub fn read(places: Places, env: &Env) -> Result<Self, Fault> {
+        crate::model::pool::holds_its_thread();
         let settings = Settings::read(&places)?;
         let plugins = skills::plugins(&places, &settings);
         let (at, plugged, settings_of) = (&places, &plugins, &settings);

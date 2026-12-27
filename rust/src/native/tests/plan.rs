@@ -172,7 +172,7 @@ async fn a_plans_program_passes_our_requests_on_and_goes_on_where_it_was() {
     };
     assert_eq!(kept(&rig), [at(1), at(2), at(3)]);
     // Another worker goes on from the last reply, and tells it only what is new.
-    rig.restart();
+    rig.restart_after(vec![]);
     say(&mut rig, "and now?").await;
     let args = lines(&rig, "args");
     assert!(
@@ -196,7 +196,7 @@ async fn a_program_that_has_forgotten_a_reply_is_told_the_conversation() {
         &[Says::Words("a lamp"), Says::Words("blue")],
     );
     say(&mut rig, "what is it?").await;
-    rig.restart();
+    rig.restart_after(vec![]);
     std::fs::write(rig.dir.path().join("forgets"), "").unwrap();
     say(&mut rig, "which colour?").await;
     assert_eq!(rig.end(), TurnEnd::Done);

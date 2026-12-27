@@ -68,7 +68,7 @@ fn after(goal: &Goal, look: Look) -> Then {
 impl Loop {
     /// Look at the goal, if one stands; whether the model is sent back to work for it.
     pub(super) async fn is_short_of_goal(&self, cancel: &Cancel) -> Result<bool, LogError> {
-        let Some(due) = self.goal()? else {
+        let Some(due) = self.goal().await? else {
             return Ok(false);
         };
         let goal = due.goal;
@@ -83,7 +83,7 @@ impl Loop {
     }
 
     /// Whoever is at work for it, or is to wake for it, goes on by itself.
-    fn goal(&self) -> Result<Option<Due>, LogError> {
+    async fn goal(&self) -> Result<Option<Due>, LogError> {
         let journal = &self.journal;
         let goes_on = self.cx.jobs.is_busy()
             || !journal.laters().is_empty()
@@ -91,7 +91,7 @@ impl Loop {
         if goes_on || journal.opened().parent.is_some() {
             return Ok(None);
         }
-        let events = journal.events()?;
+        let events = journal.history().await?;
         let events = live(&events);
         let (rounds, has_run) = goal::rounds(&events);
         Ok(goal::standing(&events).map(|goal| Due {

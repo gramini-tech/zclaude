@@ -452,10 +452,10 @@ impl Body {
         }
     }
 
-    /// Whether the log must be on the disk before anything goes on: what a person said or
+    /// Whether it must be on the disk before anything follows from it: what a person said or
     /// decided, and what a model answered.
     #[must_use]
-    pub const fn is_synced(&self) -> bool {
+    pub const fn must_last(&self) -> bool {
         matches!(
             self,
             Self::Opened(_)

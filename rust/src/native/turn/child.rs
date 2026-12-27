@@ -82,7 +82,7 @@ impl Loop {
     /// Run the check of a child's brief, whatever the child says of its work; whether it is told
     /// that it failed and goes on.
     pub(super) async fn is_not_done(&self, mind: &mut Check) -> Result<bool, LogError> {
-        let Some((check, up_to)) = self.due(mind)? else {
+        let Some((check, up_to)) = self.due(mind).await? else {
             return Ok(false);
         };
         let (is_ok, output) = quietly(&check, LIMIT, &self.cx).await;
@@ -99,11 +99,11 @@ impl Loop {
     }
 
     /// The check that is to be run now, and how far up the child may go.
-    fn due(&self, mind: &mut Check) -> Result<Option<(String, Option<String>)>, LogError> {
+    async fn due(&self, mind: &mut Check) -> Result<Option<(String, Option<String>)>, LogError> {
         if self.journal.opened().parent.is_none() || !std::mem::take(&mut mind.is_open) {
             return Ok(None);
         }
-        let brief = Brief::of(&self.journal.events()?);
+        let brief = Brief::of(&self.journal.history().await?);
         Ok(brief.and_then(|brief| Some((brief.check?, brief.up_to))))
     }
 

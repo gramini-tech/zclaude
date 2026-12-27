@@ -674,7 +674,7 @@ impl Following {
             // Marked as seen before the file is read, so that what comes during it is not missed.
             self.grew.borrow_and_update();
             let (mut tail, mut seen) = self.log.take()?;
-            let (lines, log) = tokio::task::spawn_blocking(move || {
+            let (lines, log) = crate::model::pool::begin(move || {
                 let mut out = Vec::new();
                 for _ in 0..PIECE {
                     match tail.line() {

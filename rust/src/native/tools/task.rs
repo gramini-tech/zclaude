@@ -198,7 +198,11 @@ async fn tell(id: &str, text: &str, cx: &Cx) -> Result<String, String> {
 /// Answer a question of a child, by the name it was passed on under: one may have asked several.
 async fn answer(question: &str, text: &str, cx: &Cx) -> Result<String, String> {
     let question = question.trim();
-    let events = cx.journal.events().map_err(|error| error.to_string())?;
+    let events = cx
+        .journal
+        .history()
+        .await
+        .map_err(|error| error.to_string())?;
     let asked = events.iter().find_map(|event| match &event.body {
         Body::Said { id, by, .. } if id.as_str() == question => {
             let Author::Session { session } = by else {
@@ -227,7 +231,11 @@ where
 {
     let was_at_work = cx.journal.children_at_work().contains(id);
     if !was_at_work {
-        let events = cx.journal.events().map_err(|error| error.to_string())?;
+        let events = cx
+            .journal
+            .history()
+            .await
+            .map_err(|error| error.to_string())?;
         if let Some(why) = team::in_the_way(&live(&events), id, None, &cx.cwd) {
             return Err(why);
         }

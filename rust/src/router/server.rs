@@ -24,9 +24,9 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
 use tokio::net::TcpListener;
 
-use crate::model::roles::Role;
 use crate::model::route_table::RouteTable;
 use crate::model::tiers::{Tier, Tiers};
+use crate::model::{pool::begin, roles::Role};
 use crate::providers::body::Body as ReadBody;
 use crate::providers::{Burst, Limits, ProviderId};
 use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
@@ -365,7 +365,7 @@ pub(crate) async fn api(router: &Router, request: Request<Incoming>, path: &str)
     let mut call = crate::model::api::Call::new(&method, &rest, body);
     call.query = query;
     let control = Arc::clone(&router.control);
-    let answered = tokio::task::spawn_blocking(move || {
+    let answered = begin(move || {
         let emit = |event: serde_json::Value| control.events.emit(event);
         app.call(&call, &emit)
     })
@@ -1050,7 +1050,7 @@ async fn answered(
 /// Take in what the machine holds that the last look did not know (see [`Logins::look_again`]).
 async fn look_again(router: &Router) -> bool {
     let logins = Arc::clone(&router.logins);
-    let found = tokio::task::spawn_blocking(move || logins.look_again()).await;
+    let found = begin(move || logins.look_again()).await;
     let Ok(Some(snapshot)) = found else {
         return false;
     };

@@ -491,7 +491,7 @@ async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
     // relay that other machines come through.
     write_state(&a.home, a.relay.to);
     let (home, folder) = (a.home.clone(), shop.clone());
-    let told = tokio::task::spawn_blocking(move || {
+    let told = crate::model::pool::begin(move || {
         let open = json!({"cwd": folder, "at": "lab", "harness": "native"});
         let first = Talk::open(&home, "terminal", open).unwrap();
         assert!(first.note.as_deref().unwrap().contains("1 commit"));

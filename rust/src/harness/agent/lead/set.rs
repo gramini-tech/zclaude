@@ -21,7 +21,7 @@ impl Lead {
     /// Set a session that the agent just opened to what this one was set to until now.
     pub(super) async fn set_anew(&mut self) -> Result<(), LogError> {
         let mut values = BTreeMap::new();
-        for event in self.journal.events()? {
+        for event in self.journal.history().await? {
             if let Body::Set { values: more } = event.body {
                 values.extend(more);
             }

@@ -137,7 +137,7 @@ async fn a_worker_that_ends_while_it_waits_goes_on_waiting() {
     let mut rig = Rig::new(vec![start(&[], &json!({})), Says::Words("I wait.")]);
     rig.tell("go");
     let child = rig.waiting(2).await;
-    rig.restart();
+    rig.restart_after(vec![]);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(rig.requests().len(), 2, "the model is not asked again");
     assert_ne!(rig.journal.unanswered(), []);
@@ -191,7 +191,7 @@ async fn a_start_that_was_cut_short_is_called_off() {
     for body in [said, replied, told] {
         rig.journal.append(body).unwrap();
     }
-    rig.restart();
+    rig.restart_after(vec![]);
     rig.quiet(1).await;
     assert_eq!((rig.end(), rig.journal.now().children), (TurnEnd::Done, 0));
     assert!(rig.last_words().contains("The child k was stopped"));

@@ -13,7 +13,7 @@ use crate::harness::agent::{FACTS, SESSION};
 use crate::model::pool::blocking;
 use crate::native::boot::skills::Opens;
 use crate::native::shell_env;
-use crate::session::event::{Body, Fault};
+use crate::session::event::{Body, Event, Fault};
 use crate::session::handoff;
 use crate::session::log::LogError;
 
@@ -42,9 +42,7 @@ impl Lead {
         let mut client = Client::new(transport);
         let opened = async {
             let info = client.initialize().await?;
-            let kept = self
-                .kept()
-                .map_err(|error| AcpError::Died(error.to_string()))?;
+            let kept = self.kept().await?;
             let (opened, left_out) = self
                 .opened(&mut client, &cwd, &info, kept.as_deref())
                 .await?;
@@ -103,16 +101,19 @@ impl Lead {
             Some(Err(AcpError::NotFound(_) | AcpError::Rpc { .. })) | None => {}
             Some(Err(error)) => return Err(error),
         }
-        self.carry = self
-            .carried(system.is_none())
-            .map_err(|error| AcpError::Died(error.to_string()))?;
+        self.carry = self.carried(system.is_none()).await?;
         let opened = client.new_session(cwd, &servers, system.as_deref()).await?;
         Ok((opened, left_out))
     }
 
+    async fn events(&self) -> Result<Vec<Event>, AcpError> {
+        let events = self.journal.history().await;
+        events.map_err(|error| AcpError::Died(error.to_string()))
+    }
+
     /// The session the agent kept for this one.
-    fn kept(&self) -> Result<Option<String>, LogError> {
-        let events = self.journal.events()?;
+    async fn kept(&self) -> Result<Option<String>, AcpError> {
+        let events = self.events().await?;
         Ok(events.iter().rev().find_map(|event| match &event.body {
             Body::Told { key, value, .. } if key == SESSION => value.as_str().map(str::to_owned),
             _ => None,
@@ -121,11 +122,11 @@ impl Lead {
 
     /// What a session opened anew is told first: what the person and the project taught, where
     /// the agent takes no system text, and what came before, here or where the work moved from.
-    fn carried(&self, with_rules: bool) -> Result<Option<String>, LogError> {
+    async fn carried(&self, with_rules: bool) -> Result<Option<String>, AcpError> {
         let waits = self.journal.unanswered();
         let events: Vec<_> = self
-            .journal
-            .events()?
+            .events()
+            .await?
             .into_iter()
             .filter(|event| !matches!(&event.body, Body::Said { id, .. } if waits.contains(id)))
             .collect();
