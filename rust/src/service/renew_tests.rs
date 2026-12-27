@@ -189,6 +189,8 @@ fn a_profile_with_a_live_session_is_never_refreshed() {
     assert_eq!(setup.held("work")["claudeAiOauth"]["refreshToken"], "rw");
 }
 
+// Elsewhere the system itself lists the processes, without `ps`.
+#[cfg(unix)]
 #[test]
 fn an_unknown_session_list_reads_as_busy() {
     let setup = Setup::new(&["work"]);

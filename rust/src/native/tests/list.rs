@@ -174,7 +174,11 @@ async fn a_child_waits_for_what_it_needs_without_a_request() {
         needs: vec!["lead/i7".into()],
         ..Added::new("the parser is fast").of(Kind::Development)
     };
-    let mut rig = Rig::born_for(&[], vec![Says::Words("Done.")], Some((&given, item)));
+    let script = vec![
+        Says::Words("The grammar is not there yet."),
+        Says::Words("Done."),
+    ];
+    let mut rig = Rig::born_for(&[], script, Some((&given, item)));
     let i7 = |change| (change, Some(3));
     let (change, heard) = i7(ListChange::Add(Added::new("the grammar")));
     from_the_lead(&mut rig, "p#3", "lead/i7", change, heard);
@@ -183,16 +187,36 @@ async fn a_child_waits_for_what_it_needs_without_a_request() {
         ..Added::new("the site is down")
     };
     from_the_lead(&mut rig, "p#4", "lead/i8", ListChange::Add(urgent), Some(4));
-    rig.tell("Outcome: a");
+    // Its brief is work like the rest. Words of the person's would go before.
+    let brief = Order {
+        id: OrderId("p#6".into()),
+        by: Author::Session {
+            session: "p".into(),
+        },
+        what: What::Say {
+            content: vec![Block::text("Outcome: a")],
+        },
+    };
+    assert_eq!(rig.journal.take(&brief), Ok(Taken::New));
+    held(rig.running.as_mut().unwrap().order(&brief)).unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(rig.requests().len(), 0, "everybody stands still");
-    let over = ListChange::Verify {
+    let over = || ListChange::Verify {
         ok: true,
         by: How::Look,
-        shown: "it is up".into(),
+        shown: "seen".into(),
     };
-    from_the_lead(&mut rig, "p#5", "lead/i8", over, Some(5));
-    rig.quiet(1).await;
+    from_the_lead(&mut rig, "p#7", "lead/i8", over(), Some(7));
+    rig.until(|rig| rig.requests().len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        (rig.requests().len(), stage(&rig, "i1")),
+        (1, Stage::New),
+        "it rests until its lead has the grammar"
+    );
+    from_the_lead(&mut rig, "p#8", "lead/i7", over(), Some(8));
+    rig.quiet(2).await;
+    assert_eq!(stage(&rig, "i1"), Stage::Complete);
     assert_eq!(rig.end(), TurnEnd::Done);
 }
 

@@ -61,7 +61,7 @@ impl Loop {
             let ids: Vec<ItemId> = new.iter().map(|item| item.id.clone()).collect();
             (lines, ids)
         });
-        if lines.is_empty() || self.cx.past.is_off() {
+        if lines.is_empty() || self.cx.past.is_off() || self.cx.gate.mode() == Mode::Plan {
             return Ok(false);
         }
         track.ready.extend(ids);

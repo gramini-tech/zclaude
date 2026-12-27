@@ -618,6 +618,9 @@ mod tests {
             let mut buf = [0u8; 4096];
             let _ = stream.read(&mut buf);
             stream.write_all(reply.as_bytes()).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            // Closed with something unread, Windows throws away what the reader has not taken yet.
+            let _ = std::io::copy(&mut stream, &mut std::io::sink());
         });
         address
     }

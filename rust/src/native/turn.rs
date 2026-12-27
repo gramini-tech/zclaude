@@ -190,7 +190,7 @@ impl Loop {
             };
             let Some(how) = how else { continue };
             if self.has_ended(how, &mind).await? {
-                return self.take_back().await;
+                return Ok(());
             }
         }
     }
@@ -204,28 +204,25 @@ impl Loop {
             self.moment(hooks::STOP_FAILURE, "", more).await;
         }
         self.breaks_off(&how)?;
-        // A turn that is done reads first what was said in the meantime.
-        let upto = (how == TurnEnd::Done).then(|| self.window.seq());
-        let has_ended = self.journal.end(upto, how.clone())?;
+        let has_ended = self.closes(how.clone()).await?;
         if has_ended {
             wake::settle(&self.journal, &how, mind.has_called)?;
         }
         Ok(has_ended)
     }
 
-    /// Take a prompt that a hook refused out of the conversation.
-    async fn take_back(&mut self) -> Result<(), LogError> {
+    /// Write the turn's end; a prompt that a hook refused leaves the conversation with it.
+    async fn closes(&mut self, how: TurnEnd) -> Result<bool, LogError> {
+        let seq = self.window.seq();
         let Some(to) = self.refused.take() else {
-            return Ok(());
+            // A turn that is done reads first what was said in the meantime.
+            let upto = (how == TurnEnd::Done).then_some(seq);
+            return self.journal.end(upto, how);
         };
         let journal = Arc::clone(&self.journal);
-        let rewound = Body::Rewound {
-            to,
-            touched: vec![],
-            left: vec![],
-        };
         // What was open before it is read from the log again.
-        blocking(move || journal.append(rewound).map(|_| ())).await
+        blocking(move || journal.refuse(to, seq, how)).await?;
+        Ok(true)
     }
 
     /// Whether the model had finished when the worker before this one ended: it is not asked

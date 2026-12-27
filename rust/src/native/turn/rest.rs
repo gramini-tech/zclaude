@@ -135,7 +135,8 @@ impl Loop {
         }
     }
 
-    /// Whether there is something to do after all.
+    /// Whether there is something to do after all. That comes before the end: the last thing that was
+    /// waited for may be what frees the next item.
     async fn looks(&mut self, mind: &mut Mind, cancel: &Cancel) -> Result<Next, LogError> {
         self.catch_up().await?;
         if self.is_free_again(&mut mind.track)? || self.decides().await? {
@@ -147,7 +148,11 @@ impl Loop {
     /// The person may have wished for a new window meanwhile.
     async fn rolls(&mut self, cancel: &Cancel) -> Result<Next, LogError> {
         if !self.wished.swap(false, Ordering::SeqCst) {
-            return Ok(Next::Wait);
+            return Ok(if self.waits() {
+                Next::Wait
+            } else {
+                Next::End(TurnEnd::Done)
+            });
         }
         let is_rolled = self.roll(cancel, "manual").await?;
         Ok(if is_rolled {
@@ -157,18 +162,19 @@ impl Loop {
         })
     }
 
-    /// The end of the turn, unless something is still to come for it.
+    /// Whether something is still to come for this turn.
+    fn waits(&self) -> bool {
+        let is_waiting = |list: &List| list.at(wake::now_ms()).waits();
+        !self.journal.children_at_work().is_empty() || self.journal.list(is_waiting)
+    }
+
+    /// The end of the turn, where somebody wants something else of this session.
     fn is_over(&self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {
         if cancel.is_cancelled() {
             return Ok(Some(TurnEnd::Stopped));
         }
         let is_called = self.journal.said_after(self.window.seq()) || self.wakes_in() == Some(0);
-        if is_called || self.hear_of_jobs()? {
-            return Ok(Some(TurnEnd::Done));
-        }
-        let is_waiting = |list: &List| list.at(wake::now_ms()).waits();
-        let waits = !self.journal.children_at_work().is_empty() || self.journal.list(is_waiting);
-        Ok((!waits).then_some(TurnEnd::Done))
+        Ok((is_called || self.hear_of_jobs()?).then_some(TurnEnd::Done))
     }
 
     /// The milliseconds until the first wake that is to come.

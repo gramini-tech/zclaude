@@ -376,7 +376,7 @@ fn whoever_works_on_an_item_says_how_far_it_is_and_nobody_gives_it_back_without(
     says(
         &list(&cx, &set),
         true,
-        &["in progress; just now: two of four cases pass; next: time zones"],
+        &["in progress, 0 of 30 min; just now: two of four cases pass; next: time zones"],
     );
     let last = json!({"set": {"item": "i1", "status": "no zone file here", "to": "lead"}});
     says(&list(&cx, &last), true, &["i1 is given back."]);

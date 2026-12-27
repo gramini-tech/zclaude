@@ -40,7 +40,7 @@ impl Tool for Later {
     }
 
     fn about(&self) -> &'static str {
-        "Be woken after `seconds` with `prompt`, which says all that you need to know then, for work that has to wait or comes again: end your turn after it. With `check`, that command is run every `seconds` without you, for a day at most, and you wake once it exits 0. A wake comes once; set the next one in its turn. A command in the background needs none. `drop` calls one off by its name (w1)."
+        "Be woken after `seconds` with `prompt`, which says all that you need to know then, for work that has to wait or comes again: end your turn after it. With `check`, that command is run every `seconds` without you, for a day at most, and you wake once it exits 0. A wake comes once; set the next one in its turn. `drop` calls one off by its name (w1)."
     }
 
     fn input(&self) -> Value {

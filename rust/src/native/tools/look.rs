@@ -69,7 +69,7 @@ impl Tool for Look {
     }
 
     fn about(&self) -> &'static str {
-        "Read files, search them and list folders. Each operation is one of: `read`, a file, or its lines `from` to `to`; images are shown to you. `find`, a regular expression, in the file or folder `in`, with `around` lines beside each match; with `glob` (src/**/*.ts) only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
+        "Read files, search them and list folders. An operation is one of: `read`, a file, or its lines `from` to `to`; images are shown to you. `find`, a regular expression, in the file or folder `in`, with `around` lines beside each match; with `glob` (src/**/*.ts) only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
     }
 
     fn input(&self) -> Value {

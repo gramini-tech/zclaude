@@ -32,6 +32,9 @@ mod place;
 /// What came of one change: a line for the answer, or why it was refused.
 type Said = Result<String, String>;
 
+/// Before the line of what is to be done now.
+const NEXT: &str = "Next: ";
+
 /// How long the check of an item may take.
 pub const LIMIT: Duration = Duration::from_mins(15);
 
@@ -43,7 +46,7 @@ impl Tool for List {
     }
 
     fn about(&self) -> &'static str {
-        "What is to be done, kept in order for you. Before you begin, `add` every point of a request with `words`, the user's own that it answers, and `check`: a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`. A check compares with something other than your own expectation and tries a case that the request does not give. `rank` goes from 0, which stops everything else, to 9; 5 where none is given. `needs` come first, `found` brought it up, `within` is its minutes. Your first change begins an item and its passing check verifies it: say neither. `done` is for the rest, with `evidence`: the command that showed it, or its output (#12). `start` picks another than the next. `set`, beside calls you make anyway, its `status`: a few words on what is done and what is next; what is in the way (`hold`); why you cannot do it (`fail`) or nobody needs it (`cancel`, in the user's words if it has any); or whose it is now (`to`): child `a`, or `lead`. A child's items are `a/i1`: `verify` them once you have looked. `{}` shows all."
+        "What is to be done, kept in order for you. Before you begin, `add` every point of a request with `words`, the user's own that it answers, and `check`: a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`. A check compares with something other than your own expectation and tries a case that the request does not give. `rank` goes from 0, which stops everything else, to 9; else 5. `needs` come first, `found` brought it up, `within` is its minutes. Your first change begins an item and its passing check verifies it: say neither. `done` is for the rest, with `evidence`: the command that showed it, or its output (#12). `start` picks another than the next. `set`, beside calls you make anyway, its `status`: a few words on what is done and what is next; what is in the way (`hold`); why you cannot do it (`fail`) or nobody needs it (`cancel`, in the user's words if it has any); or whose it is now (`to`): child `a`, or `lead`. A child's items are `a/i1`: `verify` them once you have looked. `{}` shows all."
     }
 
     fn input(&self) -> Value {
@@ -101,7 +104,13 @@ async fn changed(input: Input, cx: &Cx) -> Done {
     said.extend(steps.collect::<Vec<Said>>().await);
     let is_refused = said.iter().any(Result::is_err);
     let lines = said.into_iter().map(|one| one.unwrap_or_else(|why| why));
-    let lines: Vec<String> = lines.chain([cx.journal.list(next)]).collect();
+    let mut lines: Vec<String> = lines.collect();
+    let next = cx.journal.list(next);
+    // What was changed last may be what comes next: its line stands there already.
+    let is_said = |line: &String| next.strip_prefix(NEXT).is_some_and(|next| line == next);
+    if !lines.iter().any(is_said) {
+        lines.push(next);
+    }
     match shown(cx, before) {
         Err(error) => Done::failed(error.to_string()),
         Ok(()) if is_refused => Done::failed(lines.join("\n")),
@@ -154,7 +163,7 @@ fn whole(list: &Items) -> String {
 pub fn next(list: &Items) -> String {
     let moment = list.at(now_ms());
     if let Some(item) = moment.queue().first() {
-        return format!("Next: {}", moment.line(item));
+        return format!("{NEXT}{}", moment.line(item));
     }
     match moment.open_lines().first() {
         Some(line) => format!("Nothing is ready. First: {line}"),
