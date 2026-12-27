@@ -381,6 +381,7 @@ impl Sessions {
     /// A worker asks for orders and says what became of those it had.
     pub async fn work(&self, id: &SessionId, work: Work) -> Orders {
         let line = self.line(id);
+        line.is_at_work(work.is_busy);
         let has_news = !work.done.is_empty();
         for Settled { n, refused } in work.done {
             let mut queue = locked(&line.queue);
@@ -413,7 +414,7 @@ impl Sessions {
         let line = self.line(id);
         if !feed.live.is_empty() {
             line.spoke.send_replace(true);
-            locked(&line.sign).at_ms = crate::model::time::now_ms().unsigned_abs();
+            line.shows_life();
         }
         for word in feed.live {
             let _ = line.words.send(word);

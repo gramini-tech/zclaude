@@ -59,11 +59,67 @@ impl Sessions {
         let events = log::read(&self.home, id, 0)?;
         let glance = Glance::of(live(&events));
         let last = events.last().map_or(0, |event| event.at_ms);
-        let has_none = [glance.running().is_empty(), glance.out().asks.is_empty()];
         Ok(Alive {
             id: id.clone(),
             at_ms: locked(&self.line(id).sign).at_ms.max(last),
-            is_busy: has_none.contains(&false),
+            is_waiting: !glance.out().asks.is_empty(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::env::Env;
+    use crate::model::paths::Home;
+    use crate::session::event::{Body, Call, Part, Stop};
+    use crate::session::log::{Writer, testkit::opened};
+    use crate::session::worker::Work;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_command_is_a_sign_of_life_only_while_the_worker_says_that_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let mut log = Writer::open(&home, opened("k")).unwrap();
+        let build = Call {
+            id: "c".into(),
+            name: "shell".into(),
+            input: json!({"run": "make"}),
+        };
+        log.append(Body::Replied {
+            id: ItemId::fresh(),
+            upto: 0,
+            parts: vec![Part::Call(build)],
+            stop: Stop::Calls,
+            request: None,
+            kept: None,
+        })
+        .unwrap();
+        let sessions = Arc::new(Sessions::new(
+            home,
+            Env::from_pairs([]),
+            "key".into(),
+            Box::new(|_, _| Box::pin(std::future::pending())),
+            Box::new(|_| {}),
+        ));
+        let id: SessionId = "k".into();
+        let began = sessions.sign_of(&id).unwrap().at_ms;
+        for is_busy in [false, true] {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let work = Work {
+                is_busy,
+                ..Work::default()
+            };
+            let asks = sessions.work(&id, work);
+            // Nobody has an order for it.
+            assert!(
+                tokio::time::timeout(Duration::from_millis(5), asks)
+                    .await
+                    .is_err()
+            );
+            let now = sessions.sign_of(&id).unwrap();
+            assert_eq!(now.at_ms > began, is_busy);
+        }
     }
 }

@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use serde_json::json;
 
 use super::news::Unread;
+use super::points::open_since;
 use super::{Loop, Mind};
 use crate::native::cancel::Cancel;
 use crate::native::compact;
@@ -20,6 +21,8 @@ use crate::session::list::Item;
 use crate::session::log::{LogError, Tail};
 use crate::session::reading::{Reading as _, live};
 
+/// The room that is kept free for a reply, before the window is rolled.
+const RESERVE: u64 = 20_000;
 /// What a summary may have.
 const SUMMARY: u64 = 12_000;
 
@@ -184,6 +187,13 @@ impl Loop {
     pub(super) async fn rolled(&mut self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {
         let done = self.roll(cancel, "auto").await?;
         Ok((!done).then_some(TurnEnd::Stopped))
+    }
+
+    /// Whether a request of `size` leaves too little of the window. A question that the model has
+    /// still to answer comes first: its summary would be the answer to that.
+    pub(super) fn is_full(&self, size: u64, room: Option<u64>) -> bool {
+        room.is_some_and(|room| size + RESERVE.min(room / 5) > room)
+            && open_since(self.window.told()).is_none()
     }
 
     /// The conversation did not fit: roll the window, and when that did not help, say so.

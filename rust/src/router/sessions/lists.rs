@@ -18,7 +18,7 @@ use crate::session::reading::live;
 /// What a line knows of its session without its log.
 #[derive(Debug, Default)]
 pub(super) struct Sign {
-    /// When its worker last said anything.
+    /// When its worker last said anything, or that something runs.
     pub at_ms: u64,
     /// The last change of its list.
     list: u64,
@@ -50,13 +50,25 @@ fn own_change(event: &Event, child: &SessionId) -> Option<(Author, Given)> {
     Some((by, given))
 }
 
+impl Line {
+    pub(super) fn shows_life(&self) {
+        locked(&self.sign).at_ms = now_ms().unsigned_abs();
+    }
+
+    /// Its worker has come for orders; `is_busy`: with something that runs.
+    pub(super) fn is_at_work(&self, is_busy: bool) {
+        if is_busy {
+            self.shows_life();
+        }
+    }
+}
+
 impl Sessions {
     /// A worker has said that its list is at event `list`.
     pub(super) fn heard_of_list(self: &Arc<Self>, id: &SessionId, line: &Line, list: u64) {
         let before = {
-            let mut sign = locked(&line.sign);
-            sign.at_ms = now_ms().unsigned_abs();
-            std::mem::replace(&mut sign.list, list)
+            line.shows_life();
+            std::mem::replace(&mut locked(&line.sign).list, list)
         };
         let (all, id) = (Arc::clone(self), id.clone());
         match list.cmp(&before) {

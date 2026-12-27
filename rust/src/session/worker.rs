@@ -108,6 +108,9 @@ pub fn session_in(ticket: &str) -> Option<&str> {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Work {
     pub done: Vec<Settled>,
+    /// Something runs that need not say a word for hours, such as a build.
+    #[serde(default)]
+    pub is_busy: bool,
 }
 
 /// An order's end, by its number in the daemon's queue.
@@ -392,6 +395,7 @@ async fn serve(
     let mut quiet_since = Instant::now();
     loop {
         let has_news = !work.done.is_empty();
+        work.is_busy = running.is_busy();
         let orders = tokio::select! {
             orders = link.work(&work) => orders,
             () = tokio::time::sleep(idle.min(HOLD)), if !has_news => Orders::default(),

@@ -2,6 +2,8 @@
 //! named; and before the first change of a longer request the model says where it means to do
 //! otherwise than the words, as most work that failed had weighed the right reading and left it.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use super::{Loop, Mind};
@@ -17,6 +19,8 @@ use crate::session::log::LogError;
 
 /// The key of the fact that says how far the question before the first change is.
 const ADVISER: &str = "adviser";
+/// That of the points that no item answers; its value: whether they were named at the end.
+const NAMES: &str = "points";
 /// A request of so many points is worth a reply of its own before anything is changed.
 const POINTS: usize = 3;
 /// Points named at once, and how much of each.
@@ -41,6 +45,23 @@ fn request(work: &Work<'_>) -> (u64, String) {
     (since, said.collect::<Vec<_>>().join("\n\n"))
 }
 
+/// Whether the model was told `key` about that request, with a value that `is_it`. The log knows it
+/// also after the window was folded up or the worker started again.
+fn was_told(work: &Work<'_>, key: &str, is_it: impl Fn(&Value) -> bool) -> bool {
+    let since = work.turn_since();
+    let mut later = work.events.iter().filter(|event| event.seq > since);
+    later.any(|event| {
+        matches!(&event.body, Body::Told { key: of, value, .. } if of == key && is_it(value))
+    })
+}
+
+/// After which event the person asked for what the model has still to answer that question on.
+pub(super) fn open_since(told: &BTreeMap<String, Value>) -> Option<&Value> {
+    let asked = told.get(ADVISER)?;
+    let is_open = asked.get("open") == Some(&Value::Bool(true));
+    asked.get("since").filter(|_| is_open)
+}
+
 impl Loop {
     /// Whether this session has a person's request before it, which it may carry out.
     fn has_request(&self) -> bool {
@@ -49,8 +70,9 @@ impl Loop {
             && self.cx.gate.mode() != Mode::Plan
     }
 
-    /// The points of the request that no item answers; nothing where it has few.
-    async fn unlisted(&self) -> Vec<String> {
+    /// The points of the request that no item answers; nothing where it has few, or where they were
+    /// named already: once at the end, they are not named beside a later change.
+    async fn unlisted(&self, is_end: bool) -> Vec<String> {
         let quotes: Vec<String> = self.journal.list(|list| {
             let items = list.items().iter();
             let quotes =
@@ -58,6 +80,9 @@ impl Loop {
             quotes.flatten().collect()
         });
         let look = move |work: &Work<'_>| {
+            if was_told(work, NAMES, |at_end| !is_end || *at_end == json!(true)) {
+                return vec![];
+            }
             let (_, request) = request(work);
             let quotes: Vec<&str> = quotes.iter().map(String::as_str).collect();
             let left = uncovered(&request, &quotes).into_iter();
@@ -83,7 +108,7 @@ impl Loop {
         if is_end {
             mind.once.insert("points");
         }
-        let left = self.unlisted().await;
+        let left = self.unlisted(is_end).await;
         if left.is_empty() {
             return Ok(false);
         }
@@ -107,7 +132,8 @@ impl Loop {
             "No item of the list answers this of the request:\n{}{more}\n{what}",
             named.join("\n")
         );
-        self.tell("points", &text)?;
+        self.journal
+            .append(facts::tell(NAMES, json!(is_end), text, None))?;
         Ok(true)
     }
 
@@ -116,13 +142,11 @@ impl Loop {
     async fn is_unasked(&self) -> Option<u64> {
         let look = |work: &Work<'_>| {
             let (since, text) = request(work);
-            (since, points(&text).len())
+            let is_long = points(&text).len() >= POINTS;
+            (is_long && !was_told(work, ADVISER, |_| true)).then_some(since)
         };
         let seen = self.cx.blocking(move |cx| cx.past.judge(cx, look)).await;
-        let (since, _) = seen.filter(|(_, count)| *count >= POINTS)?;
-        let told = self.window.told().get(ADVISER);
-        let asked = told.and_then(|told| told.get("since")?.as_u64());
-        (asked != Some(since)).then_some(since)
+        seen.flatten()
     }
 
     /// Before the first change of a longer request: the calls that would change something wait for
@@ -157,9 +181,7 @@ impl Loop {
 
     /// A reply has come after that question: the request stands. Whether it was the answer.
     pub(super) fn is_answer_first(&self, cancel: &Cancel) -> Result<bool, LogError> {
-        let told = self.window.told().get(ADVISER);
-        let open = told.filter(|told| told.get("open") == Some(&Value::Bool(true)));
-        let Some(since) = open.and_then(|told| told.get("since")) else {
+        let Some(since) = open_since(self.window.told()) else {
             return Ok(false);
         };
         if cancel.is_cancelled() {

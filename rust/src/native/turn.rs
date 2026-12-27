@@ -40,8 +40,6 @@ pub(super) const TIER: &str = "T2";
 const WINDOW: u64 = 128_000;
 /// What a reply may have when nothing is known of the model.
 const REPLY: u64 = 16_000;
-/// The room that is kept free for a reply, before the window is rolled.
-const RESERVE: u64 = 20_000;
 /// How often a reply that ran into its limit is asked to go on.
 const GO_ON: u32 = 3;
 /// A turn that hooks do not let end goes on at most this often.
@@ -398,8 +396,9 @@ impl Loop {
         }
         self.tell_facts().await?;
         let (size, room) = (self.size(), self.room());
-        let is_full = room.is_some_and(|room| size + RESERVE.min(room / 5) > room);
-        if self.wished.swap(false, Ordering::SeqCst) || (is_full && !mind.has_rolled) {
+        if self.wished.swap(false, Ordering::SeqCst)
+            || (!mind.has_rolled && self.is_full(size, room))
+        {
             mind.has_rolled = true;
             return self.rolled(cancel).await;
         }

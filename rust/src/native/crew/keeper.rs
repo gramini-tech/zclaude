@@ -151,7 +151,7 @@ impl Keeper {
         self.has_heirs().await?;
         self.forward().await;
         self.save(now).await;
-        if now.saturating_sub(self.asked_ms) >= IDLE_MS {
+        if now.saturating_sub(self.asked_ms) >= TICK_MS {
             self.asked_ms = now;
             self.are_alive(now).await?;
         }

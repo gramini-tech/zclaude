@@ -28,7 +28,7 @@ impl Keeper {
         let all = self.cx.team.alive(me).await.unwrap_or_default();
         let quiet = all
             .iter()
-            .filter(|one| !one.is_busy && now.saturating_sub(one.at_ms) >= IDLE_MS);
+            .filter(|one| !one.is_waiting && now.saturating_sub(one.at_ms) >= IDLE_MS);
         let idle: Vec<(ItemId, u64)> = self.cx.journal.list(|list| {
             let idle = quiet.filter_map(|one| Some((in_hand(list, &one.id, now)?, one.at_ms)));
             idle.collect()

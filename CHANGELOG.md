@@ -16,6 +16,10 @@ The program, its folder, its variables, its services and its extension are calle
 - A window that you set for a model in `modelSettings` holds for that model and its dated ids only. That of `claude-opus-5` was taken for
   every later version too, and stood above the window that a project asked for.
 - The check of a final message's claims is asked of a model only where something in the turn was not shown by a command.
+- The question before the first change is asked once a request, also after the window was folded up or the worker started again. With a small
+  window it came again after each fold, stopped the change it came before, and the turn never got further.
+- A child whose worker hangs is idle after 10 minutes also where it had not begun yet, or hangs with a command open; its worker says every
+  20 seconds that a command runs, so a long build is not taken for that.
 - An item that only you can release ("once I say go") is done with your words as evidence, looked up in the log.
 - A child is held to what it changed itself: files that a sibling wrote while its command ran are no longer put down to it.
 - A Z.ai account whose window is used up is no longer offered small work, which it refused once a minute until its reset; and the check

@@ -27,8 +27,8 @@ pub type Places = BTreeMap<Kind, Place>;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Alive {
     pub id: SessionId,
-    /// Its last sign of life: an event, or a word of its model.
+    /// Its last sign of life: an event, a word of its model, or its worker's that a command runs.
     pub at_ms: u64,
-    /// A command runs, or it waits for somebody.
-    pub is_busy: bool,
+    /// It waits for somebody's answer.
+    pub is_waiting: bool,
 }

@@ -146,6 +146,33 @@ async fn a_longer_request_is_questioned_before_the_first_change_and_its_points_a
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_request_is_not_questioned_again_once_the_window_was_folded_up() {
+    let request = "1. read the dates as UTC\n2. keep the old flag\n3. warn when both are given";
+    let folded_after = Says::Words("Summary: a.txt is written.");
+    let mut rig = Rig::new(vec![
+        write("a.txt", "a\n"),
+        Says::Words("None."),
+        write("a.txt", "a\n"),
+        shell("sleep 1"),
+        folded_after,
+        write("b.txt", "b\n"),
+        Says::Words("All of it is done."),
+        Says::Words("The others ask for nothing."),
+    ]);
+    let content = vec![Block::text(request)];
+    rig.order(What::Say { content }).unwrap();
+    while rig.requests().len() < 4 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    rig.order(What::Compact).unwrap();
+    rig.quiet(8).await;
+    let has_folded = |b: &Body| matches!(b, Body::Folded { .. });
+    assert!(rig.bodies().iter().any(has_folded));
+    assert_eq!(told(&rig, "adviser").len(), 2);
+    assert_eq!((told(&rig, "points").len(), rig.end()), (2, TurnEnd::Done));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_a_later_change_breaks_is_found_before_the_end() {
     let add = json!({"add": {"text": "a says yes", "kind": "development", "check": "grep -q yes src/a.sh"}});
     let mut rig = Rig::new(vec![

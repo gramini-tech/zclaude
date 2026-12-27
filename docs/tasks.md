@@ -112,7 +112,7 @@ These are never written. The first that fits is shown in place of the stage, for
 | orphaned  | whoever had it has answered or was stopped, or gave it back, and nobody goes on with it                                                                                       | the event that ended that         | the lead                                      |
 | blocked   | an item that it needs is not verified, a question about it is open, something was said to be in the way (`hold`, perhaps until a time), or something urgent is open elsewhere | the event that blocked it         | the lead, only if nobody will free it         |
 | timed out | work on this attempt took longer than its `within`                                                                                                                            | the minute at which that was over | the lead, and again when the time has doubled |
-| idle      | begun, or to be begun by a child at work, and no event, no running call and no word of the model for 10 minutes                                                               | the last sign of life             | the lead                                      |
+| idle      | begun, or to be begun by a child at work, and for 10 minutes no event, no word of the model and no command that its worker says runs                                          | the last sign of life             | the lead                                      |
 
 A late or idle item may still be completed. The clock informs; it stops nobody.
 
