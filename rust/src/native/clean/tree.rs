@@ -108,7 +108,8 @@ impl Of {
         Some(changes.collect())
     }
 
-    /// How often each name stands in the tree after the change.
+    /// How often each name stands in the whole tree after the change. One that git did not find, or
+    /// could not look for, is left out.
     #[must_use]
     pub fn uses(&self, root: &Path, names: &BTreeSet<&str>) -> BTreeMap<String, usize> {
         let mut args = vec!["grep", "-h", "-o", "-w", "-F", "-I"];
@@ -121,6 +122,8 @@ impl Of {
         if let Self::Between(_, to) = self {
             args.push(to);
         }
+        // From the top, wherever `root` is.
+        args.extend(["--", ":/"]);
         let found = git(root, &args, LIMIT).unwrap_or_default();
         let mut uses: BTreeMap<String, usize> = BTreeMap::new();
         for name in String::from_utf8_lossy(&found).lines() {

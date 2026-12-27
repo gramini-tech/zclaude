@@ -108,6 +108,9 @@ fn a_project_is_told_by_its_remote_and_cloned_where_it_is_missing() {
         Some("1 commit that is not pushed and 1 changed file")
     );
 
+    let unknown = only_here(dir.path());
+    assert_eq!(unknown.as_deref(), Some("work that git could not list"));
+
     let to = dir.path().join("elsewhere/shop");
     let half = dir.path().join("elsewhere/.shop.cdeck-clone");
     std::fs::create_dir_all(&half).unwrap();

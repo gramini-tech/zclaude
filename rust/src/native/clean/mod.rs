@@ -216,12 +216,12 @@ struct Case<'a> {
 
 impl Case<'_> {
     /// Those of some names that the request does not hold and that stand in the whole tree once,
-    /// where they are given.
+    /// where they are given. One that the count does not have is not known to be alone.
     fn alone<'n>(&self, names: impl Iterator<Item = &'n str>) -> BTreeSet<&'n str> {
         let mut names: BTreeSet<&str> = names.filter(|name| !self.is_asked_for(name)).collect();
         if !names.is_empty() {
             let uses = (self.uses)(&names);
-            names.retain(|name| uses.get(*name).copied().unwrap_or_default() <= 1);
+            names.retain(|name| uses.get(*name) == Some(&1));
         }
         names
     }

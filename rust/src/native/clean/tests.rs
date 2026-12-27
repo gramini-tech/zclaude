@@ -125,6 +125,7 @@ fn a_name_and_a_setting_are_wanted_when_they_are_used_or_asked_for() {
     )];
     assert_eq!(kinds(&new, "", 1), ["unused", "a setting unasked"]);
     assert_eq!(kinds(&new, "", 2), NONE);
+    assert_eq!(kinds(&new, "", 0), NONE, "a count that failed says nothing");
     assert_eq!(kinds(&new, "Add load_all, held to LOAD_LIMIT", 1), NONE);
     let there = [change(
         "a.py",

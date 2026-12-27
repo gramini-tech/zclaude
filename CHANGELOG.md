@@ -38,6 +38,10 @@ The program, its folder, its variables, its services and its extension are calle
 - A session in a container gets the programs that your hooks name elsewhere in your home. Up to now such a hook failed in
   there, and as a guard it refused every call. A hook whose program is not on the machine at all is named once at the
   start and left out; one that goes away later still refuses.
+- Native calls a new name unused only where git could count its uses. In a folder without git every new name was called
+  so. From a folder below the top of a repository, uses anywhere in it count.
+- The check of a turn's last message is told that a command still runs in the background, which it took for a success, and
+  which pages were opened and what was asked.
 - `cdeck run` returns when the work is over. It came back at the end of the first turn, even where that turn had only
   handed work to members or set a wake, and in a container that end took them with it.
 - Native reads a list that a model sent as text also where the text was not closed or its line breaks were not escaped, and

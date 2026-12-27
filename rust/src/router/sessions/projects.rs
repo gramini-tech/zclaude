@@ -89,8 +89,9 @@ pub fn whole(env: &Env, path: &Path) -> PathBuf {
     }
 }
 
-/// git for reading: nothing that the repository sets up runs, and nobody is asked.
-fn git(folder: &Path, args: &[&str]) -> Option<String> {
+/// git for reading: nothing that the repository sets up runs, and nobody is asked. What it said may be
+/// nothing; `None` is a git that failed.
+fn said(folder: &Path, args: &[&str]) -> Option<String> {
     let mut git = Command::new("git");
     git.args([
         "-c",
@@ -104,7 +105,11 @@ fn git(folder: &Path, args: &[&str]) -> Option<String> {
     .env("GIT_TERMINAL_PROMPT", "0")
     .env("GIT_OPTIONAL_LOCKS", "0");
     let ran = run(&mut git, None, ASK).ok().filter(|ran| ran.ok)?;
-    Some(ran.stdout.trim().to_owned()).filter(|said| !said.is_empty())
+    Some(ran.stdout.trim().to_owned())
+}
+
+fn git(folder: &Path, args: &[&str]) -> Option<String> {
+    said(folder, args).filter(|said| !said.is_empty())
 }
 
 /// An address without the login that some keep in it: that is this machine's.
@@ -147,21 +152,24 @@ pub fn of(folder: &Path, env: &Env) -> Option<Project> {
 /// What `folder` holds that its remote does not, in words: a clone elsewhere starts without it.
 #[must_use]
 pub fn only_here(folder: &Path) -> Option<String> {
-    let count = |args: &[&str]| git(folder, args).map_or(0, |said| said.lines().count());
+    let count = |args: &[&str]| said(folder, args).map(|said| said.lines().count());
     let commits = count(&["log", "--format=%h", "HEAD", "--not", "--remotes"]);
     let files = count(&["status", "--porcelain", "--ignore-submodules"]);
-    let said = |n: usize, one: &str, many: &str| match n {
+    let (Some(commits), Some(files)) = (commits, files) else {
+        return Some("work that git could not list".to_owned());
+    };
+    let some = |n: usize, one: &str, many: &str| match n {
         0 => None,
         1 => Some(format!("1 {one}")),
         n => Some(format!("{n} {many}")),
     };
     let both = [
-        said(
+        some(
             commits,
             "commit that is not pushed",
             "commits that are not pushed",
         ),
-        said(files, "changed file", "changed files"),
+        some(files, "changed file", "changed files"),
     ];
     let both: Vec<String> = both.into_iter().flatten().collect();
     (!both.is_empty()).then(|| both.join(" and "))

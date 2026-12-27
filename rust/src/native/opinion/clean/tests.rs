@@ -101,3 +101,26 @@ fn a_turns_end_reads_what_the_turn_did_and_no_drafts() {
     log.said("Go on");
     assert_eq!(at_the_end(&log.work()).len(), 0);
 }
+
+#[test]
+fn a_name_is_called_unused_only_where_git_could_look_for_it() {
+    let mut log = session(CLEAN);
+    let text = "def helper_of_b():\n    return 1\n";
+    log.edit("b.py", None, text);
+    std::fs::write(log.cwd.join("b.py"), text).unwrap();
+    let told = |log: &Log| {
+        at_the_end(&log.work())
+            .iter()
+            .map(|n| n.rule)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(&log), ["02.35"]);
+    // From a folder below, what stands beside it counts too.
+    let below = log.cwd.join("below");
+    std::fs::create_dir(&below).unwrap();
+    let names = BTreeSet::from(["helper_of_b", "of_nobody"]);
+    let uses = Of::Now.uses(&below, &names);
+    assert_eq!(uses, BTreeMap::from([("helper_of_b".to_owned(), 1)]));
+    std::fs::remove_dir_all(log.cwd.join(".git")).unwrap();
+    assert_eq!(told(&log), [""; 0], "no repository, so nobody knows");
+}

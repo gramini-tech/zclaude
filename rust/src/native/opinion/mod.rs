@@ -8,6 +8,8 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
+pub use jobs::Job;
+
 use super::command::{only_reads, parts};
 use super::files;
 use super::tools::{Cx, Done};
@@ -27,6 +29,7 @@ pub mod checks;
 pub mod claims;
 pub mod clean;
 pub mod gates;
+mod jobs;
 pub mod kept;
 pub mod playbook;
 pub mod prose;
@@ -288,26 +291,6 @@ impl<'a> Work<'a> {
                 Some(change)
             })
             .collect()
-    }
-
-    /// The command of a call that started one which has not ended.
-    #[must_use]
-    pub fn still_runs(&self, step: &Step<'a>) -> Option<&'a str> {
-        let command = step.command()?;
-        let pile = step.shown.iter().find_map(|block| match block {
-            Block::Output {
-                pile, exit: None, ..
-            } => Some(pile),
-            _ => None,
-        })?;
-        let ended = self.events.iter().any(|e| match &e.body {
-            Body::Told { key, .. } => *key == super::facts::job(pile),
-            Body::Ran { shown, .. } => shown
-                .iter()
-                .any(|b| matches!(b, Block::Output { pile: of, exit: Some(_), .. } if of == pile)),
-            _ => false,
-        });
-        (!ended).then_some(command)
     }
 }
 
