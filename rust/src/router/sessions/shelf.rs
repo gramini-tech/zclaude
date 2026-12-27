@@ -153,12 +153,16 @@ fn row(home: &Home, dir: &Path, accounts: &HashMap<String, String>) -> Option<(u
 }
 
 /// Read the long ones to their end, one after another, off the way of whoever asks.
+/// A program that asks once has no use for it, and nowhere to have it done.
 fn catch_up(home: &Home, dirs: Vec<PathBuf>) {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
     if dirs.is_empty() || CATCHING_UP.swap(true, Ordering::SeqCst) {
         return;
     }
     let home = home.clone();
-    std::thread::spawn(move || {
+    crate::model::pool::beside(move || {
         for dir in dirs {
             let mut kept = Kept::default();
             if read_on(&home, &dir, &mut kept).is_ok() {
@@ -342,8 +346,8 @@ mod tests {
         assert_eq!(title(&home), "third", "what was taken back is not shown");
     }
 
-    #[test]
-    fn a_long_log_keeps_its_title_and_shows_its_end_until_it_was_read() {
+    #[tokio::test]
+    async fn a_long_log_keeps_its_title_and_shows_its_end_until_it_was_read() {
         let dir = tempfile::tempdir().unwrap();
         let (home, mut writer) = opened(dir.path());
         writer.append(said("a", "the beginning")).unwrap();

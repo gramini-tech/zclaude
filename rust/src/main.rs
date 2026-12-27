@@ -326,9 +326,7 @@ fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>>
         Box::new(move |event| feed.events.emit(event)),
     ));
     let (home, for_house) = (home.clone(), Arc::clone(&sessions));
-    std::thread::spawn(move || {
-        cdeck::house::start::keep(&home, &Env::process(), &daemon, &program, &for_house);
-    });
+    tokio::spawn(cdeck::house::start::keep(home, daemon, program, for_house));
     Ok(sessions)
 }
 
@@ -437,7 +435,9 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         move || cdeck::service::keep_renewed(&home, &Env::process())
     });
     // They dial this daemon, so it answers first.
-    std::thread::spawn(move || sessions.as_ref().map(Sessions::resume));
+    if let Some(sessions) = sessions {
+        sessions.go_on();
+    }
     let mut terminate = cdeck::router::terminate::Terminate::new()?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}

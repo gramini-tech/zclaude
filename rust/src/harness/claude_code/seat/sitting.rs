@@ -1,13 +1,14 @@
 //! One session while Claude Code has it open at the seat.
 
 use std::collections::HashMap;
-use std::io::Write as _;
-use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::{BoxFuture, ready};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
+use tokio::net::TcpStream;
 use tokio::time::Instant;
 
 use super::clerk::{Desk, Place};
@@ -641,17 +642,13 @@ impl Sitting {
         Ok(())
     }
 
-    pub fn carry_out(&mut self, order: Order) -> Result<(), LogError> {
+    pub async fn carry_out(&mut self, order: Order) -> Result<(), LogError> {
         match order {
             Order::Say { id, content, seq } => {
                 let words = typed(&say_all(&content));
-                let line = if self.desk.hands.place() == harness::Place::Terminal {
-                    words.clone()
-                } else {
-                    let uuid = uuid_of(id.as_str());
-                    self.record.known.insert(uuid.clone(), seq);
-                    self.line(&uuid, &content_of(&content, &self.journal))
-                };
+                let uuid = uuid_of(id.as_str());
+                let line = self.line(&uuid, &words, &content_of(&content, &self.journal));
+                self.record.known.insert(uuid, seq);
                 let untold = (!self.desk.hands.tell(&line)).then(|| Instant::now() + TRIES);
                 self.given.push(Given {
                     seq,
@@ -661,15 +658,11 @@ impl Sitting {
                 });
             }
             Order::Compact => {
-                let words = if self.desk.hands.place() == harness::Place::Terminal {
-                    "/compact".to_owned()
-                } else {
-                    let content = [json!({ "type": "text", "text": "/compact" })];
-                    self.line(&uuid_of(&ItemId::fresh().0), &content)
-                };
-                self.desk.hands.tell(&words);
+                let (uuid, words) = (uuid_of(&ItemId::fresh().0), "/compact");
+                let content = [json!({ "type": "text", "text": words })];
+                self.desk.hands.tell(&self.line(&uuid, words, &content));
             }
-            Order::Answer { ask, value } => self.answer(&ask, &value),
+            Order::Answer { ask, value } => self.answer(&ask, &value).await,
             Order::Stop => {
                 self.void(|_| true)?;
                 self.press_stop();
@@ -682,7 +675,7 @@ impl Sitting {
         Ok(())
     }
 
-    fn answer(&mut self, ask: &AskId, value: &Value) {
+    async fn answer(&mut self, ask: &AskId, value: &Value) {
         let Some(mut waiting) = self.asks.remove(ask) else {
             return;
         };
@@ -691,7 +684,7 @@ impl Sitting {
         match waiting.whom {
             For::Hook(mut stream) => {
                 let said = waiting.pending.output(value).to_string();
-                if let Err(error) = stream.write_all(said.as_bytes()) {
+                if let Err(error) = stream.write_all(said.as_bytes()).await {
                     tracing::warn!(%error, "a hook did not take the answer");
                 }
             }
@@ -710,8 +703,11 @@ impl Sitting {
         }
     }
 
-    /// A line of the protocol that the editor speaks with it.
-    fn line(&self, uuid: &str, content: &[Value]) -> String {
+    /// What is typed in a terminal; elsewhere a line of the protocol that the editor speaks with it.
+    fn line(&self, uuid: &str, words: &str, content: &[Value]) -> String {
+        if self.desk.hands.place() == harness::Place::Terminal {
+            return words.to_owned();
+        }
         json!({
             "type": "user",
             "uuid": uuid,
@@ -826,7 +822,17 @@ impl Running for Reached {
         }
     }
 
-    fn order(&mut self, order: &order::Order) -> Result<(), Refused> {
+    fn order<'a>(&'a mut self, order: &'a order::Order) -> BoxFuture<'a, Result<(), Refused>> {
+        Box::pin(ready(self.pass_on(order)))
+    }
+
+    fn is_busy(&self) -> bool {
+        true
+    }
+}
+
+impl Reached {
+    fn pass_on(&self, order: &order::Order) -> Result<(), Refused> {
         let order = match &order.what {
             What::Say { content } => Order::Say {
                 id: ItemId(order.id.0.clone()),
@@ -845,12 +851,6 @@ impl Running for Reached {
         sent.map_err(|_| Refused::Cannot("It is not open there any more.".to_owned()))
     }
 
-    fn is_busy(&self) -> bool {
-        true
-    }
-}
-
-impl Reached {
     fn has_room(&self) -> Result<(), Refused> {
         let why = match self.desk.hands.input() {
             Input::Free => return Ok(()),

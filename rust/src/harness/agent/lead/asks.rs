@@ -1,5 +1,5 @@
 //! What the agent says and asks while the lead listens. A turn's updates go into the log; a
-//! request of its own (a call's permission, a file) goes to the gate in a thread of its own and
+//! request of its own (a call's permission, a file) goes to the gate in a task of its own and
 //! is answered by what comes back, so that a stop is still heard meanwhile.
 
 use serde_json::{Value, json};
@@ -121,7 +121,7 @@ impl Lead {
             options: asked.options,
         };
         let cx = self.cx.clone();
-        let job = tokio::task::spawn_blocking(move || asked.ask.judge(&cx));
+        let job = tokio::spawn(async move { asked.ask.judge(&cx).await });
         self.permit = Some((held, job));
     }
 

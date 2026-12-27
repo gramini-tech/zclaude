@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -119,24 +120,26 @@ impl Tool for Edit {
         Ok(changed.iter().map(|one| one.kept(cx).0).collect())
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let (changed, then) = match drafted(input, cx) {
-            Ok(drafted) => drafted,
-            Err(why) => return Done::failed(why),
-        };
-        let mut done = match write(changed, cx) {
-            Ok(done) => done,
-            Err(why) => return Done::failed(format!("{why}\nNothing was changed.")),
-        };
-        if let Some(then) = then.as_deref().filter(|t| !t.trim().is_empty()) {
-            let check = shell::run(&json!({ "run": then }), cx);
-            done.shown.extend(check.shown);
-            done.touched.extend(check.touched);
-            done.how = check.how;
-            done.full = check.full;
-        }
-        done
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        let changed = changed_then_checked(input.clone(), cx);
+        Box::pin(async move { changed.await.unwrap_or_else(Done::failed) })
     }
+}
+
+async fn changed_then_checked(input: Value, cx: &Cx) -> Result<Done, String> {
+    let (done, then) = cx.blocking(move |cx| changed(&input, cx)).await?;
+    let Some(then) = then.filter(|then| !then.trim().is_empty()) else {
+        return Ok(done);
+    };
+    let check = shell::run(&json!({ "run": then }), cx).await;
+    Ok(done.then(check))
+}
+
+/// Change the files. What came of it, and the command that is to run then.
+fn changed(input: &Value, cx: &Cx) -> Result<(Done, Option<String>), String> {
+    let (changed, then) = drafted(input, cx)?;
+    let done = write(changed, cx).map_err(|why| format!("{why}\nNothing was changed."))?;
+    Ok((done, then))
 }
 
 /// The files as the call would leave them, and the command that is to run then.
@@ -591,13 +594,13 @@ impl files::Files {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testkit::cx;
+    use super::super::testkit::{cx, held};
     use super::*;
     use crate::session::block::say_all;
     use crate::session::event::RunEnd;
 
     fn edit(cx: &Cx, input: &Value) -> (RunEnd, String) {
-        let done = Edit.run(input, cx);
+        let done = held(Edit.run(input, cx));
         (done.how, say_all(&done.shown))
     }
 
@@ -628,7 +631,7 @@ mod tests {
             {"path": "new/c", "create": "c"},
             {"path": "b", "old": "x\ny", "new": "x\nz\ny"},
         ], "then": "cat a; exit 3", "whatever": 1});
-        let done = Edit.run(&good, &cx);
+        let done = held(Edit.run(&good, &cx));
         let said = say_all(&done.shown);
         assert_eq!(done.how, RunEnd::Failed { exit: Some(3) }, "{said}");
         assert!(

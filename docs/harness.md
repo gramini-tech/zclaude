@@ -416,13 +416,14 @@ Only a permission's hook waits, for a person; every other is answered as it come
 
 `cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
-events until that turn ends or an ask appears. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it
+events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
+and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it
 started at (event 1 for a new session); without it, the model's text.
 
 | Exit | Meaning                                                              |
 | ---- | -------------------------------------------------------------------- |
-| 0    | the turn ended `done`                                                |
-| 1    | the turn failed or was refused, or something inside cdeck went wrong |
+| 0    | the last turn ended `done`                                           |
+| 1    | a turn failed or was refused, or something inside cdeck went wrong   |
 | 2    | wrong use, or a call the daemon refused                              |
 | 3    | it waits for an answer; `cdeck open` answers it                      |
 | 6    | the daemon could not be reached, or was away for 10 minutes          |

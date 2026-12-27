@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
+
 use super::Sessions;
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -21,25 +23,26 @@ pub fn on_threads(
     changed: impl Fn(serde_json::Value) + Send + Sync + 'static,
 ) -> Arc<Sessions> {
     let (at, person) = (home.clone(), env.clone());
-    let spawn = move |id: &SessionId, dial: &Dial| {
+    let spawn = move |id: SessionId, dial: Dial| -> BoxFuture<'static, std::io::Result<()>> {
         let dial = Dial {
             daemon: daemon.clone(),
             idle_ms: Some(300),
-            ..dial.clone()
+            ..dial
         };
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()?
-            .block_on(worker::work(
-                &at,
-                id,
-                person.clone(),
-                dial,
-                program.clone(),
-                None,
-            ))
-            .map_err(std::io::Error::other)
+        let (at, person, program) = (at.clone(), person.clone(), program.clone());
+        let work = move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()?
+                .block_on(worker::work(&at, &id, person, dial, program, None))
+                .map_err(std::io::Error::other)
+        };
+        // Like the process that it stands for, it has a runtime of its own, and the end of this one
+        // does not wait for it.
+        let (done, ended) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || done.send(work()));
+        Box::pin(async move { ended.await.unwrap_or(Ok(())) })
     };
     Arc::new(Sessions::new(
         home,

@@ -17,15 +17,16 @@ use super::facts;
 use super::gate::act::{Act, Kind};
 use super::gate::hooks::{self, Heard};
 use super::house;
-use super::model::{NoReply, Reply, Served, UNREADABLE};
+use super::model::{NoReply, Reply, Served};
 use super::opinion::rules::Book;
-use super::opinion::{Step, checks, gates, signs};
+use super::opinion::{gates, signs};
 use super::prompt;
-use super::tools::{self, Cx, Done, Touch};
+use super::tools::{self, Cx, Touch};
 use super::wake;
 use super::window::Window;
 use crate::harness::Live;
 use crate::model::env::Env;
+use crate::model::pool::blocking;
 use crate::session::account;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Call, Event, Fault, Kept, Part, Stop, TurnEnd, calls};
@@ -146,20 +147,6 @@ struct Mind {
     check: child::Check,
 }
 
-/// What the checks say of a call that has just run: the lines for its result, and their records.
-fn judged(cx: &Cx, call: &Call, done: &Done) -> Vec<(Block, Body)> {
-    let laws = cx.gate.laws();
-    let said = cx.past.judge(cx, |work| {
-        let ours = checks::after(work, call, done);
-        let ours = ours.iter().map(|note| (note.line(), note.body()));
-        let now = Step::now(work, call, done);
-        ours.chain(laws.signs.after(work, &now, &laws.places.root))
-            .collect::<Vec<_>>()
-    });
-    let said = said.unwrap_or_default().into_iter();
-    said.map(|(line, body)| (Block::text(line), body)).collect()
-}
-
 impl Loop {
     pub fn new(parts: Parts) -> Result<Self, LogError> {
         let tail = Tail::of(parts.journal.home(), &parts.journal.opened().id, 0)?;
@@ -277,18 +264,17 @@ impl Loop {
         }
     }
 
-    /// Run the hooks for a moment, on a thread of their own, and tell the model what they add.
+    /// Run the hooks for a moment, and hear what they add.
     async fn moment(&self, event: &'static str, subject: &str, more: Value) -> Heard {
-        let laws = self.cx.gate.laws();
-        if !laws.hooks.listen(event) {
-            return Heard::default();
+        self.cx.gate.moment(event, subject, &more).await
+    }
+
+    async fn begin_once(&mut self) -> Result<(), LogError> {
+        if self.has_begun {
+            return Ok(());
         }
-        let (gate, subject) = (Arc::clone(&self.cx.gate), subject.to_owned());
-        let heard = tokio::task::spawn_blocking(move || gate.moment(event, &subject, &more)).await;
-        heard.unwrap_or_else(|error| {
-            tracing::error!(%error, "the hooks were not run");
-            Heard::default()
-        })
+        let is_new = self.window.is_unused();
+        self.begin(if is_new { "startup" } else { "resume" }).await
     }
 
     /// Hooks may say something as a session starts, goes on, or has a new window. It is told
@@ -309,13 +295,19 @@ impl Loop {
     }
 
     /// Read the settings, and everything else that a session starts from, again.
-    fn reread(&mut self) {
-        match Boot::read(self.boot.places.clone(), &self.env) {
-            Ok(boot) => {
-                self.cx.gate.renew(&boot);
-                self.cx.more.set_servers(boot.servers.clone());
-                self.book = Book::read(&boot.places).with(&boot.taught);
-                self.boot = Arc::new(boot);
+    async fn reread(&mut self) {
+        let (places, env) = (self.boot.places.clone(), self.env.clone());
+        let read = blocking(move || {
+            let now = Boot::read(places, &env)?;
+            let book = Book::read(&now.places).with(&now.taught);
+            Ok::<_, Fault>((now, book))
+        });
+        match read.await {
+            Ok((now, book)) => {
+                self.cx.gate.renew(&now);
+                self.cx.more.set_servers(now.servers.clone());
+                self.book = book;
+                self.boot = Arc::new(now);
             }
             Err(fault) => tracing::warn!(%fault, "the settings stay as they were"),
         }
@@ -462,13 +454,10 @@ impl Loop {
                 summary: summary.clone(),
             })?;
         }
-        let events = self.journal.events()?;
         let upto = self.window.seq();
-        let mut counted = live(&events);
-        counted.retain(|event| event.seq <= upto);
-        let carried = compact::carried(&counted, self.window.messages(), summary.as_deref());
+        let carried = carried(&self.journal, &mut self.window, summary.as_deref())?;
         // The next window starts from the files as they are now.
-        self.reread();
+        self.reread().await;
         self.open(Some(carried), upto)?;
         self.full = None;
         self.catch_up()?;
@@ -544,14 +533,10 @@ impl Loop {
             return Ok(Some(TurnEnd::Stopped));
         }
         if self.cx.gate.take_stale() {
-            self.reread();
+            self.reread().await;
         }
         self.catch_up()?;
-        if !self.has_begun {
-            let is_new = self.window.is_unused();
-            self.begin(if is_new { "startup" } else { "resume" })
-                .await?;
-        }
+        self.begin_once().await?;
         if let Some(end) = self.submit().await? {
             return Ok(Some(end));
         }
@@ -825,32 +810,7 @@ impl Loop {
         for group in beside::groups(called) {
             let mut running = tokio::task::JoinSet::new();
             for call in group {
-                let (cx, journal) = (self.cx.clone(), Arc::clone(&self.journal));
-                running.spawn_blocking(move || {
-                    let began = Instant::now();
-                    let mut done = run_one(&call, &cx);
-                    let said = say_all(&done.shown);
-                    let ms = millis(began);
-                    let notes = if is_reading(&call) {
-                        vec![]
-                    } else {
-                        judged(&cx, &call, &done)
-                    };
-                    let (lines, notes): (Vec<Block>, Vec<Body>) = notes.into_iter().unzip();
-                    done.shown.extend(lines);
-                    let ran = Body::Ran {
-                        call: call.id.clone(),
-                        how: done.how,
-                        shown: done.shown,
-                        full: done.full,
-                        touched: done.touched,
-                    };
-                    journal.append_timed(ran, Some(ms))?;
-                    for note in notes {
-                        journal.append(note)?;
-                    }
-                    Ok((call, said))
-                });
+                running.spawn(beside::ran(call, self.cx.clone()));
             }
             while let Some(ended) = running.join_next().await {
                 match ended {
@@ -900,6 +860,19 @@ impl Loop {
     }
 }
 
+/// What the next window has of this one.
+fn carried(
+    journal: &Journal,
+    window: &mut Window,
+    summary: Option<&str>,
+) -> Result<String, LogError> {
+    let events = journal.events()?;
+    let mut counted = live(&events);
+    let upto = window.seq();
+    counted.retain(|event| event.seq <= upto);
+    Ok(compact::carried(&counted, window.messages(), summary))
+}
+
 fn halted(why: &str) -> TurnEnd {
     TurnEnd::Failed(Fault::new(format!("A hook ended the turn: {why}")))
 }
@@ -921,30 +894,6 @@ fn millis(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-fn is_reading(call: &Call) -> bool {
-    tools::find(&call.name).is_none_or(|t| t.touch(&call.input) <= Touch::Reach)
-}
-
 fn is_running(call: &Call) -> bool {
     tools::find(&call.name).is_some_and(|t| t.touch(&call.input) == Touch::Run)
-}
-
-fn run_one(call: &Call, cx: &Cx) -> Done {
-    let Some(tool) = tools::find(&call.name) else {
-        let names: Vec<&str> = tools::all().iter().map(|t| t.name()).collect();
-        return Done::failed(format!(
-            "There is no tool {:?}. There is {}.",
-            call.name,
-            names.join(", ")
-        ));
-    };
-    if call.input.get(UNREADABLE).is_some() {
-        return Done::failed(
-            "The arguments were cut off or are not JSON, so nothing was done. Send them again, in smaller parts if they are long.",
-        );
-    }
-    if cx.cancel.is_cancelled() {
-        return Done::stopped();
-    }
-    cx.gate.perform(tool, Some(&call.id), &call.input, cx)
 }

@@ -27,8 +27,6 @@ const CORES: f64 = 2.0;
 const STARTING: usize = 2;
 /// How long a start counts as one.
 const START: Duration = Duration::from_secs(5);
-/// How often it is looked whether the next one may start.
-const LOOK: Duration = Duration::from_secs(1);
 
 /// Who waits, by the folder of the machine's sessions, the next one first. There is an entry as
 /// long as a thread minds it.
@@ -156,8 +154,7 @@ impl Sessions {
             (self.changed)(json!({ "kind": "session", "id": id }));
         }
         if is_new {
-            let sessions = Arc::clone(self);
-            std::thread::spawn(move || sessions.mind_the_door());
+            tokio::spawn(Arc::clone(self).stay_at_the_door());
         }
     }
 
@@ -233,30 +230,28 @@ impl Sessions {
         (self.changed)(json!({ "kind": "session", "id": id }));
     }
 
-    /// Let in whoever is next, until nobody waits.
-    fn mind_the_door(self: &Arc<Self>) {
+    /// Let in whoever is next, if there is a place. Whether anybody waited.
+    pub(super) fn mind_the_door(self: &Arc<Self>) -> bool {
         let all = self.home.sessions();
-        loop {
-            std::thread::sleep(LOOK);
-            let next = {
-                let mut queues = locked(&QUEUES);
-                let Some(next) = queues.get(&all).and_then(VecDeque::front).cloned() else {
-                    queues.remove(&all);
-                    return;
-                };
-                next
+        let next = {
+            let mut queues = locked(&QUEUES);
+            let Some(next) = queues.get(&all).and_then(VecDeque::front).cloned() else {
+                queues.remove(&all);
+                return false;
             };
-            let line = self.line(&next);
-            if locked(&line.queue).waiting.is_empty() && !self.has_work(&next) {
-                // It was stopped, ended or removed meanwhile.
-                if let Some(queue) = locked(&QUEUES).get_mut(&all) {
-                    queue.retain(|one| *one != next);
-                }
-                (self.changed)(json!({ "kind": "session", "id": next }));
-                continue;
+            next
+        };
+        let line = self.line(&next);
+        if locked(&line.queue).waiting.is_empty() && !self.has_work(&next) {
+            // It was stopped, ended or removed meanwhile.
+            if let Some(queue) = locked(&QUEUES).get_mut(&all) {
+                queue.retain(|one| *one != next);
             }
+            (self.changed)(json!({ "kind": "session", "id": next }));
+        } else {
             self.ensure_worker(&next, &line);
         }
+        true
     }
 }
 

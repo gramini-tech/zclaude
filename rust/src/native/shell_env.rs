@@ -9,15 +9,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 mod bash;
+mod parse;
 pub use bash::{bash, command};
+use parse::{MARK, parse};
 
 use super::tools::shell::ShellEnv;
 use crate::model::env::Env;
+use crate::model::proc::{self, Ran};
 
 /// Slower than this, a start-up file waits for something it will not get.
 const LIMIT: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_mins(1);
-const MARK: &str = "cdeck-env-begins";
 
 /// Begin to find out. `path` is that of the terminal the session was opened in, and goes before the
 /// shell's: an activated environment, or a container's image, is in it and in no start-up file.
@@ -26,8 +28,8 @@ const MARK: &str = "cdeck-env-begins";
 pub fn find(env: &Env, path: Option<String>, more: Vec<(String, String)>) -> Arc<ShellEnv> {
     let found: Arc<ShellEnv> = Arc::default();
     let (slot, env) = (Arc::clone(&found), env.clone());
-    std::thread::spawn(move || {
-        let mut all = whole(&env);
+    tokio::spawn(async move {
+        let mut all = whole(&env).await;
         if let Some(first) = path {
             put_before(&mut all, &first);
         }
@@ -57,13 +59,8 @@ fn put_before(all: &mut Vec<(OsString, OsString)>, first: &str) {
 }
 
 /// Those found, once they are: they say where programs are. `None` when that takes too long.
-#[must_use]
-pub fn wait(env: &ShellEnv) -> Option<&Vec<(OsString, OsString)>> {
-    let until = Instant::now() + LIMIT;
-    while env.get().is_none() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    env.get()
+pub async fn wait(env: &ShellEnv) -> Option<&Vec<(OsString, OsString)>> {
+    tokio::time::timeout(LIMIT, env.wait()).await.ok()
 }
 
 /// The program called `name`: on this process's `PATH`, else on that of the person's shell, which
@@ -93,14 +90,27 @@ pub fn program(env: &Env, name: &str) -> Option<PathBuf> {
 
 /// All of them, waited for: for a program whose own parts read them as it starts. Where the shell
 /// does not say, this process's.
+pub async fn whole(env: &Env) -> Vec<(OsString, OsString)> {
+    if cfg!(windows) {
+        return own();
+    }
+    let shell = shell_of(env);
+    let ran = proc::awaited(question(&shell), None, LIMIT).await;
+    said(&shell, ran).unwrap_or_else(own)
+}
+
+/// The same for a command of the person's, which has nothing else to do meanwhile.
 #[must_use]
-pub fn whole(env: &Env) -> Vec<(OsString, OsString)> {
+pub fn whole_held(env: &Env) -> Vec<(OsString, OsString)> {
     let asked = cfg!(unix).then(|| ask(&shell_of(env))).flatten();
-    asked.unwrap_or_else(|| {
-        std::env::vars_os()
-            .filter(|(name, _)| !is_of_a_session(name))
-            .collect()
-    })
+    asked.unwrap_or_else(own)
+}
+
+/// This process's variables, without those of a session that it was started from.
+fn own() -> Vec<(OsString, OsString)> {
+    std::env::vars_os()
+        .filter(|(name, _)| !is_of_a_session(name))
+        .collect()
 }
 
 fn shell_of(env: &Env) -> String {
@@ -119,6 +129,10 @@ fn is_of_a_session(name: &OsStr) -> bool {
 }
 
 fn ask(shell: &str) -> Option<Vec<(OsString, OsString)>> {
+    said(shell, proc::run(&mut question(shell), None, LIMIT))
+}
+
+fn question(shell: &str) -> Command {
     let mut command = Command::new(shell);
     // Interactive too: many put their PATH where only interactive shells read it.
     command.args(["-l", "-i", "-c", &format!("echo; echo {MARK}; env")]);
@@ -126,7 +140,11 @@ fn ask(shell: &str) -> Option<Vec<(OsString, OsString)>> {
         command.env_remove(name);
     }
     crate::native::keep::group::own(&mut command);
-    let ran = crate::model::proc::run(&mut command, None, LIMIT).ok()?;
+    command
+}
+
+fn said(shell: &str, ran: std::io::Result<Ran>) -> Option<Vec<(OsString, OsString)>> {
+    let ran = ran.ok()?;
     let found = parse(&ran.stdout);
     if found.is_none() {
         tracing::warn!(
@@ -136,34 +154,6 @@ fn ask(shell: &str) -> Option<Vec<(OsString, OsString)>> {
         );
     }
     found
-}
-
-/// `env`'s lines after the mark; a value that has line breaks takes the lines that follow it.
-fn parse(text: &str) -> Option<Vec<(OsString, OsString)>> {
-    let (_, text) = text.split_once(&format!("\n{MARK}\n"))?;
-    let mut all: Vec<(String, String)> = Vec::new();
-    for line in text.lines() {
-        let named = line.split_once('=').filter(|(name, _)| {
-            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        });
-        match (named, all.last_mut()) {
-            (Some((name, value)), _) => all.push((name.to_owned(), value.to_owned())),
-            (None, Some((_, value))) => {
-                value.push('\n');
-                value.push_str(line);
-            }
-            (None, None) => {}
-        }
-    }
-    let mine = |name: &str| ["SHLVL", "PWD", "OLDPWD", "_"].contains(&name);
-    let all: Vec<(OsString, OsString)> = all
-        .into_iter()
-        .filter(|(name, _)| !mine(name))
-        .map(|(name, value)| (name.into(), value.into()))
-        .collect();
-    all.iter()
-        .any(|(name, _)| name == OsStr::new("PATH"))
-        .then_some(all)
 }
 
 #[cfg(test)]
@@ -177,16 +167,5 @@ mod tests {
         put_before(&mut all, "/venv/bin:/usr/bin:/bin");
         let path = "/venv/bin:/usr/bin:/bin:/opt/brew/bin";
         assert_eq!(all, [("PATH".into(), OsString::from(path))]);
-    }
-
-    #[test]
-    fn what_a_start_up_file_prints_is_not_a_variable() {
-        let said = format!("hello A=1\n\n{MARK}\nPATH=/a:/b\nTWO=x\ny z\nSHLVL=2\n");
-        let env = parse(&said).unwrap();
-        assert_eq!(
-            env,
-            [("PATH", "/a:/b"), ("TWO", "x\ny z")].map(|(k, v)| (k.into(), v.into()))
-        );
-        assert_eq!(parse("PATH=/a\n"), None);
     }
 }

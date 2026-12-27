@@ -2,15 +2,16 @@
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::process::Child;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::Harness;
+use crate::model::lines;
 
 /// Lines of its standard error that a fault may quote.
 const LAST_WORDS: usize = 10;
@@ -20,16 +21,16 @@ pub type LastWords = Arc<Mutex<VecDeque<String>>>;
 
 /// The running program: lines in, lines out.
 pub struct Program {
-    say: std::sync::mpsc::Sender<String>,
-    pub heard: mpsc::UnboundedReceiver<String>,
+    say: UnboundedSender<String>,
+    pub heard: UnboundedReceiver<String>,
     last_words: LastWords,
 }
 
 impl Program {
     /// One that runs elsewhere.
     pub(crate) const fn of(
-        say: std::sync::mpsc::Sender<String>,
-        heard: mpsc::UnboundedReceiver<String>,
+        say: UnboundedSender<String>,
+        heard: UnboundedReceiver<String>,
         last_words: LastWords,
     ) -> Self {
         Self {
@@ -42,78 +43,32 @@ impl Program {
     /// Give `to` each line that it says, and its last words when it has ended. It ends when what is
     /// given back is dropped.
     pub(crate) fn said_by(
-        mut self,
+        self,
         mut to: impl FnMut(Result<String, String>) + Send + 'static,
-    ) -> std::sync::mpsc::Sender<String> {
-        let say = self.say.clone();
-        std::thread::spawn(move || {
-            // Only the one given back keeps it alive.
-            let words = Arc::clone(&self.last_words);
-            drop(std::mem::replace(
-                &mut self.say,
-                std::sync::mpsc::channel().0,
-            ));
-            while let Some(line) = self.heard.blocking_recv() {
+    ) -> UnboundedSender<String> {
+        let (mut heard, last_words) = (self.heard, self.last_words);
+        tokio::spawn(async move {
+            while let Some(line) = heard.recv().await {
                 to(Ok(line));
             }
-            to(Err(said(&words)));
+            to(Err(said(&last_words)));
         });
-        say
+        self.say
     }
 
-    pub fn start(command: &mut Command) -> std::io::Result<Self> {
-        let mut child = command
+    pub fn start(command: Command) -> std::io::Result<Self> {
+        let mut child = tokio::process::Command::from(command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let (say, to_say) = std::sync::mpsc::channel::<String>();
-        let (hear, heard) = mpsc::unbounded_channel();
+        let (say, to_say) = unbounded_channel();
+        let (hear, heard) = unbounded_channel();
         let last_words = LastWords::default();
-        let (stdin, stdout, stderr) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        // Of its own, so that a program that is slow to read holds up nothing that it says.
-        std::thread::spawn(move || {
-            let Some(mut stdin) = stdin else { return };
-            for line in to_say {
-                if stdin
-                    .write_all(line.as_bytes())
-                    .and_then(|()| stdin.write_all(b"\n"))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        });
-        let words = Arc::clone(&last_words);
-        let errors = std::thread::spawn(move || {
-            for line in stderr
-                .into_iter()
-                .flat_map(|e| BufReader::new(e).lines())
-                .map_while(Result::ok)
-            {
-                let mut words = words.lock().unwrap_or_else(PoisonError::into_inner);
-                if words.len() == LAST_WORDS {
-                    words.pop_front();
-                }
-                words.push_back(line);
-            }
-        });
-        std::thread::spawn(move || {
-            for line in stdout
-                .into_iter()
-                .flat_map(|o| BufReader::new(o).lines())
-                .map_while(Result::ok)
-            {
-                if hear.send(line).is_err() {
-                    break;
-                }
-            }
-            reap(child);
-            // Its last words are all there before its end is told.
-            let _ = errors.join();
-            drop(hear);
-        });
+        if let Some(stdin) = child.stdin.take() {
+            tokio::spawn(lines::write(to_say, stdin));
+        }
+        tokio::spawn(hear_out(child, hear, Arc::clone(&last_words)));
         Ok(Self {
             say,
             heard,
@@ -131,18 +86,38 @@ impl Program {
     }
 }
 
+/// Pass on what it says until it ends. Its last words are all there before its end is told.
+async fn hear_out(mut child: Child, hear: UnboundedSender<String>, last_words: LastWords) {
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let words = async {
+        let Some(stderr) = stderr else { return };
+        lines::each(stderr, |line| {
+            let mut words = last_words.lock().unwrap_or_else(PoisonError::into_inner);
+            if words.len() == LAST_WORDS {
+                words.pop_front();
+            }
+            words.push_back(line);
+            true
+        })
+        .await;
+    };
+    let lines = async {
+        if let Some(stdout) = stdout {
+            lines::each(stdout, |line| hear.send(line).is_ok()).await;
+        }
+        child.wait().await
+    };
+    if let (Err(error), ()) = tokio::join!(lines, words) {
+        tracing::warn!(%error, "the harness's process could not be waited for");
+    }
+}
+
 fn said(last_words: &LastWords) -> String {
     let words = last_words.lock().unwrap_or_else(PoisonError::into_inner);
     let words = words
         .iter()
         .filter(|line| !line.starts_with("exit ") && !line.trim().is_empty());
     words.cloned().collect::<Vec<_>>().join("\n")
-}
-
-fn reap(mut child: Child) {
-    if let Err(error) = child.wait() {
-        tracing::warn!(%error, "the harness's process could not be waited for");
-    }
 }
 
 /// It speaks in lines, both ways.

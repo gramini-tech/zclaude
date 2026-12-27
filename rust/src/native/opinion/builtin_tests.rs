@@ -1,5 +1,6 @@
 use super::*;
 use crate::native::opinion::rules::Area;
+use crate::native::tools::testkit::held;
 
 fn packed(files: &[(&str, &str)]) -> Vec<u8> {
     let mut payload = Vec::new();
@@ -203,7 +204,10 @@ fn an_old_python_is_passed_over() {
         crate::accounts::fsx::set_mode(&path, 0o755).unwrap();
     };
     fake("python3", "echo /old; exit 1");
-    assert_eq!(python(bin.path().as_os_str()), None);
+    assert_eq!(held(python(bin.path().as_os_str())), None);
     fake("python3.12", "echo /new/python");
-    assert_eq!(python(bin.path().as_os_str()), Some("/new/python".into()));
+    assert_eq!(
+        held(python(bin.path().as_os_str())),
+        Some("/new/python".into())
+    );
 }

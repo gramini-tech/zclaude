@@ -4,7 +4,6 @@
 //! beside them stand those that other harnesses have shown to be of use.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -207,8 +206,10 @@ impl Commands {
     fn show_later(&self, line: &Line, report: Report) {
         let (at, line, open) = (self.at.clone(), line.clone(), Arc::clone(&self.open));
         locked(&open).insert(line.id.clone());
-        std::thread::spawn(move || {
-            let made = catch_unwind(AssertUnwindSafe(|| report(&at, &line.rest)));
+        tokio::spawn(async move {
+            at.cx.gate.laws().fence.ready().await;
+            let (on, rest) = (at.clone(), line.rest.clone());
+            let made = tokio::task::spawn_blocking(move || report(&on, &rest)).await;
             let broke = |_| Err("This could not be put together; the log says why.".to_owned());
             at.show(&line, made.unwrap_or_else(broke));
             locked(&open).remove(&line.id);

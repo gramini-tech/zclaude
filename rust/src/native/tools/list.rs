@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -100,31 +101,30 @@ impl Tool for List {
         vec![Act::harmless("TodoWrite", input.clone())]
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let input: Input = match serde_json::from_value(input.clone()) {
-            Ok(input) => input,
-            Err(error) => return Done::failed(format!("Nothing was listed: {error}")),
-        };
-        if input.add.is_empty()
-            && input.close.is_empty()
-            && input.dropped.is_none()
-            && input.note.is_none()
-        {
-            return Done::failed("Give one of `add`, `close`, `drop` or `note`.");
-        }
-        let mut said = Vec::new();
-        let done = change(&input, cx, &mut said);
-        match done {
-            Ok(()) => {
-                said.push(open_items(cx));
-                Done::ok(vec![Block::text(said.join("\n"))])
-            }
-            Err(why) => {
-                said.push(why);
-                Done::failed(said.join("\n"))
-            }
-        }
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        cx.whole(input, listed)
     }
+}
+
+fn listed(input: &Value, cx: &Cx) -> Done {
+    let input: Input = match serde_json::from_value(input.clone()) {
+        Ok(input) => input,
+        Err(error) => return Done::failed(format!("Nothing was listed: {error}")),
+    };
+    if input.add.is_empty()
+        && input.close.is_empty()
+        && input.dropped.is_none()
+        && input.note.is_none()
+    {
+        return Done::failed("Give one of `add`, `close`, `drop` or `note`.");
+    }
+    let mut said = Vec::new();
+    if let Err(why) = change(&input, cx, &mut said) {
+        said.push(why);
+        return Done::failed(said.join("\n"));
+    }
+    said.push(open_items(cx));
+    Done::ok(vec![Block::text(said.join("\n"))])
 }
 
 fn change(input: &Input, cx: &Cx, said: &mut Vec<String>) -> Result<(), String> {
@@ -448,7 +448,7 @@ fn open_items(cx: &Cx) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testkit::cx;
+    use super::super::testkit::{cx, held};
     use super::*;
     use crate::session::event::{Call, Part, Stop, Touched, Was};
 
@@ -457,7 +457,7 @@ mod tests {
     }
 
     fn list(cx: &Cx, input: &Value) -> (bool, String) {
-        let done = List.run(input, cx);
+        let done = held(List.run(input, cx));
         (done.how == RunEnd::Ok, text(&done))
     }
 

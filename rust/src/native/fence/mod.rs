@@ -8,16 +8,19 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Deserialize as _;
 use serde_json::Value;
+use tokio::sync::SetOnce;
 
 use super::boot::Places;
 use super::boot::settings::Settings;
 use super::gate::act::real;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::proc::{self, Ran};
 
 #[cfg(target_os = "linux")]
 mod landlock;
@@ -127,7 +130,7 @@ pub struct Fence {
     /// Temporary folders and caches.
     quiet: Vec<PathBuf>,
     /// What the person's own fence leaves open, once it has said so.
-    theirs: Arc<OnceLock<Vec<PathBuf>>>,
+    theirs: Arc<SetOnce<Vec<PathBuf>>>,
     /// Never read by a tool or a command.
     hidden: Vec<PathBuf>,
     /// Never written by a command, wherever it is.
@@ -146,7 +149,7 @@ impl Fence {
             program: PathBuf::new(),
             named: vec![PathBuf::from("/")],
             quiet: vec![],
-            theirs: Arc::default(),
+            theirs: Arc::new(SetOnce::new_with(Some(vec![]))),
             hidden: vec![],
             home: PathBuf::from("/nowhere"),
             shut: vec![],
@@ -251,12 +254,17 @@ impl Fence {
         }
     }
 
-    /// Waited for: by the time of the first command it is there, or will not come.
-    fn theirs(&self) -> &[PathBuf] {
-        let until = std::time::Instant::now() + LIMIT;
-        while self.theirs.get().is_none() && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
+    /// Until the person's own fence has said its folders, or will not. Whoever judges a path or puts
+    /// the fence up waits for this first.
+    pub async fn ready(&self) {
+        let said = tokio::time::timeout(LIMIT, self.theirs.wait()).await;
+        if said.is_err() {
+            // Nobody waits for it a second time.
+            let _ = self.theirs.set(vec![]);
         }
+    }
+
+    fn theirs(&self) -> &[PathBuf] {
         self.theirs.get().map_or(&[], Vec::as_slice)
     }
 
@@ -277,12 +285,7 @@ impl Fence {
     pub fn may_write(&self, path: &Path) -> bool {
         !path.starts_with(&self.home)
             && !self.shut.iter().any(|shut| path.starts_with(shut))
-            && (self
-                .named
-                .iter()
-                .chain(&self.quiet)
-                .any(|r| path.starts_with(r))
-                || self.theirs().iter().any(|r| path.starts_with(r)))
+            && self.roots().any(|root| path.starts_with(root))
     }
 
     /// Whether `path` is one that nobody here reads.
@@ -420,8 +423,7 @@ fn logins(home: &Home, places: &Places) -> Vec<PathBuf> {
 
 /// The folders that the write fence of the person's `ai-rules` leaves open: one list, which that
 /// file keeps. Asked beside everything else, since it is a program that has to start.
-fn ask_theirs(places: &Places, settings: &Settings, env: &Env) -> Arc<OnceLock<Vec<PathBuf>>> {
-    let slot: Arc<OnceLock<Vec<PathBuf>>> = Arc::default();
+fn ask_theirs(places: &Places, settings: &Settings, env: &Env) -> Arc<SetOnce<Vec<PathBuf>>> {
     let prefix = settings
         .env()
         .into_iter()
@@ -438,35 +440,39 @@ fn ask_theirs(places: &Places, settings: &Settings, env: &Env) -> Arc<OnceLock<V
         .chain([near])
         .find(|p| p.file_name().is_some_and(|n| n == FILE) && p.is_file());
     let Some(script) = script else {
-        let _ = slot.set(vec![]);
-        return slot;
+        return Arc::new(SetOnce::new_with(Some(vec![])));
     };
+    let slot: Arc<SetOnce<Vec<PathBuf>>> = Arc::default();
     let (theirs, cwd) = (Arc::clone(&slot), places.cwd.clone());
-    std::thread::spawn(move || {
-        let mut command = Command::new(if cfg!(windows) { "python" } else { "python3" });
-        command.arg(&script).arg("--roots").current_dir(cwd);
-        let said = crate::model::proc::output(&mut command, LIMIT)
-            .ok()
-            .flatten();
-        let said = said.and_then(|out| serde_json::from_slice::<Value>(&out).ok());
-        let roots = said.as_ref().and_then(|v| v.get("write")?.as_array());
-        let roots: Vec<PathBuf> = roots
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(PathBuf::from))
-            .filter(|p| p.is_absolute())
-            .collect();
-        if roots.is_empty() {
-            tracing::warn!(script = %script.display(), "the write fence did not say its folders");
-        }
-        let _ = theirs.set(roots);
+    tokio::spawn(async move {
+        let _ = theirs.set(roots_by(&script, &cwd).await);
     });
     slot
+}
+
+/// The folders that this script names.
+async fn roots_by(script: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let mut command = Command::new(PYTHON);
+    command.arg(script).arg("--roots").current_dir(cwd);
+    roots_in(script, proc::awaited(command, None, LIMIT).await)
+}
+
+fn roots_in(script: &Path, ran: std::io::Result<Ran>) -> Vec<PathBuf> {
+    let said = ran.ok().filter(|ran| ran.ok);
+    let said = said.and_then(|ran| serde_json::from_str::<Value>(&ran.stdout).ok());
+    let named = said.and_then(|said| Vec::<PathBuf>::deserialize(said.get("write")?).ok());
+    let mut roots = named.unwrap_or_default();
+    roots.retain(|root| root.is_absolute());
+    if roots.is_empty() {
+        tracing::warn!(script = %script.display(), "the write fence did not say its folders");
+    }
+    roots
 }
 
 /// Claude Code runs commands through the program that this names.
 const PREFIX: &str = "CLAUDE_CODE_SHELL_PREFIX";
 const FILE: &str = "write_fence.py";
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
 
 /// `fence [--write <path>]... [--hide <path>]... -- <program> <argument>...`: become the program,
 /// within the fence. Without a fence it does not run.
@@ -528,6 +534,7 @@ fn become_it(
 mod tests {
     use super::*;
     use crate::native::boot::testkit::scratch;
+    use crate::native::tools::testkit::held;
 
     fn fence(at: &Places, home: &Home) -> Fence {
         let settings = Settings::read(at).unwrap();
@@ -572,7 +579,11 @@ mod tests {
             "claude-skills/ai-rules/hooks/write_fence.py",
             &format!("import json, sys\nprint(json.dumps({{'write': ['{}', 'relative']}}) if sys.argv[1:] == ['--roots'] else '')\n", crate::model::spelling::worded(&there("/data/kept"))),
         );
-        let fence = fence(&at.places, &Home::at(at.places.root.join("deck")));
+        let fence = held(async {
+            let fence = fence(&at.places, &Home::at(at.places.root.join("deck")));
+            fence.ready().await;
+            fence
+        });
         assert!(fence.may_write(&there("/data/kept/a")));
         assert!(!fence.may_write(&there("/data/other")));
     }
@@ -642,7 +653,7 @@ mod tests {
             program: PathBuf::new(),
             named: vec![inside.clone(), home.clone()],
             quiet: vec!["/dev".into()],
-            theirs: Arc::new(OnceLock::from(vec![])),
+            theirs: Arc::new(SetOnce::new_with(Some(vec![]))),
             hidden: vec![home.join("token")],
             home,
             shut: vec![inside.join("shut")],

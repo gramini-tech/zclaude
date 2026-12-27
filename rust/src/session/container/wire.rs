@@ -4,15 +4,16 @@
 //! asked for.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::harness::plan::{Place, Wanted, command_for};
 use crate::harness::program::{LastWords, Program};
+use crate::model::lines;
 
 /// Said first by a worker that runs: a container that ends without it did not start.
 const RUNS: &str = "runs";
@@ -45,12 +46,11 @@ fn locked<T: ?Sized>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A line that cannot be written is for a side that is gone, which its own end tells.
-fn put(to: &Mutex<dyn Write + Send>, what: &impl Serialize) {
-    if let Ok(mut line) = serde_json::to_string(what) {
-        line.push('\n');
-        let mut to = locked(to);
-        let _ = to.write_all(line.as_bytes()).and_then(|()| to.flush());
+/// Say `what` to the other side. A line that cannot be written is for a side that is gone, which
+/// its own end tells.
+fn put(to: &UnboundedSender<String>, what: &impl Serialize) {
+    if let Ok(line) = serde_json::to_string(what) {
+        let _ = to.send(line);
     }
 }
 
@@ -61,7 +61,7 @@ struct Heard {
 
 /// The worker's end.
 pub struct Wire {
-    up: Arc<Mutex<dyn Write + Send>>,
+    up: UnboundedSender<String>,
     open: Arc<Mutex<HashMap<u64, Heard>>>,
     next: AtomicU64,
 }
@@ -80,42 +80,56 @@ pub fn outside() -> Option<Arc<Wire>> {
     OUTSIDE.get().cloned()
 }
 
+/// This process's own ends of the pipe. Its other end is podman's, on a system that has these.
+#[cfg(unix)]
+pub fn ends() -> std::io::Result<(impl AsyncRead + Send, impl AsyncWrite + Send)> {
+    use std::os::fd::AsFd as _;
+    use tokio::net::unix::pipe::{Receiver, Sender};
+    Ok((
+        Receiver::from_owned_fd(std::io::stdin().as_fd().try_clone_to_owned()?)?,
+        Sender::from_owned_fd(std::io::stdout().as_fd().try_clone_to_owned()?)?,
+    ))
+}
+
+#[cfg(not(unix))]
+pub fn ends() -> std::io::Result<(tokio::io::Empty, tokio::io::Empty)> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// This process is a session's worker in a container: say that it runs, and from here on what
 /// comes in is the other side's.
-pub fn begin() {
-    let wire = Wire::new(std::io::stdin(), std::io::stdout());
-    let _ = OUTSIDE.set(Arc::new(wire));
+pub async fn begin(
+    from: impl AsyncRead + Unpin + Send + 'static,
+    to: impl AsyncWrite + Unpin + Send + 'static,
+) -> std::io::Result<()> {
+    let _ = OUTSIDE.set(Arc::new(Wire::new(from, to).await?));
+    Ok(())
 }
 
 impl Wire {
-    fn new(from: impl Read + Send + 'static, mut to: impl Write + Send + 'static) -> Self {
-        let _ = writeln!(to, "{RUNS}").and_then(|()| to.flush());
+    async fn new(
+        from: impl AsyncRead + Unpin + Send + 'static,
+        mut to: impl AsyncWrite + Unpin + Send + 'static,
+    ) -> std::io::Result<Self> {
+        to.write_all(format!("{RUNS}\n").as_bytes()).await?;
+        to.flush().await?;
+        let (up, to_say) = unbounded_channel();
+        tokio::spawn(lines::write(to_say, to));
         let open: Arc<Mutex<HashMap<u64, Heard>>> = Arc::default();
         let of = Arc::clone(&open);
-        std::thread::spawn(move || {
-            for line in BufReader::new(from).lines().map_while(Result::ok) {
-                match serde_json::from_str(&line) {
-                    Ok(Down::Heard { n, line }) => {
-                        if let Some(one) = locked(&of).get(&n) {
-                            let _ = one.hear.send(line);
-                        }
-                    }
-                    Ok(Down::Gone { n, words }) => {
-                        // Its last words are there before its end is told.
-                        if let Some(one) = locked(&of).remove(&n) {
-                            locked(&one.last_words).extend(words.lines().map(str::to_owned));
-                        }
-                    }
-                    Err(error) => tracing::warn!(%error, "a line from outside was not understood"),
-                }
-            }
+        tokio::spawn(async move {
+            lines::each(from, |line| {
+                taken(&line, &of);
+                true
+            })
+            .await;
             locked(&of).clear();
         });
-        Self {
-            up: Arc::new(Mutex::new(to)),
+        Ok(Self {
+            up,
             open,
             next: AtomicU64::default(),
-        }
+        })
     }
 
     /// Have the program started outside. One that cannot be is one that ends at once.
@@ -134,10 +148,10 @@ impl Wire {
             wanted: Box::new(wanted.clone()),
         };
         put(&self.up, &start);
-        let (say, to_say) = std::sync::mpsc::channel::<String>();
-        let up = Arc::clone(&self.up);
-        std::thread::spawn(move || {
-            for line in to_say {
+        let (say, mut to_say) = unbounded_channel();
+        let up = self.up.clone();
+        tokio::spawn(async move {
+            while let Some(line) = to_say.recv().await {
                 put(&up, &Up::Say { n, line });
             }
             put(&up, &Up::End { n });
@@ -146,32 +160,45 @@ impl Wire {
     }
 }
 
+/// What the other side said of a program.
+fn taken(line: &str, open: &Mutex<HashMap<u64, Heard>>) {
+    match serde_json::from_str(line) {
+        Ok(Down::Heard { n, line }) => {
+            if let Some(one) = locked(open).get(&n) {
+                let _ = one.hear.send(line);
+            }
+        }
+        Ok(Down::Gone { n, words }) => {
+            // Its last words are there before its end is told.
+            if let Some(one) = locked(open).remove(&n) {
+                locked(&one.last_words).extend(words.lines().map(str::to_owned));
+            }
+        }
+        Err(error) => tracing::warn!(%error, "a line from outside was not understood"),
+    }
+}
+
 /// The other end: do what the worker asks for until it is gone. Whether it ran at all.
-pub fn serve(from: impl Read, to: impl Write + Send + 'static, place: &Place) -> bool {
-    let to: Arc<Mutex<dyn Write + Send>> = Arc::new(Mutex::new(to));
-    let mut lines = BufReader::new(from).lines().map_while(Result::ok);
-    if lines.next().as_deref() != Some(RUNS) {
+pub async fn serve(
+    from: impl AsyncRead + Unpin,
+    to: impl AsyncWrite + Unpin + Send + 'static,
+    place: &Place,
+) -> bool {
+    let mut lines = BufReader::new(from).lines();
+    if !matches!(lines.next_line().await, Ok(Some(line)) if line == RUNS) {
         return false;
     }
+    let (down, to_say) = unbounded_channel();
+    tokio::spawn(lines::write(to_say, to));
     let mut open = HashMap::new();
-    for line in lines {
+    while let Ok(Some(line)) = lines.next_line().await {
         match serde_json::from_str(&line) {
-            Ok(Up::Start { n, session, wanted }) => {
-                let started = if is_plain(&session, &wanted) {
-                    command_for(place, &session, &wanted)
-                } else {
-                    Err("its names are not in order".to_owned())
-                };
-                let started = started.and_then(|mut command| {
-                    Program::start(&mut command).map_err(|error| error.to_string())
-                });
-                match started {
-                    Ok(program) => {
-                        open.insert(n, program.said_by(pass(n, Arc::clone(&to))));
-                    }
-                    Err(words) => put(&to, &Down::Gone { n, words }),
+            Ok(Up::Start { n, session, wanted }) => match started(place, &session, &wanted).await {
+                Ok(program) => {
+                    open.insert(n, program.said_by(pass(n, down.clone())));
                 }
-            }
+                Err(words) => put(&down, &Down::Gone { n, words }),
+            },
             Ok(Up::Say { n, line }) => {
                 if let Some(say) = open.get(&n) {
                     let _ = say.send(line);
@@ -184,6 +211,14 @@ pub fn serve(from: impl Read, to: impl Write + Send + 'static, place: &Place) ->
         }
     }
     true
+}
+
+async fn started(place: &Place, session: &str, wanted: &Wanted) -> Result<Program, String> {
+    if !is_plain(session, wanted) {
+        return Err("its names are not in order".to_owned());
+    }
+    let command = command_for(place, session, wanted).await?;
+    Program::start(command).map_err(|error| error.to_string())
 }
 
 /// What becomes an argument out here must not read as an option there.
@@ -200,7 +235,7 @@ fn is_plain(session: &str, wanted: &Wanted) -> bool {
 }
 
 /// What the program says goes in, and then its last words.
-fn pass(n: u64, to: Arc<Mutex<dyn Write + Send>>) -> impl FnMut(Result<String, String>) + Send {
+fn pass(n: u64, to: UnboundedSender<String>) -> impl FnMut(Result<String, String>) + Send {
     move |said| match said {
         Ok(line) => put(&to, &Down::Heard { n, line }),
         Err(words) => put(&to, &Down::Gone { n, words }),
@@ -268,10 +303,10 @@ mod tests {
             id: "s1".into(),
             home: crate::model::paths::Home::at(dir.path()),
         };
-        let (from_in, to_out) = std::io::pipe().unwrap();
-        let (from_out, to_in) = std::io::pipe().unwrap();
-        let other = std::thread::spawn(move || serve(from_in, to_in, &place));
-        let wire = Wire::new(from_out, to_out);
+        let (from_in, to_out) = tokio::io::simplex(1024);
+        let (from_out, to_in) = tokio::io::simplex(1024);
+        let other = tokio::spawn(async move { serve(from_in, to_in, &place).await });
+        let wire = Wire::new(from_out, to_out).await.unwrap();
         let mut started = wire.start("u-1", &wanted("work"));
         started.say(&serde_json::json!("hello"));
         assert_eq!(started.heard.recv().await.unwrap(), "heard \"hello\"");
@@ -279,8 +314,7 @@ mod tests {
         assert_eq!(refused.heard.recv().await, None);
         assert_eq!(refused.last_words(), "its names are not in order");
         drop((started, refused, wire));
-        let ran = tokio::task::spawn_blocking(move || other.join().unwrap());
-        let ran = tokio::time::timeout(std::time::Duration::from_secs(10), ran);
+        let ran = tokio::time::timeout(std::time::Duration::from_secs(10), other);
         assert!(ran.await.unwrap().unwrap(), "both ends close");
     }
 }

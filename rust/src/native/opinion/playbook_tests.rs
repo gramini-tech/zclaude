@@ -50,8 +50,13 @@ impl Rig {
         std::fs::write(at, text).unwrap();
     }
 
-    fn go_on(&self) -> Result<String, String> {
-        open(&self.skill, None, &self.cx).unwrap()
+    /// Why it cannot go on.
+    async fn held_by(&self) -> String {
+        self.go_on().await.unwrap_err()
+    }
+
+    async fn go_on(&self) -> Result<String, String> {
+        open(&self.skill, None, &self.cx).await.unwrap()
     }
 
     fn ran(&self, id: &str, name: &str, input: Value, shown: Vec<Block>) {
@@ -108,7 +113,7 @@ fn answered_by(child: &str) -> Body {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for() {
     let rig = Rig::new();
-    let first = rig.go_on().unwrap();
+    let first = rig.go_on().await.unwrap();
     for part in ["intro", "Take care.", "one phase at a time", "still in"] {
         assert!(first.contains(part), "{part}: {first}");
     }
@@ -117,7 +122,7 @@ async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for()
         "{first}"
     );
 
-    let why = rig.go_on().unwrap_err();
+    let why = rig.held_by().await;
     assert!(
         why.contains("`docs/a.md` was not opened")
             && why.contains("`tmp/out-*.md` is not written yet"),
@@ -141,7 +146,7 @@ async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for()
         &json!({ "path": "./docs/../docs/a.md", "from": 4 }),
         "d\ne",
     );
-    let why = rig.go_on().unwrap_err();
+    let why = rig.held_by().await;
     assert!(
         why.contains("only a part of `docs/a.md`") && why.contains("`docs/b.md` was not opened"),
         "{why}"
@@ -163,7 +168,7 @@ async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for()
         json!({ "run": "cat docs/b.md" }),
         vec![output],
     );
-    assert!(rig.go_on().unwrap().starts_with("## Phase 1: Write"));
+    assert!(rig.go_on().await.unwrap().starts_with("## Phase 1: Write"));
 
     let listed = Body::Listed {
         item: "i1".into(),
@@ -174,7 +179,7 @@ async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for()
     };
     rig.cx.journal.append(listed).unwrap();
     rig.put("tmp/out-1.md", "# Considerations\n\n| row | how |\n|:--|---|\n| C1 | <how> |\n| C2 | |\n\n# Asks\n\n| ask |\n|---|\n| other |\n");
-    let why = rig.go_on().unwrap_err();
+    let why = rig.held_by().await;
     for part in [
         "no heading \"Report\"",
         "row 1: \"how\" is empty",
@@ -184,9 +189,9 @@ async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for()
         assert!(why.contains(part), "{part}: {why}");
     }
     rig.put("tmp/out-1.md", "# Considerations\n\n| row | how |\n|---|---|\n| C1 | so |\n\n# Asks\n\n| i1 |\n|---|\n| i1 |\n\n# Report\n");
-    assert!(rig.go_on().unwrap().starts_with("## Phase 2: Check"));
+    assert!(rig.go_on().await.unwrap().starts_with("## Phase 2: Check"));
 
-    let why = rig.go_on().unwrap_err();
+    let why = rig.held_by().await;
     assert!(
         why.contains("`test -f tmp/ok` does not succeed") && why.contains("no child has judged it"),
         "{why}"
@@ -195,21 +200,24 @@ async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for()
     let brief = json!({ "start": { "brief": "Judge it: quote file and line." } });
     rig.ran("t1", "task", brief, vec![Block::text("Started s-77.")]);
     assert!(
-        rig.go_on().unwrap_err().contains("no child"),
+        rig.held_by().await.contains("no child"),
         "it has not answered"
     );
     rig.cx.journal.append(answered_by("s-77")).unwrap();
-    assert_eq!(rig.go_on().unwrap(), "That was the last phase.");
-    assert!(rig.go_on().unwrap_err().contains("begins it anew with /do"));
-    let anew = open(&rig.skill, Some("again"), &rig.cx).unwrap().unwrap();
+    assert_eq!(rig.go_on().await.unwrap(), "That was the last phase.");
+    assert!(rig.held_by().await.contains("begins it anew with /do"));
+    let anew = open(&rig.skill, Some("again"), &rig.cx)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(
         anew.contains("intro again") && anew.contains("Phase 0"),
         "{anew}"
     );
 }
 
-#[test]
-fn a_playbook_that_cannot_be_followed_is_refused_in_words() {
+#[tokio::test]
+async fn a_playbook_that_cannot_be_followed_is_refused_in_words() {
     let rig = Rig::new();
     for (playbook, said) in [
         (
@@ -231,11 +239,11 @@ fn a_playbook_that_cannot_be_followed_is_refused_in_words() {
         (r#"{"phases":[]}"#, "names no phase"),
     ] {
         rig.put("skills/do/playbook.json", playbook);
-        let why = rig.go_on().unwrap_err();
+        let why = rig.held_by().await;
         assert!(why.contains(said), "{why}");
     }
     std::fs::remove_file(rig.cx.cwd.join("skills/do/playbook.json")).unwrap();
-    assert_eq!(open(&rig.skill, None, &rig.cx), None);
+    assert_eq!(open(&rig.skill, None, &rig.cx).await, None);
 }
 
 #[test]
@@ -248,8 +256,8 @@ fn a_section_names_its_files() {
     );
 }
 
-#[test]
-fn the_playbooks_that_ship_can_be_followed() {
+#[tokio::test]
+async fn the_playbooks_that_ship_can_be_followed() {
     let (dir, cx) = cx();
     builtin::install(dir.path()).unwrap();
     for (name, this, next) in [
@@ -262,7 +270,7 @@ fn the_playbooks_that_ship_can_be_followed() {
             path: (dir.path().join(builtin::FOLDER).join(name)).join("SKILL.md"),
             offered: true,
         };
-        let first = open(&skill, Some(""), &cx).unwrap().unwrap();
+        let first = open(&skill, Some(""), &cx).await.unwrap().unwrap();
         assert!(first.contains(this) && !first.contains(next), "{first}");
     }
 }

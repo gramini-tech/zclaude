@@ -14,7 +14,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, ExitStatus};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -42,15 +42,18 @@ pub fn forward(shim: Shim, exe: &Path, args: &[OsString]) -> ExitCode {
     // Ctrl-C and Ctrl-Break belong to the claude that runs, which handles them itself; the
     // forwarder has to still be there when it answers.
     let held = Arc::new(AtomicBool::new(false));
-    for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGBREAK] {
-        let _ = signal_hook::flag::register(signal, Arc::clone(&held));
-    }
-    let Some(dir) = exe.parent() else {
-        return ExitCode::FAILURE;
-    };
-    let binary = dir.join(binary_name());
-    let mut command = plain_command(shim, dir, args).unwrap_or_else(|| shim.command(&binary, args));
-    match command.status() {
+    let signals = [signal_hook::consts::SIGINT, signal_hook::consts::SIGBREAK];
+    let _ = signals.map(|signal| signal_hook::flag::register(signal, Arc::clone(&held)));
+    exe.parent().map_or(ExitCode::FAILURE, |dir| {
+        let binary = dir.join(binary_name());
+        let plain = plain_command(shim, dir, args);
+        let mut command = plain.unwrap_or_else(|| shim.command(&binary, args));
+        answer(command.status(), &binary)
+    })
+}
+
+fn answer(status: io::Result<ExitStatus>, binary: &Path) -> ExitCode {
+    match status {
         Ok(status) => ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)),
         Err(error) => {
             eprintln!(
@@ -314,6 +317,17 @@ mod tests {
         for at in shims(&bin) {
             assert_eq!(fs::read(&at).unwrap(), b"version two");
         }
+    }
+
+    #[test]
+    fn with_the_kill_switch_on_the_wrapper_starts_what_the_editor_named() {
+        let (dir, bin, binary) = installed(b"a program");
+        let args = [binary.clone().into_os_string(), "--version".into()];
+        assert!(plain_command(Shim::Wrapper, &bin, &args).is_none());
+        fs::write(Home::at(dir.path()).off_marker(), "").unwrap();
+        let command = plain_command(Shim::Wrapper, &bin, &args).unwrap();
+        assert_eq!(command.get_program(), binary);
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["--version"]);
     }
 
     #[test]

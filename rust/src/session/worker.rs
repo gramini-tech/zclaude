@@ -3,19 +3,22 @@
 //! daemon may go and come back, and the work goes on meanwhile. When there has been nothing to
 //! do for a while it ends, and the next order starts it again.
 
-use std::io::Read as _;
+use std::future::ready;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::JoinSet;
 
 use super::ask::Field;
 use super::container;
-use super::event::{Body, Fault, TurnEnd};
+use super::event::{Body, Fault, Opened, TurnEnd};
 use super::ids::{AskId, SessionId};
 use super::journal::{Journal, Taken};
 use super::log::{self, LogError};
@@ -25,6 +28,7 @@ use super::reading::Now;
 use crate::harness::{self, Delta, Live, Models, Place, Running, Start};
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::pool::blocking;
 
 /// With nothing to do for this long, the process ends.
 const IDLE: Duration = Duration::from_secs(600);
@@ -63,6 +67,23 @@ impl Dial {
             agent: None,
         }
     }
+}
+
+/// Run `command` to its end, however long that takes, with `dial` on its input.
+pub async fn dialled(command: Command, dial: &Dial) -> std::io::Result<()> {
+    let mut child = tokio::process::Command::from(command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(&serde_json::to_vec(dial)?).await?;
+    }
+    let status = child.wait().await?;
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| std::io::Error::other(format!("it ended with {status}")))
 }
 
 /// The ticket of a session's worker, made from the router's own token `key`, so that none is
@@ -142,59 +163,93 @@ pub fn main(id: &str, inside: bool, env: &Env) -> ExitCode {
 }
 
 fn start(id: &str, inside: bool, env: &Env) -> anyhow::Result<()> {
-    let mut said = String::new();
-    if inside {
-        // What comes after it is the other side's.
-        std::io::stdin().read_line(&mut said)?;
-    } else {
-        std::io::stdin().read_to_string(&mut said)?;
-    }
-    let dial: Dial = serde_json::from_str(&said)?;
-    let home = Home::from_env(env)?;
-    let program = std::env::current_exe()?;
-    let id = id.into();
-    let fault = if inside {
-        container::wire::begin();
-        None
-    } else {
-        let (opened, _) = log::ends(&log::dir_of(&home, &id)?, 0)?;
-        if opened.image.is_some() {
-            let tell = |text: &str| tell_ahead(&home, &id, &dial, text);
-            match container::lead(&home, &opened, &dial, env, &tell)? {
-                None => return Ok(()),
-                fault => fault,
-            }
-        } else {
-            None
-        }
-    };
-    tokio::runtime::Builder::new_multi_thread()
+    let run = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
-        .build()?
-        .block_on(work(&home, &id, env.clone(), dial, program, fault))
+        .build()?;
+    let ended = run.block_on(async {
+        if inside {
+            in_container(id.into(), env).await
+        } else {
+            here(id.into(), env).await
+        }
+    });
+    // Nothing is left that has to end by itself.
+    run.shutdown_background();
+    ended
+}
+
+/// The worker in a session's container: what comes after the first line is the other side's.
+async fn in_container(id: SessionId, env: &Env) -> anyhow::Result<()> {
+    let (from, to) = container::wire::ends()?;
+    let mut from = tokio::io::BufReader::new(from);
+    let mut said = String::new();
+    from.read_line(&mut said).await?;
+    let dial = serde_json::from_str(&said)?;
+    container::wire::begin(from, to).await?;
+    let (home, program) = this(env)?;
+    work(&home, &id, env.clone(), dial, program, None).await
+}
+
+async fn here(id: SessionId, env: &Env) -> anyhow::Result<()> {
+    let dial = given().await?;
+    let (home, program) = this(env)?;
+    let opened = opened(&home, &id)?;
+    let mut fault = None;
+    if opened.image.is_some() {
+        fault = led(&home, &opened, &dial, env).await?;
+        if fault.is_none() {
+            return Ok(());
+        }
+    }
+    work(&home, &id, env.clone(), dial, program, fault).await
+}
+
+/// Who to dial, from the standard input.
+async fn given() -> anyhow::Result<Dial> {
+    let said = blocking(|| std::io::read_to_string(std::io::stdin())).await?;
+    Ok(serde_json::from_str(&said)?)
+}
+
+/// Where this program keeps its things, and what it is.
+fn this(env: &Env) -> anyhow::Result<(Home, PathBuf)> {
+    Ok((Home::from_env(env)?, std::env::current_exe()?))
+}
+
+fn opened(home: &Home, id: &SessionId) -> Result<Opened, LogError> {
+    log::ends(&log::dir_of(home, id)?, 0).map(|(opened, _)| opened)
+}
+
+/// Lead the session's container, and say in the session what takes long meanwhile.
+async fn led(
+    home: &Home,
+    opened: &Opened,
+    dial: &Dial,
+    env: &Env,
+) -> anyhow::Result<Option<Fault>> {
+    let (tell, mut told) = unbounded_channel();
+    let ahead = async {
+        while let Some(text) = told.recv().await {
+            if let Err(error) = tell_ahead(home, &opened.id, dial, text).await {
+                tracing::warn!(%error, "the session was not told what takes long");
+            }
+        }
+    };
+    let (led, ()) = tokio::join!(container::lead(home, opened, dial, env, tell), ahead);
+    led
 }
 
 /// Say something in the session before its worker runs: only whoever holds the log can.
-fn tell_ahead(home: &Home, id: &SessionId, dial: &Dial, text: &str) {
-    let said = async {
-        let journal = open(home, id).await?;
-        let told = Body::Told {
-            key: "box".to_owned(),
-            value: serde_json::Value::Null,
-            text: text.to_owned(),
-            quoted: None,
-        };
-        journal.append(told)?;
-        Link::new(id, dial).say_last(&journal).await;
-        anyhow::Ok(())
-    };
-    let ran = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build();
-    if let Err(error) = ran.map_err(Into::into).and_then(|run| run.block_on(said)) {
-        tracing::warn!(%error, "the session was not told what takes long");
-    }
+async fn tell_ahead(home: &Home, id: &SessionId, dial: &Dial, text: String) -> anyhow::Result<()> {
+    let journal = open(home, id).await?;
+    journal.append(Body::Told {
+        key: "box".to_owned(),
+        value: serde_json::Value::Null,
+        text,
+        quoted: None,
+    })?;
+    Link::new(id, dial).say_last(&journal).await;
+    Ok(())
 }
 
 /// Open the log, waiting for a worker that is just ending.
@@ -330,7 +385,7 @@ async fn serve(
         };
         work.done.clear();
         for Queued { n, order } in orders.orders {
-            let refused = carry_out(journal, running, offered, &order).err();
+            let refused = carry_out(journal, running, offered, &order).await.err();
             work.done.push(Settled { n, refused });
         }
         if journal.is_closed() && work.done.is_empty() {
@@ -348,7 +403,7 @@ async fn serve(
     }
 }
 
-fn carry_out(
+async fn carry_out(
     journal: &Journal,
     running: &mut dyn Running,
     offered: &[Field],
@@ -358,12 +413,12 @@ fn carry_out(
     if let What::Set { values } = &order.what {
         options::check(offered, values).map_err(Refused::Invalid)?;
     }
-    if let Some(done) = running.command(order) {
+    if let Some(done) = running.command(order).await {
         return done;
     }
     running.can_take(order)?;
     match journal.take(order)? {
-        Taken::New => running.order(order),
+        Taken::New => running.order(order).await,
         Taken::Again => Ok(()),
     }
 }
@@ -375,8 +430,8 @@ struct Broken {
 }
 
 impl Running for Broken {
-    fn order(&mut self, order: &Order) -> Result<(), Refused> {
-        match order.what {
+    fn order<'a>(&'a mut self, order: &'a Order) -> BoxFuture<'a, Result<(), Refused>> {
+        let done = match order.what {
             What::Say { .. } => self
                 .journal
                 .end(None, TurnEnd::Failed(self.fault.clone()))
@@ -384,7 +439,8 @@ impl Running for Broken {
                 .map_err(|error| Refused::Invalid(error.to_string())),
             What::End | What::Stop => Ok(()),
             _ => Err(Refused::Cannot(self.fault.what.clone())),
-        }
+        };
+        Box::pin(ready(done))
     }
 
     fn is_busy(&self) -> bool {

@@ -18,7 +18,9 @@ async fn words_that_come_after_their_reply_are_not_said_again() {
     let home = Home::at(dir.path());
     let id: SessionId = "s".into();
     let mut log = Writer::open(&home, opened("s")).unwrap();
-    let nobody = Box::new(|_: &SessionId, _: &_| Ok(()));
+    let nobody = Box::new(|_, _| -> futures_util::future::BoxFuture<'static, _> {
+        Box::pin(async { Ok(()) })
+    });
     let env = Env::from_pairs([("HOME", dir.path().to_str().unwrap())]);
     let sessions = std::sync::Arc::new(Sessions::new(
         home.clone(),

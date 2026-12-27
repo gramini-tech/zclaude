@@ -1,6 +1,7 @@
 //! The word of cdeck's own rules on an act.
 
-use super::{Laws, Word};
+use super::Laws;
+use super::word::Word;
 use crate::native::gate::act::Act;
 use crate::native::opinion::gates::{self, Held};
 use crate::native::opinion::{Wants, fired};

@@ -174,7 +174,7 @@ pub fn run_claude(
         let ran = run_hosted(home, &session, bin, &at_deck, &with, |pid, typist| {
             started.store(true, Ordering::Relaxed);
             guard.spawned(pid);
-            taken = seat.take().and_then(|seat| take(seat, Arc::new(typist)));
+            taken = take(seat.take(), Arc::new(typist));
             if let Some(on_spawn) = on_spawn.take() {
                 on_spawn();
             }
@@ -205,7 +205,7 @@ pub fn run_claude(
     }
     let taken = options.relay.and_then(|wanted| {
         let hands = relay::start(&mut child, wanted, &exited);
-        take(seat?, hands)
+        take(seat, hands)
     });
     let tracked = options
         .session
@@ -238,10 +238,8 @@ fn seat_for(home: &Home, env: &Vars, profile: &str) -> Option<Seat> {
         .ok()
 }
 
-fn take(seat: Seat, hands: Arc<dyn Hands>) -> Option<Taken> {
-    seat.take(hands)
-        .inspect_err(|error| tracing::warn!(%error, "this session is not on the deck"))
-        .ok()
+fn take(seat: Option<Seat>, hands: Arc<dyn Hands>) -> Option<Taken> {
+    seat.map(|seat| seat.take(hands))
 }
 
 /// The arguments and the environment with what the seat needs.

@@ -11,10 +11,12 @@ pub mod wants;
 pub mod wire;
 
 use std::ffi::OsString;
-use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
+
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::event::{Fault, Opened};
 use super::ids::SessionId;
@@ -23,6 +25,7 @@ use super::worker::Dial;
 use crate::harness::plan;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::pool::blocking;
 use crate::native::boot::Places;
 use crate::native::gate::trust;
 use crate::native::tools::shell::ShellEnv;
@@ -37,34 +40,36 @@ pub const PROGRAM: &str = "/usr/local/bin/cdeck";
 const SET: [&str; 3] = ["settings", "models.json", "model-overrides.json"];
 
 /// Run the session's worker in its container until it ends. A fault: the container did not start.
-pub fn lead(
+/// `tell` hears what takes long.
+pub async fn lead(
     home: &Home,
     opened: &Opened,
     dial: &Dial,
     env: &Env,
-    tell: &dyn Fn(&str),
+    tell: UnboundedSender<String>,
 ) -> anyhow::Result<Option<Fault>> {
     // A lock on a file is not seen from the other side where podman runs a machine of its own,
     // so this side holds one too.
     let _here = log::hold_outside(home, &opened.id)?;
-    let Some(room) = Room::read(home, &opened.id) else {
-        return Ok(Some(
-            Fault::new("What this session's container was given is not known any more.")
-                .with_next("Move the session, or start a new one."),
-        ));
-    };
-    let vars = crate::native::shell_env::whole(env);
     let dial = way_in(home, dial);
-    let rig = Rig {
-        home,
-        room: &room,
-        env,
-        vars: &vars,
+    let wanted = Wanted {
+        home: home.clone(),
+        env: env.clone(),
+        vars: crate::native::shell_env::whole(env).await,
+        id: opened.id.clone(),
+        socket: dial.socket.clone(),
     };
-    let mut podman = match rig.podman(Some(&opened.id), dial.socket.as_deref(), tell) {
-        Ok(podman) => podman,
+    let made = blocking(move || wanted.made(&tell));
+    let Made {
+        podman,
+        place,
+        image,
+        inner,
+    } = match made.await? {
+        Ok(made) => made,
         Err(fault) => return Ok(Some(fault)),
     };
+    let mut podman = tokio::process::Command::from(podman);
     podman
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -78,18 +83,67 @@ pub fn lead(
     else {
         anyhow::bail!("the container's pipes are missing");
     };
-    let said = std::thread::spawn(move || {
-        let mut said = Vec::new();
-        let _ = stderr.read_to_end(&mut said);
-        String::from_utf8_lossy(&said).trim().to_owned()
-    });
-    // One that ended at once says why below.
-    let _ = writeln!(stdin, "{}", serde_json::to_string(&dial)?);
-    let ran = wire::serve(stdout, stdin, &rig.place(&opened.id)?);
-    let ended = child.wait()?;
-    let said = said.join().unwrap_or_default();
-    let _ = std::fs::remove_dir(rig.own().join("cdeck/sessions").join(&opened.id.0));
-    verdict(ended, ran, &said, &room.image)
+    let ticket = format!("{}\n", serde_json::to_string(&dial)?);
+    let ran = async {
+        // One that ended at once says why below.
+        let _ = stdin.write_all(ticket.as_bytes()).await;
+        wire::serve(stdout, stdin, &place).await
+    };
+    let mut said = Vec::new();
+    let (ran, _) = tokio::join!(ran, stderr.read_to_end(&mut said));
+    let ended = child.wait().await?;
+    let _ = std::fs::remove_dir(inner);
+    verdict(ended, ran, String::from_utf8_lossy(&said).trim(), &image)
+}
+
+/// What a container is started with.
+struct Made {
+    podman: std::process::Command,
+    place: plan::Place,
+    image: String,
+    /// The session's folder in the container's own copy of cdeck's.
+    inner: PathBuf,
+}
+
+/// For whom a container is wanted.
+struct Wanted {
+    home: Home,
+    env: Env,
+    /// The person's variables, as their shell sets them.
+    vars: Vec<(OsString, OsString)>,
+    id: SessionId,
+    socket: Option<PathBuf>,
+}
+
+impl Wanted {
+    /// Make ready what the container needs: its image may have to be fetched or built.
+    fn made(&self, tell: &UnboundedSender<String>) -> std::io::Result<Result<Made, Fault>> {
+        let Some(room) = Room::read(&self.home, &self.id) else {
+            return Ok(Err(Fault::new(
+                "What this session's container was given is not known any more.",
+            )
+            .with_next("Move the session, or start a new one.")));
+        };
+        let rig = Rig {
+            home: &self.home,
+            room: &room,
+            env: &self.env,
+            vars: &self.vars,
+        };
+        let tell = |text: &str| {
+            let _ = tell.send(text.to_owned());
+        };
+        let podman = match rig.podman(Some(&self.id), self.socket.as_deref(), &tell) {
+            Ok(podman) => podman,
+            Err(fault) => return Ok(Err(fault)),
+        };
+        Ok(Ok(Made {
+            podman,
+            place: rig.place(&self.id)?,
+            inner: rig.own().join("cdeck/sessions").join(&self.id.0),
+            image: room.image.clone(),
+        }))
+    }
 }
 
 fn verdict(ended: ExitStatus, ran: bool, said: &str, image: &str) -> anyhow::Result<Option<Fault>> {

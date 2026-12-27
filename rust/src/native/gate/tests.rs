@@ -9,7 +9,8 @@ use crate::native::boot::testkit::{Scratch, scratch};
 use crate::native::model::Model;
 use crate::native::tools::{self, testkit};
 use crate::session::ask::{allow, deny};
-use crate::session::event::Author;
+use crate::session::block::say_all;
+use crate::session::event::{Author, RunEnd};
 use crate::session::ids::OrderId;
 use crate::session::order::{Order, What};
 
@@ -66,10 +67,8 @@ impl Rig {
     }
 
     async fn call(&self, name: &str, input: Value) -> Done {
-        let (cx, tool) = (self.cx.clone(), tools::find(name).unwrap());
-        tokio::task::spawn_blocking(move || cx.gate.perform(tool, None, &input, &cx))
-            .await
-            .unwrap()
+        let tool = tools::find(name).unwrap();
+        self.cx.gate.perform(tool, None, &input, &self.cx).await
     }
 
     /// Answer each ask that comes.
@@ -286,20 +285,15 @@ async fn without_a_fence_each_command_that_does_more_than_read_is_asked_for() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_path_that_was_not_cleared_is_not_written() {
     let rig = Rig::new(&json!({}), Mode::Bypass, None);
-    let input = create("a");
-    let cx = rig.cx.clone();
     let tool = tools::find("edit").unwrap();
-    let done = tokio::task::spawn_blocking(move || tool.run(&input, &cx))
-        .await
-        .unwrap();
+    let done = tool.run(&create("a"), &rig.cx).await;
     assert_eq!(done.how, RunEnd::Failed { exit: None });
     assert!(!rig.has("a"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_programs_call_is_granted_only_the_once_and_a_plan_refuses_it() {
-    let foreign = |rig: &Rig| {
-        let cx = rig.cx.clone();
+    let foreign = async |rig: &Rig| {
         let act = Act {
             tool: "Bash".into(),
             input: json!({ "command": "make all" }),
@@ -309,12 +303,12 @@ async fn another_programs_call_is_granted_only_the_once_and_a_plan_refuses_it() 
             },
             part: 0,
         };
-        tokio::task::spawn_blocking(move || cx.gate.foreign(&[act], None, &cx))
+        rig.cx.gate.foreign(vec![act], None, &rig.cx).await
     };
     let rig = Rig::new(&json!({}), Mode::Ask, None);
     rig.answer(allow(0));
-    foreign(&rig).await.unwrap().unwrap();
-    foreign(&rig).await.unwrap().unwrap();
+    foreign(&rig).await.unwrap();
+    foreign(&rig).await.unwrap();
     assert_eq!(rig.asks(), 2, "leave for one call is leave for one call");
     let events = rig.cx.journal.events().unwrap();
     for event in events {
@@ -326,7 +320,7 @@ async fn another_programs_call_is_granted_only_the_once_and_a_plan_refuses_it() 
         }
     }
     let rig = Rig::new(&json!({}), Mode::Plan, None);
-    let done = foreign(&rig).await.unwrap().unwrap_err();
+    let done = foreign(&rig).await.unwrap_err();
     assert_ne!(why(&done), "");
     assert_eq!(rig.asks(), 0);
 }

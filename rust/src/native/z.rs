@@ -5,13 +5,14 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write as _;
-use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::AsyncWriteExt as _;
+use tokio::net::TcpStream;
 
 use super::cancel::Cancel;
 use super::tools::{self, Cx};
@@ -48,16 +49,14 @@ impl Door {
     ) -> std::io::Result<Self> {
         let names = folder.join("bin");
         name_it(program, &names)?;
-        let runtime = tokio::runtime::Handle::current();
         let door = door::Door::open(move |what, stream| {
             let mut cx = cx.clone();
             let now = cancel.lock().unwrap_or_else(PoisonError::into_inner);
             cx.cancel = now.clone();
-            drop(now);
-            // Some tools reach out, which needs the runtime.
-            let _inside = runtime.enter();
-            if let Err(error) = serve(what, stream, &cx) {
-                tracing::debug!(%error, "a call from a script was not answered");
+            async move {
+                if let Err(error) = serve(what, stream, &cx).await {
+                    tracing::debug!(%error, "a call from a script was not answered");
+                }
             }
         })?;
         Ok(Self { door, names })
@@ -82,14 +81,14 @@ fn name_it(program: &Path, folder: &Path) -> std::io::Result<()> {
     return std::fs::hard_link(program, name);
 }
 
-fn serve(what: Value, mut stream: TcpStream, cx: &Cx) -> std::io::Result<()> {
-    let (is_ok, said) = answer(&serde_json::from_value(what)?, cx);
-    stream.write_all(if is_ok { b"0" } else { b"1" })?;
-    stream.write_all(said.as_bytes())?;
-    stream.shutdown(Shutdown::Write)
+async fn serve(what: Value, mut stream: TcpStream, cx: &Cx) -> std::io::Result<()> {
+    let (is_ok, said) = answer(&serde_json::from_value(what)?, cx).await;
+    stream.write_all(if is_ok { b"0" } else { b"1" }).await?;
+    stream.write_all(said.as_bytes()).await?;
+    stream.shutdown().await
 }
 
-fn answer(ask: &Ask, cx: &Cx) -> (bool, String) {
+async fn answer(ask: &Ask, cx: &Cx) -> (bool, String) {
     let found = tools::find(&ask.tool).filter(|t| !NOT_HERE.contains(&t.name()));
     let Some(tool) = found else {
         let names: Vec<&str> = tools::all()
@@ -106,7 +105,7 @@ fn answer(ask: &Ask, cx: &Cx) -> (bool, String) {
             ),
         );
     };
-    let done = cx.gate.perform(tool, None, &ask.input, cx);
+    let done = cx.gate.perform(tool, None, &ask.input, cx).await;
     (done.how == RunEnd::Ok, say_all(&done.shown))
 }
 

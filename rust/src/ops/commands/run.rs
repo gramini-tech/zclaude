@@ -3,6 +3,8 @@
 //! afterwards.
 
 use std::io::{IsTerminal as _, Write as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -16,6 +18,7 @@ use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Fault, Part, RunEnd, TurnEnd};
 use crate::session::ids::{AskId, ItemId};
 use crate::session::options::{EFFORT, MODE, TIER};
+use crate::session::reading::{Glance, Reading as _};
 use crate::session::talk::Talk;
 
 /// The session waits for an answer that nobody here can give.
@@ -120,13 +123,11 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         cli::warn(note);
     }
     let mut watch = Watch {
-        item: talk.say(&[Block::text(&asked.prompt)])?,
         json: asked.json,
         steps: std::io::stderr().is_terminal() && !asked.json && !parsed.flag("quiet"),
-        open: vec![],
-        end: None,
+        ..Watch::of(talk.say(&[Block::text(&asked.prompt)])?)
     };
-    stop_on_ctrl_c(talk.clone());
+    stop_on_ctrl_c(talk.clone(), Arc::clone(&watch.is_between));
     if watch.steps
         && let Ok(Some(waits)) = talk.waits()
     {
@@ -136,7 +137,12 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     if watch.steps {
         cli::info(&format!("Go on with it: cdeck run --resume {name} \"…\""));
     }
-    match watch.end {
+    outcome(watch.end, &name)
+}
+
+/// What this command answers with.
+fn outcome(end: Option<End>, name: &str) -> Outcome {
+    match end {
         Some(End::Turn(TurnEnd::Done)) | None => Ok(exit::OK),
         Some(End::Turn(TurnEnd::Stopped)) => Ok(exit::INTERRUPTED),
         Some(End::Closed) => {
@@ -241,8 +247,9 @@ fn session(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
     Ok(Talk::open(home, AT, open)?)
 }
 
-/// Ctrl-C ends the turn and lets its end be read; a second one leaves at once.
-fn stop_on_ctrl_c(talk: Talk) {
+/// Ctrl-C ends the turn and lets its end be read; a second one leaves at once, and so does the
+/// first where no turn runs.
+fn stop_on_ctrl_c(talk: Talk, is_between: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -253,7 +260,8 @@ fn stop_on_ctrl_c(talk: Talk) {
         if runtime.block_on(tokio::signal::ctrl_c()).is_err() {
             return;
         }
-        if talk.stop().is_ok() && runtime.block_on(tokio::signal::ctrl_c()).is_err() {
+        let has_turn = !is_between.load(Ordering::SeqCst);
+        if has_turn && talk.stop().is_ok() && runtime.block_on(tokio::signal::ctrl_c()).is_err() {
             return;
         }
         std::process::exit(exit::INTERRUPTED);
@@ -276,10 +284,28 @@ struct Watch {
     steps: bool,
     /// What nobody has answered and a part of the work waits for.
     open: Vec<(AskId, String)>,
+    /// What the session is at, by what was read here.
+    now: Glance,
+    /// Its turn has ended and the work goes on: a member is at it, or a wake is to come.
+    is_between: Arc<AtomicBool>,
+    has_ended: bool,
     end: Option<End>,
 }
 
 impl Watch {
+    fn of(item: ItemId) -> Self {
+        Self {
+            item,
+            json: false,
+            steps: false,
+            open: vec![],
+            now: Glance::default(),
+            is_between: Arc::default(),
+            has_ended: false,
+            end: None,
+        }
+    }
+
     /// Whether to read on.
     fn take(&mut self, value: Value) -> bool {
         // Words on their way have no number; their event brings them whole.
@@ -292,13 +318,12 @@ impl Watch {
         let Ok(event) = serde_json::from_value::<Event>(value) else {
             return true;
         };
-        if let Some(how) = event.body.end_of(&self.item) {
-            self.end = Some(match self.open.pop() {
-                Some((_, title)) if *how == TurnEnd::Done => End::Asked(title),
-                _ => End::Turn(how.clone()),
-            });
-        }
+        self.now.take(&event);
+        self.has_ended |= event.body.end_of(&self.item).is_some();
         match event.body {
+            Body::Ended { how, .. } if self.has_ended && how != TurnEnd::Done => {
+                self.end = Some(End::Turn(how));
+            }
             Body::Replied { parts, .. } => self.reply(&parts),
             Body::Shown { blocks, .. } if !self.json => cli::out(&say_all(&blocks)),
             Body::Asked(ask) => self.asked(ask),
@@ -308,7 +333,31 @@ impl Watch {
             Body::Closed => self.end = Some(End::Closed),
             _ => {}
         }
+        self.end = self.end.take().or_else(|| self.is_over());
         self.end.is_none()
+    }
+
+    /// The end, once nothing goes on by itself: the work is no more done with its first turn than
+    /// a member's that it waits for.
+    fn is_over(&self) -> Option<End> {
+        if !self.has_ended || !self.now.unanswered().is_empty() {
+            self.is_between.store(false, Ordering::SeqCst);
+            return None;
+        }
+        let children = self.now.children().values();
+        let at_work = children.filter(|child| child.at_work).count();
+        let wakes = self.now.laters().len();
+        if at_work + wakes == 0 {
+            let asked = self.open.last().map(|(_, title)| End::Asked(title.clone()));
+            return Some(asked.unwrap_or(End::Turn(TurnEnd::Done)));
+        }
+        let was_between = self.is_between.swap(true, Ordering::SeqCst);
+        if self.steps && !was_between {
+            cli::info(&format!(
+                "It goes on by itself: {at_work} at work for it, {wakes} wakes to come. Ctrl-C leaves it to that."
+            ));
+        }
+        None
     }
 
     fn asked(&mut self, ask: Ask) {
@@ -366,13 +415,7 @@ mod tests {
 
     #[test]
     fn a_session_ended_from_elsewhere_ends_the_wait() {
-        let mut watch = Watch {
-            item: "i".into(),
-            json: false,
-            steps: false,
-            open: vec![],
-            end: None,
-        };
+        let mut watch = Watch::of("i".into());
         assert!(
             watch.take(json!({ "event": "closed" })),
             "words on their way"
@@ -441,19 +484,62 @@ mod tests {
 
     #[test]
     fn only_the_end_of_its_own_prompt_ends_it() {
-        let mut watch = Watch {
-            item: "mine".into(),
-            json: false,
-            steps: false,
-            open: vec![],
-            end: None,
-        };
+        let mut watch = Watch::of("mine".into());
         let ended = |seq: u64, item: &str| json!({ "seq": seq, "at_ms": 1, "event": "ended", "said": [item], "how": "done" });
         assert!(watch.take(json!({ "item": "x", "text": "wo" })));
         assert!(watch.take(ended(3, "another")));
         assert!(watch.end.is_none());
         assert!(!watch.take(ended(4, "mine")));
         assert_eq!(watch.end, Some(End::Turn(TurnEnd::Done)));
+    }
+
+    #[test]
+    fn it_is_over_when_no_member_is_at_work_and_no_wake_is_to_come() {
+        let event = |seq: u64, body: Value| {
+            let mut event = json!({ "seq": seq, "at_ms": 1 });
+            let fields = event.as_object_mut().unwrap();
+            fields.extend(body.as_object().unwrap().clone());
+            event
+        };
+        let ended = |said: &str, how: &str| json!({ "event": "ended", "said": [said], "how": how });
+        let child =
+            |value: Value| json!({ "event": "told", "key": "child.c", "value": value, "text": "" });
+        let said =
+            |id: &str, by: Value| json!({ "event": "said", "id": id, "by": by, "content": [] });
+        let later = json!({ "event": "later", "id": "w1", "due_ms": 5, "prompt": "look" });
+        let read = |bodies: Vec<Value>| {
+            let mut watch = Watch::of("mine".into());
+            let events = bodies
+                .into_iter()
+                .zip(1..)
+                .map(|(body, seq)| event(seq, body));
+            let read = events.take_while(|event| watch.take(event.clone())).count();
+            (read, watch.end, watch.is_between.load(Ordering::SeqCst))
+        };
+        let done = Some(End::Turn(TurnEnd::Done));
+        let started = child(json!({ "outcome": "the parser" }));
+        let answer = said("a", json!({ "is": "session", "session": "c" }));
+        let both = vec![started.clone(), later.clone(), ended("mine", "done")];
+        assert_eq!(read(both.clone()), (3, None, true));
+        let woken = said("w1", json!({ "is": "harness" }));
+        let rest = [
+            woken.clone(),
+            ended("w1", "done"),
+            answer,
+            ended("a", "done"),
+        ];
+        let whole = [both, rest.to_vec()].concat();
+        assert_eq!(read(whole), (6, done.clone(), false));
+        // A member that was ended says nothing more.
+        let gone = vec![
+            started,
+            ended("mine", "done"),
+            child(json!({ "gone": true })),
+        ];
+        assert_eq!(read(gone), (2, done, true));
+        let failed = vec![later, ended("mine", "done"), woken, ended("w1", "stopped")];
+        let stopped = Some(End::Turn(TurnEnd::Stopped));
+        assert_eq!(read(failed), (3, stopped, false));
     }
 
     #[test]
@@ -467,13 +553,7 @@ mod tests {
         let done =
             json!({ "seq": 4, "at_ms": 1, "event": "ended", "said": ["mine"], "how": "done" });
         let end = |events: &[&Value]| {
-            let mut watch = Watch {
-                item: "mine".into(),
-                json: false,
-                steps: false,
-                open: vec![],
-                end: None,
-            };
+            let mut watch = Watch::of("mine".into());
             let read = events.iter().take_while(|e| watch.take((**e).clone()));
             let read = read.count();
             (read, watch.end)

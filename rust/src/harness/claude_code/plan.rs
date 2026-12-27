@@ -145,12 +145,14 @@ fn goes_on<'a>(session: &'a str, wanted: &'a Wanted) -> Vec<&'a str> {
 }
 
 /// What starts it. `session`: its own name for the conversation.
-pub(crate) fn command_for(
+pub(crate) async fn command_for(
     place: &Place,
     session: &str,
     wanted: &Wanted,
 ) -> Result<Command, String> {
-    let vars = shell_env::wait(&place.env).ok_or("the shell does not say its variables")?;
+    let vars = shell_env::wait(&place.env)
+        .await
+        .ok_or("the shell does not say its variables")?;
     let system = written(place, &wanted.system).map_err(|error| error.to_string())?;
     let model = word_of(&place.home, &wanted.wish.tier);
     let mut command = Command::new(&place.cdeck);
@@ -183,8 +185,8 @@ pub(crate) fn command_for(
 }
 
 impl PlanProgram {
-    /// Start it. This waits for the person's shell to say its variables.
-    pub fn start(reach: &Reach, wanted: Wanted) -> Result<Self, Fault> {
+    /// Start it, once the person's shell has said its variables.
+    pub async fn start(reach: &Reach, wanted: Wanted) -> Result<Self, Fault> {
         let not = |why: String| Fault::new(format!("Claude Code could not be started: {why}"));
         let (session, at) = match &wanted.from {
             Some(kept) => (kept.session.clone(), Some(kept.at.clone())),
@@ -192,8 +194,8 @@ impl PlanProgram {
         };
         let program = match reach {
             Reach::Here(place) => {
-                Program::start(&mut command_for(place, &session, &wanted).map_err(not)?)
-                    .map_err(|error| not(error.to_string()))?
+                let command = command_for(place, &session, &wanted).await.map_err(not)?;
+                Program::start(command).map_err(|error| not(error.to_string()))?
             }
             Reach::Outside(wire, _) => wire.start(&session, &wanted),
         };

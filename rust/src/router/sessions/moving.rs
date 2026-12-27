@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::http::off;
 use super::{Given, Sessions};
 use crate::harness::seen::Seen;
 use crate::harness::{self, Place};
@@ -42,10 +41,8 @@ pub struct Move {
 
 impl Sessions {
     pub async fn go_elsewhere(self: &Arc<Self>, from: &SessionId, to: Move) -> Reply {
-        let old = {
-            let (sessions, from) = (Arc::clone(self), from.clone());
-            off(move || sessions.whole(&from)).await?
-        };
+        let whole = from.clone();
+        let old = self.beside(move |all| all.whole(&whole)).await?;
         let opened = self.opened_for(&old.0, read::<Chosen>(&old.1), &to)?;
         let was_unfinished = handoff::is_unfinished(&old.1);
         // Those that the new harness cannot keep are items of its list.
@@ -65,18 +62,17 @@ impl Sessions {
         if was_unfinished || has_wakes {
             self.stop_and_wait(from, &to.at).await?;
         }
-        let sessions = Arc::clone(self);
         let (from, id) = (from.clone(), to.id);
-        off(move || {
+        self.beside(move |all| {
             // With what it did while it was being stopped.
-            let (from, events) = sessions.whole(&from)?;
-            sessions.begin(opened, &from, &events, kept, was_unfinished)
+            let (from, events) = all.whole(&from)?;
+            all.begin(opened, &from, &events, kept, was_unfinished)
         })
         .await?;
         let shown = self.show(&id)?;
         (self.changed)(json!({ "kind": "session", "id": id }));
         if was_unfinished || (has_wakes && can_wake) {
-            self.ensure_worker(&id, &self.line(&id));
+            self.want_worker(&id, &self.line(&id)).await;
         }
         Ok(shown)
     }

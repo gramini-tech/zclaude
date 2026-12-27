@@ -160,7 +160,7 @@ fn journal(home: &Home) -> Arc<Journal> {
     Arc::new(Journal::resume(home, &"s".into()).unwrap())
 }
 
-fn give(journal: &Journal, running: &mut dyn Running, what: What) {
+async fn give(journal: &Journal, running: &mut dyn Running, what: What) {
     let order = Order {
         id: format!("o{}", journal.now().seq).as_str().into(),
         by: Author::Owner {
@@ -169,27 +169,29 @@ fn give(journal: &Journal, running: &mut dyn Running, what: What) {
         what,
     };
     journal.take(&order).unwrap();
-    running.order(&order).unwrap();
+    running.order(&order).await.unwrap();
 }
 
-fn say(journal: &Journal, running: &mut dyn Running, words: &str) {
+async fn say(journal: &Journal, running: &mut dyn Running, words: &str) {
     give(
         journal,
         running,
         What::Say {
             content: vec![Block::text(words)],
         },
-    );
+    )
+    .await;
 }
 
-fn set(journal: &Journal, running: &mut dyn Running, key: &str, value: Value) {
+async fn set(journal: &Journal, running: &mut dyn Running, key: &str, value: Value) {
     give(
         journal,
         running,
         What::Set {
             values: BTreeMap::from([(key.to_owned(), value)]),
         },
-    );
+    )
+    .await;
 }
 
 /// Until the log says so.
@@ -256,7 +258,7 @@ async fn a_turn_is_written_from_the_agent_s_words_and_its_session_is_kept() {
     let journal = journal(&world.home);
     let mut words = world.live.follow();
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "first");
+    say(&journal, running.as_mut(), "first").await;
     done(&journal).await;
     let events = world.events();
     assert_eq!(ended(&events), Some(&TurnEnd::Done));
@@ -305,7 +307,7 @@ async fn asks_reach_the_person_and_each_is_answered_once() {
     let world = World::new("ask2");
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "list the files");
+    say(&journal, running.as_mut(), "list the files").await;
     let mut answered: Vec<crate::session::ids::AskId> = Vec::new();
     let latest = |journal: &Journal| {
         journal.events().ok().and_then(|events| {
@@ -341,7 +343,8 @@ async fn asks_reach_the_person_and_each_is_answered_once() {
                 ask: ask.id.clone(),
                 value: allow(0),
             },
-        );
+        )
+        .await;
         answered.push(ask.id);
     }
     done(&journal).await;
@@ -369,7 +372,7 @@ async fn a_permission_a_rule_refuses_never_reaches_the_person() {
     world.settings(r#"{"permissions":{"deny":["Bash"]}}"#);
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "list the files");
+    say(&journal, running.as_mut(), "list the files").await;
     done(&journal).await;
     let events = world.events();
     assert_eq!(ended(&events), Some(&TurnEnd::Done));
@@ -407,9 +410,9 @@ async fn a_stop_cancels_the_turn_and_what_ignores_it_is_ended() {
         .with_grace(Duration::from_millis(400))
         .open(world.start(&journal))
         .unwrap();
-    say(&journal, running.as_mut(), "go");
+    say(&journal, running.as_mut(), "go").await;
     wait_for(|| world.said("go")).await;
-    give(&journal, running.as_mut(), What::Stop);
+    give(&journal, running.as_mut(), What::Stop).await;
     done(&journal).await;
     assert_eq!(ended(&world.events()), Some(&TurnEnd::Stopped));
     assert!(
@@ -427,14 +430,14 @@ async fn a_stop_covers_what_waits_too_and_the_next_word_goes_on() {
     let world = World::new("cancel");
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "one");
+    say(&journal, running.as_mut(), "one").await;
     wait_for(|| world.said("one")).await;
-    say(&journal, running.as_mut(), "two");
-    give(&journal, running.as_mut(), What::Stop);
+    say(&journal, running.as_mut(), "two").await;
+    give(&journal, running.as_mut(), What::Stop).await;
     done(&journal).await;
     assert_eq!(ended(&world.events()), Some(&TurnEnd::Stopped));
     world.set_mode("");
-    say(&journal, running.as_mut(), "three");
+    say(&journal, running.as_mut(), "three").await;
     done(&journal).await;
     assert_eq!(ended(&world.events()), Some(&TurnEnd::Done));
     assert!(world.said("three"));
@@ -442,12 +445,12 @@ async fn a_stop_covers_what_waits_too_and_the_next_word_goes_on() {
 
     // Something new is said before the stopped turn has ended.
     world.set_mode("cancel");
-    say(&journal, running.as_mut(), "four");
+    say(&journal, running.as_mut(), "four").await;
     wait_for(|| world.said("four")).await;
-    say(&journal, running.as_mut(), "five");
-    give(&journal, running.as_mut(), What::Stop);
+    say(&journal, running.as_mut(), "five").await;
+    give(&journal, running.as_mut(), What::Stop).await;
     world.set_mode("");
-    say(&journal, running.as_mut(), "six");
+    say(&journal, running.as_mut(), "six").await;
     done(&journal).await;
     assert_eq!(ended(&world.events()), Some(&TurnEnd::Done));
     assert!(world.said("six"));
@@ -464,7 +467,7 @@ async fn silence_is_a_fault_and_the_agent_is_ended() {
         .with_idle(Duration::from_millis(600))
         .open(world.start(&journal))
         .unwrap();
-    say(&journal, running.as_mut(), "anyone");
+    say(&journal, running.as_mut(), "anyone").await;
     done(&journal).await;
     let events = world.events();
     let Some(TurnEnd::Failed(fault)) = ended(&events) else {
@@ -481,7 +484,7 @@ async fn a_dead_agent_is_a_fault_with_its_last_words() {
     let world = World::new("die");
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "go");
+    say(&journal, running.as_mut(), "go").await;
     done(&journal).await;
     let events = world.events();
     let Some(TurnEnd::Failed(fault)) = ended(&events) else {
@@ -501,7 +504,7 @@ async fn a_sign_in_needed_is_a_fault_with_the_command_and_the_next_word_starts_a
     let world = World::new("signin");
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "go");
+    say(&journal, running.as_mut(), "go").await;
     done(&journal).await;
     let fault = match ended(&world.events()) {
         Some(TurnEnd::Failed(fault)) => fault.clone(),
@@ -515,7 +518,7 @@ async fn a_sign_in_needed_is_a_fault_with_the_command_and_the_next_word_starts_a
             .is_some_and(|method| method.contains("authenticate"))
     }));
     world.set_mode("");
-    say(&journal, running.as_mut(), "now");
+    say(&journal, running.as_mut(), "now").await;
     done(&journal).await;
     let events = world.events();
     assert_eq!(ended(&events), Some(&TurnEnd::Done));
@@ -527,14 +530,14 @@ async fn the_next_worker_loads_the_session_the_agent_kept() {
     let world = World::new("");
     let before = journal(&world.home);
     let mut first = world.open(&before);
-    say(&before, first.as_mut(), "first");
+    say(&before, first.as_mut(), "first").await;
     done(&before).await;
     drop(first);
     wait_for(|| Arc::strong_count(&before) == 1).await;
     drop(before);
     let again = journal(&world.home);
     let mut second = world.open(&again);
-    say(&again, second.as_mut(), "second");
+    say(&again, second.as_mut(), "second").await;
     done(&again).await;
     let seen = world.seen();
     assert_eq!(
@@ -568,12 +571,12 @@ async fn a_session_the_agent_lost_is_replaced_by_one_told_what_was_said() {
     let world = World::new("");
     let journal = journal(&world.home);
     let mut first = world.open(&journal);
-    say(&journal, first.as_mut(), "remember this");
+    say(&journal, first.as_mut(), "remember this").await;
     done(&journal).await;
     drop(first);
     world.set_mode("lost");
     let mut second = world.open(&journal);
-    say(&journal, second.as_mut(), "and this");
+    say(&journal, second.as_mut(), "and this").await;
     done(&journal).await;
     assert_eq!(ended(&world.events()), Some(&TurnEnd::Done));
     let carried = world
@@ -603,14 +606,14 @@ async fn an_unknown_update_is_kept_whole_and_a_plan_is_steps() {
     let world = World::new("unknown");
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "go");
+    say(&journal, running.as_mut(), "go").await;
     done(&journal).await;
     let events = world.events();
     let kept = told(&events, "agent.update").unwrap();
     assert_eq!(kept["kind"], "moon_phase");
     assert_eq!(kept["of"]["phase"], "waxing");
     world.set_mode("plan");
-    say(&journal, running.as_mut(), "again");
+    say(&journal, running.as_mut(), "again").await;
     done(&journal).await;
     let events = world.events();
     let plan = told(&events, "plan").unwrap();
@@ -629,7 +632,7 @@ async fn files_are_read_and_written_through_the_gate() {
     std::fs::write(world.cwd.join("notes.txt"), "one\ntwo\nthree\n").unwrap();
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "read it");
+    say(&journal, running.as_mut(), "read it").await;
     done(&journal).await;
     let answer = world
         .seen()
@@ -640,8 +643,8 @@ async fn files_are_read_and_written_through_the_gate() {
 
     // Plan mode: a change is refused without asking.
     world.set_mode("write");
-    set(&journal, running.as_mut(), "mode", json!("plan"));
-    say(&journal, running.as_mut(), "make it");
+    set(&journal, running.as_mut(), "mode", json!("plan")).await;
+    say(&journal, running.as_mut(), "make it").await;
     done(&journal).await;
     assert!(!world.cwd.join("made.txt").exists());
     let answer = world
@@ -652,8 +655,8 @@ async fn files_are_read_and_written_through_the_gate() {
     assert_eq!(answer["error"]["code"], -32603);
 
     // Edits are allowed: it is written.
-    set(&journal, running.as_mut(), "mode", json!("edits"));
-    say(&journal, running.as_mut(), "make it now");
+    set(&journal, running.as_mut(), "mode", json!("edits")).await;
+    say(&journal, running.as_mut(), "make it now").await;
     done(&journal).await;
     assert_eq!(
         std::fs::read_to_string(world.cwd.join("made.txt")).unwrap(),
@@ -667,10 +670,10 @@ async fn the_model_and_the_agent_s_own_options_are_set_with_it() {
     let world = World::new("");
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "start");
+    say(&journal, running.as_mut(), "start").await;
     done(&journal).await;
-    set(&journal, running.as_mut(), "model", json!("model-b"));
-    set(&journal, running.as_mut(), "effort", json!("high"));
+    set(&journal, running.as_mut(), "model", json!("model-b")).await;
+    set(&journal, running.as_mut(), "effort", json!("high")).await;
     wait_for(|| {
         world
             .seen()
@@ -699,9 +702,9 @@ async fn what_is_said_during_a_turn_waits_for_the_next_one() {
     let world = World::new("slow");
     let journal = journal(&world.home);
     let mut running = world.open(&journal);
-    say(&journal, running.as_mut(), "one");
+    say(&journal, running.as_mut(), "one").await;
     wait_for(|| world.said("one")).await;
-    say(&journal, running.as_mut(), "two");
+    say(&journal, running.as_mut(), "two").await;
     done(&journal).await;
     // The turn that had more waiting did not end the work: one end names both.
     let events = world.events();
@@ -811,7 +814,7 @@ async fn a_session_with_a_login_starts_the_agent_on_its_root() {
     let journal = Arc::new(Journal::resume(&world.home, &"login".into()).unwrap());
     let mut running = world.agent().open(world.start(&journal)).unwrap();
     // The agent ran with the login's variable set to its root.
-    say(&journal, running.as_mut(), "go");
+    say(&journal, running.as_mut(), "go").await;
     done(&journal).await;
     let events = journal.events().unwrap();
     assert_eq!(ended(&events), Some(&TurnEnd::Done));

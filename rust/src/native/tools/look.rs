@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use futures_util::future::BoxFuture;
 use ignore::overrides::OverrideBuilder;
 use ignore::{WalkBuilder, WalkState};
 use regex::bytes::{Regex, RegexBuilder};
@@ -103,36 +104,36 @@ impl Tool for Look {
 
     fn without(&self, input: &Value, parts: &[usize]) -> Option<Value> {
         let ops = operations(input).into_iter().enumerate();
-        let left: Vec<Value> = ops
-            .filter(|(n, _)| !parts.contains(n))
-            .map(|(_, op)| op)
-            .collect();
+        let left = ops.filter_map(|(n, op)| (!parts.contains(&n)).then_some(op));
+        let left: Vec<Value> = left.collect();
         (!left.is_empty()).then(|| json!({ "ops": left }))
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let ops = operations(input);
-        if ops.is_empty() {
-            return Done::failed("`ops` is empty");
-        }
-        let count = ops.len();
-        // One that cannot be read leaves the others their answers.
-        let results = crate::model::proc::side_by_side(ops, |op| match op_of(op)? {
-            Op::Read(op) => read(&op, cx),
-            Op::Find(op) => find(&op, cx),
-            Op::List(op) => list(&op, cx),
-        });
-        let failed = results.iter().filter(|r| r.is_err()).count();
-        let found: Vec<Block> = results
-            .into_iter()
-            .map(|result| result.unwrap_or_else(Block::text))
-            .collect();
-        let mut done = Done::ok(answer::answer(found, cx));
-        if failed == count {
-            done.how = crate::session::event::RunEnd::Failed { exit: None };
-        }
-        done
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        cx.whole(input, looked)
     }
+}
+
+/// What a call finds. Blocking.
+#[must_use]
+pub fn looked(input: &Value, cx: &Cx) -> Done {
+    let ops = operations(input);
+    if ops.is_empty() {
+        return Done::failed("`ops` is empty");
+    }
+    // One that cannot be read leaves the others their answers.
+    let results = crate::model::proc::side_by_side(ops, |op| match op_of(op)? {
+        Op::Read(op) => read(&op, cx),
+        Op::Find(op) => find(&op, cx),
+        Op::List(op) => list(&op, cx),
+    });
+    let is_lost = results.iter().all(Result::is_err);
+    let found = results.into_iter().map(|r| r.unwrap_or_else(Block::text));
+    let mut done = Done::ok(answer::answer(found.collect(), cx));
+    if is_lost {
+        done.how = crate::session::event::RunEnd::Failed { exit: None };
+    }
+    done
 }
 
 /// Each kind of operation: the word it is about, and what goes with it.
@@ -724,13 +725,13 @@ fn list(op: &ListOp, cx: &Cx) -> Result<Block, String> {
 mod tests {
     use std::fs;
 
-    use super::super::testkit::cx;
+    use super::super::testkit::{cx, held};
     use super::*;
     use crate::session::block::say_all;
     use crate::session::event::RunEnd;
 
     fn look(cx: &Cx, ops: &Value) -> (RunEnd, String) {
-        let done = Look.run(&json!({ "ops": ops }), cx);
+        let done = held(Look.run(&json!({ "ops": ops }), cx));
         (done.how, say_all(&done.shown))
     }
 
@@ -915,7 +916,7 @@ mod tests {
         assert_eq!(text, "bin is binary, 3 bytes.");
         let (_, text) = look(&cx, &json!([{ "read": { "path": "min.js" } }]));
         assert!(text.len() < 2200, "{}", text.len());
-        let done = Look.run(&json!({"ops":[{"read":{"path":"a.png"}}]}), &cx);
+        let done = held(Look.run(&json!({"ops":[{"read":{"path":"a.png"}}]}), &cx));
         assert!(matches!(&done.shown[..], [Block::Image { alt, .. }] if alt == "a.png"));
     }
 
@@ -928,12 +929,12 @@ mod tests {
             json!({"read": {"path": "a", "encoding": "utf8"}}),
             json!({"ops": [{"find": {"pattern": "text (here"}}]}),
         ] {
-            let done = Look.run(&input, &cx);
+            let done = held(Look.run(&input, &cx));
             assert_eq!(done.how, RunEnd::Ok, "{input}");
             assert!(say_all(&done.shown).contains("text (here"), "{input}");
         }
         assert_eq!(
-            Look.run(&json!({"ops": []}), &cx).how,
+            held(Look.run(&json!({"ops": []}), &cx)).how,
             RunEnd::Failed { exit: None }
         );
     }

@@ -74,7 +74,7 @@ pub async fn work(
     loop {
         let done = tokio::select! {
             Some(heard) = hooked.recv() => clerk.hear(heard).await,
-            Some((id, order)) = ordered.recv() => clerk.carry_out(&id, order),
+            Some((id, order)) = ordered.recv() => clerk.carry_out(&id, order).await,
             _ = &mut left => break,
             () = tokio::time::sleep(LOOK) => clerk.look().await,
         };
@@ -135,9 +135,9 @@ impl Clerk {
         Ok(())
     }
 
-    fn carry_out(&mut self, id: &SessionId, order: Order) -> Result<(), LogError> {
+    async fn carry_out(&mut self, id: &SessionId, order: Order) -> Result<(), LogError> {
         match &mut self.sitting {
-            Some(sitting) if sitting.id() == id => sitting.carry_out(order),
+            Some(sitting) if sitting.id() == id => sitting.carry_out(order).await,
             _ => Ok(()),
         }
     }

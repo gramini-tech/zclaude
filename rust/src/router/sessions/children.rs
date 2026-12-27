@@ -169,7 +169,7 @@ mod tests {
             Home::at(dir.path()),
             Env::from_pairs([]),
             "key".into(),
-            Box::new(|_: &SessionId, _: &super::super::Dial| Ok(())),
+            Box::new(|_, _| Box::pin(async { Ok(()) })),
             Box::new(|_| {}),
         );
         let opened = crate::session::log::testkit::opened("k");
@@ -231,12 +231,11 @@ mod tests {
     #[tokio::test]
     async fn the_first_child_on_a_model_goes_ahead_until_it_speaks() {
         let dir = tempfile::tempdir().unwrap();
-        let spawn = Box::new(|_: &SessionId, _: &super::super::Dial| Ok(()));
         let sessions = Arc::new(Sessions::new(
             Home::at(dir.path()),
             Env::from_pairs([]),
             "key".into(),
-            spawn,
+            Box::new(|_, _| Box::pin(async { Ok(()) })),
             Box::new(|_| {}),
         ));
         let goes = async |child: &str, tier: &str| {
@@ -257,8 +256,8 @@ mod tests {
         assert!(goes("d", "T4").await);
     }
 
-    #[test]
-    fn lists_are_told_of_another_question_and_not_of_the_same_one_again() {
+    #[tokio::test]
+    async fn lists_are_told_of_another_question_and_not_of_the_same_one_again() {
         let dir = tempfile::tempdir().unwrap();
         let told = Arc::new(std::sync::Mutex::new(0));
         let count = Arc::clone(&told);
@@ -266,7 +265,7 @@ mod tests {
             Home::at(dir.path()),
             Env::from_pairs([]),
             "key".into(),
-            Box::new(|_: &SessionId, _: &super::super::Dial| Ok(())),
+            Box::new(|_, _| Box::pin(async { Ok(()) })),
             Box::new(move |_| *count.lock().unwrap() += 1),
         ));
         let one = ["q1"].as_slice();

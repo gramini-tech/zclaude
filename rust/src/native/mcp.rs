@@ -2,18 +2,20 @@
 //! a handshake (2026-07-28), and with servers that do not know it the one before (2025-11-25).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead as _, BufReader, Write as _};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::process::{Child, ChildStdout};
+use tokio::sync::mpsc::{UnboundedSender, WeakUnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 
 use super::cancel::Cancel;
+use crate::model::lines;
 
 const MODERN: &str = "2026-07-28";
 const LEGACY: &str = "2025-11-25";
@@ -171,7 +173,6 @@ enum Wire {
     Pipes(Pipes),
     Http {
         client: reqwest::Client,
-        runtime: tokio::runtime::Handle,
         url: String,
         headers: BTreeMap<String, String>,
     },
@@ -190,15 +191,16 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Client {
     /// Start `server` and learn what it offers. `keep` makes the command that runs a program
-    /// which ends with this process. Blocking.
-    pub fn start(
+    /// which ends with this process.
+    pub async fn start(
         server: &Server,
-        runtime: &tokio::runtime::Handle,
-        keep: &dyn Fn(&str, &[String]) -> Command,
+        keep: impl AsyncFnOnce(String, Vec<String>) -> Command,
     ) -> Result<Self, McpError> {
         let wire = match &server.how {
             How::Program { command, args, env } => {
-                Wire::Pipes(Pipes::open(keep(command, args).envs(env))?)
+                let mut program = keep(command.clone(), args.clone()).await;
+                program.envs(env);
+                Wire::Pipes(Pipes::open(program)?)
             }
             How::Http { url, headers } => Wire::Http {
                 client: reqwest::Client::builder()
@@ -206,7 +208,6 @@ impl Client {
                     .connect_timeout(Duration::from_secs(15))
                     .build()
                     .map_err(|e| McpError::Gone(e.to_string()))?,
-                runtime: runtime.clone(),
                 url: url.clone(),
                 headers: headers.clone(),
             },
@@ -218,18 +219,18 @@ impl Client {
             used: Mutex::new(Instant::now()),
             card: Card::default(),
         };
-        let about = client.greet()?;
+        let about = client.greet().await?;
         let words = about.get("instructions").and_then(Value::as_str);
-        words
-            .unwrap_or_default()
-            .clone_into(&mut client.card.instructions);
-        client.card.tools = client.offers()?;
+        let words = words.unwrap_or_default();
+        words.clone_into(&mut client.card.instructions);
+        client.card.tools = client.offers().await?;
         Ok(client)
     }
 
     /// Find out which way it speaks; what it says about itself.
-    fn greet(&mut self) -> Result<Value, McpError> {
-        let probe = self.send("server/discover", json!({}), PROBE, &Cancel::default());
+    async fn greet(&mut self) -> Result<Value, McpError> {
+        let no = Cancel::default();
+        let probe = self.send("server/discover", json!({}), PROBE, &no).await;
         match probe.value {
             Ok(about) => return Ok(about),
             // A modern one that knows no `discover` says so in a modern way.
@@ -251,7 +252,7 @@ impl Client {
             version: LEGACY.to_owned(),
             session: None,
         };
-        let answer = self.send("initialize", hello, START, &Cancel::default());
+        let answer = self.send("initialize", hello, START, &no).await;
         let about = answer.value?;
         self.era = Era::Legacy {
             version: about
@@ -261,12 +262,12 @@ impl Client {
                 .to_owned(),
             session: answer.session,
         };
-        self.notify("notifications/initialized");
+        self.notify("notifications/initialized").await;
         Ok(about)
     }
 
-    fn offers(&self) -> Result<Vec<Offer>, McpError> {
-        let mut offers = Vec::new();
+    async fn offers(&self) -> Result<Vec<Offer>, McpError> {
+        let (mut offers, no) = (Vec::new(), Cancel::default());
         let mut cursor = Value::Null;
         // A server that never ends its list is cut off.
         for _ in 0..50 {
@@ -275,7 +276,7 @@ impl Client {
             } else {
                 json!({ "cursor": cursor })
             };
-            let page = self.ask("tools/list", params, START, &Cancel::default())?;
+            let page = self.ask("tools/list", params, START, &no).await?;
             for tool in page
                 .get("tools")
                 .and_then(Value::as_array)
@@ -299,9 +300,14 @@ impl Client {
     }
 
     /// Call one of its tools; the whole result.
-    pub fn call(&self, tool: &str, input: &Value, cancel: &Cancel) -> Result<Value, McpError> {
+    pub async fn call(
+        &self,
+        tool: &str,
+        input: &Value,
+        cancel: &Cancel,
+    ) -> Result<Value, McpError> {
         let params = json!({ "name": tool, "arguments": input });
-        self.ask("tools/call", params, CALL, cancel)
+        self.ask("tools/call", params, CALL, cancel).await
     }
 
     /// How long nobody has asked it anything.
@@ -315,17 +321,23 @@ impl Client {
         matches!(&self.wire, Wire::Pipes(pipes) if locked(&pipes.waiting).is_none())
     }
 
-    fn ask(
+    async fn ask(
         &self,
         method: &str,
         params: Value,
         limit: Duration,
         cancel: &Cancel,
     ) -> Result<Value, McpError> {
-        self.send(method, params, limit, cancel).value
+        self.send(method, params, limit, cancel).await.value
     }
 
-    fn send(&self, method: &str, mut params: Value, limit: Duration, cancel: &Cancel) -> Answer {
+    async fn send(
+        &self,
+        method: &str,
+        mut params: Value,
+        limit: Duration,
+        cancel: &Cancel,
+    ) -> Answer {
         *locked(&self.used) = Instant::now();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         if self.era == Era::Modern
@@ -334,30 +346,27 @@ impl Client {
             params.insert("_meta".to_owned(), meta());
         }
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        let answer = match &self.wire {
-            Wire::Pipes(pipes) => Answer {
-                value: pipes.ask(id, &message, limit, cancel),
-                session: None,
-                status: None,
-            },
-            Wire::Http { runtime, .. } => runtime.block_on(async {
-                tokio::select! {
-                    answer = self.post(&message, Some(id)) => answer,
-                    () = tokio::time::sleep(limit) => failed(McpError::Silent(limit.as_secs())),
-                    () = cancel.cancelled() => failed(McpError::Stopped),
-                }
-            }),
+        let asked = async {
+            match &self.wire {
+                Wire::Pipes(pipes) => bare(pipes.ask(id, &message).await),
+                Wire::Http { .. } => self.post(&message, Some(id)).await,
+            }
+        };
+        let answer = tokio::select! {
+            answer = asked => answer,
+            () = tokio::time::sleep(limit) => failed(McpError::Silent(limit.as_secs())),
+            () = cancel.cancelled() => failed(McpError::Stopped),
         };
         *locked(&self.used) = Instant::now();
         answer
     }
 
-    fn notify(&self, method: &str) {
+    async fn notify(&self, method: &str) {
         let message = json!({ "jsonrpc": "2.0", "method": method });
         match &self.wire {
             Wire::Pipes(pipes) => pipes.say(&message),
-            Wire::Http { runtime, .. } => {
-                let _ = runtime.block_on(tokio::time::timeout(PROBE, self.post(&message, None)));
+            Wire::Http { .. } => {
+                let _ = tokio::time::timeout(PROBE, self.post(&message, None)).await;
             }
         }
     }
@@ -396,7 +405,7 @@ impl Client {
         }
         let mut response = match request.send().await {
             Ok(response) => response,
-            Err(error) => return failed(McpError::Gone(error.without_url().to_string())),
+            Err(error) => return cut(error),
         };
         let status = response.status().as_u16();
         let session = response
@@ -415,16 +424,15 @@ impl Client {
             match response.chunk().await {
                 Ok(Some(chunk)) => body.extend_from_slice(&chunk),
                 Ok(None) => break,
-                Err(error) => return failed(McpError::Gone(error.without_url().to_string())),
+                Err(error) => return cut(error),
             }
             // A stream may stay open after its answer.
             if chunk_ends(&body)
                 && let Some(value) = id.and_then(|id| answer_in(&body, id))
             {
                 return Answer {
-                    value,
                     session,
-                    status: None,
+                    ..bare(value)
                 };
             }
             if body.len() > ANSWER_MAX {
@@ -477,12 +485,21 @@ impl Client {
     }
 }
 
-fn failed(error: McpError) -> Answer {
+/// An answer of which no more is known.
+const fn bare(value: Result<Value, McpError>) -> Answer {
     Answer {
-        value: Err(error),
+        value,
         session: None,
         status: None,
     }
+}
+
+fn failed(error: McpError) -> Answer {
+    bare(Err(error))
+}
+
+fn cut(error: reqwest::Error) -> Answer {
+    failed(McpError::Gone(error.without_url().to_string()))
 }
 
 fn meta() -> Value {
@@ -549,100 +566,65 @@ fn result_of(message: &Value, id: u64) -> Option<Result<Value, McpError>> {
     Some(Ok(message.get("result").cloned().unwrap_or_default()))
 }
 
-type Waiting = HashMap<u64, Sender<Result<Value, McpError>>>;
+type Waiting = Mutex<Option<HashMap<u64, oneshot::Sender<Result<Value, McpError>>>>>;
 
-/// A program spoken to over its pipes, one JSON message a line.
+/// A program spoken to over its pipes, one JSON message a line. Its input closes with this, which
+/// is how it is told to end.
 struct Pipes {
-    stdin: Arc<Mutex<ChildStdin>>,
+    say: UnboundedSender<String>,
     /// Who waits for which answer; `None` once the program is gone.
-    waiting: Arc<Mutex<Option<Waiting>>>,
+    waiting: Arc<Waiting>,
     /// The last it said on its error stream.
     complaint: Arc<Mutex<String>>,
 }
 
 impl Pipes {
-    fn open(command: &mut Command) -> Result<Self, McpError> {
-        let gone = |error: std::io::Error| McpError::Gone(error.to_string());
-        let mut child = command
+    fn open(command: Command) -> Result<Self, McpError> {
+        let mut child = tokio::process::Command::from(command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(gone)?;
+            .map_err(|error| McpError::Gone(error.to_string()))?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
             return Err(McpError::Gone("it has no pipes".to_owned()));
         };
+        let (say, to_say) = unbounded_channel();
         let pipes = Self {
-            stdin: Arc::new(Mutex::new(stdin)),
             waiting: Arc::new(Mutex::new(Some(HashMap::new()))),
             complaint: Arc::default(),
+            say,
         };
+        tokio::spawn(lines::write(to_say, stdin));
         let complaint = Arc::clone(&pipes.complaint);
-        std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                // The keeper's own word about how it ended says less than the program's.
-                if !line.starts_with("exit ") && !line.trim().is_empty() {
-                    *locked(&complaint) = line.chars().take(300).collect();
-                }
+        tokio::spawn(lines::each(stderr, move |line| {
+            // The keeper's own word about how it ended says less than the program's.
+            if !line.starts_with("exit ") && !line.trim().is_empty() {
+                *locked(&complaint) = line.chars().take(300).collect();
             }
-        });
-        // Its input closes with the client, which is how it is told to end.
-        let (waiting, answers) = (Arc::clone(&pipes.waiting), Arc::downgrade(&pipes.stdin));
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                if message.get("method").is_some() {
-                    if let (Some(id), Some(answers)) = (message.get("id"), answers.upgrade()) {
-                        put(&answers, &reply_to(id, &message));
-                    }
-                    continue;
-                }
-                let id = message.get("id").and_then(Value::as_u64);
-                if let Some(id) = id
-                    && let Some(result) = result_of(&message, id)
-                    && let Some(to) = locked(&waiting).as_mut().and_then(|w| w.remove(&id))
-                {
-                    let _ = to.send(result);
-                }
-            }
-            // Whoever still waits hears that nobody will answer.
-            locked(&waiting).take();
-            let _ = child.wait();
-        });
+            true
+        }));
+        let waiting = Arc::clone(&pipes.waiting);
+        tokio::spawn(heard(child, stdout, waiting, pipes.say.downgrade()));
         Ok(pipes)
     }
 
     fn say(&self, message: &Value) {
-        put(&self.stdin, message);
+        // That it is gone is seen by whoever reads from it.
+        let _ = self.say.send(message.to_string());
     }
 
-    fn ask(
-        &self,
-        id: u64,
-        message: &Value,
-        limit: Duration,
-        cancel: &Cancel,
-    ) -> Result<Value, McpError> {
-        let (to, answer) = channel();
+    async fn ask(&self, id: u64, message: &Value) -> Result<Value, McpError> {
+        let (to, answer) = oneshot::channel();
         match locked(&self.waiting).as_mut() {
             Some(waiting) => waiting.insert(id, to),
             None => return Err(self.gone()),
         };
+        let _asked = Asked { pipes: self, id };
         self.say(message);
-        let answer = wait(&answer, limit, cancel).unwrap_or_else(|| Err(self.gone()));
-        if matches!(answer, Err(McpError::Silent(_) | McpError::Stopped)) {
-            if let Some(waiting) = locked(&self.waiting).as_mut() {
-                waiting.remove(&id);
-            }
-            self.say(&json!({
-                "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id },
-            }));
-        }
-        answer
+        answer.await.unwrap_or_else(|_| Err(self.gone()))
     }
 
     fn gone(&self) -> McpError {
@@ -655,32 +637,56 @@ impl Pipes {
     }
 }
 
-/// The answer; `None` when nobody is there to give one.
-fn wait(
-    answer: &Receiver<Result<Value, McpError>>,
-    limit: Duration,
-    cancel: &Cancel,
-) -> Option<Result<Value, McpError>> {
-    let until = Instant::now() + limit;
-    loop {
-        match answer.recv_timeout(Duration::from_millis(100)) {
-            Ok(answer) => return Some(answer),
-            Err(RecvTimeoutError::Disconnected) => return None,
-            Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() => {
-                return Some(Err(McpError::Stopped));
-            }
-            Err(RecvTimeoutError::Timeout) if Instant::now() >= until => {
-                return Some(Err(McpError::Silent(limit.as_secs())));
-            }
-            Err(RecvTimeoutError::Timeout) => {}
+/// A question that the program has not answered yet. When nobody waits any more it hears so.
+struct Asked<'a> {
+    pipes: &'a Pipes,
+    id: u64,
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        let mut waiting = locked(&self.pipes.waiting);
+        let left = waiting.as_mut().and_then(|all| all.remove(&self.id));
+        if left.is_some() {
+            self.pipes.say(&json!({
+                "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": self.id },
+            }));
         }
     }
 }
 
-fn put(stdin: &Mutex<ChildStdin>, message: &Value) {
-    let mut stdin = locked(stdin);
-    // That it is gone is seen by whoever reads from it.
-    let _ = writeln!(stdin, "{message}").and_then(|()| stdin.flush());
+/// Give everybody who waits what the program answers, until it ends.
+async fn heard(
+    mut child: Child,
+    stdout: ChildStdout,
+    waiting: Arc<Waiting>,
+    say: WeakUnboundedSender<String>,
+) {
+    lines::each(stdout, |line| {
+        if let Ok(message) = serde_json::from_str::<Value>(&line) {
+            take(&message, &waiting, &say);
+        }
+        true
+    })
+    .await;
+    // Whoever still waits hears that nobody will answer.
+    locked(&waiting).take();
+    let _ = child.wait().await;
+}
+
+fn take(message: &Value, waiting: &Waiting, say: &WeakUnboundedSender<String>) {
+    if message.get("method").is_some() {
+        if let (Some(id), Some(say)) = (message.get("id"), say.upgrade()) {
+            let _ = say.send(reply_to(id, message).to_string());
+        }
+        return;
+    }
+    if let Some(id) = message.get("id").and_then(Value::as_u64)
+        && let Some(result) = result_of(message, id)
+        && let Some(to) = locked(waiting).as_mut().and_then(|w| w.remove(&id))
+    {
+        let _ = to.send(result);
+    }
 }
 
 /// What a server that asks us something hears: that we are here, and nothing else.
@@ -718,37 +724,30 @@ esac; done"#;
         }
     }
 
-    pub fn plain_command(command: &str, args: &[String]) -> Command {
-        let mut out = Command::new(command);
-        out.args(args);
-        out
-    }
-
     #[tokio::test]
     async fn a_server_of_either_kind_says_what_it_offers_and_is_called() {
-        let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || {
-            for modern in [true, false] {
-                let client = Client::start(&fake(modern), &runtime, &plain_command).unwrap();
-                assert_eq!(client.era == Era::Modern, modern);
-                assert_eq!(client.card.instructions, "be kind");
-                let names: Vec<&str> = client.card.tools.iter().map(|t| &*t.name).collect();
-                assert_eq!(names, ["echo", "hang"]);
-                let no = Cancel::default();
-                let said = client.call("echo", &json!({}), &no).unwrap();
-                assert_eq!(said["content"][0]["text"], "it said it");
-                let stop = Cancel::default();
-                stop.cancel();
-                let stopped = client.call("hang", &json!({}), &stop);
-                assert_eq!(stopped, Err(McpError::Stopped));
-                let gone = client.call("die", &json!({}), &no).unwrap_err();
-                assert!(matches!(gone, McpError::Gone(_)), "{gone}");
-                std::thread::sleep(Duration::from_millis(100));
-                assert!(client.is_gone());
-            }
-        })
-        .await
-        .unwrap();
+        for modern in [true, false] {
+            let plain = async |command: String, args: Vec<String>| {
+                let mut out = Command::new(command);
+                out.args(args);
+                out
+            };
+            let client = Client::start(&fake(modern), plain).await.unwrap();
+            assert_eq!(client.era == Era::Modern, modern);
+            assert_eq!(client.card.instructions, "be kind");
+            let names: Vec<&str> = client.card.tools.iter().map(|t| &*t.name).collect();
+            assert_eq!(names, ["echo", "hang"]);
+            let (no, stop) = (Cancel::default(), Cancel::default());
+            let said = client.call("echo", &json!({}), &no).await.unwrap();
+            assert_eq!(said["content"][0]["text"], "it said it");
+            stop.cancel();
+            let stopped = Err(McpError::Stopped);
+            assert_eq!(client.call("hang", &json!({}), &stop).await, stopped);
+            let gone = client.call("die", &json!({}), &no).await.unwrap_err();
+            assert!(matches!(gone, McpError::Gone(_)), "{gone}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(client.is_gone());
+        }
     }
 
     #[test]

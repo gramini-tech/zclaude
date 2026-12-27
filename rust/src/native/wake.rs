@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use super::cancel::{Cancel, WhileHeld};
+use super::cancel::Cancel;
 use super::facts;
 use super::tools::Cx;
 use super::tools::shell::quietly;
@@ -151,29 +151,20 @@ impl Wakes {
         None
     }
 
-    /// Whether a check succeeds now. Whatever is said meanwhile goes first.
+    /// Whether a check succeeds now. Whatever is said meanwhile goes first, and stops it.
     async fn check(&self, command: &str) -> (bool, String) {
-        let cancel = Cancel::default();
         let cx = Cx {
-            cancel: cancel.clone(),
+            // Nobody's turn runs.
+            cancel: Cancel::default(),
             ..self.cx.clone()
         };
-        let _held = WhileHeld(cancel.clone());
-        let command = command.to_owned();
-        let mut running = tokio::task::spawn_blocking(move || quietly(&command, CHECK, &cx));
-        let mut grew = self.cx.journal.follow();
-        let done = loop {
-            tokio::select! {
-                done = &mut running => break done,
-                more = grew.changed() => {
-                    if more.is_err() || !self.cx.journal.unanswered().is_empty() {
-                        cancel.cancel();
-                        break (&mut running).await;
-                    }
-                }
-            }
-        };
-        done.unwrap_or_else(|error| (false, error.to_string()))
+        let mut grew = cx.journal.follow();
+        let spoken_to =
+            async { while cx.journal.unanswered().is_empty() && grew.changed().await.is_ok() {} };
+        tokio::select! {
+            done = quietly(command, CHECK, &cx) => done,
+            () = spoken_to => (false, String::new()),
+        }
     }
 }
 

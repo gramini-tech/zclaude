@@ -4,10 +4,11 @@
 
 use std::path::Path;
 
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Answer, Cx, Done, Tool, Touch};
+use super::{Answer, Cx, Done, Tool, Touch, hear};
 use crate::native::cancel::Cancel;
 use crate::native::gate::act::Act;
 use crate::session::ask::{self, Choice, Field, FieldKind, Stops, Want};
@@ -85,38 +86,42 @@ impl Tool for Ask {
         vec![Act::harmless("AskUserQuestion", question)]
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let input: Input = match serde_json::from_value(input.clone()) {
-            Ok(input) => input,
-            Err(error) => return Done::failed(format!("Nothing was asked: {error}")),
-        };
-        let ask = made(input, cx);
-        let recommended = ask.recommended.clone().unwrap_or_default();
-        let words = ask.say(&recommended);
-        let (id, undoable, waits) = (ask.id.clone(), ask.undoable, ask.stops == Stops::All);
-        if waits {
-            return wait(ask, cx);
-        }
-        if let Err(error) = cx.journal.append(Body::Asked(ask)) {
-            return Done::failed(error.to_string());
-        }
-        if !undoable {
-            return Done::ok(vec![Block::text(
-                "Asked. Work on what does not depend on it; the answer reaches you when it comes.",
-            )]);
-        }
-        let assumed = Body::Answered {
-            ask: id,
-            by: Author::Harness,
-            value: recommended,
-            assumed: true,
-        };
-        match cx.journal.append(assumed) {
-            Ok(_) => Done::ok(vec![Block::text(format!(
-                "Go on with: {words}. The user sees that you assumed it, and you hear of it if they choose otherwise."
-            ))]),
-            Err(error) => Done::failed(error.to_string()),
-        }
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        Box::pin(asked(input, cx))
+    }
+}
+
+async fn asked(input: &Value, cx: &Cx) -> Done {
+    let input: Input = match serde_json::from_value(input.clone()) {
+        Ok(input) => input,
+        Err(error) => return Done::failed(format!("Nothing was asked: {error}")),
+    };
+    let ask = made(input, cx);
+    let recommended = ask.recommended.clone().unwrap_or_default();
+    let words = ask.say(&recommended);
+    let (id, undoable, waits) = (ask.id.clone(), ask.undoable, ask.stops == Stops::All);
+    if waits {
+        return wait(ask, cx).await;
+    }
+    if let Err(error) = cx.journal.append(Body::Asked(ask)) {
+        return Done::failed(error.to_string());
+    }
+    if !undoable {
+        return Done::ok(vec![Block::text(
+            "Asked. Work on what does not depend on it; the answer reaches you when it comes.",
+        )]);
+    }
+    let assumed = Body::Answered {
+        ask: id,
+        by: Author::Harness,
+        value: recommended,
+        assumed: true,
+    };
+    match cx.journal.append(assumed) {
+        Ok(_) => Done::ok(vec![Block::text(format!(
+            "Go on with: {words}. The user sees that you assumed it, and you hear of it if they choose otherwise."
+        ))]),
+        Err(error) => Done::failed(error.to_string()),
     }
 }
 
@@ -181,9 +186,9 @@ fn made(input: Input, cx: &Cx) -> ask::Ask {
     }
 }
 
-fn wait(ask: ask::Ask, cx: &Cx) -> Done {
+async fn wait(ask: ask::Ask, cx: &Cx) -> Done {
     let asked = ask.clone();
-    let answer = cx.hear(ask);
+    let answer = hear(ask, cx).await;
     heard(&asked, answer, &cx.journal)
 }
 
@@ -257,7 +262,7 @@ fn who(ask: &AskId, journal: &Journal) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testkit::cx;
+    use super::super::testkit::{cx, held};
     use super::*;
     use crate::session::block::say_all;
     use crate::session::event::RunEnd;
@@ -277,10 +282,10 @@ mod tests {
     #[test]
     fn a_choice_that_can_be_undone_is_made_and_can_be_changed_later() {
         let (_dir, cx) = cx();
-        let done = Ask.run(
+        let done = held(Ask.run(
             &json!({"question": "Which clock?", "options": ["UTC", {"label": "local"}], "recommended": "UTC", "undoable": true}),
             &cx,
-        );
+        ));
         assert!(say_all(&done.shown).starts_with("Go on with: UTC."));
         let now = cx.journal.now();
         let ask = now.assumed[0].ask.id.clone();
@@ -305,10 +310,10 @@ mod tests {
     #[test]
     fn what_cannot_be_undone_waits_and_nothing_else_does() {
         let (_dir, cx) = cx();
-        let done = Ask.run(
+        let done = held(Ask.run(
             &json!({"question": "Drop it?", "recommended": "yes", "undoable": false, "stops": "tables"}),
             &cx,
-        );
+        ));
         assert!(say_all(&done.shown).starts_with("Asked."));
         let now = cx.journal.now();
         assert_eq!((now.asks.len(), now.state.word()), (1, "idle"));
@@ -324,7 +329,7 @@ mod tests {
         let input = json!({"question": "Now?", "recommended": "yes", "undoable": false});
         let (mut grew, asking) = (cx.journal.follow(), cx.clone());
         let input2 = input.clone();
-        let call = tokio::task::spawn_blocking(move || Ask.run(&input2, &asking));
+        let call = tokio::spawn(async move { Ask.run(&input2, &asking).await });
         while cx.journal.now().asks.is_empty() {
             grew.changed().await.unwrap();
         }
@@ -336,7 +341,7 @@ mod tests {
         assert_eq!(say_all(&done.shown), "The user answered: go");
         assert!(cx.journal.unanswered().is_empty(), "the call has it");
         let asking = cx.clone();
-        let call = tokio::task::spawn_blocking(move || Ask.run(&input, &asking));
+        let call = tokio::spawn(async move { Ask.run(&input, &asking).await });
         while cx.journal.now().asks.is_empty() {
             grew.changed().await.unwrap();
         }

@@ -63,7 +63,7 @@ impl Rig {
             },
         };
         self.journal.take(&order).unwrap();
-        self.running.as_mut().unwrap().order(&order).unwrap();
+        held(self.running.as_mut().unwrap().order(&order)).unwrap();
     }
 
     pub(super) fn results(&self) -> Vec<String> {

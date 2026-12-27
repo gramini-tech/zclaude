@@ -10,6 +10,7 @@ use crate::harness::agent::client::{
     AcpError, AgentInfo, Client, SessionOpened, Skills, Transport, mcp_servers,
 };
 use crate::harness::agent::{FACTS, SESSION};
+use crate::model::pool::blocking;
 use crate::native::boot::skills::Opens;
 use crate::native::shell_env;
 use crate::session::event::{Body, Fault};
@@ -24,14 +25,10 @@ impl Lead {
         let cwd = self.journal.opened().cwd.clone();
         let (env, agent) = (self.env.clone(), self.agent.clone());
         // What the person's shell sets, since the agent's hooks and servers are theirs too.
-        let (shell, program) = tokio::task::spawn_blocking(move || {
-            let program = agent.found(&env).ok_or_else(|| agent.missing())?;
-            Ok::<_, Fault>((shell_env::whole(&env), program))
-        })
-        .await
-        .map_err(|error| Fault::new(error.to_string()))??;
+        let shell = shell_env::whole(&env).await;
+        let program = blocking(move || agent.found(&env).ok_or_else(|| agent.missing())).await?;
         let name = self.agent.row.name.clone();
-        let mut command = super::launch(
+        let command = super::launch(
             &self.agent,
             &program,
             &self.cdeck,
@@ -40,7 +37,7 @@ impl Lead {
             shell,
         )
         .command();
-        let transport = Transport::spawn(&mut command)
+        let transport = Transport::spawn(command)
             .map_err(|error| Fault::new(format!("{name} could not be started: {error}")))?;
         let mut client = Client::new(transport);
         let opened = async {

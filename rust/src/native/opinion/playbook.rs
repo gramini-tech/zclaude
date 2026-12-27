@@ -7,6 +7,10 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod text;
+
+use text::{has_ending, paths_in, section, span, table};
+
 use super::{Step, Work};
 use crate::native::boot::skills::Skill;
 use crate::native::command::parts;
@@ -61,13 +65,41 @@ enum Exit {
     Reader(String),
 }
 
+/// Something that keeps a phase from being left.
+enum Hold {
+    Unmet(String),
+    /// Unless this command succeeds.
+    Run(String),
+}
+
+/// A phase about to be left, or a skill about to begin, which nothing holds.
+struct Leaving {
+    key: String,
+    /// The phases that are done then.
+    done: Vec<String>,
+    /// What is told of the next one.
+    told: String,
+    section: String,
+    holds: Vec<Hold>,
+}
+
 /// What a skill says next: its first phase, or the one after a phase whose exits hold. `None`
-/// for a skill without phases. It begins anew with `arguments`, as the person uses it. Blocking.
-#[must_use]
-pub fn open(skill: &Skill, arguments: Option<&str>, cx: &Cx) -> Option<Result<String, String>> {
-    let dir = skill.path.parent()?;
-    let raw = std::fs::read_to_string(dir.join("playbook.json")).ok()?;
-    (!cx.past.is_off()).then(|| next(skill, dir, &raw, arguments, cx))
+/// for a skill without phases. It begins anew with `arguments`, as the person uses it.
+pub async fn open(
+    skill: &Skill,
+    arguments: Option<&str>,
+    cx: &Cx,
+) -> Option<Result<String, String>> {
+    let (skill, arguments) = (skill.clone(), arguments.map(str::to_owned));
+    let leaving = cx.blocking(move |cx| {
+        let dir = skill.path.parent()?;
+        let raw = std::fs::read_to_string(dir.join("playbook.json")).ok()?;
+        (!cx.past.is_off()).then(|| next(&skill, dir, &raw, arguments.as_deref(), cx))
+    });
+    Some(match leaving.await? {
+        Ok(leaving) => leaving.go(cx).await,
+        Err(why) => Err(why),
+    })
 }
 
 fn next(
@@ -76,7 +108,7 @@ fn next(
     raw: &str,
     arguments: Option<&str>,
     cx: &Cx,
-) -> Result<String, String> {
+) -> Result<Leaving, String> {
     let text = skill.text(arguments.unwrap_or_default());
     let text = text.map_err(|error| format!("{}: {error}", skill.path.display()))?;
     let book = Playbook::read(raw, dir, &text)
@@ -96,40 +128,61 @@ fn next(
             skill.name
         ));
     };
-    let told = if is_new {
-        format!(
+    let (told, holds) = if is_new {
+        let told = format!(
             "{}\n\nThis skill goes one phase at a time. When what a phase asks for is done, use `more` with `skill: \"{}\"` again: it checks that and gives the next one.\n\n{}",
             book.outside(&text),
             skill.name,
             section(&text, &phase.section).unwrap_or_default()
-        )
+        );
+        (told, vec![])
     } else {
-        let unmet: Vec<String> = phase
-            .exit
-            .iter()
-            .flat_map(|exit| book.unmet(exit, &text, cx))
-            .map(|what| format!("- {what}"))
-            .collect();
-        if !unmet.is_empty() {
-            return Err(format!(
-                "{:?} is not done yet:\n{}",
-                phase.section,
-                unmet.join("\n")
-            ));
-        }
         done.push(phase.id.clone());
-        after
+        let told = after
             .and_then(|phase| section(&text, &phase.section))
-            .unwrap_or_else(|| "That was the last phase.".to_owned())
+            .unwrap_or_else(|| "That was the last phase.".to_owned());
+        let exits = phase.exit.iter();
+        (
+            told,
+            exits.flat_map(|exit| book.holds(exit, &text, cx)).collect(),
+        )
     };
-    let record = Body::Told {
+    Ok(Leaving {
         key,
-        value: json!(done),
-        text: String::new(),
-        quoted: None,
-    };
-    let written = cx.journal.append(record);
-    written.map(|_| told).map_err(|error| error.to_string())
+        done,
+        told,
+        section: phase.section.clone(),
+        holds,
+    })
+}
+
+impl Leaving {
+    async fn go(self, cx: &Cx) -> Result<String, String> {
+        let mut unmet = String::new();
+        for hold in self.holds {
+            let why = match hold {
+                Hold::Unmet(why) => Some(why),
+                Hold::Run(command) => failing(&command, cx).await,
+            };
+            if let Some(why) = why {
+                unmet.push_str("\n- ");
+                unmet.push_str(&why);
+            }
+        }
+        if !unmet.is_empty() {
+            return Err(format!("{:?} is not done yet:{unmet}", self.section));
+        }
+        let record = Body::Told {
+            key: self.key,
+            value: json!(self.done),
+            text: String::new(),
+            quoted: None,
+        };
+        let written = cx.journal.append(record);
+        written
+            .map(|_| self.told)
+            .map_err(|error| error.to_string())
+    }
 }
 
 /// The phases that are done of a skill that was begun.
@@ -137,79 +190,6 @@ fn done_of(work: &Work<'_>, stage: &str) -> Option<Vec<String>> {
     work.events.iter().rev().find_map(|e| match &e.body {
         Body::Told { key, value, .. } if key == stage => serde_json::from_value(value.clone()).ok(),
         _ => None,
-    })
-}
-
-const fn level(line: &str) -> Option<usize> {
-    let bytes = line.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() && matches!(bytes.split_at(at).1.first(), Some(b'#')) {
-        at += 1;
-    }
-    if at > 0 && matches!(bytes.split_at(at).1.first(), Some(b' ')) {
-        Some(at)
-    } else {
-        None
-    }
-}
-
-/// The lines, by number, from the heading that starts with `name` to the next of its level.
-fn span(text: &str, name: &str) -> Option<std::ops::Range<usize>> {
-    let title = |line: &str| line.trim_start_matches('#').trim_start().starts_with(name);
-    let mut lines = text.lines().enumerate();
-    let (start, depth) = lines.find_map(|(n, l)| Some((n, level(l).filter(|_| title(l))?)))?;
-    let end = lines.find(|(_, l)| level(l).is_some_and(|of| of <= depth));
-    Some(start..end.map_or(text.lines().count(), |(n, _)| n))
-}
-
-fn section(text: &str, name: &str) -> Option<String> {
-    let span = span(text, name)?;
-    let lines: Vec<&str> = text.lines().skip(span.start).take(span.len()).collect();
-    Some(lines.join("\n").trim_end().to_owned())
-}
-
-/// The rows of the first table in `text`: its header first, without the rule row.
-fn table(text: &str) -> Vec<Vec<String>> {
-    let is_rule = |row: &Vec<String>| {
-        let mut cells = row.iter();
-        cells.all(|c| c.chars().all(|c| matches!(c, '-' | ':')))
-    };
-    text.lines()
-        .map(str::trim)
-        .skip_while(|l| !l.starts_with('|'))
-        .take_while(|l| l.starts_with('|'))
-        .map(|l| {
-            let inner = l.strip_prefix('|').unwrap_or(l);
-            let inner = inner.strip_suffix('|').unwrap_or(inner);
-            let cells = inner.split('|').map(|c| c.trim().to_owned());
-            cells.collect::<Vec<_>>()
-        })
-        .filter(|row| !is_rule(row))
-        .collect()
-}
-
-/// The words of a text that name a file: with a `/`, or ending like one.
-fn paths_in(text: &str) -> Vec<String> {
-    let is_mark = |c: char| "`\"'()[]".contains(c);
-    let mut found: Vec<String> = text
-        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|'))
-        .map(|t| t.trim_start_matches(is_mark))
-        .map(|t| t.trim_end_matches(|c| is_mark(c) || matches!(c, '.' | ':')))
-        .filter(|t| !t.is_empty() && !t.starts_with('-') && !t.contains("://"))
-        .filter(|t| !t.contains(['*', '{', '}', '<', '>', '$']))
-        .filter(|t| t.contains('/') || has_ending(t))
-        .map(str::to_owned)
-        .collect();
-    found.sort();
-    found.dedup();
-    found
-}
-
-fn has_ending(word: &str) -> bool {
-    let name = word.rsplit('/').next().unwrap_or(word);
-    let parts = name.rsplit_once('.');
-    parts.is_some_and(|(stem, end)| {
-        stem.len() > 1 && (1..=8).contains(&end.len()) && end.chars().all(char::is_alphabetic)
     })
 }
 
@@ -274,58 +254,71 @@ impl Playbook {
             .ok_or_else(|| format!("`{name}` is not written yet"))
     }
 
+    /// The file at `path`, or the document where none is named.
+    fn file<'a>(&'a self, root: &Path, path: Option<&'a str>) -> Result<(&'a str, String), String> {
+        let Some(path) = path else {
+            return self.document(root);
+        };
+        std::fs::read_to_string(resolve(root, path))
+            .map(|text| (path, text))
+            .map_err(|_| format!("`{path}` is not written yet"))
+    }
+
     fn part(&self, root: &Path, name: &str) -> Result<String, String> {
         let (at, text) = self.document(root)?;
         section(&text, name).ok_or_else(|| format!("`{at}` has no section {name:?}"))
     }
 
-    /// What does not hold of an exit yet, in words.
-    fn unmet(&self, exit: &Exit, skill: &str, cx: &Cx) -> Vec<String> {
+    /// What there is of an exit that may hold the phase.
+    fn holds(&self, exit: &Exit, skill: &str, cx: &Cx) -> Vec<Hold> {
         let root = &cx.gate.laws().places.root;
         let judged = |look: &dyn Fn(&Work<'_>) -> Vec<String>| {
-            cx.past.judge(cx, |work| look(work)).unwrap_or_default()
+            Ok(cx.past.judge(cx, |work| look(work)).unwrap_or_default())
         };
         let told = match exit {
-            Exit::Read(path) => {
-                let at = plain(root, path);
-                Ok(judged(&|work| {
-                    unread(work, path, &at).into_iter().collect()
-                }))
-            }
+            Exit::Read(path) => judged(&|work| {
+                let left = unread(work, path, &plain(root, path));
+                left.into_iter().collect()
+            }),
             Exit::ListWasRead(name) => self
                 .part(root, name)
                 .or_else(|why| section(skill, name).ok_or(why))
-                .map(|part| judged(&|work| list_unread(work, root, name, &part))),
-            Exit::File { path, headings } => match path {
-                Some(path) => std::fs::read_to_string(resolve(root, path))
-                    .map(|text| (path.as_str(), text))
-                    .map_err(|_| format!("`{path}` is not written yet")),
-                None => self.document(root),
-            }
-            .map(|(name, text)| {
-                let gone = headings.iter().filter(|h| span(&text, h).is_none());
-                gone.map(|h| format!("`{name}` has no heading {h:?}"))
-                    .collect()
-            }),
+                .and_then(|part| judged(&|work| list_unread(work, root, name, &part))),
+            Exit::File { path, headings } => self
+                .file(root, path.as_deref())
+                .map(|(name, text)| missing(name, &text, headings)),
             Exit::Table(name) => self.part(root, name).map(|part| empty_cells(name, &part)),
-            Exit::Asks(name) => self.part(root, name).map(|part| {
-                let rows = table(&part).concat().join("\n");
-                let list = cx.journal.list();
-                let left = list.iter().filter(|(id, _)| !rows.contains(&id.0));
-                left.map(|(id, item)| format!("{name:?} has no row for {id}: {}", item.text))
-                    .collect()
-            }),
-            Exit::Run(command) => Ok(failing(command, root, cx).into_iter().collect()),
-            Exit::Reader(words) => Ok(judged(&|work| {
-                let has_read = work.steps().iter().any(|s| was_read(work, s, words));
-                let why = format!(
-                    "no child has judged it: start one (`task`) with `role: \"reader\"` and the words {words:?} in its brief, and wait for it"
-                );
-                (!has_read).then_some(why).into_iter().collect()
-            })),
+            Exit::Asks(name) => self.part(root, name).map(|part| unlisted(name, &part, cx)),
+            Exit::Run(command) => return vec![Hold::Run(command.clone())],
+            Exit::Reader(words) => judged(&|work| unjudged(work, words)),
         };
-        told.unwrap_or_else(|why| vec![why])
+        let told = told.unwrap_or_else(|why| vec![why]);
+        told.into_iter().map(Hold::Unmet).collect()
     }
+}
+
+fn missing(name: &str, text: &str, headings: &[String]) -> Vec<String> {
+    let gone = headings.iter().filter(|h| span(text, h).is_none());
+    gone.map(|h| format!("`{name}` has no heading {h:?}"))
+        .collect()
+}
+
+/// The items of the list that have no row in this part's table.
+fn unlisted(name: &str, part: &str, cx: &Cx) -> Vec<String> {
+    let rows = table(part).concat().join("\n");
+    let list = cx.journal.list();
+    let left = list.iter().filter(|(id, _)| !rows.contains(&id.0));
+    left.map(|(id, item)| format!("{name:?} has no row for {id}: {}", item.text))
+        .collect()
+}
+
+fn unjudged(work: &Work<'_>, words: &str) -> Vec<String> {
+    if work.steps().iter().any(|step| was_read(work, step, words)) {
+        return vec![];
+    }
+    vec![format!(
+        "no child has judged it: start one (`task`) with `role: \"reader\"` and the words {words:?} in its brief, and wait for it"
+    )]
 }
 
 fn empty_cells(name: &str, part: &str) -> Vec<String> {
@@ -350,14 +343,13 @@ fn empty_cells(name: &str, part: &str) -> Vec<String> {
 }
 
 /// The command goes through the gate and the fence like one of the model's own.
-fn failing(command: &str, root: &Path, cx: &Cx) -> Option<String> {
+async fn failing(command: &str, cx: &Cx) -> Option<String> {
     let cx = Cx {
-        cwd: root.to_owned(),
+        cwd: cx.gate.laws().places.root.clone(),
         ..cx.clone()
     };
-    let done = cx
-        .gate
-        .perform(&Shell, None, &json!({ "run": command }), &cx);
+    let run = json!({ "run": command });
+    let done = cx.gate.perform(&Shell, None, &run, &cx).await;
     let why = match &done.how {
         RunEnd::Ok => return None,
         RunEnd::Denied(why) => why.clone(),

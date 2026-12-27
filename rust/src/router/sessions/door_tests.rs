@@ -6,6 +6,7 @@ use super::super::{Given, Open};
 use super::*;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::pool::blocking;
 use crate::native::team::Brief;
 use crate::session::event::{Author, Body};
 
@@ -109,8 +110,11 @@ impl Machine {
             Env::from_pairs([]),
             "key".into(),
             Box::new(move |id, _| {
-                theirs.work(id);
-                Ok(())
+                let theirs = Arc::clone(&theirs);
+                Box::pin(async move {
+                    blocking(move || theirs.work(&id)).await;
+                    Ok(())
+                })
             }),
             Box::new(|_| {}),
         );
@@ -190,8 +194,8 @@ fn words() -> Vec<crate::session::block::Block> {
 
 const SOON: Duration = Duration::from_secs(5);
 
-#[test]
-fn a_lock_that_is_held_for_an_instant_keeps_no_team_from_starting() {
+#[tokio::test]
+async fn a_lock_that_is_held_for_an_instant_keeps_no_team_from_starting() {
     let machine = Machine::small();
     machine.open("a", None);
     let journal = Journal::resume(&machine.sessions.home, &"a".into()).unwrap();

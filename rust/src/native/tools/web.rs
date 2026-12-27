@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -101,27 +102,28 @@ impl Tool for Web {
         }
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let work = async {
-            match serde_json::from_value(input.clone()) {
-                Ok(Input {
-                    fetch: Some(at),
-                    search: None,
-                }) => fetch(&at, cx).await,
-                Ok(Input {
-                    fetch: None,
-                    search: Some(query),
-                }) => search(&query, cx).await,
-                Ok(_) => Err("Give `fetch` or `search`, one of them.".to_owned()),
-                Err(error) => Err(error.to_string()),
-            }
-        };
-        tokio::runtime::Handle::current().block_on(async {
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        Box::pin(async move {
             tokio::select! {
-                done = work => done.unwrap_or_else(Done::failed),
-                () = cx.cancel.cancelled() => Done { how: RunEnd::Stopped, ..Done::ok(vec![]) },
+                done = found(input, cx) => done.unwrap_or_else(Done::failed),
+                () = cx.cancel.cancelled() => Done::stopped(),
             }
         })
+    }
+}
+
+async fn found(input: &Value, cx: &Cx) -> Result<Done, String> {
+    match serde_json::from_value(input.clone()) {
+        Ok(Input {
+            fetch: Some(at),
+            search: None,
+        }) => fetch(&at, cx).await,
+        Ok(Input {
+            fetch: None,
+            search: Some(query),
+        }) => search(&query, cx).await,
+        Ok(_) => Err("Give `fetch` or `search`, one of them.".to_owned()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -163,11 +165,24 @@ async fn fetch(at: &str, cx: &Cx) -> Result<Done, String> {
             return Err(format!("{at} is over 10 MB: fetch it with a command."));
         }
     }
-    let mut done = if media_type(&bytes).is_some() {
-        let pile = cx.piles.keep(&bytes).map_err(|e| e.to_string())?;
+    let mut done = cx
+        .blocking(move |cx| read(&bytes, &kind, landed, cx))
+        .await?;
+    if !status.is_success() {
+        done.how = RunEnd::Failed { exit: None };
+        done.shown
+            .insert(0, Block::text(format!("It answered {status}.")));
+    }
+    Ok(done)
+}
+
+/// What was fetched, as it is shown; `kind` is what it was said to be.
+fn read(bytes: &[u8], kind: &str, landed: String, cx: &Cx) -> Result<Done, String> {
+    Ok(if media_type(bytes).is_some() {
+        let pile = cx.piles.keep(bytes).map_err(|e| e.to_string())?;
         Done::ok(vec![Block::Image { pile, alt: landed }])
     } else if bytes.iter().take(8192).any(|b| *b == 0) || kind.contains("pdf") {
-        let pile = cx.piles.keep(&bytes).map_err(|e| e.to_string())?;
+        let pile = cx.piles.keep(bytes).map_err(|e| e.to_string())?;
         let path = cx.piles.path(&pile).unwrap_or_default();
         Done::ok(vec![Block::text(format!(
             "{landed} is no text ({kind}, {} bytes). It is in {}.",
@@ -175,7 +190,7 @@ async fn fetch(at: &str, cx: &Cx) -> Result<Done, String> {
             path.display()
         ))])
     } else {
-        let text = String::from_utf8_lossy(&bytes);
+        let text = String::from_utf8_lossy(bytes);
         let is_page = kind.contains("html") || text.trim_start().starts_with("<!");
         let text = if is_page {
             page(&text)
@@ -191,13 +206,7 @@ async fn fetch(at: &str, cx: &Cx) -> Result<Done, String> {
                 at: Some(Ref::Url { url: landed }),
             }])
         }
-    };
-    if !status.is_success() {
-        done.how = RunEnd::Failed { exit: None };
-        done.shown
-            .insert(0, Block::text(format!("It answered {status}.")));
-    }
-    Ok(done)
+    })
 }
 
 /// The words of a page: of its main part, when it says which that is.
@@ -268,15 +277,11 @@ mod tests {
             }
         });
         let (_dir, cx) = cx();
-        tokio::task::spawn_blocking(move || {
-            let done = Web.run(&json!({"fetch": format!("{url}/a")}), &cx);
-            assert!(say_all(&done.shown).contains("plain words"));
-            let done = Web.run(&json!({"fetch": format!("{url}/gone")}), &cx);
-            assert_eq!(done.how, RunEnd::Failed { exit: None });
-            let done = Web.run(&json!({"fetch": "file:///etc/passwd"}), &cx);
-            assert!(say_all(&done.shown).contains("only http"));
-        })
-        .await
-        .unwrap();
+        let done = Web.run(&json!({"fetch": format!("{url}/a")}), &cx).await;
+        assert!(say_all(&done.shown).contains("plain words"));
+        let done = Web.run(&json!({"fetch": format!("{url}/gone")}), &cx).await;
+        assert_eq!(done.how, RunEnd::Failed { exit: None });
+        let done = Web.run(&json!({"fetch": "file:///etc/passwd"}), &cx).await;
+        assert!(say_all(&done.shown).contains("only http"));
     }
 }

@@ -5,24 +5,25 @@
 //! sign-in. What a notification means, and who answers a permission request, is decided in
 //! `super`.
 //!
-//! The pipes are read and written on plain threads (the crate's tokio has no process feature).
 //! Lines are routed by [`Client::heard`], so a long `session/prompt` and the agent's own
 //! requests in the middle of it never hold each other up: whoever waits for an answer listens
 //! for the agent's messages meanwhile.
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
-use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
+use tokio::process::Child;
+use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
+use crate::model::lines;
 use crate::native::mcp::{How, Server};
 
 /// The protocol version spoken.
@@ -282,67 +283,37 @@ impl Transport {
     /// # Errors
     ///
     /// The program could not be started, or a pipe of its own was not there.
-    pub fn spawn(command: &mut Command) -> std::io::Result<Self> {
-        let mut child = command
+    pub fn spawn(mut command: Command) -> std::io::Result<Self> {
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        let mut child = tokio::process::Command::from(command).spawn()?;
         let broken = || std::io::Error::other("a child pipe was not captured");
         let (stdin, stdout, stderr) = (
             child.stdin.take().ok_or_else(broken)?,
             child.stdout.take().ok_or_else(broken)?,
             child.stderr.take().ok_or_else(broken)?,
         );
-        let (in_tx, in_rx) = unbounded_channel::<Option<String>>();
-        let (complained, complaints) = std::sync::mpsc::channel::<()>();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if in_tx.send(Some(line)).is_err() {
-                    return;
-                }
-            }
-            // What it said on its errors as it died is read by another thread: that one ends first,
-            // unless something the child started holds the pipe.
-            let _ = complaints.recv_timeout(LAST_WORDS);
-            let _ = in_tx.send(None);
-        });
-        let (out_tx, mut out_rx) = unbounded_channel::<String>();
-        std::thread::spawn(move || {
-            let mut stdin = stdin;
-            while let Some(line) = out_rx.blocking_recv() {
-                let said = stdin
-                    .write_all(line.as_bytes())
-                    .and_then(|()| stdin.write_all(b"\n"))
-                    .and_then(|()| stdin.flush());
-                if said.is_err() {
-                    return;
-                }
-            }
-        });
+        let (hear, incoming) = unbounded_channel::<Option<String>>();
+        let (outgoing, to_say) = unbounded_channel::<String>();
+        tokio::spawn(lines::write(to_say, stdin));
         let tail: Arc<Mutex<String>> = Arc::default();
         let keep = Arc::clone(&tail);
-        std::thread::spawn(move || {
-            // Dropped at the end, which is what the reader of the answers waits for.
-            let _complained = complained;
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Ok(mut held) = keep.lock() {
-                    held.push_str(&line);
-                    held.push('\n');
-                    let over = held.len().saturating_sub(STDERR_KEEP);
-                    if over > 0 {
-                        let mut cut = over;
-                        while !held.is_char_boundary(cut) {
-                            cut += 1;
-                        }
-                        held.drain(..cut);
-                    }
-                }
-            }
+        let complaints = tokio::spawn(lines::each(stderr, move |line| {
+            keep_end(&keep, &line);
+            true
+        }));
+        tokio::spawn(async move {
+            lines::each(stdout, |line| hear.send(Some(line)).is_ok()).await;
+            // What it said on its errors as it died is there before its end is told, unless
+            // something that it started holds the pipe.
+            let _ = tokio::time::timeout(LAST_WORDS, complaints).await;
+            let _ = hear.send(None);
         });
         Ok(Self {
-            incoming: in_rx,
-            outgoing: out_tx,
+            incoming,
+            outgoing,
             stderr: tail,
             _child: Some(ChildGuard(Some(child))),
         })
@@ -358,38 +329,44 @@ impl Transport {
     }
 }
 
+/// Add a line to the end of what was said, which is all that is kept.
+fn keep_end(all: &Mutex<String>, line: &str) {
+    let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
+    all.push_str(line);
+    all.push('\n');
+    let cut = all.ceil_char_boundary(all.len().saturating_sub(STDERR_KEEP));
+    all.drain(..cut);
+}
+
 /// The child, ended when this is dropped.
 struct ChildGuard(Option<Child>);
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        if let Some(child) = self.0.take() {
-            std::thread::spawn(move || end(child));
+        // Without a runtime this process ends, and its pipes with it.
+        if let (Some(child), Ok(runtime)) = (self.0.take(), Handle::try_current()) {
+            runtime.spawn(end(child));
         }
     }
 }
 
 /// Wait for the child to go by itself, then kill it and the group it leads.
-fn end(mut child: Child) {
-    let until = Instant::now() + LINGER;
-    while Instant::now() < until {
-        if !matches!(child.try_wait(), Ok(None)) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
+async fn end(mut child: Child) {
+    if tokio::time::timeout(LINGER, child.wait()).await.is_ok() {
+        return;
     }
     #[cfg(unix)]
     {
         use nix::sys::signal::{Signal, kill};
         use nix::unistd::Pid;
         // 0 and 1 would be this process's own group and everything.
-        if let Some(pid) = i32::try_from(child.id()).ok().filter(|pid| *pid > 1) {
+        let pid = child.id().and_then(|pid| i32::try_from(pid).ok());
+        if let Some(pid) = pid.filter(|pid| *pid > 1) {
             let _ = kill(Pid::from_raw(-pid), Signal::SIGKILL);
         }
     }
-    let _ = child.kill();
-    if let Err(error) = child.wait() {
-        tracing::warn!(%error, "an agent's process could not be waited for");
+    if let Err(error) = child.kill().await {
+        tracing::warn!(%error, "an agent's process could not be ended");
     }
 }
 

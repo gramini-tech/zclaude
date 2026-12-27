@@ -3,26 +3,26 @@
 //! ours hand it over, and nothing of Claude Code's own text or memory is touched.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write as _;
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
-
+use tokio::io::AsyncWriteExt as _;
+use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
 use super::Heard;
 use crate::harness::claude_code::text;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::pool::blocking;
 use crate::native::boot::Places;
 use crate::native::boot::taught::{Entry, Taught};
 use crate::native::opinion::rules::Book;
 use crate::session::event::{Body, Call};
 
-/// Hears the hooks. What Claude Code waits for is answered here, on the thread that the call came
-/// in on, however long the clerk has to read; the clerk is told of it.
+/// Hears the hooks. What Claude Code waits for is answered here, in the task of
+/// its call, however long the clerk has to read; the clerk is told of it.
 pub struct Ear {
     home: Home,
     env: Env,
@@ -42,21 +42,25 @@ impl Ear {
         }
     }
 
-    pub fn hear(&self, event: Value, stream: TcpStream) {
+    pub async fn hear(self: Arc<Self>, event: Value, mut stream: TcpStream) {
         let kind = text(&event, "hook_event_name").to_owned();
-        let told = self.hand_over(&kind, &event);
-        let answer = answer(&kind, &told);
-        // Only a permission waits, for a person.
-        let (asks, answers) = if kind == "PermissionRequest" {
-            (Some(stream), None)
-        } else {
-            (None, Some(stream))
-        };
+        let ear = Arc::clone(&self);
+        let (event, told, answer) = blocking(move || {
+            let told = ear.hand_over(&kind, &event);
+            let answer = answer(&kind, &told);
+            (event, told, answer)
+        })
+        .await;
         // The clerk first: what this hook lets go on must not be heard before it.
-        let _ = self.clerk.send(Heard { event, told, asks });
-        if let Some(mut stream) = answers {
+        if text(&event, "hook_event_name") == "PermissionRequest" {
+            // That waits, for a person.
+            let asks = Some(stream);
+            let _ = self.clerk.send(Heard { event, told, asks });
+        } else {
+            let asks = None;
+            let _ = self.clerk.send(Heard { event, told, asks });
             // Whoever does not listen any more goes on without it.
-            let _ = stream.write_all(&answer);
+            let _ = stream.write_all(&answer).await;
         }
     }
 

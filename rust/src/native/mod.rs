@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use futures_util::future::BoxFuture;
 use tokio::sync::Notify;
 
 use crate::harness::plan;
@@ -16,8 +17,8 @@ use crate::model::paths::Home;
 use crate::session::ask::{Ask, Field};
 use crate::session::block::Block;
 use crate::session::container::wire;
-use crate::session::event::{Author, Body, Event, Fault, Later, RunEnd, TurnEnd};
-use crate::session::ids::{CallId, OrderId, PileId};
+use crate::session::event::{Body, Event, Fault, Later, RunEnd, TurnEnd};
+use crate::session::ids::{AskId, CallId, OrderId, PileId};
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
 use crate::session::options::{self, Chosen, MODE};
@@ -43,6 +44,7 @@ pub mod mcp;
 pub mod model;
 pub mod opinion;
 pub mod prompt;
+mod rewind;
 pub mod shell_env;
 pub mod team;
 pub mod tools;
@@ -223,27 +225,35 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         team: Arc::new(Team::new(start.models.clone())),
         cleared: tools::Cleared::default(),
     };
+    ask_and_tell(&boot, &cx).map_err(fault)?;
+    Ok((boot, asker, cx))
+}
+
+/// The question whether to trust what the project brings, and what else the person is to know.
+fn ask_and_tell(boot: &Boot, cx: &tools::Cx) -> Result<(), LogError> {
+    let journal = &cx.journal;
+    let told = |note: String| facts::tell("boot", Value::Null, note, None);
     // A child leaves this question to the session that started it.
-    if opened.parent.is_none()
-        && let Some(ask) = gate::trust::question(&boot, &opened.id)
-        && !start.journal.knows(&ask.id.0)
+    if journal.opened().parent.is_none()
+        && let Some(ask) = gate::trust::question(boot, &journal.opened().id)
+        && !journal.knows(&ask.id.0)
     {
-        start.journal.append(Body::Asked(ask)).map_err(fault)?;
+        journal.append(Body::Asked(ask))?;
     }
     for note in boot.notes.iter().chain(&cx.gate.laws().hooks.notes) {
-        let told = facts::tell("boot", serde_json::Value::Null, note.clone(), None);
-        start.journal.append(told).map_err(fault)?;
+        journal.append(told(note.clone()))?;
     }
     // The log is not held meanwhile: a session that has ended is somebody else's to open.
-    let (gate, journal) = (Arc::clone(&cx.gate), Arc::downgrade(&start.journal));
-    std::thread::spawn(move || {
-        if let Some(note) = gate.laws().hooks.guards_off()
+    let (gate, journal) = (Arc::clone(&cx.gate), Arc::downgrade(journal));
+    tokio::spawn(async move {
+        let laws = gate.laws();
+        if let Some(note) = laws.hooks.guards_off().await
             && let Some(journal) = journal.upgrade()
         {
-            let _ = journal.append(facts::tell("boot", serde_json::Value::Null, note, None));
+            let _ = journal.append(told(note));
         }
     });
-    Ok((boot, asker, cx))
+    Ok(())
 }
 
 /// Where scripts reach the tools, unless it cannot be made.
@@ -470,126 +480,38 @@ impl AtWork {
         Ok(())
     }
 
-    /// Go back to before event `to`: a prompt of the person's, or an earlier going back.
-    fn rewind(&self, to: u64) -> Result<(), Refused> {
-        let invalid = |error: LogError| Refused::Invalid(error.to_string());
-        let journal = &self.cx.journal;
-        if !journal.unanswered().is_empty() || self.wished.load(Ordering::SeqCst) {
-            return Err(Refused::Invalid(
-                "the session is at work: stop it first".to_owned(),
-            ));
+    /// Stop the turn, and whatever would go on by itself.
+    fn stop_all(&self) -> Result<(), Refused> {
+        // With nothing at work it is not kept for the next turn.
+        let state = self.cx.journal.now().state;
+        if matches!(state, State::Working { .. } | State::Waiting)
+            || self.wished.load(Ordering::SeqCst)
+        {
+            self.stop();
         }
-        let events = journal.events().map_err(invalid)?;
-        let is_there = live(&events).iter().any(|event| {
-            event.seq == to
-                && matches!(
-                    event.body,
-                    Body::Said {
-                        by: Author::Owner { .. },
-                        ..
-                    } | Body::Rewound { .. }
-                )
-        });
-        if !is_there {
-            return Err(Refused::Invalid(format!(
-                "event {to} is no prompt that this conversation still has"
-            )));
-        }
-        let after = events.partition_point(|event| event.seq < to);
-        let taken_back = events.get(after..).unwrap_or_default();
-        let at_work = journal.children_at_work();
-        // What its children did in that stretch is part of it.
-        let theirs = team::logs_since(journal, taken_back);
-        let mut changes: Vec<_> = undo::changes(taken_back, &self.cx.piles).collect();
-        for (log, piles) in &theirs.logs {
-            changes.extend(undo::changes(log, piles));
-        }
-        let mut back = undo::back(changes, &self.cx.cwd, &self.cx.piles);
-        back.left.extend(theirs.unread);
-        let text = if back.left.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "The user went back to this point of the conversation. These files could not be put back: {}.",
-                back.left.join("; ")
-            )
-        };
-        journal
-            .append(Body::Rewound {
-                to,
-                touched: back.touched,
-                left: back.left,
-            })
-            .map_err(invalid)?;
-        if !text.is_empty() {
-            let told = facts::tell("rewind", serde_json::Value::Null, text, None);
-            journal.append(told).map_err(invalid)?;
-        }
-        let still = journal.children_at_work();
-        let (gone, _): (Vec<_>, Vec<_>) = at_work.iter().cloned().partition(|c| !still.contains(c));
-        self.cx.team.dismiss(journal, gone);
-        for child in still.iter().filter(|child| !at_work.contains(child)) {
-            let why = "what it answered was taken back with the rest. `tell` it to answer again";
-            team::call_off(journal, child, why).map_err(invalid)?;
-        }
-        // One that is set again by this, and long over, would start at once.
-        let is_over = |later: &Later| later.due_ms <= wake::now_ms();
-        wake::call_off(journal, is_over, "The user went back to this point").map_err(invalid)
-    }
-}
-
-impl Running for AtWork {
-    fn command(&mut self, order: &Order) -> Option<Result<(), Refused>> {
-        match self.commands.take(order) {
-            Ok(Left::Prompt) => None,
-            Ok(Left::Nothing) => Some(Ok(())),
-            Ok(Left::Order(what)) => {
-                let order = Order {
-                    id: OrderId::fresh(),
-                    by: order.by.clone(),
-                    what,
-                };
-                let taken = self.cx.journal.take(&order);
-                Some(taken.and_then(|_| self.order(&order)))
-            }
-            Err(why) => Some(Err(why)),
-        }
+        let all = |_: &Later| true;
+        wake::call_off(&self.cx.journal, all, "The user stopped the work")
+            .map_err(|error| Refused::Invalid(error.to_string()))?;
+        self.leave_children("the user stopped the work")
     }
 
-    fn order(&mut self, order: &Order) -> Result<(), Refused> {
+    async fn carry_out(&self, order: &Order) -> Result<(), Refused> {
         match &order.what {
             What::Say { .. } => self.wake.notify_one(),
             What::Answer { ask, value } => {
-                let places = self.cx.gate.laws().places.clone();
-                if gate::trust::answered(&places, ask, value) {
-                    self.cx.gate.outdate();
-                }
-                if ask.0 == gates::PRODUCTION
-                    && let Err(error) = gates::keep_production(&places, value)
-                {
-                    tracing::warn!(%error, "whether the project is production is not kept");
-                }
+                let (ask, value) = (ask.clone(), value.clone());
+                self.cx.blocking(move |cx| keep(cx, &ask, &value)).await;
                 // One that nobody waits for is read as something said.
                 self.wake.notify_one();
             }
             What::Stop => {
-                // With nothing at work it is not kept for the next turn.
-                let state = self.cx.journal.now().state;
-                if matches!(state, State::Working { .. } | State::Waiting)
-                    || self.wished.load(Ordering::SeqCst)
-                {
-                    self.stop();
-                }
-                let all = |_: &Later| true;
-                let off = wake::call_off(&self.cx.journal, all, "The user stopped the work");
-                off.map_err(|error| Refused::Invalid(error.to_string()))?;
-                self.leave_children("the user stopped the work")?;
+                self.stop_all()?;
             }
             What::End => {
                 self.stop();
                 self.leave_children("")?;
                 let more = json!({ "reason": "other" });
-                let _ = self.cx.gate.moment(hooks::END, "other", &more);
+                let _ = self.cx.gate.moment(hooks::END, "other", &more).await;
             }
             What::Set { values } => {
                 // The rest is read from the log, at the next request.
@@ -602,7 +524,13 @@ impl Running for AtWork {
                 self.wished.store(true, Ordering::SeqCst);
                 self.wake.notify_one();
             }
-            What::Rewind { to } => return self.rewind(*to),
+            What::Rewind { to } => {
+                let (to, is_wished) = (*to, self.wished.load(Ordering::SeqCst));
+                return self
+                    .cx
+                    .blocking(move |cx| rewind::to(cx, is_wished, to))
+                    .await;
+            }
             What::Other(_) => {
                 return Err(Refused::Cannot(
                     "Native does not know that order.".to_owned(),
@@ -610,6 +538,47 @@ impl Running for AtWork {
             }
         }
         Ok(())
+    }
+}
+
+/// Some answers stand for the project, and not only for whoever asked.
+fn keep(cx: &tools::Cx, ask: &AskId, value: &Value) {
+    let laws = cx.gate.laws();
+    if gate::trust::answered(&laws.places, ask, value) {
+        cx.gate.outdate();
+    }
+    if ask.0 == gates::PRODUCTION
+        && let Err(error) = gates::keep_production(&laws.places, value)
+    {
+        tracing::warn!(%error, "whether the project is production is not kept");
+    }
+}
+
+impl Running for AtWork {
+    fn command<'a>(&'a mut self, order: &'a Order) -> BoxFuture<'a, Option<Result<(), Refused>>> {
+        Box::pin(async move {
+            match self.commands.take(order) {
+                Ok(Left::Prompt) => None,
+                Ok(Left::Nothing) => Some(Ok(())),
+                Ok(Left::Order(what)) => {
+                    let order = Order {
+                        id: OrderId::fresh(),
+                        by: order.by.clone(),
+                        what,
+                    };
+                    let taken = self.cx.journal.take(&order);
+                    Some(match taken {
+                        Ok(_) => self.carry_out(&order).await,
+                        Err(refused) => Err(refused),
+                    })
+                }
+                Err(why) => Some(Err(why)),
+            }
+        })
+    }
+
+    fn order<'a>(&'a mut self, order: &'a Order) -> BoxFuture<'a, Result<(), Refused>> {
+        Box::pin(self.carry_out(order))
     }
 
     fn is_busy(&self) -> bool {

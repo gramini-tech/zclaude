@@ -3,15 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
+use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::{HARNESS, House, IDLE_MS, Mind, Rig, sources};
 use crate::harness::Place;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::pool::blocking;
 use crate::model::time::now_ms;
 use crate::native::boot::settings::json_file;
 use crate::native::boot::taught::{Entry, Taught};
@@ -23,7 +25,7 @@ use crate::router::sessions::Sessions;
 use crate::session::event::{Body, Event};
 use crate::session::log;
 use crate::session::reading::{Glance, Reading as _, State, live};
-use crate::session::worker::Dial;
+use crate::session::worker::{Dial, dialled};
 
 /// The setting in `project.toml`: a percent of the project's tokens, or `false` for no house.
 const SETTING: &str = "house";
@@ -102,45 +104,33 @@ pub fn due(home: &Home, now_ms: u64) -> Vec<PathBuf> {
     sorts.into_iter().collect()
 }
 
-/// For as long as the daemon runs: one project after the other. Blocking.
-pub fn keep(home: &Home, env: &Env, daemon: &str, program: &Path, sessions: &Sessions) {
+/// For as long as the daemon runs: one project after the other, each by `program` that dials `daemon`.
+pub async fn keep(home: Home, daemon: String, program: PathBuf, sessions: Arc<Sessions>) {
     loop {
-        std::thread::sleep(LOOK);
-        for root in due(home, clock()) {
-            if percent(&Places::of(&root, home, env)).is_none() {
-                continue;
-            }
+        tokio::time::sleep(LOOK).await;
+        let home = home.clone();
+        for root in blocking(move || wanted(&home, &Env::process())).await {
             let dial = Dial {
-                daemon: daemon.to_owned(),
+                daemon: daemon.clone(),
                 ticket: sessions.ticket(&House::id_of(&root)),
                 socket: None,
                 place: Place::Headless,
                 idle_ms: None,
             };
-            if let Err(error) = run_in_a_process(program, &root, &dial) {
+            let mut command = std::process::Command::new(&program);
+            command.args(["house", "--run"]).arg(&root);
+            if let Err(error) = dialled(command, &dial).await {
                 tracing::warn!(project = %root.display(), %error, "the house did not finish");
             }
         }
     }
 }
 
-fn run_in_a_process(program: &Path, root: &Path, dial: &Dial) -> std::io::Result<()> {
-    let mut child = std::process::Command::new(program)
-        .args(["house", "--run"])
-        .arg(root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(serde_json::to_string(dial)?.as_bytes())?;
-    }
-    let status = child.wait()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!("it ended with {status}")))
-    }
+/// The projects that are due and have a house.
+fn wanted(home: &Home, env: &Env) -> Vec<PathBuf> {
+    let mut roots = due(home, clock());
+    roots.retain(|root| percent(&Places::of(root, home, env)).is_some());
+    roots
 }
 
 /// What the house may spend here; `None` where it is switched off.

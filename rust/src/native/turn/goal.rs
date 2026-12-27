@@ -130,12 +130,9 @@ impl Loop {
                 .with(&self.cx, |work| goal::request(work, goal))?;
             return Ok(goal::judge(self.drive.asker(), &request, cancel).await);
         }
-        let (command, cx) = (goal.until.clone(), self.cx.clone());
-        let ran = tokio::task::spawn_blocking(move || quietly(&command, LIMIT, &cx)).await;
-        Ok(match ran {
-            Ok((true, _)) => Look::Met,
-            Ok((false, output)) => Look::Missing(output),
-            Err(error) => Look::Unknown(error.to_string()),
+        Ok(match quietly(&goal.until, LIMIT, &self.cx).await {
+            (true, _) => Look::Met,
+            (false, output) => Look::Missing(output),
         })
     }
 }

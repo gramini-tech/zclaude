@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
+use futures_util::future::{BoxFuture, ready};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc;
@@ -222,7 +223,18 @@ struct Said {
 }
 
 impl Running for AtWork {
-    fn order(&mut self, order: &Order) -> Result<(), Refused> {
+    fn order<'a>(&'a mut self, order: &'a Order) -> BoxFuture<'a, Result<(), Refused>> {
+        Box::pin(ready(self.pass_on(order)))
+    }
+
+    fn is_busy(&self) -> bool {
+        self.stays.load(Ordering::Relaxed)
+    }
+}
+
+impl AtWork {
+    /// To the task that has the program.
+    fn pass_on(&self, order: &Order) -> Result<(), Refused> {
         let what = match &order.what {
             What::Say { content } => Do::Say {
                 said: Said {
@@ -246,10 +258,6 @@ impl Running for AtWork {
         self.orders
             .send(what)
             .map_err(|_| Refused::Cannot("the session's log cannot be written".to_owned()))
-    }
-
-    fn is_busy(&self) -> bool {
-        self.stays.load(Ordering::Relaxed)
     }
 }
 
@@ -496,29 +504,21 @@ impl Team {
         if resumes {
             self.opening.clear();
         }
-        let env = self.env.clone();
         // What the person's shell sets, since the program's hooks and servers are theirs too.
-        let vars = tokio::task::spawn_blocking(move || crate::native::shell_env::whole(&env))
-            .await
-            .map_err(|error| Fault::new(error.to_string()))?;
+        let vars = crate::native::shell_env::whole(&self.env).await;
         let events = self
             .journal
             .events()
             .map_err(|e| Fault::new(e.to_string()))?;
         let chosen = read::<Chosen>(&events);
         let mode = chosen.mode.as_deref().and_then(Mode::of);
+        let mode = mode.map(|mode| mode.theirs().to_owned());
+        let tier = chosen.tier.as_ref();
+        let model = tier.and_then(|tier| word_of(self.journal.home(), tier));
         let flags = [
-            (
-                "--model",
-                chosen
-                    .tier
-                    .and_then(|tier| word_of(self.journal.home(), &tier)),
-            ),
+            ("--model", model),
             ("--effort", chosen.effort),
-            (
-                "--permission-mode",
-                mode.map(|mode| mode.theirs().to_owned()),
-            ),
+            ("--permission-mode", mode),
         ];
         let mut command = Command::new(&self.cdeck);
         command
@@ -539,7 +539,7 @@ impl Team {
             .env_clear()
             .envs(vars)
             .env(SESSION, opened.id.as_str());
-        let program = Program::start(&mut command)
+        let program = Program::start(command)
             .map_err(|error| Fault::new(format!("Claude Code could not be started: {error}")))?;
         self.program = Some(program);
         Ok(())

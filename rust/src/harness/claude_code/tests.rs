@@ -72,7 +72,7 @@ impl World {
     }
 }
 
-fn give(journal: &Journal, running: &mut dyn Running, id: &str, what: What) {
+async fn give(journal: &Journal, running: &mut dyn Running, id: &str, what: What) {
     let order = Order {
         id: id.into(),
         by: Author::Owner {
@@ -81,10 +81,10 @@ fn give(journal: &Journal, running: &mut dyn Running, id: &str, what: What) {
         what,
     };
     journal.take(&order).unwrap();
-    running.order(&order).unwrap();
+    running.order(&order).await.unwrap();
 }
 
-fn say(journal: &Journal, running: &mut dyn Running, id: &str, words: &str) {
+async fn say(journal: &Journal, running: &mut dyn Running, id: &str, words: &str) {
     give(
         journal,
         running,
@@ -92,7 +92,8 @@ fn say(journal: &Journal, running: &mut dyn Running, id: &str, words: &str) {
         What::Say {
             content: vec![Block::text(words)],
         },
-    );
+    )
+    .await;
 }
 
 async fn until(journal: &Journal, met: impl Fn(&Journal) -> bool) {
@@ -104,6 +105,17 @@ async fn until(journal: &Journal, met: impl Fn(&Journal) -> bool) {
     })
     .await
     .expect("it happens in time");
+}
+
+/// Wait for the ask, and allow what it is about.
+async fn allow_it(journal: &Journal, running: &mut dyn Running) {
+    until(journal, |j| !j.now().asks.is_empty()).await;
+    let what = What::Answer {
+        ask: journal.now().asks[0].id.clone(),
+        value: allow(0),
+    };
+    give(journal, running, "o", what).await;
+    until(journal, |j| j.unanswered().is_empty()).await;
 }
 
 fn last_end(events: &[Event]) -> &TurnEnd {
@@ -118,20 +130,10 @@ fn last_end(events: &[Event]) -> &TurnEnd {
 async fn a_turn_is_read_from_the_record_and_its_ask_is_answered_from_outside() {
     let world = World::new();
     let (journal, mut running) = world.open();
-    say(&journal, running.as_mut(), "p", "list");
+    say(&journal, running.as_mut(), "p", "list").await;
     until(&journal, |j| !j.now().asks.is_empty()).await;
     assert_eq!(journal.now().state.word(), "waiting");
-    let ask = journal.now().asks[0].id.clone();
-    give(
-        &journal,
-        running.as_mut(),
-        "o",
-        What::Answer {
-            ask,
-            value: allow(0),
-        },
-    );
-    until(&journal, |j| j.unanswered().is_empty()).await;
+    allow_it(&journal, running.as_mut()).await;
     let events = world.read();
     let kinds: Vec<String> = events
         .iter()
@@ -159,14 +161,8 @@ async fn a_turn_is_read_from_the_record_and_its_ask_is_answered_from_outside() {
 async fn what_its_record_had_before_it_was_said_is_not_waited_for() {
     let world = World::new();
     let (journal, mut running) = world.open();
-    say(&journal, running.as_mut(), "p", "early");
-    until(&journal, |j| !j.now().asks.is_empty()).await;
-    let what = What::Answer {
-        ask: journal.now().asks[0].id.clone(),
-        value: allow(0),
-    };
-    give(&journal, running.as_mut(), "o", what);
-    until(&journal, |j| j.unanswered().is_empty()).await;
+    say(&journal, running.as_mut(), "p", "early").await;
+    allow_it(&journal, running.as_mut()).await;
     let events = world.read();
     let took = events.last().unwrap().at_ms - events[4].at_ms;
     assert!(took < 1500, "{took} ms from the answer to the end");
@@ -177,7 +173,7 @@ async fn what_its_record_had_before_it_was_said_is_not_waited_for() {
 async fn after_its_worker_died_the_turn_goes_on_in_the_same_session() {
     let world = World::new();
     let (journal, mut running) = world.open();
-    say(&journal, running.as_mut(), "p", "list");
+    say(&journal, running.as_mut(), "p", "list").await;
     until(&journal, |j| !j.now().asks.is_empty()).await;
     let old = journal.now().asks[0].id.clone();
     drop(running);
@@ -195,18 +191,8 @@ async fn after_its_worker_died_the_turn_goes_on_in_the_same_session() {
         1,
         "the ask nobody waits for is closed"
     );
-    let ask = journal.now().asks[0].id.clone();
-    give(
-        &journal,
-        running.as_mut(),
-        "o",
-        What::Answer {
-            ask,
-            value: allow(0),
-        },
-    );
     // The fake names the last prompt it read, which is ours to go on with.
-    until(&journal, |j| j.unanswered().is_empty()).await;
+    allow_it(&journal, running.as_mut()).await;
     assert!(world.args()[1].contains(&format!("--resume {}", uuid_of("s"))));
     let replies = world
         .read()
@@ -220,12 +206,12 @@ async fn after_its_worker_died_the_turn_goes_on_in_the_same_session() {
 async fn a_stop_ends_the_turn_and_an_end_says_why() {
     let world = World::new();
     let (journal, mut running) = world.open();
-    say(&journal, running.as_mut(), "p", "hang");
+    say(&journal, running.as_mut(), "p", "hang").await;
     until(&journal, |j| j.now().seq >= 3).await;
-    give(&journal, running.as_mut(), "o", What::Stop);
+    give(&journal, running.as_mut(), "o", What::Stop).await;
     until(&journal, |j| j.unanswered().is_empty()).await;
     assert_eq!(last_end(&world.read()), &TurnEnd::Stopped);
-    say(&journal, running.as_mut(), "p2", "die");
+    say(&journal, running.as_mut(), "p2", "die").await;
     until(&journal, |j| j.unanswered().is_empty()).await;
     let events = world.read();
     let TurnEnd::Failed(fault) = last_end(&events) else {
@@ -259,8 +245,9 @@ async fn what_is_set_goes_to_the_program_that_runs_and_to_every_later_one() {
         running.as_mut(),
         "s1",
         set(&[("mode", "plan"), ("effort", "low")]),
-    );
-    say(&journal, running.as_mut(), "p", "hang");
+    )
+    .await;
+    say(&journal, running.as_mut(), "p", "hang").await;
     until(&journal, |j| j.now().seq >= 4).await;
     let args = world.args();
     assert!(
@@ -273,7 +260,8 @@ async fn what_is_set_goes_to_the_program_that_runs_and_to_every_later_one() {
         running.as_mut(),
         "s2",
         set(&[("tier", "T1"), ("effort", "max"), ("mode", "bypass")]),
-    );
+    )
+    .await;
     let refused = |j: &Journal| {
         let events = j.events().unwrap();
         events.iter().any(|event| {

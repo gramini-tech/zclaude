@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -69,18 +70,22 @@ impl Tool for Later {
         acts
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let done = match serde_json::from_value(input.clone()) {
-            Ok(Input::Drop { drop }) => called_off(&drop, cx),
-            Ok(Input::Set {
-                seconds,
-                prompt,
-                check,
-            }) => set(seconds, prompt.trim(), check, cx),
-            Err(_) => Err("Give `seconds` and `prompt`, or `drop`.".to_owned()),
-        };
-        done.map_or_else(Done::failed, |said| Done::ok(vec![Block::text(said)]))
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        cx.whole(input, set_or_dropped)
     }
+}
+
+fn set_or_dropped(input: &Value, cx: &Cx) -> Done {
+    let done = match serde_json::from_value(input.clone()) {
+        Ok(Input::Drop { drop }) => called_off(&drop, cx),
+        Ok(Input::Set {
+            seconds,
+            prompt,
+            check,
+        }) => set(seconds, prompt.trim(), check, cx),
+        Err(_) => Err("Give `seconds` and `prompt`, or `drop`.".to_owned()),
+    };
+    done.map_or_else(Done::failed, |said| Done::ok(vec![Block::text(said)]))
 }
 
 fn set(seconds: f64, prompt: &str, check: Option<String>, cx: &Cx) -> Result<String, String> {
@@ -94,11 +99,7 @@ fn set(seconds: f64, prompt: &str, check: Option<String>, cx: &Cx) -> Result<Str
     if check.is_some() && seconds < CHECK_SECONDS_MIN {
         return Err("A check is run every 5 seconds at most.".to_owned());
     }
-    let events = cx.journal.events().map_err(|e| e.to_string())?;
-    let before = events
-        .iter()
-        .filter(|event| matches!(event.body, Body::Later(_)));
-    let id = ItemId(format!("w{}", before.count() + 1));
+    let id = next_id(cx)?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // at most a week
     let ms = (seconds * 1000.0) as u64;
     let said = match &check {
@@ -116,7 +117,24 @@ fn set(seconds: f64, prompt: &str, check: Option<String>, cx: &Cx) -> Result<Str
         check,
     };
     let kept = cx.journal.append(Body::Later(later));
-    kept.map(|_| said).map_err(|error| error.to_string())
+    kept.map_err(|error| error.to_string())?;
+    Ok(said + of_children(cx))
+}
+
+fn next_id(cx: &Cx) -> Result<ItemId, String> {
+    let events = cx.journal.events().map_err(|error| error.to_string())?;
+    let is_later = |event: &&event::Event| matches!(event.body, Body::Later(_));
+    let before = events.iter().filter(is_later).count();
+    Ok(ItemId(format!("w{}", before + 1)))
+}
+
+/// A wake for a child's answer would be one too many.
+fn of_children(cx: &Cx) -> &'static str {
+    if cx.journal.children_at_work().is_empty() {
+        ""
+    } else {
+        " Whoever is at work for you needs no wake: you are told when one answers."
+    }
 }
 
 fn called_off(name: &str, cx: &Cx) -> Result<String, String> {

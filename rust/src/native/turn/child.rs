@@ -85,9 +85,7 @@ impl Loop {
         let Some((check, up_to)) = self.due(mind)? else {
             return Ok(false);
         };
-        let (command, cx) = (check.clone(), self.cx.clone());
-        let ran = tokio::task::spawn_blocking(move || quietly(&command, LIMIT, &cx));
-        let (is_ok, output) = ran.await.unwrap_or_else(|error| (false, error.to_string()));
+        let (is_ok, output) = quietly(&check, LIMIT, &self.cx).await;
         if self.cx.cancel.is_cancelled() {
             return Ok(false);
         }

@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use futures_util::future::{BoxFuture, ready};
 use tokio::sync::mpsc;
 
 use super::{Asks, Can, GateBy, Harness, Place, Ready, Rewind, Running, Start, Steer};
@@ -221,7 +222,18 @@ struct AtWork {
 }
 
 impl Running for AtWork {
-    fn order(&mut self, order: &Order) -> Result<(), Refused> {
+    fn order<'a>(&'a mut self, order: &'a Order) -> BoxFuture<'a, Result<(), Refused>> {
+        Box::pin(ready(self.pass_on(order)))
+    }
+
+    fn is_busy(&self) -> bool {
+        false
+    }
+}
+
+impl AtWork {
+    /// To the task that has the program.
+    fn pass_on(&self, order: &Order) -> Result<(), Refused> {
         // The order is in the log already, and the next one is not.
         let upto = self.journal.now().seq;
         let what = match &order.what {
@@ -242,10 +254,6 @@ impl Running for AtWork {
         self.orders
             .send(what)
             .map_err(|_| Refused::Cannot("the session's log cannot be written".to_owned()))
-    }
-
-    fn is_busy(&self) -> bool {
-        false
     }
 }
 

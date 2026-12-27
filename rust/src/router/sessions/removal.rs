@@ -8,6 +8,7 @@ use serde_json::json;
 use super::http::off;
 use super::{Reply, Sessions, locked};
 use crate::model::api::ApiError;
+use crate::model::pool::beside;
 use crate::session::container::Room;
 use crate::session::ids::SessionId;
 use crate::session::log;
@@ -30,7 +31,7 @@ impl Sessions {
         *last = Some(Instant::now());
         drop(last);
         let home = self.home.clone();
-        std::thread::spawn(move || {
+        beside(move || {
             let began = Instant::now();
             let gone = retain::prune(&home, SystemTime::now());
             tracing::info!(

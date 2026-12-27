@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -408,9 +409,9 @@ pub fn has_work(script: &str, root: &Path) -> bool {
     reads.iter().any(|file| root.join(file).is_file())
 }
 
-/// A Python of 3.11 or newer on `path`, as the program itself and not a shim. Blocking.
+/// A Python of 3.11 or newer on `path`, as the program itself and not a shim.
 #[must_use]
-pub fn python(path: &OsStr) -> Option<PathBuf> {
+pub async fn python(path: &OsStr) -> Option<PathBuf> {
     let probe = "import sys; print(sys.executable); sys.exit(sys.version_info < (3, 11))";
     let end = std::env::consts::EXE_SUFFIX;
     let names = [
@@ -425,14 +426,15 @@ pub fn python(path: &OsStr) -> Option<PathBuf> {
     let programs = names
         .iter()
         .flat_map(|name| folders.iter().map(move |d| d.join(format!("{name}{end}"))));
-    programs
-        .filter(|program| program.is_file())
-        .find_map(|program| {
-            let ran =
-                proc::run(Command::new(program).args(["-I", "-c", probe]), None, PROBE).ok()?;
-            let found = ran.stdout.trim();
-            (ran.ok && !found.is_empty()).then(|| PathBuf::from(found))
-        })
+    let programs = programs.filter(|program| program.is_file());
+    let asked = stream::iter(programs.collect::<Vec<_>>()).filter_map(|program| async move {
+        let mut ask = Command::new(program);
+        ask.args(["-I", "-c", probe]);
+        let ran = proc::awaited(ask, None, PROBE).await.ok()?;
+        let found = ran.stdout.trim();
+        (ran.ok && !found.is_empty()).then(|| PathBuf::from(found))
+    });
+    std::pin::pin!(asked).next().await
 }
 
 #[cfg(test)]

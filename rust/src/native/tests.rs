@@ -14,7 +14,8 @@ use super::*;
 use crate::harness::{Live, Models};
 use crate::model::paths::Home;
 use crate::model::testkit::{Answer, Requests, http_server};
-use crate::session::event::Was;
+use crate::native::tools::testkit::held;
+use crate::session::event::{Author, Was};
 use crate::session::ids::{ItemId, OrderId, RequestId, SessionId};
 use crate::session::journal::Taken;
 use crate::session::log::{self, Writer};
@@ -231,11 +232,11 @@ impl Rig {
         };
         let running = self.running.as_mut().unwrap();
         // As a worker carries it out.
-        if let Some(done) = running.command(&order) {
+        if let Some(done) = held(running.command(&order)) {
             return done;
         }
         assert_eq!(self.journal.take(&order), Ok(Taken::New));
-        running.order(&order)
+        held(running.order(&order))
     }
 
     /// Wait until nothing is left to do and `seen` requests were made.

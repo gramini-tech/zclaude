@@ -4,11 +4,13 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use regex::Regex;
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 
 use super::act::Act;
 use super::rules::Rule;
@@ -201,17 +203,17 @@ pub struct Hooks {
 
 /// The Python that runs the guards which ship with cdeck, looked for once on each `PATH`. It waits
 /// for the person's shell and then for programs to start.
-fn python(env: &ShellEnv) -> Option<PathBuf> {
-    static FOUND: Mutex<Option<(OsString, Option<PathBuf>)>> = Mutex::new(None);
-    let mut vars = shell_env::wait(env)?.iter();
+async fn python(env: &ShellEnv) -> Option<PathBuf> {
+    static FOUND: Mutex<Option<(OsString, Option<PathBuf>)>> = Mutex::const_new(None);
+    let mut vars = shell_env::wait(env).await?.iter();
     let (_, path) = vars.find(|(name, _)| name.eq_ignore_ascii_case("PATH"))?;
-    let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut found = FOUND.lock().await;
     if let Some((of, python)) = &*found
         && of == path
     {
         return python.clone();
     }
-    let python = builtin::python(path);
+    let python = builtin::python(path).await;
     *found = Some((path.clone(), python.clone()));
     python
 }
@@ -266,10 +268,9 @@ impl Hooks {
 
     /// Why the guards that ship are off, if they are. It waits; what it finds is there for the
     /// guards that run later.
-    #[must_use]
-    pub fn guards_off(&self) -> Option<String> {
+    pub async fn guards_off(&self) -> Option<String> {
         let note = self.off.clone()?;
-        python(&self.env).is_none().then_some(note)
+        python(&self.env).await.is_none().then_some(note)
     }
 
     fn add(&mut self, file: &Value, by: &By) {
@@ -356,8 +357,7 @@ impl Hooks {
 
     /// Run the hooks for a moment, all at once, and hear what they say. `subject` is what their
     /// matchers are about: a tool's name, or why a session started.
-    #[must_use]
-    pub fn fire(
+    pub async fn fire(
         &self,
         event: &str,
         subject: &str,
@@ -388,7 +388,11 @@ impl Hooks {
             }
         }
         let input = input.to_string();
-        for one in proc::side_by_side(hooks, |hook| self.run(hook, &input)) {
+        let mut running = Vec::with_capacity(hooks.len());
+        for hook in hooks {
+            running.push(self.run(hook, &input));
+        }
+        for one in join_all(running).await {
             heard.join(one);
         }
         for note in &heard.notes {
@@ -397,9 +401,9 @@ impl Hooks {
         heard
     }
 
-    fn run(&self, hook: &Hook, input: &str) -> Heard {
+    async fn run(&self, hook: &Hook, input: &str) -> Heard {
         let program = if hook.by == By::Us {
-            let Some(python) = python(&self.env) else {
+            let Some(python) = python(&self.env).await else {
                 return Heard::default();
             };
             python
@@ -418,7 +422,7 @@ impl Hooks {
             };
             shell_env::command(shell, &["-c".into(), hook.command.clone().into()])
         };
-        if let Some(env) = shell_env::wait(&self.env) {
+        if let Some(env) = shell_env::wait(&self.env).await {
             command.env_clear().envs(env.iter().cloned());
         }
         command
@@ -434,14 +438,12 @@ impl Hooks {
         } else {
             hook.limit
         };
+        let running = proc::awaited(command, Some(input.to_owned()), limit);
         if hook.is_async {
-            let input = input.to_owned();
-            std::thread::spawn(move || {
-                let _ = proc::run(&mut command, Some(&input), limit);
-            });
+            tokio::spawn(running);
             return Heard::default();
         }
-        let ran = proc::run(&mut command, Some(input), limit);
+        let ran = running.await;
         let failed = match &ran {
             Err(error) => error.to_string(),
             Ok(ran) if ran.timed_out => format!("it took longer than {} s", limit.as_secs()),
@@ -543,6 +545,7 @@ mod tests {
 
     use super::*;
     use crate::native::boot::testkit::{Scratch, scratch};
+    use crate::native::tools::testkit::held;
 
     fn hooks(at: &Scratch, hooks: &Value) -> Hooks {
         at.config("settings.json", &json!({ "hooks": hooks }).to_string());
@@ -554,7 +557,7 @@ mod tests {
 
     fn before(hooks: &Hooks, act: &Act) -> Heard {
         let more = json!({ "tool_name": act.tool, "tool_input": act.input });
-        hooks.fire(BEFORE, &act.tool, Some(act), "auto", &more)
+        held(hooks.fire(BEFORE, &act.tool, Some(act), "auto", &more))
     }
 
     fn one(matcher: &str, command: &str) -> Value {
@@ -610,7 +613,7 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(3));
         let grep = Act::other("Grep", json!({}));
         assert!(before(&hooks, &grep).denies());
-        let after = hooks.fire(AFTER, "Bash", None, "auto", &json!({}));
+        let after = held(hooks.fire(AFTER, "Bash", None, "auto", &json!({})));
         assert_eq!((after.decision, after.notes.len()), (None, 1));
         assert_eq!(hooks.notes.len(), 1);
     }
@@ -634,8 +637,8 @@ mod tests {
             env.set(vec![("PATH".into(), path.into())]).unwrap();
             let settings = Settings::read(&at.places).unwrap();
             let hooks = Hooks::read(&settings, &[], &at.places, &"s".into(), "/log".into(), env);
-            let heard = hooks.fire(START, "startup", None, "auto", &json!({}));
-            (heard.context, hooks.guards_off())
+            let heard = held(hooks.fire(START, "startup", None, "auto", &json!({})));
+            (heard.context, held(hooks.guards_off()))
         };
         let (said, off) = start(&bin);
         assert_eq!(said, Vec::<String>::new());
@@ -664,12 +667,12 @@ mod tests {
         assert!(before(&hooks, &Act::run("git push -f", None)).denies());
         assert!(!before(&hooks, &Act::run("git status", None)).denies());
         let root = at.places.root.display();
-        let start = hooks.fire(START, "startup", None, "auto", &json!({}));
+        let start = held(hooks.fire(START, "startup", None, "auto", &json!({})));
         assert_eq!(start.context, [format!("hello\n{root}\n{root}")]);
-        let none = hooks.fire(START, "resume", None, "auto", &json!({}));
+        let none = held(hooks.fire(START, "resume", None, "auto", &json!({})));
         assert_eq!(none.context, Vec::<String>::new());
         assert_eq!(
-            hooks.fire(STOP, "", None, "auto", &json!({})),
+            held(hooks.fire(STOP, "", None, "auto", &json!({}))),
             Heard::default()
         );
     }

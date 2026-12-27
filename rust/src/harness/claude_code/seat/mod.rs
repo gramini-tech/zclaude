@@ -5,7 +5,6 @@
 //! box. Its own screen, settings and hooks stay as they are, and without any of this it runs on.
 
 use std::io::Write as _;
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -13,6 +12,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::harness::Place;
@@ -98,6 +99,8 @@ struct Heard {
 
 /// A place at the deck, made before Claude Code is started and taken when it runs.
 pub struct Seat {
+    /// The program around it has none of its own.
+    runtime: Runtime,
     door: Door,
     hooked: mpsc::UnboundedReceiver<Heard>,
     plugin: PathBuf,
@@ -112,9 +115,17 @@ impl Seat {
         let plugin = home.root().join("harness").join("claude-code");
         write_plugin(&plugin, program)?;
         let (tell, hooked) = mpsc::unbounded_channel();
-        let ear = Ear::new(home.clone(), env.clone(), tell);
-        let door = Door::open(move |what, stream| ear.hear(what, stream))?;
+        let ear = Arc::new(Ear::new(home.clone(), env.clone(), tell));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let door = {
+            let _within = runtime.enter();
+            Door::open(move |what, stream| Arc::clone(&ear).hear(what, stream))?
+        };
         Ok(Self {
+            runtime,
             door,
             hooked,
             plugin,
@@ -139,9 +150,11 @@ impl Seat {
     }
 
     /// Take the seat, with the hands to work there.
-    pub fn take(self, hands: Arc<dyn Hands>) -> std::io::Result<Taken> {
+    #[must_use]
+    pub fn take(self, hands: Arc<dyn Hands>) -> Taken {
         let (leave, left) = oneshot::channel();
         let Self {
+            runtime,
             door,
             hooked,
             home,
@@ -149,16 +162,12 @@ impl Seat {
             profile,
             ..
         } = self;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()?;
         let thread = std::thread::spawn(move || {
             runtime.block_on(clerk::work(home, env, profile, hands, hooked, left));
             drop(door);
             runtime.shutdown_background();
         });
-        Ok(Taken { leave, thread })
+        Taken { leave, thread }
     }
 }
 

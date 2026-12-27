@@ -6,17 +6,20 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use base64::Engine as _;
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::shell::{Keeper, ShellEnv};
 use super::{Cx, Done, Tool, Touch, kept};
+use crate::model::pool::blocking;
 use crate::native::boot::roles::Role;
 use crate::native::boot::skills::{Skill, first_sentence};
+use crate::native::cancel::Cancel;
 use crate::native::gate::act::{Act, real};
 use crate::native::mcp::{Card, Client, McpError, Offer, Server};
 use crate::native::opinion::playbook;
@@ -26,6 +29,8 @@ use crate::session::event::RunEnd;
 
 /// A server that nobody has asked for this long is stopped.
 const IDLE: Duration = Duration::from_secs(600);
+/// How often that is looked at.
+const LOOK: Duration = Duration::from_secs(30);
 /// Tools that a search shows with how to call them.
 const FOUND: usize = 8;
 /// What is shown of a result; all of it is a pile.
@@ -93,17 +98,19 @@ impl Tool for More {
         }
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let input: Input = match serde_json::from_value(input.clone()) {
-            Ok(input) => input,
-            Err(error) => return Done::failed(error.to_string()),
-        };
-        match (input.tool, input.skill, input.find) {
-            (Some(tool), _, _) => cx.more.call(&tool, &input.args, cx),
-            (None, Some(skill), _) => cx.more.open(&skill, cx),
-            (None, None, Some(words)) => Done::ok(vec![Block::text(cx.more.find(&words))]),
-            (None, None, None) => Done::failed("Give `find`, `use` or `skill`."),
-        }
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        Box::pin(async move {
+            let input: Input = match serde_json::from_value(input.clone()) {
+                Ok(input) => input,
+                Err(error) => return Done::failed(error.to_string()),
+            };
+            match (input.tool, input.skill, input.find) {
+                (Some(tool), _, _) => cx.more.call(&tool, &input.args, cx).await,
+                (None, Some(skill), _) => cx.more.open(&skill, cx).await,
+                (None, None, Some(words)) => Done::ok(vec![Block::text(cx.more.find(&words))]),
+                (None, None, None) => Done::failed("Give `find`, `use` or `skill`."),
+            }
+        })
     }
 }
 
@@ -113,7 +120,6 @@ struct Way {
     keeper: Keeper,
     env: Arc<ShellEnv>,
     cwd: PathBuf,
-    runtime: tokio::runtime::Handle,
 }
 
 /// Everything a session can reach through `more`.
@@ -137,7 +143,7 @@ struct Slot {
     remembered: PathBuf,
     card: Mutex<Option<Card>>,
     /// Held while it starts, so that it starts once.
-    client: Mutex<Option<Arc<Client>>>,
+    client: tokio::sync::Mutex<Option<Arc<Client>>>,
     trouble: Mutex<Option<McpError>>,
 }
 
@@ -157,12 +163,7 @@ impl Shelf {
         env: Arc<ShellEnv>,
         cwd: PathBuf,
     ) -> Self {
-        let way = Way {
-            keeper,
-            env,
-            cwd,
-            runtime: tokio::runtime::Handle::current(),
-        };
+        let way = Way { keeper, env, cwd };
         let shelf = Self {
             met: Mutex::default(),
             skills: RwLock::new(Arc::new(skills)),
@@ -240,7 +241,7 @@ impl Shelf {
         self.slots().into_iter().find(|s| s.server.name == name)
     }
 
-    fn open(&self, name: &str, cx: &Cx) -> Done {
+    async fn open(&self, name: &str, cx: &Cx) -> Done {
         let skills = self.skills();
         let name = name.trim().trim_start_matches('/');
         let Some(skill) = skills.iter().find(|s| s.name == name) else {
@@ -253,7 +254,7 @@ impl Shelf {
             let text = skill.text("");
             text.map_err(|error| format!("{}: {error}", skill.path.display()))
         };
-        match playbook::open(skill, None, cx).unwrap_or_else(whole) {
+        match playbook::open(skill, None, cx).await.unwrap_or_else(whole) {
             Ok(text) => Done::ok(vec![Block::text(text)]),
             Err(why) => Done::failed(why),
         }
@@ -346,7 +347,7 @@ impl Shelf {
         out
     }
 
-    fn call(&self, name: &str, input: &Value, cx: &Cx) -> Done {
+    async fn call(&self, name: &str, input: &Value, cx: &Cx) -> Done {
         let found = name
             .split_once('.')
             .and_then(|(server, tool)| Some((self.slot(server)?, tool)));
@@ -362,17 +363,14 @@ impl Shelf {
             input.clone()
         };
         // One that has ended since is started again, once.
-        let mut result = slot.client().and_then(|c| c.call(tool, &input, &cx.cancel));
+        let mut result = slot.call(tool, &input, &cx.cancel).await;
         if matches!(result, Err(McpError::Gone(_))) && !cx.cancel.is_cancelled() {
-            result = slot.client().and_then(|c| c.call(tool, &input, &cx.cancel));
+            result = slot.call(tool, &input, &cx.cancel).await;
         }
         locked(&self.met).push(slot.server.name.clone());
         match result {
             Ok(result) => shown(&result, cx),
-            Err(McpError::Stopped) => Done {
-                how: RunEnd::Stopped,
-                ..Done::ok(vec![])
-            },
+            Err(McpError::Stopped) => Done::stopped(),
             Err(McpError::Said { message, .. }) => {
                 let known = locked(&slot.card).as_ref().and_then(|card| {
                     let tool = card.tools.iter().find(|t| t.name == tool)?;
@@ -397,12 +395,12 @@ impl Slot {
             way,
             remembered,
             card: Mutex::new(card),
-            client: Mutex::default(),
+            client: tokio::sync::Mutex::default(),
             trouble: Mutex::default(),
         });
         if is_new {
             let slot = Arc::clone(&slot);
-            std::thread::spawn(move || slot.client().map(|_| ()));
+            tokio::spawn(async move { slot.client().await.map(|_| ()) });
         }
         slot
     }
@@ -417,17 +415,31 @@ impl Slot {
         }
     }
 
+    /// Call a tool of it. A stop is heard also while it starts.
+    async fn call(
+        self: &Arc<Self>,
+        tool: &str,
+        input: &Value,
+        cancel: &Cancel,
+    ) -> Result<Value, McpError> {
+        let client = self.client();
+        let client = tokio::select! {
+            client = client => client?,
+            () = cancel.cancelled() => return Err(McpError::Stopped),
+        };
+        client.call(tool, input, cancel).await
+    }
+
     /// The running server, started if need be.
-    fn client(self: &Arc<Self>) -> Result<Arc<Client>, McpError> {
-        let mut client = locked(&self.client);
+    async fn client(self: &Arc<Self>) -> Result<Arc<Client>, McpError> {
+        let mut client = self.client.lock().await;
         if let Some(running) = client.as_ref().filter(|c| !c.is_gone()) {
             return Ok(Arc::clone(running));
         }
         *client = None;
-        let started = Client::start(&self.server, &self.way.runtime, &|program, args| {
-            self.way.command(program, args)
-        });
-        let started = match started {
+        let keep =
+            async |program: String, args: Vec<String>| self.way.command(&program, &args).await;
+        let started = match Client::start(&self.server, keep).await {
             Ok(started) => Arc::new(started),
             Err(error) => {
                 *locked(&self.trouble) = Some(error.clone());
@@ -435,52 +447,48 @@ impl Slot {
             }
         };
         *locked(&self.trouble) = None;
-        self.remember(&started.card);
+        self.remember(started.card.clone()).await;
         *client = Some(Arc::clone(&started));
         drop(client);
-        self.stop_when_idle();
+        tokio::spawn(stop_when_idle(Arc::downgrade(self)));
         Ok(started)
     }
 
-    fn remember(&self, card: &Card) {
-        let mut known = locked(&self.card);
-        if known.as_ref() == Some(card) {
+    async fn remember(&self, card: Card) {
+        if locked(&self.card).as_ref() == Some(&card) {
             return;
         }
-        *known = Some(card.clone());
-        let written = serde_json::to_vec(card)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| {
-                std::fs::create_dir_all(self.remembered.parent().unwrap_or(&self.remembered))?;
-                files::write(&real(&self.remembered), &bytes)
-            });
-        if let Err(error) = written {
+        let at = self.remembered.clone();
+        *locked(&self.card) = Some(card.clone());
+        let write = move || {
+            let bytes = serde_json::to_vec(&card)?;
+            std::fs::create_dir_all(at.parent().unwrap_or(&at))?;
+            files::write(&real(&at), &bytes)
+        };
+        if let Err(error) = blocking(write).await {
             tracing::debug!(%error, "what a server offers is not remembered");
         }
     }
+}
 
-    fn stop_when_idle(self: &Arc<Self>) {
-        let slot = Arc::downgrade(self);
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(30));
-                let Some(slot) = slot.upgrade() else { return };
-                let mut client = locked(&slot.client);
-                match client.as_ref() {
-                    // In use by a call that runs, or used just now.
-                    Some(c) if Arc::strong_count(c) > 1 || c.idle() < IDLE => {}
-                    _ => {
-                        *client = None;
-                        return;
-                    }
-                }
+async fn stop_when_idle(slot: Weak<Slot>) {
+    loop {
+        tokio::time::sleep(LOOK).await;
+        let Some(slot) = slot.upgrade() else { return };
+        let mut client = slot.client.lock().await;
+        match client.as_ref() {
+            // In use by a call that runs, or used just now.
+            Some(c) if Arc::strong_count(c) > 1 || c.idle() < IDLE => {}
+            _ => {
+                *client = None;
+                return;
             }
-        });
+        }
     }
 }
 
 impl Way {
-    fn command(&self, program: &str, args: &[String]) -> Command {
+    async fn command(&self, program: &str, args: &[String]) -> Command {
         let mut command = match &self.keeper {
             Keeper::Program(cdeck) => {
                 let mut command = Command::new(cdeck);
@@ -491,18 +499,18 @@ impl Way {
             Keeper::Here => Command::new(program),
         };
         command.args(args).current_dir(&self.cwd);
-        if let Some(env) = self.variables() {
+        if let Some(env) = self.variables().await {
             command.env_clear().envs(env.iter().cloned());
         }
         command
     }
 
-    fn variables(&self) -> Option<&Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    async fn variables(&self) -> Option<&Vec<(std::ffi::OsString, std::ffi::OsString)>> {
         #[cfg(test)]
         if matches!(self.keeper, Keeper::Here) {
             return None;
         }
-        shell_env::wait(&self.env)
+        shell_env::wait(&self.env).await
     }
 }
 
@@ -626,44 +634,44 @@ mod tests {
     async fn a_new_server_is_learned_once_and_used_when_wanted() {
         let (dir, mut cx) = cx();
         cx.more = Arc::new(shelf(dir.path()));
-        tokio::task::spawn_blocking(move || {
-            let until = std::time::Instant::now() + Duration::from_secs(20);
-            while cx.more.stands().values().any(|s| s == "starting") {
-                assert!(std::time::Instant::now() < until);
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let run = |input: Value| {
-                let done = More.run(&input, &cx);
-                (done.how, say_all(&done.shown))
-            };
-            let (_, found) = run(json!({"find": "say something back"}));
-            assert!(
-                found.contains("fake.echo: Says it back\n  input: {\"type\":\"object\"}"),
-                "{found}"
-            );
-            let (_, all) = run(json!({"find": ""}));
-            assert_eq!(all, "fake: echo, hang\nskills: plan\n");
-            assert_eq!(
-                run(json!({"use": "fake.echo"})),
-                (RunEnd::Ok, "it said it".into())
-            );
-            let (how, _) = run(json!({"use": "fake.die"}));
-            assert_ne!(how, RunEnd::Ok);
-            let again = run(json!({"use": "fake.echo", "input": {"a": 1}}));
-            assert_eq!(
-                again,
-                (RunEnd::Ok, "it said it".into()),
-                "it is started again"
-            );
-            let (_, skill) = run(json!({"skill": "plan"}));
-            assert!(skill.ends_with("Think first."), "{skill}");
-            // The next session knows what it offers without starting it.
-            let next = shelf(dir.path());
-            assert_eq!(next.stands().get("fake").unwrap(), "2 tools");
-            assert!(next.slots().iter().all(|s| locked(&s.client).is_none()));
-        })
-        .await
-        .unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while cx.more.stands().values().any(|s| s == "starting") {
+            assert!(std::time::Instant::now() < until);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let run = async |input: Value| {
+            let done = More.run(&input, &cx).await;
+            (done.how, say_all(&done.shown))
+        };
+        let (_, found) = run(json!({"find": "say something back"})).await;
+        assert!(
+            found.contains("fake.echo: Says it back\n  input: {\"type\":\"object\"}"),
+            "{found}"
+        );
+        let (_, all) = run(json!({"find": ""})).await;
+        assert_eq!(all, "fake: echo, hang\nskills: plan\n");
+        assert_eq!(
+            run(json!({"use": "fake.echo"})).await,
+            (RunEnd::Ok, "it said it".into())
+        );
+        let (how, _) = run(json!({"use": "fake.die"})).await;
+        assert_ne!(how, RunEnd::Ok);
+        let again = run(json!({"use": "fake.echo", "input": {"a": 1}})).await;
+        assert_eq!(
+            again,
+            (RunEnd::Ok, "it said it".into()),
+            "it is started again"
+        );
+        let (_, skill) = run(json!({"skill": "plan"})).await;
+        assert!(skill.ends_with("Think first."), "{skill}");
+        // The next session knows what it offers without starting it.
+        let next = shelf(dir.path());
+        assert_eq!(next.stands().get("fake").unwrap(), "2 tools");
+        assert!(
+            next.slots()
+                .iter()
+                .all(|s| s.client.try_lock().unwrap().is_none())
+        );
     }
 
     #[test]

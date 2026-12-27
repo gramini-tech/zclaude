@@ -52,7 +52,7 @@ similar = { version = "3.3.0", default-features = false, features = ["std"] }
 signal-hook = { version = "0.4.6" }
 terminal_size = { version = "0.4" }
 thiserror = { version = "2.0.21" }
-tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 tracing = { version = "0.1.45" }
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry", "std"] }

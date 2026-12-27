@@ -7,8 +7,8 @@ use super::boot::instructions::imports;
 use super::boot::skills::Skill;
 use super::facts::tell;
 use super::opinion::playbook;
-use super::tools::look::Look;
-use super::tools::{Cx, Tool as _, resolve};
+use super::tools::look::looked;
+use super::tools::{Cx, resolve};
 use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
@@ -22,10 +22,19 @@ pub fn key_of(item: &ItemId) -> String {
     format!("with.{item}")
 }
 
-/// What `said` brings along. Blocking.
-#[must_use]
-pub fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> Vec<Body> {
+/// What these prompts bring along, one after the other.
+pub async fn attached_to_all(all: &[(ItemId, Vec<Block>)], skills: &[Skill], cx: &Cx) -> Vec<Body> {
+    let mut given = Vec::new();
+    for (item, said) in all {
+        given.extend(attached(item, said, skills, cx).await);
+    }
+    given
+}
+
+/// What `said` brings along.
+async fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> Vec<Body> {
     let text = say_all(said);
+    let key = key_of(item);
     let mut out = Vec::new();
     if let Some(command) = text.trim_start().strip_prefix('/') {
         let (name, arguments) = command
@@ -33,38 +42,43 @@ pub fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> Vec
             .unwrap_or((command, ""));
         if let Some(skill) = skills.iter().find(|s| s.name == name) {
             let whole = || skill.text(arguments).map_err(|error| error.to_string());
-            let told = match playbook::open(skill, Some(arguments), cx).unwrap_or_else(whole) {
+            let opened = playbook::open(skill, Some(arguments), cx).await;
+            let told = match opened.unwrap_or_else(whole) {
                 Ok(text) => format!("The user has asked for this skill; follow it.\n\n{text}"),
                 Err(why) => format!("The skill {name} cannot be used: {why}"),
             };
-            out.push(tell(&key_of(item), json!(true), told, None));
+            out.push(tell(&key, json!(true), told, None));
         }
     }
     let mut names = imports(&text);
     names.dedup();
-    for name in names {
-        let path = resolve(&cx.cwd, &name);
-        if !path.exists() {
-            continue;
-        }
-        let done = Look.run(&json!({ "ops": [{ "read": { "path": name } }] }), cx);
-        let is_image = done.shown.iter().any(|b| matches!(b, Block::Image { .. }));
-        let (text, quoted) = if is_image {
-            (format!("{name} is an image: open it with `look`."), None)
-        } else {
-            let content = say_all(&done.shown);
-            let cut = content.floor_char_boundary(FILE_MAX);
-            let head = content.get(..cut).unwrap_or_default().to_owned();
-            let goes_on = if cut < content.len() {
-                " (its first part; `look` gives the rest)"
-            } else {
-                ""
-            };
-            (format!("The user points at {name}{goes_on}:"), Some(head))
-        };
-        out.push(tell(&key_of(item), Value::Bool(true), text, quoted));
-    }
+    let files = cx.blocking(move |cx| {
+        let files = names.iter().filter_map(|name| pointed_at(name, cx));
+        files.collect::<Vec<_>>()
+    });
+    let files = files.await.into_iter();
+    out.extend(files.map(|(text, quoted)| tell(&key, Value::Bool(true), text, quoted)));
     out
+}
+
+/// What is told of a file that the person names, and its text.
+fn pointed_at(name: &str, cx: &Cx) -> Option<(String, Option<String>)> {
+    if !resolve(&cx.cwd, name).exists() {
+        return None;
+    }
+    let done = looked(&json!({ "ops": [{ "read": { "path": name } }] }), cx);
+    if done.shown.iter().any(|b| matches!(b, Block::Image { .. })) {
+        return Some((format!("{name} is an image: open it with `look`."), None));
+    }
+    let content = say_all(&done.shown);
+    let cut = content.floor_char_boundary(FILE_MAX);
+    let head = content.get(..cut).unwrap_or_default().to_owned();
+    let goes_on = if cut < content.len() {
+        " (its first part; `look` gives the rest)"
+    } else {
+        ""
+    };
+    Some((format!("The user points at {name}{goes_on}:"), Some(head)))
 }
 
 #[cfg(test)]
@@ -72,8 +86,8 @@ mod tests {
     use super::super::tools::testkit::cx;
     use super::*;
 
-    #[test]
-    fn a_skill_and_the_files_named_come_along_and_nothing_else_does() {
+    #[tokio::test]
+    async fn a_skill_and_the_files_named_come_along_and_nothing_else_does() {
         let (dir, cx) = cx();
         std::fs::write(cx.cwd.join("a.txt"), "alpha\n").unwrap();
         std::fs::write(cx.cwd.join("big.txt"), "line\n".repeat(8000)).unwrap();
@@ -85,28 +99,23 @@ mod tests {
             path,
             offered: false,
         };
-        let told = |text: &str| -> Vec<(String, String)> {
-            attached(
-                &"i".into(),
-                &[Block::text(text)],
-                std::slice::from_ref(&skill),
-                &cx,
-            )
-            .into_iter()
-            .map(|body| match body {
+        let told = async |text: &str| -> Vec<(String, String)> {
+            let said = [Block::text(text)];
+            let bodies = attached(&"i".into(), &said, std::slice::from_ref(&skill), &cx).await;
+            let told = bodies.into_iter().map(|body| match body {
                 Body::Told { text, quoted, .. } => (text, quoted.unwrap_or_default()),
                 other => panic!("{other:?}"),
-            })
-            .collect()
+            });
+            told.collect()
         };
-        let both = told("/do this @a.txt");
+        let both = told("/do this @a.txt").await;
         assert_eq!(both.len(), 2);
         assert!(both[0].0.ends_with("Do this @a.txt well."), "{both:?}");
         assert!(both[1].1.contains("alpha"));
-        let big = told("see @big.txt");
+        let big = told("see @big.txt").await;
         assert!(big[0].0.contains("its first part") && big[0].1.len() <= FILE_MAX);
         assert_eq!(
-            told("/usr/bin is a folder, ask @nobody or me@a.txt"),
+            told("/usr/bin is a folder, ask @nobody or me@a.txt").await,
             vec![]
         );
     }

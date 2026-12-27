@@ -206,7 +206,7 @@ pub fn clone(from: &Origin, to: &Path, env: &Env) -> Result<(), ApiError> {
     tracing::info!(to = %to.display(), "clones a project");
     let mut git = Command::new("git");
     if !cfg!(test) {
-        git.env_clear().envs(shell_env::whole(env));
+        git.env_clear().envs(shell_env::whole_held(env));
     }
     git.args(["clone", "--quiet"]);
     if let Some(branch) = branch {

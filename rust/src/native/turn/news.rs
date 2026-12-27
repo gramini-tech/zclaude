@@ -31,12 +31,10 @@ impl Loop {
         let (served, ran) = (self.served.clone(), std::mem::take(&mut self.ran));
         let used = self.room().map(|room| self.size() * 100 / room.max(1));
         let told = self.window.told().clone();
+        let of = Arc::clone(&boot);
+        let now = cx.blocking(move |cx| reread(&of, cx)).await;
+        let given = prompt::attached_to_all(&unread, &now.skills, &cx).await;
         let news = tokio::task::spawn_blocking(move || {
-            let now = reread(&boot, &cx);
-            let given = unread.iter();
-            let given: Vec<Body> = given
-                .flat_map(|(id, said)| prompt::attached(id, said, &now.skills, &cx))
-                .collect();
             let here = Here {
                 boot: &boot,
                 cx: &cx,
@@ -45,15 +43,13 @@ impl Loop {
                 ran,
                 now,
             };
-            let mut news = facts::news(&told, &here);
-            news.extend(given);
-            news
+            facts::news(&told, &here)
         });
         let news = news.await.unwrap_or_else(|error| {
             tracing::error!(%error, "what is new was not told");
             vec![]
         });
-        for body in news.into_iter().chain(unheard) {
+        for body in news.into_iter().chain(given).chain(unheard) {
             self.journal.append(body)?;
         }
         self.catch_up()

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use futures_util::future::{BoxFuture, ready};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
@@ -104,13 +105,13 @@ pub trait Running: Send {
 
     /// Whether `order` is a line that the harness answers itself, with [`Body::Shown`]; asked
     /// before the journal has it. `None`: it is an order like any other.
-    fn command(&mut self, _: &Order) -> Option<Result<(), Refused>> {
-        None
+    fn command<'a>(&'a mut self, _: &'a Order) -> BoxFuture<'a, Option<Result<(), Refused>>> {
+        Box::pin(ready(None))
     }
 
     /// An order that the journal has taken ([`Journal::take`]): a prompt or an answer is in the
     /// log already, so what is left is to act on it.
-    fn order(&mut self, order: &Order) -> Result<(), Refused>;
+    fn order<'a>(&'a mut self, order: &'a Order) -> BoxFuture<'a, Result<(), Refused>>;
 
     /// Whether it still does something that the log does not show, such as a command in the
     /// background: its worker then stays.

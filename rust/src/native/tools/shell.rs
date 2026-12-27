@@ -3,19 +3,23 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::process::ChildStdin;
+use tokio::sync::{SetOnce, watch};
 
+pub use self::quiet::quietly;
 pub use self::shown::WHOLE;
 use self::shown::excerpt;
 use super::{Cx, Done, Tool, Touch};
+use crate::native::cancel::Cancel;
 use crate::native::command::{only_answers, only_reads};
 use crate::native::fence;
 use crate::native::gate::act::Act;
@@ -28,13 +32,12 @@ use crate::session::event::RunEnd;
 use crate::session::ids::PileId;
 use crate::session::pile::Piles;
 
-/// A pile that grows past this ends its command: a runaway one would fill the disk.
-const PILE_MAX: u64 = 2 * 1024 * 1024 * 1024;
 const SECONDS_DEFAULT: u64 = 120;
 /// How long a stopped command gets before the call returns without it.
 const STOP_WAIT: Duration = Duration::from_secs(4);
 
 mod grep;
+mod quiet;
 mod running;
 mod shown;
 
@@ -107,8 +110,14 @@ impl Tool for Shell {
         Some(input)
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        stood(input, cx).unwrap_or_else(|| run(input, cx))
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        Box::pin(async move {
+            let given = input.clone();
+            match cx.blocking(move |cx| stood(&given, cx)).await {
+                Some(done) => done,
+                None => run(input, cx).await,
+            }
+        })
     }
 }
 
@@ -133,25 +142,22 @@ fn stood(input: &Value, cx: &Cx) -> Option<Done> {
 }
 
 /// Run a command, whatever ran before it: what follows an edit has something new to look at.
-#[must_use]
-pub fn run(input: &Value, cx: &Cx) -> Done {
+pub async fn run(input: &Value, cx: &Cx) -> Done {
     let input: Input = match serde_json::from_value(input.clone()) {
         Ok(input) => input,
         Err(error) => return Done::failed(format!("{error}")),
     };
     if let Some(job) = &input.job {
-        return on_job(&number(job), &input, cx);
+        return on_job(&number(job), &input, cx).await;
     }
     let Some(run) = input.run.as_deref().filter(|r| !r.trim().is_empty()) else {
         return Done::failed("`run` is missing.");
     };
-    match started(run, &input, cx) {
-        Ok(done) => done,
-        Err(why) => Done::failed(why),
-    }
+    let done = started(run, &input, cx).await;
+    done.unwrap_or_else(Done::failed)
 }
 
-fn started(run: &str, input: &Input, cx: &Cx) -> Result<Done, String> {
+async fn started(run: &str, input: &Input, cx: &Cx) -> Result<Done, String> {
     let pile = input.from.as_ref().map(number);
     let kept = pile.map(|pile| {
         let path = cx.piles.path(&pile).filter(|p| p.is_file());
@@ -159,21 +165,26 @@ fn started(run: &str, input: &Input, cx: &Cx) -> Result<Done, String> {
     });
     let from = kept.transpose()?;
     // What a command in the background changes is not known: other work goes on beside it.
-    let before = (!input.background && !only_reads(run))
-        .then(|| cx.undo.state(&cx.cwd, &cx.piles))
-        .flatten();
+    let before = if input.background || only_reads(run) {
+        None
+    } else {
+        cx.blocking(|cx| cx.undo.state(&cx.cwd, &cx.piles)).await
+    };
     let start = std::time::SystemTime::now();
     let job = cx.jobs.start(run, from, input.outside.is_none(), true, cx);
-    let job = job.map_err(|error| format!("The command did not start: {error}"))?;
+    let job = job
+        .await
+        .map_err(|error| format!("The command did not start: {error}"))?;
     if input.background {
         return Ok(goes_on(&job.pile));
     }
     let seconds = input.seconds.map_or(SECONDS_DEFAULT, whole_seconds);
-    let mut done = follow(&job, Duration::from_secs(seconds), cx);
-    if let Some(before) = before {
-        done.touched = cx.undo.since(&before, &cx.cwd, &cx.piles);
-    }
-    cx.files.ran_since(start);
+    let mut done = follow(&job, Duration::from_secs(seconds), cx).await;
+    let seen = cx.blocking(move |cx| {
+        cx.files.ran_since(start);
+        before.map(|before| cx.undo.since(&before, &cx.cwd, &cx.piles))
+    });
+    done.touched = seen.await.unwrap_or_default();
     Ok(done)
 }
 
@@ -205,67 +216,48 @@ fn whole_seconds(seconds: f64) -> u64 {
     seconds.clamp(1.0, 3600.0).ceil() as u64
 }
 
-/// Run a command for the harness itself, beside whatever else runs: whether it ended with 0 within `limit`, and what it
-/// printed. The model hears nothing of it, and nothing is kept of one that failed.
-#[must_use]
-pub fn quietly(run: &str, limit: Duration, cx: &Cx) -> (bool, String) {
-    let job = match cx.jobs.start(run, None, true, false, cx) {
-        Ok(job) => job,
-        Err(error) => return (false, error.to_string()),
-    };
-    job.told.store(true, Ordering::SeqCst);
-    job.wait(limit, cx);
-    let end = job.end();
-    if end.is_none() {
-        job.stop();
-        job.wait(STOP_WAIT, cx);
-    }
-    let len = cx.piles.len(&job.pile).unwrap_or(0);
-    let output = excerpt(&cx.piles, &job.pile, len);
-    let is_ok = end == Some(End::Exit(0));
-    if !is_ok {
-        cx.jobs.forget(&job.pile, &cx.piles);
-    }
-    (is_ok, output)
-}
-
-fn on_job(pile: &PileId, input: &Input, cx: &Cx) -> Done {
+async fn on_job(pile: &PileId, input: &Input, cx: &Cx) -> Done {
     let Some(job) = cx.jobs.get(pile) else {
         return Done::failed(format!("There is no command #{pile} in this session."));
     };
     if input.stop {
         job.stop();
-        job.wait(STOP_WAIT, cx);
-        return finished(&job, cx);
+        job.ended(STOP_WAIT).await;
+        return finished(&job, cx).await;
     }
     // `wait: true` is a wait of the usual length.
     let seconds = match &input.wait {
         None | Some(Value::Bool(false) | Value::Null) => 0,
         Some(n) => n.as_f64().map_or(SECONDS_DEFAULT, whole_seconds),
     };
-    follow(&job, Duration::from_secs(seconds), cx)
+    follow(&job, Duration::from_secs(seconds), cx).await
 }
 
 /// Wait for a command, and end it when the turn is stopped.
-fn follow(job: &Job, limit: Duration, cx: &Cx) -> Done {
-    job.wait(limit, cx);
-    if cx.cancel.is_cancelled() && job.end().is_none() {
-        job.stop();
-        job.wait(STOP_WAIT, cx);
-        return Done {
-            how: RunEnd::Stopped,
-            ..finished(job, cx)
-        };
+async fn follow(job: &Arc<Job>, limit: Duration, cx: &Cx) -> Done {
+    let is_stopped = job.attended(limit, &cx.cancel).await;
+    let mut done = finished(job, cx).await;
+    if is_stopped {
+        done.how = RunEnd::Stopped;
     }
-    finished(job, cx)
+    done
+}
+
+async fn finished(job: &Arc<Job>, cx: &Cx) -> Done {
+    let job = Arc::clone(job);
+    cx.blocking(move |cx| stands_now(&job, cx)).await
 }
 
 /// How a command stands: its output so far, and its end if it has one.
-fn finished(job: &Job, cx: &Cx) -> Done {
+fn stands_now(job: &Job, cx: &Cx) -> Done {
     let end = job.end();
     if end.is_some() {
         job.told.store(true, Ordering::SeqCst);
     }
+    let exit = match end {
+        Some(End::Exit(code)) => Some(code),
+        _ => None,
+    };
     let len = cx.piles.len(&job.pile).unwrap_or(0);
     let mut shown = Vec::new();
     let text = excerpt(&cx.piles, &job.pile, len);
@@ -279,24 +271,8 @@ fn finished(job: &Job, cx: &Cx) -> Done {
             at: None,
         });
     }
-    let (how, exit) = match end {
-        None => {
-            shown.push(Block::text(format!(
-                "Still running as #{} after {} s. You are told when it ends.",
-                job.pile,
-                job.began.elapsed().as_secs()
-            )));
-            (RunEnd::Ok, None)
-        }
-        Some(End::Exit(0)) => (RunEnd::Ok, Some(0)),
-        // The code is shown, and is no failure.
-        Some(End::Exit(code)) if only_answers(&job.command, code) => (RunEnd::Ok, Some(code)),
-        Some(End::Exit(code)) => (RunEnd::Failed { exit: Some(code) }, Some(code)),
-        Some(End::Lost(why)) => {
-            shown.push(Block::text(why));
-            (RunEnd::Failed { exit: None }, None)
-        }
-    };
+    let (how, words) = outcome(job, end);
+    shown.extend(words.map(Block::text));
     if was_hit {
         shown.push(Block::text(
             "A write outside the folders that commands may write in is refused by the system. If the task needs it, say why in `outside`.",
@@ -316,6 +292,25 @@ fn finished(job: &Job, cx: &Cx) -> Done {
     }
 }
 
+/// What a command's end is for the call that ran it, and what else is said of it.
+fn outcome(job: &Job, end: Option<End>) -> (RunEnd, Option<String>) {
+    let is_failure = |code: i32| code != 0 && !only_answers(&job.command, code);
+    match end {
+        None => {
+            let seconds = job.began.elapsed().as_secs();
+            let words = format!(
+                "Still running as #{} after {seconds} s. You are told when it ends.",
+                job.pile
+            );
+            (RunEnd::Ok, Some(words))
+        }
+        Some(End::Exit(code)) if is_failure(code) => (RunEnd::Failed { exit: Some(code) }, None),
+        // The code is shown, and is no failure.
+        Some(End::Exit(_)) => (RunEnd::Ok, None),
+        Some(End::Lost(why)) => (RunEnd::Failed { exit: None }, Some(why)),
+    }
+}
+
 /// Who is the parent of a command.
 #[derive(Debug, Clone)]
 pub enum Keeper {
@@ -328,7 +323,9 @@ pub enum Keeper {
 
 /// The variables commands run with, found once in the background: the daemon that started this
 /// process may know nothing of the person's shell.
-pub type ShellEnv = OnceLock<Vec<(OsString, OsString)>>;
+pub type ShellEnv = SetOnce<Vec<(OsString, OsString)>>;
+
+type Told = Box<dyn Fn() + Send + Sync>;
 
 /// The commands of one session.
 pub struct Jobs {
@@ -336,7 +333,7 @@ pub struct Jobs {
     env: Arc<ShellEnv>,
     all: Mutex<BTreeMap<PileId, Arc<Job>>>,
     /// Called whenever a command ends.
-    ended: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
+    ended: Arc<OnceLock<Told>>,
     /// Where commands reach the tools: a folder for their PATH, and an address.
     door: OnceLock<(PathBuf, String)>,
 }
@@ -368,7 +365,7 @@ pub struct Job {
     told: AtomicBool,
     /// Closing it ends the command and everything it started.
     hold: Mutex<Option<ChildStdin>>,
-    end: Arc<(Mutex<Option<End>>, Condvar)>,
+    end: watch::Sender<Option<End>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -378,38 +375,33 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Job {
     #[must_use]
     pub fn end(&self) -> Option<End> {
-        locked(&self.end.0).clone()
+        self.end.borrow().clone()
     }
 
     pub fn stop(&self) {
         locked(&self.hold).take();
     }
 
-    /// Until it ends, `limit` passes, or the turn is stopped.
-    fn wait(&self, limit: Duration, cx: &Cx) {
-        let until = Instant::now() + limit;
-        let stopped = cx.cancel.is_cancelled();
-        let mut end = locked(&self.end.0);
-        while end.is_none() && Instant::now() < until {
-            if cx.piles.len(&self.pile).is_ok_and(|len| len > PILE_MAX) {
-                self.stop();
-                *end = Some(End::Lost("It was ended: over 2 GB of output.".to_owned()));
-                return;
-            }
-            // A stop asked for before this wait is what it waits for the effect of.
-            if !stopped && cx.cancel.is_cancelled() {
-                return;
-            }
-            let pause = until
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(100));
-            end = self
-                .end
-                .1
-                .wait_timeout(end, pause)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+    /// Until it ends, or `limit` passes.
+    async fn ended(&self, limit: Duration) {
+        let mut end = self.end.subscribe();
+        let _ = tokio::time::timeout(limit, end.wait_for(Option::is_some)).await;
+    }
+
+    /// Until it ends, or `limit` passes. When its turn is stopped, which may have been before it
+    /// began, it is ended: whether that was so.
+    async fn attended(&self, limit: Duration, cancel: &Cancel) -> bool {
+        let ended = self.ended(limit);
+        tokio::select! {
+            () = ended => {}
+            () = cancel.cancelled() => {}
         }
+        let is_stopped = cancel.is_cancelled() && self.end().is_none();
+        if is_stopped {
+            self.stop();
+            self.ended(STOP_WAIT).await;
+        }
+        is_stopped
     }
 }
 
@@ -488,7 +480,7 @@ impl Jobs {
         locked(&self.all).values().any(|j| j.end().is_none())
     }
 
-    fn start(
+    async fn start(
         &self,
         run: &str,
         from: Option<PathBuf>,
@@ -496,10 +488,10 @@ impl Jobs {
         in_turn: bool,
         cx: &Cx,
     ) -> std::io::Result<Arc<Job>> {
-        let (pile, output) = cx.piles.grow()?;
         let mut whole = vec![shell_env::bash().to_owned()];
         whole.extend(["-o", "pipefail", "-c", &grep::ahead(run)].map(OsString::from));
         let laws = cx.gate.laws();
+        laws.fence.ready().await;
         let is_fenced = is_fenced && laws.fence.holds();
         if is_fenced {
             whole = laws.fence.around(whole);
@@ -507,11 +499,38 @@ impl Jobs {
         let alone = (in_turn && heavy::is(&laws.places.root, run))
             .then(|| laws.places.home.join(heavy::FILE));
         let mut command = self.command(whole, from, alone);
+        // From here to the end nothing is waited for, so no output is left without its command.
+        let (pile, output) = cx.piles.grow()?;
         command
             .current_dir(&cx.cwd)
             .stdin(Stdio::piped())
             .stdout(output)
             .stderr(Stdio::piped());
+        self.set_variables(&mut command);
+        if is_fenced {
+            command.env(fence::MARK, "1");
+        }
+        let mut child = tokio::process::Command::from(command).spawn()?;
+        let job = Arc::new(Job {
+            pile: pile.clone(),
+            command: run.to_owned(),
+            began: Instant::now(),
+            is_fenced,
+            told: AtomicBool::new(false),
+            hold: Mutex::new(child.stdin.take()),
+            end: watch::Sender::new(None),
+        });
+        let heard = running::Heard {
+            job: Arc::downgrade(&job),
+            piles: cx.piles.clone(),
+            ended: Arc::clone(&self.ended),
+        };
+        tokio::spawn(heard.out(child));
+        locked(&self.all).insert(pile, Arc::clone(&job));
+        Ok(job)
+    }
+
+    fn set_variables(&self, command: &mut Command) {
         if let Some(env) = self.env.get() {
             command.env_clear().envs(env.iter().cloned());
         }
@@ -520,9 +539,6 @@ impl Jobs {
         {
             command.env("PATH", path).env(crate::native::z::VAR, at);
         }
-        if is_fenced {
-            command.env(fence::MARK, "1");
-        }
         // What an editor or a pager would wait for, nobody can type.
         command
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -530,44 +546,6 @@ impl Jobs {
             .env("GIT_PAGER", "cat")
             .env("GIT_EDITOR", "true")
             .env("TERM", "dumb");
-        let mut child = command.spawn()?;
-        let end = Arc::new((Mutex::new(None), Condvar::new()));
-        let job = Arc::new(Job {
-            pile: pile.clone(),
-            command: run.to_owned(),
-            began: Instant::now(),
-            is_fenced,
-            told: AtomicBool::new(false),
-            hold: Mutex::new(child.stdin.take()),
-            end: Arc::clone(&end),
-        });
-        let said = child.stderr.take();
-        let ended = Arc::clone(&self.ended);
-        std::thread::spawn(move || {
-            let mut last = End::Lost("How it ended is not known.".to_owned());
-            for line in said.into_iter().flat_map(|s| BufReader::new(s).lines()) {
-                let Ok(line) = line else { break };
-                last = match line.split_once(' ') {
-                    Some(("exit", code)) => End::Exit(code.trim().parse().unwrap_or(-1)),
-                    Some(("failed", why)) => End::Lost(format!("It did not start: {why}")),
-                    _ => continue,
-                };
-                break;
-            }
-            let mut slot = locked(&end.0);
-            if slot.is_none() {
-                *slot = Some(last);
-            }
-            drop(slot);
-            end.1.notify_all();
-            if let Some(ended) = ended.get() {
-                ended();
-            }
-            // The keeper stays while something the command left behind runs.
-            let _ = child.wait();
-        });
-        locked(&self.all).insert(pile, Arc::clone(&job));
-        Ok(job)
     }
 
     fn command(
@@ -600,7 +578,7 @@ impl Jobs {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testkit::cx;
+    use super::super::testkit::{cx, held};
     use super::*;
     use crate::session::block::say_all;
 
@@ -622,7 +600,7 @@ mod tests {
     }
 
     fn shell(cx: &Cx, input: &Value) -> (RunEnd, String) {
-        let done = Shell.run(input, cx);
+        let done = held(Shell.run(input, cx));
         (done.how, say_all(&done.shown))
     }
 
@@ -660,14 +638,14 @@ mod tests {
         assert!(text.contains("alone with heavy.lock\nall of it"), "{text}");
         let (_, text) = shell(&cx, &json!({"run": "echo some"}));
         assert!(!text.contains("alone"), "{text}");
-        let (_, text) = quietly("echo all", Duration::from_secs(5), &cx);
+        let (_, text) = held(quietly("echo all", Duration::from_secs(5), &cx));
         assert!(!text.contains("alone"), "{text}");
     }
 
     #[test]
     fn one_commands_output_is_the_next_ones_input_by_name() {
         let (_dir, cx) = cx();
-        let done = Shell.run(&json!({"run": "seq 1 100000"}), &cx);
+        let done = held(Shell.run(&json!({"run": "seq 1 100000"}), &cx));
         let text = say_all(&done.shown);
         assert!(text.len() < 8 * 1024 + 200, "{}", text.len());
         assert!(text.contains("\n1\n2\n") && text.contains("\n100000\n"));
@@ -682,7 +660,7 @@ mod tests {
     #[test]
     fn a_long_command_goes_on_in_the_background_and_can_be_waited_for_and_stopped() {
         let (_dir, cx) = cx();
-        let done = Shell.run(&json!({"run": "sleep 1.4; echo late", "seconds": 1}), &cx);
+        let done = held(Shell.run(&json!({"run": "sleep 1.4; echo late", "seconds": 1}), &cx));
         assert!(say_all(&done.shown).contains("Still running as #"));
         assert!(cx.jobs.is_busy());
         let job = done.full.unwrap().0;
@@ -690,12 +668,22 @@ mod tests {
         assert_eq!(how, RunEnd::Ok);
         assert!(text.contains("late"), "{text}");
         assert!(!cx.jobs.is_busy());
-        let done = Shell.run(&json!({"run": "sleep 60", "background": true}), &cx);
+        let done = held(Shell.run(&json!({"run": "sleep 60", "background": true}), &cx));
         let job = format!("#{}", done.full.unwrap());
         let start = Instant::now();
         let (how, _) = shell(&cx, &json!({"job": job, "stop": true}));
         assert!(matches!(how, RunEnd::Failed { .. }), "{how:?}");
         assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_stop_that_came_before_the_command_began_ends_it_too() {
+        let (_dir, cx) = cx();
+        cx.cancel.cancel();
+        let start = Instant::now();
+        let (how, _) = shell(&cx, &json!({"run": "sleep 30"}));
+        assert_eq!(how, RunEnd::Stopped);
+        assert!(start.elapsed() < STOP_WAIT * 2, "{:?}", start.elapsed());
     }
 
     /// Git's bash on Windows has no group for the stand-in to end; `keep` itself asks Windows.

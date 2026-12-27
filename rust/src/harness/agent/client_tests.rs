@@ -364,21 +364,21 @@ mod child {
     #[tokio::test]
     async fn a_real_child_answers_initialize_over_its_pipes() {
         let reply = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}"#;
-        let mut command = launch(
+        let command = launch(
             &format!("read line; echo '{reply}'; sleep 5"),
             vec![],
             vec![],
         )
         .command();
-        let mut client = Client::new(Transport::spawn(&mut command).unwrap());
+        let mut client = Client::new(Transport::spawn(command).unwrap());
         let info = client.initialize().await.unwrap();
         assert!(info.skills.has(Skills::LOAD));
     }
 
     #[tokio::test]
     async fn a_child_that_exits_is_died_with_its_stderr() {
-        let mut command = launch("echo boom >&2; exit 3", vec![], vec![]).command();
-        let mut client = Client::new(Transport::spawn(&mut command).unwrap());
+        let command = launch("echo boom >&2; exit 3", vec![], vec![]).command();
+        let mut client = Client::new(Transport::spawn(command).unwrap());
         match client.initialize().await {
             Err(AcpError::Died(why)) => assert!(why.contains("boom"), "{why}"),
             other => panic!("{other:?}"),
@@ -392,13 +392,13 @@ mod child {
             std::ffi::OsString::from("PATH"),
             std::ffi::OsString::from("/usr/bin:/bin"),
         )];
-        let mut command = launch(
+        let command = launch(
             script,
             vec![("ZC_TEST_ROOT".to_owned(), "/login/root".to_owned())],
             shell,
         )
         .command();
-        let mut client = Client::new(Transport::spawn(&mut command).unwrap());
+        let mut client = Client::new(Transport::spawn(command).unwrap());
         assert_eq!(
             client.initialize().await,
             Err(AcpError::Rpc {
@@ -413,8 +413,8 @@ mod child {
         let dir = tempfile::tempdir().unwrap();
         let pid = dir.path().join("pid");
         let script = format!("echo $$ >'{}'; trap '' TERM; sleep 60", pid.display());
-        let mut command = launch(&script, vec![], vec![]).command();
-        let client = Client::new(Transport::spawn(&mut command).unwrap());
+        let command = launch(&script, vec![], vec![]).command();
+        let client = Client::new(Transport::spawn(command).unwrap());
         let started = std::time::Instant::now();
         drop(client);
         let alive = || {
@@ -441,7 +441,7 @@ mod child {
 
     #[test]
     fn a_missing_program_is_an_error_not_a_hang() {
-        let mut command = Launch {
+        let command = Launch {
             program: PathBuf::from("/nonexistent/agent"),
             args: vec![],
             shell: vec![],
@@ -449,6 +449,6 @@ mod child {
             cwd: PathBuf::from("/"),
         }
         .command();
-        assert!(Transport::spawn(&mut command).is_err());
+        assert!(Transport::spawn(command).is_err());
     }
 }

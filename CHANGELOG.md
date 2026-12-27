@@ -35,6 +35,11 @@ The program, its folder, its variables, its services and its extension are calle
   a share of the drive. WSL gives each distribution a disk of a terabyte whatever the drive holds, and Windows stops
   when its drive is full. The daemon in there listens on port 34318: Windows passes 34317 on to Linux, and the one in
   Linux answered in place of Windows' own. An installer that leaves no cdeck there is an error with its reason.
+- `cdeck run` returns when the work is over. It came back at the end of the first turn, even where that turn had only
+  handed work to members or set a wake, and in a container that end took them with it.
+- Native waits for nothing on a thread. A command, a hook, an MCP server, a web page, a question and a member's answer are
+  awaited side by side, and a stop reaches each of them at once, also one that comes before the command has begun. The
+  sessions' processes, the daemon that looks after them and the other harnesses that it speaks to work the same way.
 - Native's own text holds the rules of good work in eight lines: the request's exact words, which reading counts where
   there are two, neighbours read first, public names kept, new things put where callers look already, a few short
   tests in the request's words. They were told in up to ten pieces of 2,000 tokens each when their subject came up;

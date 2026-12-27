@@ -10,9 +10,11 @@ mod placed;
 pub mod projects;
 pub mod removal;
 mod reports;
+mod resume;
 pub mod shelf;
 #[cfg(test)]
 pub mod testkit;
+mod workers;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
@@ -21,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use futures_util::future::BoxFuture;
 use futures_util::stream::Stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -37,34 +40,25 @@ use crate::model::registry::Registry;
 use crate::native::team::Brief;
 use crate::native::tools::look::media_type;
 use crate::session::container::{self, Room};
-use crate::session::event::{Author, Body, Fault, Opened, TurnEnd};
+use crate::session::event::{Author, Body, Fault, Opened};
 use crate::session::ids::{AskId, ItemId, OrderId, PileId, SessionId};
-use crate::session::journal::Journal;
 use crate::session::log::{self, LogError, Tail, Writer};
 use crate::session::options;
 use crate::session::order::{Order, Refused, What};
 use crate::session::pile::{INLINE_MAX, Piles};
-use crate::session::reading::{Glance, Now, Reading as _, State, live};
+use crate::session::reading::{Glance, Now, Reading as _, State};
 use crate::session::worker::{self, Dial, Feed, HOLD, Orders, Queued, Settled, Work};
 use projects::Origin;
+pub use workers::spawn_worker;
 
 /// How long whoever gives an order waits to hear that it was taken.
 const TAKEN: Duration = Duration::from_secs(10);
 /// How often it is looked whether a worker is there for an order that waits.
 const LOOK: Duration = Duration::from_millis(250);
-/// How often it is looked whether a worker of an earlier daemon is still there.
-const LOOK_AFTER: Duration = Duration::from_secs(5);
 /// A line that says the stream is alive.
 const BEAT: Duration = Duration::from_secs(15);
-/// Starts in a row that added nothing to the log before a session is given up.
-const STARTS: u32 = 3;
-/// A child has answered: it is kept a moment, for a word that corrects it.
-const CHILD_IDLE_MS: u64 = 30_000;
-/// After a restart, sessions that were at work this long ago still go on.
-const GOES_ON: Duration = Duration::from_hours(7 * 24);
-
-/// Starts a worker, and returns when it has ended.
-pub type Spawn = dyn Fn(&SessionId, &Dial) -> io::Result<()> + Send + Sync;
+/// Starts a worker, and is done when it has ended.
+pub type Spawn = dyn Fn(SessionId, Dial) -> BoxFuture<'static, io::Result<()>> + Send + Sync;
 
 pub struct Sessions {
     home: Home,
@@ -455,7 +449,7 @@ impl Sessions {
         let mut answer = line.give(by, send);
         let until = Instant::now() + TAKEN;
         while Instant::now() < until {
-            self.ensure_worker(id, &line);
+            self.want_worker(id, &line).await;
             match tokio::time::timeout(LOOK, &mut answer).await {
                 Ok(Ok(taken)) => return Ok(Some(taken)),
                 Ok(Err(_)) => {
@@ -467,119 +461,6 @@ impl Sessions {
             }
         }
         Ok(None)
-    }
-
-    /// Start a worker; one that got nowhere three times is given up.
-    fn start(self: &Arc<Self>, id: &SessionId, line: &Arc<Line>, starts: &mut Starts, dir: &Path) {
-        let size = std::fs::metadata(dir.join("log.jsonl")).map_or(0, |m| m.len());
-        starts.in_a_row = if starts.size == size {
-            starts.in_a_row + 1
-        } else {
-            1
-        };
-        starts.size = size;
-        if starts.in_a_row > STARTS {
-            self.give_up(id, line);
-            return;
-        }
-        starts.running = true;
-        starts.began = Some(Instant::now());
-        locked(&line.told).0.clear();
-        let (sessions, id, line) = (Arc::clone(self), id.clone(), Arc::clone(line));
-        std::thread::spawn(move || sessions.mind(&id, &line));
-    }
-
-    /// Run a worker to its end, and again while the session has something left to do.
-    fn mind(self: &Arc<Self>, id: &SessionId, line: &Arc<Line>) {
-        let dial = Dial {
-            daemon: String::new(),
-            socket: None,
-            ticket: self.ticket(id),
-            place: Place::Headless,
-            idle_ms: self.is_child(id).then_some(CHILD_IDLE_MS),
-        };
-        let ended = (self.spawn)(id, &dial);
-        if let Err(error) = &ended {
-            tracing::error!(session = %id, %error, "a worker did not end well");
-        }
-        locked(&line.starts).running = false;
-        line.grew.send_modify(|_| {});
-        (self.changed)(json!({ "kind": "session", "id": id }));
-        let waits = !locked(&line.queue).waiting.is_empty();
-        if waits || (ended.is_err() && self.has_work(id)) {
-            self.ensure_worker(id, line);
-        }
-        // Whatever it did not say itself while it was there.
-        self.report(id);
-    }
-
-    /// Whether a turn is under way or a wake is to come, by the log. A session that broke off
-    /// where a person sat is theirs to go on with.
-    fn has_work(&self, id: &SessionId) -> bool {
-        if log::dir_of(&self.home, id).is_ok_and(|dir| log::was_left(&dir)) {
-            return false;
-        }
-        let Ok(events) = log::read(&self.home, id, 0) else {
-            return false;
-        };
-        let glance = Glance::of(live(&events));
-        !glance.is_closed() && (!glance.unanswered().is_empty() || !glance.laters().is_empty())
-    }
-
-    /// Nothing starts for this session: say so in its log, and to whoever waits.
-    fn give_up(&self, id: &SessionId, line: &Line) {
-        tracing::error!(session = %id, "three workers in a row got nowhere");
-        locked(&line.queue).waiting.clear();
-        if let Ok(journal) = Journal::resume(&self.home, id) {
-            let fault =
-                Fault::new("The session's process ended three times without getting anywhere.")
-                    .with_next("`cdeck router status` names the log that says why.");
-            let _ = journal.end(None, TurnEnd::Failed(fault));
-        }
-        line.grew.send_modify(|_| {});
-    }
-
-    /// After the daemon started: sessions that were in the middle of something go on. Workers of
-    /// the daemon before this one are still at work; those are looked after until they end.
-    pub fn resume(self: &Arc<Self>) {
-        self.tidy();
-        let mut others = Vec::new();
-        let Ok(dirs) = std::fs::read_dir(self.home.sessions()) else {
-            return;
-        };
-        for dir in dirs.flatten() {
-            let recent = std::fs::metadata(dir.path().join("log.jsonl"))
-                .and_then(|m| m.modified())
-                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < GOES_ON));
-            let Some(id) = dir.file_name().to_str().map(SessionId::from) else {
-                continue;
-            };
-            if log::is_live(&dir.path()) {
-                others.push(id);
-            } else if recent {
-                self.go_on(&id);
-                self.report(&id);
-            }
-        }
-        while !others.is_empty() {
-            std::thread::sleep(LOOK_AFTER);
-            others.retain(|id| {
-                let live = log::dir_of(&self.home, id).is_ok_and(|dir| log::is_live(&dir));
-                if !live {
-                    self.go_on(id);
-                    self.report(id);
-                }
-                live
-            });
-        }
-    }
-
-    fn go_on(self: &Arc<Self>, id: &SessionId) {
-        if self.has_work(id) {
-            tracing::info!(session = %id, "goes on");
-            let line = self.line(id);
-            self.ensure_worker(id, &line);
-        }
     }
 
     /// A worker asks for orders and says what became of those it had.
@@ -858,35 +739,6 @@ fn part(from: Option<u64>, to: Option<u64>, len: u64) -> (u64, usize) {
         (None, Some(last)) => (len.saturating_sub(last), size(last)),
         _ => (0, PILE_PIECE),
     }
-}
-
-/// How the daemon starts a worker: this program again, in a process group of its own, so that
-/// the end of the daemon is not its end.
-pub fn spawn_worker(daemon: String, program: std::path::PathBuf) -> Box<Spawn> {
-    Box::new(move |id, dial| {
-        use std::io::Write as _;
-        let mut command = std::process::Command::new(&program);
-        command
-            .args(["session", id.as_str()])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        crate::native::keep::group::own(&mut command);
-        let mut child = command.spawn()?;
-        let dial = Dial {
-            daemon: daemon.clone(),
-            ..dial.clone()
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(serde_json::to_string(&dial)?.as_bytes())?;
-        }
-        let status = child.wait()?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!("it ended with {status}")))
-        }
-    })
 }
 
 /// What becomes of an order, as the API says it.

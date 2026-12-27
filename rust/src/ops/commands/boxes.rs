@@ -17,7 +17,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         .and_then(crate::model::spelling::real)
         .map_err(|error| CliError::internal(error.to_string()))?;
     let room = Room::of(&home, env, &cwd, None).map_err(CliError::usage)?;
-    let vars = crate::native::shell_env::whole(env);
+    let vars = crate::native::shell_env::whole_held(env);
     let rig = |room| Rig {
         home: &home,
         room,

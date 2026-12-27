@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::{Given, Sessions};
+use crate::model::pool::beside;
 use crate::native::team::{self, Answer};
 use crate::session::event::{Author, Body, Event, Opened};
 use crate::session::ids::{ItemId, OrderId, SessionId};
@@ -92,6 +93,6 @@ impl Sessions {
     /// The same beside everything else, since it reads two logs.
     pub(super) fn report_soon(self: &Arc<Self>, child: &SessionId) {
         let (sessions, child) = (Arc::clone(self), child.clone());
-        std::thread::spawn(move || sessions.report(&child));
+        beside(move || sessions.report(&child));
     }
 }

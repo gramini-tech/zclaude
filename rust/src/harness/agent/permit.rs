@@ -1,11 +1,12 @@
 //! What the agent asks for, judged as our own tool calls are: a call's permission, a file read,
 //! a file written. The gate asks the person where it would for us; as that waits, it runs in a
-//! thread of its own, and what comes back is how the agent is to be answered.
+//! task of its own, and what comes back is how the agent is to be answered.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::model::pool::blocking;
 use crate::model::proc::sh_quote;
 use crate::native::files;
 use crate::native::gate::act::{self, Act, Kind};
@@ -143,34 +144,36 @@ impl Ask {
         })
     }
 
-    /// Judge it through the gate and do what is allowed. Blocking: the person may be asked.
-    pub fn judge(self, cx: &Cx) -> Result<Ruled, Done> {
+    /// Judge it through the gate, which may ask the person, and do what is allowed.
+    pub async fn judge(self, cx: &Cx) -> Result<Ruled, Done> {
         match self {
             Ask::Permission { call, acts } => {
-                cx.gate.foreign(&acts, Some(&call), cx)?;
+                cx.gate.foreign(acts, Some(&call), cx).await?;
                 Ok(Ruled::Permit { call })
             }
             Ask::Read { at, line, limit } => {
                 let call = CallId::fresh();
-                let read = read_act(&at);
                 cx.gate
-                    .foreign(std::slice::from_ref(&read), Some(&call), cx)?;
-                read_text(&at, line, limit)
+                    .foreign(vec![read_act(&at)], Some(&call), cx)
+                    .await?;
+                blocking(move || read_text(&at, line, limit)).await
             }
             Ask::Write { at, content } => {
                 let call = CallId::fresh();
                 let write = write_act(&at, &content);
-                cx.gate
-                    .foreign(std::slice::from_ref(&write), Some(&call), cx)?;
-                let text = files::Text::of(content.as_bytes())
-                    .ok_or_else(|| Done::failed(format!("{} is not text.", at.display())))?;
-                files::write(&at, &text.bytes()).map_err(|error| {
-                    Done::failed(format!("{} could not be written: {error}", at.display()))
-                })?;
-                Ok(Ruled::Written)
+                cx.gate.foreign(vec![write], Some(&call), cx).await?;
+                blocking(move || write_text(&at, &content)).await
             }
         }
     }
+}
+
+fn write_text(at: &Path, content: &str) -> Result<Ruled, Done> {
+    let text = files::Text::of(content.as_bytes())
+        .ok_or_else(|| Done::failed(format!("{} is not text.", at.display())))?;
+    files::write(at, &text.bytes())
+        .map_err(|error| Done::failed(format!("{} could not be written: {error}", at.display())))?;
+    Ok(Ruled::Written)
 }
 
 fn text<'a>(at: &'a Value, pointer: &str) -> Result<&'a str, ()> {

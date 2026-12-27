@@ -109,7 +109,7 @@ impl Asker {
     }
 
     async fn start(&self, wanted: Wanted) -> Result<PlanProgram, NoReply> {
-        let Some(reach) = self.reach.clone() else {
+        let Some(reach) = &self.reach else {
             let why = format!(
                 "There is nobody here to start the program of {}.",
                 wanted.plan
@@ -117,9 +117,8 @@ impl Asker {
             let fault = Fault::new(why).with_next("Start the session on another account.");
             return Err(NoReply::Failed(fault));
         };
-        tokio::task::spawn_blocking(move || PlanProgram::start(&reach, wanted))
+        PlanProgram::start(reach, wanted)
             .await
-            .unwrap_or_else(|error| Err(Fault::new(error.to_string())))
             .map_err(NoReply::Failed)
     }
 }

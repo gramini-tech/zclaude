@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::cancel::Cancel;
@@ -15,6 +16,7 @@ use super::gate::act::Act;
 use super::opinion::Past;
 use super::team::Team;
 use super::undo::Undo;
+use crate::model::pool::blocking;
 use crate::session::ask::Ask;
 use crate::session::block::Block;
 use crate::session::event::{RunEnd, Touched};
@@ -64,8 +66,9 @@ pub trait Tool: Sync {
     fn preview(&self, _: &Value, _: &Cx) -> Result<Vec<Block>, String> {
         Ok(vec![])
     }
-    /// Do it. Blocking: it runs on a thread of its own.
-    fn run(&self, input: &Value, cx: &Cx) -> Done;
+    /// Do it. Whatever it waits for is awaited, and what reads files or computes is done on the pool
+    /// ([`blocking`]), so that no call holds the session up.
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done>;
 }
 
 /// The furthest that a call may reach.
@@ -112,19 +115,36 @@ pub enum Answer {
 }
 
 impl Cx {
-    /// Ask, and stand still until there is an answer. Blocking, within the runtime.
-    pub fn hear(&self, ask: Ask) -> Result<Answer, LogError> {
-        let id = ask.id.clone();
-        let answer = tokio::runtime::Handle::current().block_on(async {
-            tokio::select! {
-                answer = self.journal.ask(ask) => Some(answer),
-                () = self.cancel.cancelled() => None,
-            }
-        });
-        match answer {
-            Some(answer) => Ok(answer?.map_or(Answer::Nobody, Answer::Given)),
-            None => self.journal.void(&id).map(|()| Answer::Stopped),
-        }
+    /// Do a whole call that only reads files and computes, beside the session.
+    pub fn whole<'a>(
+        &'a self,
+        input: &Value,
+        work: fn(&Value, &Self) -> Done,
+    ) -> BoxFuture<'a, Done> {
+        let input = input.clone();
+        Box::pin(self.blocking(move |cx| work(&input, cx)))
+    }
+
+    /// Do what only reads files and computes, beside the session.
+    pub async fn blocking<R: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Self) -> R + Send + 'static,
+    ) -> R {
+        let cx = self.clone();
+        blocking(move || work(&cx)).await
+    }
+}
+
+/// Ask, and wait until there is an answer.
+pub async fn hear(ask: Ask, cx: &Cx) -> Result<Answer, LogError> {
+    let id = ask.id.clone();
+    let answer = tokio::select! {
+        answer = cx.journal.ask(ask) => Some(answer),
+        () = cx.cancel.cancelled() => None,
+    };
+    match answer {
+        Some(answer) => Ok(answer?.map_or(Answer::Nobody, Answer::Given)),
+        None => cx.journal.void(&id).map(|()| Answer::Stopped),
     }
 }
 
@@ -185,6 +205,16 @@ impl Done {
         Self {
             how: RunEnd::Failed { exit: None },
             ..Self::ok(vec![Block::text(why)])
+        }
+    }
+
+    /// This, and then `next`, whose end is that of both.
+    #[must_use]
+    pub fn then(self, next: Self) -> Self {
+        Self {
+            shown: [self.shown, next.shown].concat(),
+            touched: [self.touched, next.touched].concat(),
+            ..next
         }
     }
 }
@@ -289,6 +319,17 @@ fn pile_file(cx: &Cx, path: &str) -> Option<PathBuf> {
 #[cfg(test)]
 pub(crate) mod testkit {
     use super::*;
+
+    /// Wait for `work` from a test that is not async itself, or has many calls of it.
+    pub fn held<T>(work: impl Future<Output = T>) -> T {
+        use tokio::runtime::{Handle, Runtime};
+        static OURS: std::sync::LazyLock<Runtime> =
+            std::sync::LazyLock::new(|| Runtime::new().unwrap());
+        match Handle::try_current() {
+            Ok(theirs) => tokio::task::block_in_place(|| theirs.block_on(work)),
+            Err(_) => OURS.block_on(work),
+        }
+    }
 
     /// Stands in for this program where a fence is put up by it or a command kept: runs the command,
     /// unfenced, with its errors apart from its output where it is spoken to. A program that it would

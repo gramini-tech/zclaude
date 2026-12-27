@@ -1,27 +1,23 @@
 //! `task`: children, for work that is independent of this session's own. One is started with what
 //! it is to bring about and how that will be shown, and its answer arrives by itself.
 
-use std::fmt::Write as _;
 use std::path::Path;
 
+use futures_util::future::BoxFuture;
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::{Cx, Done, Tool, Touch, resolve};
-use crate::model::roles::Role;
+use super::{Cx, Done, Tool, Touch};
 use crate::model::tiers::Tier;
 use crate::native::gate::act::Act;
-use crate::native::opinion::{claims, rules::Book};
-use crate::native::team::{self, Brief, MOST, READER, Start};
+use crate::native::team::{self, Brief, Start};
 use crate::session::block::Block;
-use crate::session::event::{Author, Body, Event};
-use crate::session::handoff::{last_within, numbered, said_until};
+use crate::session::event::{Author, Body};
 use crate::session::ids::SessionId;
-use crate::session::options::MODE;
 use crate::session::reading::{OUTCOME, live};
 
-/// How much of the person's words goes along with a child's brief, in bytes.
-const ASKED: usize = 8_000;
+mod brief;
+use brief::prepared;
 
 pub struct Task;
 
@@ -126,88 +122,31 @@ impl Tool for Task {
         acts
     }
 
-    fn run(&self, input: &Value, cx: &Cx) -> Done {
-        let done = match serde_json::from_value(input.clone()) {
-            Ok(Input::Start(child)) => start(child, cx),
-            Ok(Input::Tell { id, text }) => tell(&id, &text, cx),
-            Ok(Input::Answer { question, text }) => answer(&question, &text, cx),
-            Ok(Input::Stop { id }) => stop(&id, cx),
-            Err(error) => Err(format!("Give `start`, `tell`, `answer` or `stop`: {error}")),
-        };
-        done.map_or_else(Done::failed, |said| Done::ok(vec![Block::text(said)]))
+    fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
+        let done = led(input, cx);
+        Box::pin(async move {
+            let done = done.await;
+            done.map_or_else(Done::failed, |said| Done::ok(vec![Block::text(said)]))
+        })
     }
 }
 
-fn start(mut child: Child, cx: &Cx) -> Result<String, String> {
-    let tier = may_start(&child, cx)?;
-    match child.role.as_deref() {
-        None => {}
-        Some(READER) => read_all(&mut child, cx)?,
-        Some(name) => {
-            if let Some(text) = role(name, cx)? {
-                let _ = write!(child.brief, "\n\nYour role:\n{text}");
-            }
-        }
-    }
-    let id = SessionId::fresh();
-    let events = cx.journal.events().map_err(|error| error.to_string())?;
-    let events = live(&events);
-    if let Some(why) = team::in_the_way(&events, &id, Some(&child.paths), &cx.cwd) {
-        return Err(format!(
-            "It was not started: {why}. Give this one other paths, or start it when that one has answered."
-        ));
-    }
-    let mut words = child.words();
-    if !child.paths.is_empty() {
-        words.push_str(&asked(&events));
-    }
-    let start = Start {
-        id,
-        tier: tier.map(|tier| tier.to_string()),
-        // It may do what this session may, as it is now.
-        set: Map::from_iter([(MODE.to_owned(), json!(cx.gate.mode().word()))]),
-        brief: child.into(),
-    };
-    send(&start, &words, cx)
-}
-
-/// The tier named for a child that this session may start as it is asked for, or what is in the way.
-fn may_start(child: &Child, cx: &Cx) -> Result<Option<Tier>, String> {
-    if cx.journal.opened().parent.is_some() {
-        return Err("A child starts no children: do the work yourself.".to_owned());
-    }
-    let given = [
-        ("outcome", &child.outcome),
-        ("evidence", &child.evidence),
-        ("brief", &child.brief),
-    ];
-    if let Some((name, _)) = given.iter().find(|(_, text)| text.trim().is_empty()) {
-        return Err(format!("`{name}` is empty."));
-    }
-    let at_work = cx.journal.children_at_work().len();
-    if at_work >= MOST {
-        return Err(format!(
-            "{at_work} children are at work, which is the most there may be. Do something yourself, or end your turn: you go on when they have answered."
-        ));
-    }
-    let is_outside = |path: &&String| {
-        let at = crate::native::gate::act::real(&resolve(&cx.cwd, path));
-        !cx.gate.laws().fence.may_write(&at)
-    };
-    if let Some(path) = child.paths.iter().find(is_outside) {
-        return Err(format!(
-            "{path} is outside the project, so no child changes it."
-        ));
-    }
-    match child.tier.as_deref() {
-        None => Ok(None),
-        Some(tier) => Tier::parse(tier)
-            .map(Some)
-            .ok_or_else(|| "`tier` is T1 to T5.".to_owned()),
+async fn led(input: &Value, cx: &Cx) -> Result<String, String> {
+    match serde_json::from_value(input.clone()) {
+        Ok(Input::Start(child)) => start(child, cx).await,
+        Ok(Input::Tell { id, text }) => tell(&id, &text, cx).await,
+        Ok(Input::Answer { question, text }) => answer(&question, &text, cx).await,
+        Ok(Input::Stop { id }) => stop(&id, cx).await,
+        Err(error) => Err(format!("Give `start`, `tell`, `answer` or `stop`: {error}")),
     }
 }
 
-fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
+async fn start(child: Child, cx: &Cx) -> Result<String, String> {
+    let (start, words) = cx.blocking(move |cx| prepared(child, cx)).await?;
+    send(&start, &words, cx).await
+}
+
+async fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
     // First here: an answer finds somebody who waits for it.
     let value = json!({
         "outcome": start.brief.outcome,
@@ -217,7 +156,7 @@ fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
     let told = crate::native::facts::tell(&team::key(&start.id), value, String::new(), None);
     cx.journal.append(told).map_err(|error| error.to_string())?;
     let me = &cx.journal.opened().id;
-    let sent = tokio::runtime::Handle::current().block_on(cx.team.start(me, start, words));
+    let sent = cx.team.start(me, start, words).await;
     match sent {
         Ok(placed) => Ok(format!("The child {} is at work{}.", start.id, at(&placed))),
         Err(why) => {
@@ -239,58 +178,6 @@ fn at(placed: &Value) -> String {
     format!(" at {tier} ({why}){up}")
 }
 
-/// What the person has asked for here, the last of it: a brief leaves out what its writer did not
-/// think of, and a limit that the person set holds for whoever changes files for them.
-fn asked(events: &[&Event]) -> String {
-    let all = said_until(events, u64::MAX);
-    let said = last_within(&all, ASKED);
-    if said.is_empty() {
-        return String::new();
-    }
-    let before = if said.len() == all.len() {
-        ""
-    } else {
-        ", without the oldest"
-    };
-    format!(
-        "\n\nWhat the user said to the session that started you{before}. Your work is the outcome above and nothing more of this; the limits in it hold for you too:\n\n{}",
-        numbered(said)
-    )
-}
-
-/// What is written for a role; `None` for a kind of work, which says no more than its name.
-fn role(name: &str, cx: &Cx) -> Result<Option<String>, String> {
-    let roles = cx.more.roles();
-    if let Some(role) = roles.iter().find(|role| role.name == name) {
-        return role.text().map(Some).map_err(|error| error.to_string());
-    }
-    let kinds = Role::ALL.into_iter().filter(|role| !role.runs_sessions());
-    let kinds: Vec<&str> = kinds.map(Role::as_str).collect();
-    if kinds.contains(&name) {
-        return Ok(None);
-    }
-    let names: Vec<&str> = roles.iter().map(|role| role.name.as_str()).collect();
-    Err(format!(
-        "There is no role {name:?}. There is {}.",
-        [&[READER], kinds.as_slice(), names.as_slice()]
-            .concat()
-            .join(", ")
-    ))
-}
-
-/// The brief of a reader: what was changed, what was asked, and the rules.
-fn read_all(child: &mut Child, cx: &Cx) -> Result<(), String> {
-    let book = Book::read(&cx.gate.laws().places);
-    let whole = cx
-        .past
-        .with(cx, |work| claims::reader_brief(work, 0, &book));
-    let whole = whole.map_err(|error| error.to_string())?;
-    let whole = whole.ok_or("Nothing was changed, so there is nothing to judge.")?;
-    child.brief = format!("{}\n\n{whole}", child.brief.trim());
-    child.paths.clear();
-    Ok(())
-}
-
 fn known(id: &str, cx: &Cx) -> Result<SessionId, String> {
     let id = SessionId::from(id.trim());
     if cx.journal.has_child(&id) {
@@ -300,15 +187,16 @@ fn known(id: &str, cx: &Cx) -> Result<SessionId, String> {
     }
 }
 
-fn tell(id: &str, text: &str, cx: &Cx) -> Result<String, String> {
+async fn tell(id: &str, text: &str, cx: &Cx) -> Result<String, String> {
     let id = known(id, cx)?;
     lead(&id, text, cx, |me| cx.team.say(me, &id, text))
+        .await
         .map_err(|why| format!("It was not told: {why}."))?;
     Ok(format!("{id} is told, and answers when it is done."))
 }
 
 /// Answer a question of a child, by the name it was passed on under: one may have asked several.
-fn answer(question: &str, text: &str, cx: &Cx) -> Result<String, String> {
+async fn answer(question: &str, text: &str, cx: &Cx) -> Result<String, String> {
     let question = question.trim();
     let events = cx.journal.events().map_err(|error| error.to_string())?;
     let asked = events.iter().find_map(|event| match &event.body {
@@ -322,12 +210,13 @@ fn answer(question: &str, text: &str, cx: &Cx) -> Result<String, String> {
     });
     let (id, asked) = asked.ok_or_else(|| format!("No child has asked you {question}."))?;
     lead(&id, text, cx, |me| cx.team.answer(me, &id, &asked, text))
+        .await
         .map_err(|why| format!("It was not answered: {why}."))?;
     Ok(format!("{id} has your answer and goes on."))
 }
 
 /// Send `words` to a child, which is at work from then on.
-fn lead<'a, F>(
+async fn lead<'a, F>(
     id: &SessionId,
     words: &str,
     cx: &'a Cx,
@@ -347,21 +236,21 @@ where
         let told = crate::native::facts::tell(&team::key(id), value, String::new(), None);
         cx.journal.append(told).map_err(|error| error.to_string())?;
     }
-    let sent = tokio::runtime::Handle::current().block_on(order(&cx.journal.opened().id));
+    let sent = order(&cx.journal.opened().id).await;
     if sent.is_err() && !was_at_work {
         let _ = team::call_off(&cx.journal, id, "");
     }
     sent
 }
 
-fn stop(id: &str, cx: &Cx) -> Result<String, String> {
+async fn stop(id: &str, cx: &Cx) -> Result<String, String> {
     let id = known(id, cx)?;
     if !cx.journal.children_at_work().contains(&id) {
         return Ok(format!("{id} is not at work."));
     }
     team::call_off(&cx.journal, &id, "").map_err(|error| error.to_string())?;
     let me = &cx.journal.opened().id;
-    let stopped = tokio::runtime::Handle::current().block_on(cx.team.stop(me, &id));
+    let stopped = cx.team.stop(me, &id).await;
     stopped
         .map_err(|why| format!("Nobody waits for it any more, but it was not stopped: {why}."))?;
     Ok(format!("{id} is stopped. What it changed stays."))

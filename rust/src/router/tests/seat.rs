@@ -103,7 +103,7 @@ impl World {
         let env = Env::from_pairs([("HOME", person)]);
         let seat = Seat::new(home, &env, "/bin/cdeck".as_ref(), "claude").unwrap();
         self.at = seat.var().1;
-        self.taken = Some(seat.take(Arc::<Window>::clone(&self.window)).unwrap());
+        self.taken = Some(seat.take(Arc::<Window>::clone(&self.window)));
     }
 
     async fn leave(&mut self) {
@@ -491,7 +491,7 @@ async fn a_window_that_broke_off_is_shown_as_that_and_nobody_goes_on_for_the_per
     let place = log.dir().join("place");
     drop(log);
     std::fs::write(place, "\"terminal\"").unwrap();
-    machine.sessions.resume();
+    tokio::spawn(Arc::clone(&machine.sessions).resume());
     tokio::time::sleep(Duration::from_millis(300)).await;
     let path = format!("sessions/{UUID}");
     let (_, shown) = machine.call("GET", &path, TOKEN, &Value::Null).await;
