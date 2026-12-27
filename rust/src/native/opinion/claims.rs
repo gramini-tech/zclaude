@@ -21,8 +21,10 @@ use crate::session::event::{Author, Body, ListChange, RunEnd, Was};
 
 /// The smallest tier: the question is small.
 pub const TIER: &str = "T4";
-/// How long the turn waits for the answer: the work is done, and the check is not worth more.
-pub const LIMIT: Duration = Duration::from_secs(45);
+/// How long the turn waits for the answer: the work is done, and the check is not worth more. Of 63
+/// that Anthropic's small model answered (27 Dec 2026) half took 10 s and nine in ten 16 s; one's own
+/// server took all of 45 s, and every turn's end with it.
+pub const LIMIT: Duration = Duration::from_secs(20);
 /// It is to compare, not to ponder: left to itself a small model thinks past any limit.
 pub const EFFORT: &str = "low";
 /// Room for its thoughts too, which count.

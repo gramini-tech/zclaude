@@ -169,12 +169,16 @@ pub fn request(work: &Work<'_>, goal: &Goal) -> Value {
     })
 }
 
+/// How long one look may take. The session goes on or stops by it, so it gets more time than the
+/// check of a message.
+const LOOK: Duration = Duration::from_secs(45);
+
 /// Have a [`request`] answered.
 pub async fn judge(asker: &Asker, request: &Value, cancel: &Cancel) -> Look {
     let stronger = stronger(request);
     for request in [request, &stronger] {
         let look = asker.once(WHY, request, cancel);
-        match tokio::time::timeout(claims::LIMIT, look).await {
+        match tokio::time::timeout(LOOK, look).await {
             Ok(Ok(reply)) => return found(&json!({ "content": reply.parts })),
             Ok(Err(no)) => {
                 tracing::warn!(?no, "the goal was not looked at");
