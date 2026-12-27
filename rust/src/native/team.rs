@@ -14,9 +14,10 @@ pub use self::way::Team;
 use super::gate::act::real;
 use super::opinion::{claims, is_scratch, steps};
 use crate::model::paths::Home;
+use crate::session::account::Account;
 use crate::session::ask::{Ask, FieldKind, Stops, Want};
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Body, Event, Opened, Part, RunEnd, TurnEnd};
+use crate::session::event::{Body, Event, Opened, RunEnd, TurnEnd};
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
@@ -106,7 +107,7 @@ fn ended(id: &SessionId, how: &TurnEnd) -> String {
 
 /// Its own words at the end, or that there are none where it says that it is done.
 fn words(turn: &[&Event], how: &TurnEnd, brief: Option<&Brief>, cwd: &Path) -> Option<String> {
-    let said = last_words(turn);
+    let said = Account::of(turn.iter().copied()).text();
     if said.is_empty() {
         return (*how == TurnEnd::Done).then(|| SILENT.to_owned());
     }
@@ -199,21 +200,6 @@ fn question(child: &SessionId, ask: &Ask) -> String {
     let name = ItemId::of_question(child, &ask.id);
     lines.push(format!("The user sees this question too, and the first answer counts. If their words to you or the work settle it, give the answer with `task` {{\"answer\": {{\"question\": \"{name}\", \"text\": ...}}}}. If only they can decide, leave it to them."));
     lines.join("\n")
-}
-
-fn last_words(turn: &[&Event]) -> String {
-    let words = turn.iter().rev().find_map(|event| match &event.body {
-        Body::Replied { parts, .. } => {
-            let texts = parts.iter().filter_map(|part| match part {
-                Part::Text { text } => Some(text.trim()),
-                _ => None,
-            });
-            let text = texts.collect::<Vec<_>>().join("\n");
-            (!text.is_empty()).then_some(text)
-        }
-        _ => None,
-    });
-    words.unwrap_or_default()
 }
 
 /// What a reader found, without what it could not quote.

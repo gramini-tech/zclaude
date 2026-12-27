@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::input::one_or_many;
 use super::{Cx, Done, Tool, Touch};
 use crate::native::gate::act::Act;
 use crate::native::opinion::{Shows, Step, Work, is_prose, is_scratch};
@@ -21,7 +22,8 @@ pub struct List;
 struct Input {
     #[serde(default, deserialize_with = "one_or_many")]
     add: Vec<Add>,
-    close: Option<Close>,
+    #[serde(default, deserialize_with = "one_or_many")]
+    close: Vec<Close>,
     #[serde(rename = "drop")]
     dropped: Option<Drop1>,
     note: Option<Note>,
@@ -57,28 +59,13 @@ struct Note {
     when: Option<String>,
 }
 
-/// One ask, or a list of them.
-fn one_or_many<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Add>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Either {
-        Many(Vec<Add>),
-        One(Add),
-    }
-    Ok(match Option::<Either>::deserialize(from)? {
-        None => vec![],
-        Some(Either::Many(all)) => all,
-        Some(Either::One(one)) => vec![one],
-    })
-}
-
 impl Tool for List {
     fn name(&self) -> &'static str {
         "list"
     }
 
     fn about(&self) -> &'static str {
-        "The list of what was asked and is open. `add` every ask of a message as it arrives, a question with `question: true`: only an answer closes it. `close` an item with `evidence`, the command that showed it works, as you ran it (or the word `answer` for a question, in the reply that answers it); it must have succeeded after the last change to the files, and the item gets the level that it shows: compiles, checked, ran, observed, released. `drop` needs `owner_words`, what the user wrote that drops it. `note` keeps something to remember, with `when` it matters."
+        "The list of what was asked and is open. `add` every ask of a message as it arrives, a question with `question: true`: only an answer closes it. `close` items, all in one call, each with `evidence`, the command that showed it works, as you ran it (or the word `answer` for a question, in the reply that answers it); it must have succeeded after the last change to the files, and the item gets the level that it shows: compiles, checked, ran, observed, released. `drop` needs `owner_words`, what the user wrote that drops it. `note` keeps something to remember, with `when` it matters."
     }
 
     fn input(&self) -> Value {
@@ -89,11 +76,11 @@ impl Tool for List {
                     "type": "object", "required": ["text"],
                     "properties": { "text": { "type": "string" }, "question": { "type": "boolean" } }
                 } },
-                "close": { "type": "object", "required": ["item", "evidence"], "properties": {
+                "close": { "type": "array", "items": { "type": "object", "required": ["item", "evidence"], "properties": {
                     "item": { "type": "string" },
                     "evidence": { "type": "string", "description": "The command as it was run, the number of its output (#12), or `answer`" },
                     "level": { "type": "string", "enum": ["compiles", "checked", "ran", "observed", "released"] }
-                } },
+                } } },
                 "drop": { "type": "object", "required": ["item", "owner_words"], "properties": {
                     "item": { "type": "string" }, "owner_words": { "type": "string" }
                 } },
@@ -119,7 +106,7 @@ impl Tool for List {
             Err(error) => return Done::failed(format!("Nothing was listed: {error}")),
         };
         if input.add.is_empty()
-            && input.close.is_none()
+            && input.close.is_empty()
             && input.dropped.is_none()
             && input.note.is_none()
         {
@@ -144,8 +131,16 @@ fn change(input: &Input, cx: &Cx, said: &mut Vec<String>) -> Result<(), String> 
     for add in &input.add {
         said.push(added(add, cx)?);
     }
-    if let Some(close) = &input.close {
-        said.push(closed(close, cx)?);
+    // One that stays open says why and holds up none of the others.
+    let mut open = Vec::new();
+    for close in &input.close {
+        match closed(close, cx) {
+            Ok(done) => said.push(done),
+            Err(why) => open.push(why),
+        }
+    }
+    if !open.is_empty() {
+        return Err(open.join("\n"));
     }
     if let Some(dropped) = &input.dropped {
         said.push(drop_item(dropped, cx)?);
@@ -241,17 +236,26 @@ fn closed(close: &Close, cx: &Cx) -> Result<String, String> {
         ));
     }
     let is_answered = evidence == "answer" || item.text.contains('?');
-    let (evidence, level) = if item.question && is_answered {
+    let (evidence, shown) = if item.question && is_answered {
         judged(cx, |work| answered(work, &id))?
     } else {
-        judged(cx, |work| shown_by(work, evidence, close.level))?
+        judged(cx, |work| shown_by(work, evidence))?
     };
+    // A lower claim is taken, a higher one is not.
+    let level = close.level.map_or(shown, |claimed| claimed.min(shown));
     let body = Body::Listed {
         item: id.clone(),
         change: ListChange::Close { evidence, level },
     };
     write(cx, body)?;
-    Ok(format!("Closed {id} as {}.", word(level)))
+    let higher = close.level.filter(|claimed| *claimed > shown);
+    let higher =
+        higher.map(|claimed| format!(" That shows no more than this, not `{}`.", word(claimed)));
+    Ok(format!(
+        "Closed {id} as {}.{}",
+        word(level),
+        higher.unwrap_or_default()
+    ))
 }
 
 const fn word(level: Level) -> &'static str {
@@ -321,11 +325,7 @@ fn changes_code<'a>(step: &Step<'a>) -> Vec<&'a str> {
 }
 
 /// The call `evidence` names, and the level it shows. The error says what is missing.
-fn shown_by(
-    work: &Work<'_>,
-    evidence: &str,
-    claimed: Option<Level>,
-) -> Result<(CallId, Level), String> {
+fn shown_by(work: &Work<'_>, evidence: &str) -> Result<(CallId, Level), String> {
     let steps = work.steps();
     // `#21: the tests, exit 0; red before in #4` names two outputs, and the newest is what shows it.
     let numbered = || {
@@ -382,21 +382,11 @@ fn shown_by(
         .iter()
         .take(at)
         .any(|s| *s.how == RunEnd::Ok && s.shows() >= Some(Shows::Run));
-    let Some(mut level) = level_of(step, ran_before) else {
+    let Some(level) = level_of(step, ran_before) else {
         return Err(format!(
             "{evidence} only reads, and nothing ran before it whose effect it could show: build, test or run it."
         ));
     };
-    if let Some(claimed) = claimed {
-        if claimed > level {
-            return Err(format!(
-                "{evidence} shows `{}` at most, not `{}`.",
-                word(level),
-                word(claimed)
-            ));
-        }
-        level = claimed;
-    }
     Ok((step.id.clone(), level))
 }
 
@@ -620,8 +610,10 @@ mod tests {
             &cx,
             &json!({"close": {"item": "i1", "evidence": "build", "level": "ran"}}),
         );
-        assert!(!ok && out.contains("shows `compiles` at most"), "{out}");
-        assert!(close(&cx, "i1", "build").1.contains("as compiles"));
+        assert!(
+            ok && out.contains("Closed i1 as compiles. That shows no more than this, not `ran`."),
+            "{out}"
+        );
         command(&cx, "lint", "cargo clippy", true);
         assert!(close(&cx, "i2", "lint").1.contains("as checked"));
         command(&cx, "run", "./target/debug/app --once", true);
@@ -674,6 +666,42 @@ mod tests {
         assert!(ok && out.contains("Closed i4 as checked."), "{out}");
         let (ok, out) = close(&cx, "i1", "npm test in #22");
         assert!(!ok, "{out}");
+    }
+
+    #[test]
+    fn several_close_in_one_call_and_a_command_is_known_by_its_beginning() {
+        let (_dir, cx) = cx();
+        list(
+            &cx,
+            &json!({"add": ["parse dates", "and times", "and zones"]}),
+        );
+        command(
+            &cx,
+            "t",
+            "cargo clippy --locked -p dates -- -D warnings",
+            true,
+        );
+        let (ok, out) = list(
+            &cx,
+            &json!({"close": [
+                {"item": "i1", "evidence": "cargo clippy --locked -p dates .."},
+                {"item": "i2", "evidence": "nothing that was run"},
+                {"item": "i3", "evidence": "cargo clippy --locked"}
+            ]}),
+        );
+        assert!(
+            !ok && out.contains("No command `nothing that was run`"),
+            "{out}"
+        );
+        assert!(
+            out.contains("Closed i1 as checked.") && out.contains("Closed i3 as checked."),
+            "one that stays open holds up no other: {out}"
+        );
+        assert_eq!(cx.journal.now().open, 1);
+        assert!(
+            !close(&cx, "i2", "cargo clippy").0,
+            "too short to be this one"
+        );
     }
 
     #[test]

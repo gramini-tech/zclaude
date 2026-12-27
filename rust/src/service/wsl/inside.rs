@@ -8,6 +8,9 @@ use super::windows::Windows;
 use crate::model::cli::CliError;
 use crate::service::manager::Ran;
 
+/// What helps where the installer ran and left no cdeck: it takes the published release.
+const NOT_PUT: &str = "Is this version published? Else copy its Linux binary to ~/.cdeck/bin/cdeck in there, make it executable and run this again.";
+
 pub struct Inside<'a> {
     pub side: &'a Windows<'a>,
     pub name: &'a str,
@@ -97,6 +100,23 @@ impl Inside<'_> {
         }
     }
 
+    /// The installer may end well and leave no cdeck: it takes what is published.
+    fn put_cdeck(&self) -> Result<Facts, CliError> {
+        let name = self.name;
+        (self.side.tell)(&format!("Installing cdeck in {name}..."));
+        let ran = self.script(false, &look::installer());
+        let facts = self.facts()?;
+        if ran.ok && facts.cdeck.is_some() {
+            return Ok(facts);
+        }
+        let error = failed(&format!("cdeck could not be installed in {name}."), &ran);
+        Err(if ran.ok {
+            error.with_hint(NOT_PUT)
+        } else {
+            error
+        })
+    }
+
     /// Put in what is missing: the programs, cdeck, and leave to run with nobody signed in there.
     pub fn fill(&self, mut facts: Facts, notes: &mut Vec<String>) -> Result<Facts, CliError> {
         let name = self.name;
@@ -142,16 +162,8 @@ impl Inside<'_> {
             }
         }
         if facts.cdeck.is_none() {
-            (self.side.tell)(&format!("Installing cdeck in {name}..."));
-            let ran = self.script(false, &look::installer());
-            if !ran.ok {
-                return Err(failed(
-                    &format!("cdeck could not be installed in {name}."),
-                    &ran,
-                ));
-            }
-        }
-        if !missing.is_empty() || facts.cdeck.is_none() {
+            facts = self.put_cdeck()?;
+        } else if !missing.is_empty() {
             facts = self.facts()?;
         }
         Ok(facts)

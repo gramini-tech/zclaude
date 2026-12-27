@@ -309,6 +309,21 @@ fn a_machine_without_a_distribution_gets_one() {
 }
 
 #[test]
+fn an_installer_that_leaves_no_cdeck_is_no_success() {
+    let (fake, folder) = machine();
+    // As it was on a machine where the newest published release still had another name.
+    fake.answer(
+        &["-d Debian --exec sh -s"],
+        Fake::ok(&FIT.replace("cdeck=cdeck 9.9.9\n", "")),
+    );
+    let error = hint(&bring(&fake, folder.path(), None, false).unwrap_err());
+    assert!(
+        error.contains("could not be installed in Debian") && error.contains("published"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_distribution_without_systemd_ends_with_the_reason() {
     let (fake, folder) = machine();
     fake.answer(

@@ -335,7 +335,7 @@ pub fn is_it_production(from: &SessionId) -> Ask {
                     options: vec![
                         choice(
                             "no",
-                            "bad shapes are rewritten, and what they replace is deleted",
+                            "a bad shape may be rewritten with everything that uses it; a name that others outside can import stays, or your reply says that it goes",
                         ),
                         choice(
                             "yes",

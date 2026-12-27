@@ -862,7 +862,7 @@ src/native/gate/mod.rs Gate::by_mode: cognitive = 20.0
 src/native/gate/mod.rs Gate::by_mode: cyclomatic = 25.0
 src/native/gate/mod.rs Gate::by_mode: halstead.effort = 61730.4
 src/native/gate/mod.rs Gate::by_mode: nexits = 11.0
-src/native/gate/mod.rs Gate::judge: halstead.effort = 149449.2
+src/native/gate/mod.rs Gate::judge: halstead.effort = 146219.8
 src/native/gate/mod.rs Gate::question: halstead.effort = 56803.8
 src/native/gate/mod.rs Gate::settle: halstead.effort = 69768.9
 src/native/gate/mod.rs Gate::settle: nargs = 7.0
@@ -947,8 +947,6 @@ src/native/opinion/builtin.rs hooks: halstead.effort = 64683.0
 src/native/opinion/builtin.rs install_from: halstead.effort = 85230.6
 src/native/opinion/builtin.rs install_from: nexits = 6.0
 src/native/opinion/builtin.rs unpack: nexits = 7.0
-src/native/opinion/checks.rs SRP_MODULE lines = 296.0
-src/native/opinion/checks.rs test_never_red: nexits = 7.0
 src/native/opinion/checks/loosened.rs words: halstead.effort = 62333.1
 src/native/opinion/checks/same.rs Check: wmc = 42.0
 src/native/opinion/checks/same.rs Check::of: halstead.effort = 86396.4
@@ -986,7 +984,7 @@ src/native/opinion/tally.rs Tally::ran: halstead.effort = 51220.5
 src/native/prompt.rs attached: cognitive = 16.0
 src/native/prompt.rs attached: halstead.effort = 62483.0
 src/native/shell_env.rs VIOLATION logic + calls  in ask
-src/native/team.rs SRP_MODULE lines = 333.0
+src/native/team.rs SRP_MODULE lines = 320.0
 src/native/team.rs VIOLATION logic + calls  in logs_since
 src/native/team/way.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/team/way.rs SRP_STRUCT Team: LCOM4=2
@@ -1011,10 +1009,10 @@ src/native/tools/edit.rs replace: halstead.effort = 111970.6
 src/native/tools/edit.rs write: halstead.effort = 54278.1
 src/native/tools/later.rs set: halstead.effort = 52932.4
 src/native/tools/list.rs REPEATED_MATCH Self
-src/native/tools/list.rs SRP_MODULE lines = 412.0
+src/native/tools/list.rs SRP_MODULE lines = 402.0
 src/native/tools/list.rs VIOLATION logic + calls  in change
-src/native/tools/list.rs shown_by: halstead.effort = 117052.9
-src/native/tools/list.rs shown_by: nexits = 9.0
+src/native/tools/list.rs shown_by: halstead.effort = 98095.2
+src/native/tools/list.rs shown_by: nexits = 8.0
 src/native/tools/look.rs <file>: loc.ploc = 655.0
 src/native/tools/look.rs SRP_MODULE lines = 655.0
 src/native/tools/look.rs VIOLATION logic + calls  in apart
@@ -1053,7 +1051,7 @@ src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness
 src/native/tools/web.rs fetch: abc = 61.3
 src/native/tools/web.rs fetch: halstead.effort = 115851.5
 src/native/tools/web.rs fetch: nexits = 8.0
-src/native/turn.rs <file>: loc.ploc = 859.0
+src/native/turn.rs <file>: loc.ploc = 855.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/turn.rs Loop: nom = 59.0
 src/native/turn.rs Loop: wmc = 180.0
@@ -1705,10 +1703,10 @@ src/session/log.rs ends: nexits = 7.0
 src/session/reading.rs Glance: nom = 25.0
 src/session/reading.rs Glance: wmc = 41.0
 src/session/reading.rs Glance: wmc = 44.0
-src/session/reading.rs Glance::take: abc = 59.9
+src/session/reading.rs Glance::take: abc = 57.6
 src/session/reading.rs Glance::take: cognitive = 18.0
 src/session/reading.rs Glance::take: cyclomatic = 30.0
-src/session/reading.rs Glance::take: halstead.effort = 136492.4
+src/session/reading.rs Glance::take: halstead.effort = 131710.6
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Delta: layer import rule

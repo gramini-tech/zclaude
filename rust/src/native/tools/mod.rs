@@ -26,6 +26,7 @@ use crate::session::pile::Piles;
 pub mod about;
 pub mod ask;
 pub mod edit;
+pub mod input;
 pub mod later;
 pub mod list;
 pub mod look;

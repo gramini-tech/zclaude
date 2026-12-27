@@ -19,6 +19,7 @@ use crate::session::log::{LogError, Tail};
 use crate::session::pile::Piles;
 use crate::session::reading::live;
 
+pub mod asked;
 pub mod builtin;
 pub mod checks;
 pub mod claims;
@@ -71,6 +72,9 @@ pub fn fired(id: &str, wants: Wants, at: &[String], said: &str) -> Body {
         quoted: None,
     }
 }
+
+/// As much of a command's beginning names it.
+const START: usize = 16;
 
 /// The session's events as they are judged: kept here as the log grows, since a long log is not
 /// read again for every call.
@@ -221,7 +225,7 @@ impl<'a> Work<'a> {
     }
 
     /// Where the call is that `name` names: by its id, by the number of its output (`#12`), or by
-    /// its command (the last that ran so).
+    /// its command or how that begins (the last that ran so).
     #[must_use]
     pub fn find(&self, name: &str) -> Option<usize> {
         if let Some(number) = name.strip_prefix('#') {
@@ -231,11 +235,7 @@ impl<'a> Work<'a> {
         }
         let key = squeezed(name);
         let by_id = self.steps.iter().position(|s| s.id.as_str() == name);
-        by_id.or_else(|| {
-            self.steps
-                .iter()
-                .rposition(|s| s.key().as_ref() == Some(&key))
-        })
+        by_id.or_else(|| last_run(&self.steps, &key))
     }
 
     /// After which event the turn began that is not over.
@@ -305,6 +305,16 @@ impl<'a> Work<'a> {
         });
         (!ended).then_some(command)
     }
+}
+
+/// The last step whose command is `key`, else the last whose command begins so.
+fn last_run(steps: &[Step<'_>], key: &str) -> Option<usize> {
+    let last = |fits: &dyn Fn(String) -> bool| {
+        let mut steps = steps.iter();
+        steps.rposition(|s| s.key().is_some_and(fits))
+    };
+    let start = key.trim_end_matches(['.', '…']).trim_end();
+    last(&|ran| ran == key).or_else(|| last(&|ran| start.len() >= START && ran.starts_with(start)))
 }
 
 /// With which event the window began that the model has before it.

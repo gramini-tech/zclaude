@@ -118,6 +118,12 @@ says what it did and why, `house.cursor` how far it has read, and `house.undone`
 `house.sort` is the person's yes to sorting the memory folder with the tokens given for it, `house.looked` what was
 looked at (`{"seen","out","spent"}`), and `house.sorted` that it is done.
 
+### What a hook is told by Native
+
+Native calls a hook with Claude Code's own fields and adds one: `owner_asked`, a list of what the person asked for in their
+own words in this session (`branch` so far). A guard that lets something pass only on the person's word reads it there; it
+is taken from what the person said, never from what the agent wrote. Claude Code does not send it.
+
 ### A rule of the project
 
 `.cdeck/rules/<name>.md` holds one rule and `.cdeck/memory/<name>.md` one fact. The head is between two lines of `---`:

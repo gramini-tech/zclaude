@@ -3,7 +3,8 @@
 //! that takes out, or says otherwise, what a test asserted before this work began: that is what
 //! the system promised to somebody.
 
-use super::{Note, TOLERANCES, cut, is_failed, is_test_file, names_any, raises};
+use super::red::is_test_file;
+use super::{Note, TOLERANCES, cut, is_failed, names_any, raises};
 use crate::native::opinion::{Change, FIRED, Shows, Step, Wants, Work};
 use crate::session::event::{Body, Was};
 

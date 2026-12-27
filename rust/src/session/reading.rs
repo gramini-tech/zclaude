@@ -6,11 +6,10 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use super::account::Account;
 use super::ask::Ask;
 use super::block::say_all;
-use super::event::{
-    Author, Body, Event, Fault, Later, Level, ListChange, Opened, Part, TurnEnd, calls,
-};
+use super::event::{Author, Body, Event, Fault, Later, Level, ListChange, Opened, TurnEnd, calls};
 use super::ids::{AskId, CallId, ItemId, SessionId};
 
 /// Before the id of a child, in the key of the fact that says what became of it: its outcome while
@@ -169,7 +168,7 @@ pub struct Glance {
     asks: BTreeMap<AskId, Open>,
     order: Vec<AskId>,
     assumed: Vec<Assumed>,
-    last: String,
+    account: Account,
     room: Option<u64>,
     list: BTreeMap<ItemId, Item>,
     touched: Option<ItemId>,
@@ -211,14 +210,6 @@ pub enum ItemEnd {
 
 /// What a member's brief opens with, ahead of what is to come out of its work.
 pub const OUTCOME: &str = "Outcome: ";
-
-/// The last thing that a reply says in words.
-fn last_words(parts: &[Part]) -> Option<&str> {
-    parts.iter().rev().find_map(|part| match part {
-        Part::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
-        _ => None,
-    })
-}
 
 /// The title that a session is given, by a person or by the one it was moved from.
 fn title_in(body: &Body) -> Option<String> {
@@ -414,6 +405,7 @@ impl Reading for Glance {
         }
         self.seq = event.seq;
         self.at_ms = event.at_ms;
+        self.account.take(event);
         if let Some(title) = title_in(&event.body) {
             self.title = title;
         }
@@ -456,8 +448,6 @@ impl Reading for Glance {
             Body::Replied { parts, .. } => {
                 self.running
                     .extend(calls(parts).map(|c| (c.id.clone(), c.name.clone())));
-                let last = std::mem::take(&mut self.last);
-                self.last = last_words(parts).map_or(last, title_of);
             }
             Body::Ran { call, .. } => {
                 self.running.remove(call);
@@ -523,7 +513,7 @@ impl Reading for Glance {
                 .or_else(|| self.list.values().find(|i| i.end.is_none()))
                 .map(|i| i.text.clone()),
             assumed: self.assumed.clone(),
-            last: self.last.clone(),
+            last: title_of(&self.account.text()),
             room: self.room,
             wakes_ms: self.laters.values().map(|later| later.due_ms).min(),
             children: self.children.values().filter(|c| c.at_work).count(),
@@ -543,6 +533,7 @@ pub fn root_of(opened: &Opened) -> &SessionId {
 mod tests {
     use serde_json::json;
 
+    use super::super::event::Part;
     use super::*;
     use crate::session::ask::{Ask, Stops, Want};
     use crate::session::block::Block;

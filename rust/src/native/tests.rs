@@ -634,7 +634,8 @@ async fn calls_that_were_written_as_text_are_asked_for_again_once() {
     assert_eq!(rig.requests().len(), 4);
 }
 
-/// Three and a half letters are a token in this text, near enough.
+/// Three and a half letters are a token in this text, near enough. The rules of good work stand in
+/// it since a measured run was told 20,700 tokens of them by subject, in ten pieces along the way.
 #[test]
 fn what_every_session_starts_with_stays_small() {
     let dir = tempfile::tempdir().unwrap();
@@ -647,7 +648,7 @@ fn what_every_session_starts_with_stays_small() {
     );
     let tokens = (system.len() + tools.len()) * 2 / 7;
     assert!(
-        tokens <= 3500,
+        tokens <= 3900,
         "{tokens}: {} and {}",
         system.len(),
         tools.len()
@@ -677,7 +678,7 @@ async fn hooks_are_heard_at_each_moment_of_a_turn() {
     assert!(rig.last_words().contains("run the check"));
     assert!(
         rig.last_words()
-            .contains("give the whole account of the work again")
+            .contains("write only what is to be added to it")
     );
     // A prompt that is refused reaches no model, and does not come back with the next one.
     let content = vec![Block::text("the forbidden thing")];

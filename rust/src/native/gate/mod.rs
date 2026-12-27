@@ -14,7 +14,8 @@ use super::drive::Asker;
 use super::facts;
 use super::fence::Fence;
 use super::opinion::signs::Signs;
-use super::opinion::{Wants, Work, fired, gates};
+use super::opinion::{Wants, Work, asked, fired, gates};
+use super::tools::input::as_meant;
 use super::tools::shell::ShellEnv;
 use super::tools::{Answer, Cleared, Cx, Done, Tool, Touch, shown_path};
 use crate::model::env::Env;
@@ -276,7 +277,7 @@ impl Gate {
 
     /// Do a call, as far as it may be done.
     pub fn perform(&self, tool: &dyn Tool, id: Option<&CallId>, input: &Value, cx: &Cx) -> Done {
-        let input = &tool.whole(input, cx);
+        let input = &tool.whole(&as_meant(&tool.input(), input), cx);
         let acts = numbered(tool.acts(input, &cx.cwd));
         if acts.is_empty() {
             return tool.run(input, cx);
@@ -376,8 +377,7 @@ impl Gate {
             one.word = Word::No(format!("{} refuses it", by_rule(&rule)));
             return one;
         }
-        let about =
-            json!({ "tool_name": one.act.tool, "tool_input": one.act.input, "tool_use_id": id });
+        let about = asked::before(&one.act, id, cx);
         let mode = self.mode();
         let heard = laws.hooks.fire(
             hooks::BEFORE,

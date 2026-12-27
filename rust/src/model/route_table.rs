@@ -162,13 +162,29 @@ pub struct RouteTable {
     pub burst_quota_threshold_ms: f64,
 }
 
+/// The daemon's port where none is written. Windows hands its own loopback address on to what
+/// listens in its Linux subsystem, so a daemon in there has a port beside that of Windows.
+const fn usual_port(is_in_wsl: bool) -> f64 {
+    if is_in_wsl { 34_318.0 } else { 34_317.0 }
+}
+
+/// Whether this Linux is Windows' subsystem: its kernel says so (`6.18.58.1-microsoft-standard-WSL2`).
+fn is_in_wsl() -> bool {
+    static IS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS.get_or_init(|| {
+        cfg!(target_os = "linux")
+            && std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                .is_ok_and(|kernel| kernel.contains("microsoft"))
+    })
+}
+
 impl Default for RouteTable {
     fn default() -> Self {
         let route = |to: &[&str]| to.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         Self {
             enabled: false,
             anthropic: AnthropicMode::Sticky,
-            port: 34_317.0,
+            port: usual_port(is_in_wsl()),
             targets: default_targets(),
             routes: vec![
                 (Tier::T1, route(&["session"])),
@@ -619,6 +635,12 @@ mod tests {
             _ => (None, golden!("missing")),
         };
         (input, out, serde_json::from_str(result).unwrap())
+    }
+
+    #[test]
+    fn the_daemon_in_windows_subsystem_has_a_port_beside_that_of_windows() {
+        assert!((usual_port(false) - 34_317.0).abs() < f64::EPSILON);
+        assert!((usual_port(true) - 34_318.0).abs() < f64::EPSILON);
     }
 
     #[test]

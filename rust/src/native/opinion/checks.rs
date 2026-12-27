@@ -5,8 +5,6 @@
 
 use serde_json::Value;
 
-pub use self::doubt::from_memory;
-pub use self::joined::unchecked;
 use self::same::Red;
 pub use self::whole::is_whole;
 use super::gates::{places, references};
@@ -17,13 +15,15 @@ use crate::native::command::parts;
 use crate::native::tools::Done;
 use crate::session::block::Block;
 use crate::session::event::{Body, Call, ListChange, RunEnd, Was};
-use crate::session::ids::ItemId;
+use crate::session::ids::{ItemId, SessionId};
 use crate::session::reading::Glance;
 
 mod doubt;
 mod formatted;
 mod joined;
 mod loosened;
+mod public;
+mod red;
 mod same;
 pub mod stands;
 mod whole;
@@ -75,14 +75,15 @@ impl Note {
 
 type Check = fn(&Work<'_>, &Step<'_>) -> Option<Note>;
 
-const CHECKS: [Check; 11] = [
+const CHECKS: [Check; 12] = [
     two_fixes,
     doubt::again,
     doubt::remembered,
-    test_never_red,
+    red::never,
     loosened::check,
     raised_timeout,
     old_home,
+    public::check,
     formatted::others,
     whole::check,
     stands::check,
@@ -97,6 +98,23 @@ pub fn after(work: &Work<'_>, call: &Call, done: &Done) -> Vec<Note> {
         .iter()
         .filter_map(|check| check(work, &now))
         .collect()
+}
+
+/// What the final message of a turn leaves out: open items, names that are gone, facts from memory,
+/// and that nothing has checked together what several children changed.
+#[must_use]
+pub fn unsaid(
+    work: &Work<'_>,
+    message: &str,
+    has_changed: impl Fn(&SessionId) -> bool,
+) -> Vec<Note> {
+    let notes = [
+        left_open(work, message),
+        public::left_out(work, message),
+        doubt::from_memory(work, message),
+        joined::unchecked(work, has_changed),
+    ];
+    notes.into_iter().flatten().collect()
 }
 
 fn is_failed(step: &Step<'_>) -> bool {
@@ -146,35 +164,6 @@ fn two_fixes(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
         );
         Note::new("08.21", Wants::Leave, vec![key], text)
     })
-}
-
-/// A test written in this session closes an item, and no run of it ever failed.
-fn test_never_red(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
-    if now.name != "list" {
-        return None;
-    }
-    let evidence = now.input.pointer("/close/evidence")?.as_str()?;
-    let key = work.steps().get(work.find(evidence)?)?.key()?;
-    let mut touched = work.steps().iter().flat_map(|s| s.touched);
-    if shows_line(&key) != Shows::Test || !touched.any(|t| is_test_file(&t.path)) {
-        return None;
-    }
-    let mut runs = work.steps().iter();
-    let was_red = runs.any(|s| s.key().as_ref() == Some(&key) && is_failed(s));
-    (!was_red).then(|| {
-        let text = format!(
-            "`{}` was never seen red, so it proves nothing yet: break the code once, show that it fails with a named assertion, and put it back.",
-            named(&key)
-        );
-        Note::new("04.11", Wants::Change, vec![key], text)
-    })
-}
-
-fn is_test_file(path: &str) -> bool {
-    let path = format!("/{}", path.to_lowercase());
-    let name = path.rsplit('/').next().unwrap_or_default();
-    let parts = ["/tests/", "/test/", "_test.", "_tests.", ".test.", "/spec/"];
-    parts.iter().any(|p| path.contains(p)) || name.starts_with("test")
 }
 
 const TOLERANCES: [&str; 7] = [

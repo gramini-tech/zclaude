@@ -8,6 +8,7 @@
 //! - a [`pile`] is bytes with a name, read by range and never carried in an event;
 //! - a [`reading::Reading`] is anything worked out from events, and is stored nowhere.
 
+pub mod account;
 pub mod ask;
 pub mod block;
 pub mod container;

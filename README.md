@@ -953,8 +953,8 @@ assumed, and you can overturn it. What cannot be undone waits for you, while the
 session goes on by itself when one may have room again and says at what time; Stop calls that off.
 
 **It works by rules.** An item of its list closes only with a command that ran after the last edit. A second fix that
-failed, a loosened test or a raised timeout puts one line into the result. `cdeck stats` counts how often each rule
-fired, and what every session used and for what.
+failed, a loosened test, a raised timeout or a public name that went without being asked for puts one line into the
+result. `cdeck stats` counts how often each rule fired, and what every session used and for what.
 
 **A project keeps what it taught**, in a `.cdeck/` folder that git carries to your other machines. `cdeck remember
 "always start the emulator first"` adds to it at once. The house goes over a project's sessions when they have been quiet
@@ -1017,6 +1017,7 @@ A limit that you wrote in `.wslconfig` stays. The disk is held so only in a dist
 gives each a disk of a terabyte, whatever the drive has. For one with your files on it, it says the command.
 
 The machine's address needs nothing: a machine that others cannot dial, as this one behind Windows, dials out to them.
+Its daemon listens on port 34318, beside the one of Windows on 34317, so `cdeck open` works on both sides.
 Keep projects in the distribution's home folder; under `/mnt/c` every file goes through Windows and is slow. Windows
 must be signed in for the machine to work, and awake. `cdeck setup wsl --remove` takes the service out and leaves the
 distribution as it is.

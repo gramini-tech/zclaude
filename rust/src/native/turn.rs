@@ -27,9 +27,10 @@ use super::wake;
 use super::window::Window;
 use crate::harness::Live;
 use crate::model::env::Env;
+use crate::session::account;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Call, Event, Fault, Kept, Part, Stop, TurnEnd, calls};
-use crate::session::ids::ItemId;
+use crate::session::ids::{ItemId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{LogError, Tail};
 use crate::session::options::Chosen;
@@ -52,10 +53,6 @@ const REPEATS_TOLD: u32 = 3;
 const REPEATS_END: u32 = 6;
 /// A turn that hooks do not let end goes on at most this often.
 const SENT_BACK: u32 = 5;
-/// Said with whatever sends the model back after its account of the work, which else is lost behind
-/// an answer to a hook.
-const ACCOUNT: &str = "Only your last message is shown to the user as the result of this work. When this is dealt with, give the whole account of the work again, with what this changed in it; do not answer this note there.";
-
 /// The tokens that a reply may have: what the person set, never above what the model can write (when
 /// that is known), and never more than the window still holds.
 pub(super) fn reply_limit(room: u64, size: u64, model: Option<u64>, person: Option<u64>) -> u64 {
@@ -683,7 +680,7 @@ impl Loop {
                     "promise",
                     "You said that you will come back to this, and nothing runs that would wake you: when this turn ends, nothing more happens until the user writes. Do it now, or say what is left undone.",
                 )?;
-                self.tell("account", ACCOUNT)?;
+                self.tell(account::KEY, account::KEPT)?;
                 Ok(None)
             }
             _ => self.finish(parts, mind, cancel).await,
@@ -715,7 +712,7 @@ impl Loop {
         }
         mind.sent_back += 1;
         self.tell("hook", &heard.reason)?;
-        self.tell("account", ACCOUNT)?;
+        self.tell(account::KEY, account::KEPT)?;
         Ok(None)
     }
 
@@ -736,14 +733,10 @@ impl Loop {
     async fn is_short_of(&self, message: &str, cancel: &Cancel) -> Result<bool, LogError> {
         let looked = self.cx.past.judge(&self.cx, |work| {
             let home = self.journal.home();
-            let notes = [
-                checks::left_open(work, message),
-                checks::from_memory(work, message),
-                checks::unchecked(work, |child| team::has_changed(home, child)),
-            ];
+            let has_changed = |child: &SessionId| team::has_changed(home, child);
             (
                 checks::red_behind(work),
-                notes,
+                checks::unsaid(work, message, has_changed),
                 claims::request(work, message),
             )
         });
@@ -753,7 +746,7 @@ impl Loop {
         for body in red {
             self.journal.append(body)?;
         }
-        let mut notes: Vec<_> = open.into_iter().flatten().collect();
+        let mut notes = open;
         if let Some(request) = request {
             let asker = self.drive.asker();
             notes.extend(claims::check(asker, &request, claims::LIMIT, cancel).await);
@@ -762,7 +755,7 @@ impl Loop {
             self.journal.append(note.told())?;
         }
         if !notes.is_empty() {
-            self.tell("account", ACCOUNT)?;
+            self.tell(account::KEY, account::KEPT)?;
         }
         Ok(!notes.is_empty() && !cancel.is_cancelled())
     }

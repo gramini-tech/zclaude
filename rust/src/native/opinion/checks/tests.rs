@@ -3,6 +3,9 @@
 use serde_json::{Value, json};
 
 use super::super::testkit::Log;
+use super::doubt::from_memory;
+use super::joined::unchecked;
+use super::public::left_out;
 use super::*;
 use crate::session::event::{Level, Touched};
 use crate::session::ids::{CallId, PileId};
@@ -604,5 +607,52 @@ fn what_several_children_changed_is_checked_as_a_whole() {
         unchecked(&told.work(), all),
         None,
         "one since the whole ran"
+    );
+}
+
+#[test]
+fn a_public_name_that_the_request_does_not_mention_is_not_dropped_in_silence() {
+    let (old, new) = (
+        "configs = {}\nLIMIT = 1\n",
+        "def get_configs(): ...\nLIMIT = 1\n",
+    );
+    let mut log = Log::new();
+    log.said("Let the settings be read late.");
+    let notes = edit(&mut log, "shop/config.py", Some(old), new);
+    assert_eq!(rules(&notes), ["02.33"]);
+    assert!(
+        notes[0].text.contains("no longer gives `configs`:"),
+        "{notes:?}"
+    );
+    // Said of the edit that did it, and once more at the end where the message has no word of it.
+    let again = format!("{new}MORE = 2\n");
+    assert_eq!(
+        rules(&edit(&mut log, "shop/config.py", Some(new), &again)),
+        NONE
+    );
+    let end = |log: &Log, message: &str| left_out(&log.work(), message).map(|note| note.rule);
+    assert_eq!(end(&log, "Done: settings are read late."), Some("02.33"));
+    assert_eq!(
+        end(&log, "Done. `configs` is gone: it was read at import."),
+        None
+    );
+    // What this session itself brought in may go again.
+    assert_eq!(
+        rules(&edit(&mut log, "shop/config.py", Some(&again), new)),
+        NONE
+    );
+    edit(
+        &mut log,
+        "shop/config.py",
+        Some(new),
+        &format!("{new}configs = get_configs()\n"),
+    );
+    assert_eq!(end(&log, "Done."), None, "it is back");
+    // The twin: the person names it.
+    let mut log = Log::new();
+    log.said("Turn configs into a function.");
+    assert_eq!(
+        rules(&edit(&mut log, "shop/config.py", Some(old), new)),
+        NONE
     );
 }

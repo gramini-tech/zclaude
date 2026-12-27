@@ -33,7 +33,19 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck setup wsl` needs nothing typed into Linux first: it installs Debian where no distribution is there, makes your
   account in one that only root has opened, and leaves Windows an eighth of the processors, a quarter of the memory and
   a share of the drive. WSL gives each distribution a disk of a terabyte whatever the drive holds, and Windows stops
-  when its drive is full.
+  when its drive is full. The daemon in there listens on port 34318: Windows passes 34317 on to Linux, and the one in
+  Linux answered in place of Windows' own. An installer that leaves no cdeck there is an error with its reason.
+- Native's own text holds the rules of good work: the request taken apart into what is to be delivered, which reading
+  counts where there are two, neighbours and their tests read first, tests in the request's words. They were told in up
+  to ten pieces of 2,000 tokens each when their subject came up; now only those of special subjects (data, security,
+  hardware and the like) are.
+- Native is told when an edit takes away a public name of a Python, JavaScript, TypeScript, Go or Rust file that the
+  request does not mention, and once more at the end where its message has no word of it.
+- What you ask for opens the guard that waits for your word: with "work in a new branch" Native makes one. Your hooks get
+  `owner_asked` with a command that is about branches. Native can no longer lift a guard in `.cdeck/guard.toml` itself.
+- Native's `list` closes several items in one call, knows a command by its beginning, and lowers a claim that goes beyond
+  what ran. A list that a model sends as its text is read as the list.
+- A project without a remote no longer sends a session back to push.
 - A session finds the programs that the terminal it was started in finds. A login shell that sets its own search path, as
   in many containers, hid them, and `claude` was "not found" there.
 - What is typed or sent to a command before it is up reaches it. On a busy machine Native's first words to `claude` were
@@ -115,7 +127,8 @@ The program, its folder, its variables, its services and its extension are calle
 - Native deletes a tool's own cache, such as `tsconfig.tsbuildinfo`, without asking because a document names it.
 - The check of Native's last message against its commands answers in seconds: it asks for little thought, has room to
   finish, and passes over a claim whose proof was only cut from what the check is shown.
-- After a hook or a check sends Native back, its last message is again the whole account of the work.
+- After a hook or a check sends Native back, its account of the work is kept, and what it says next is added to it. It
+  no longer writes the whole account a second and a third time.
 - Native is told when an edit takes out or rewrites what a test asserted before the work began, also where no test was
   red; assertions of Python's `unittest` count now.
 - `cdeck self restore-home` gives the machine back to 0.7.0. Accounts of a kind that 0.7.0 does not know, which it would
