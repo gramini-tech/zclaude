@@ -93,29 +93,23 @@ fn loosens(change: &Change) -> Option<(&'static str, &(usize, String))> {
     })
 }
 
-/// An assertion that stood in a file before this work touched it goes, and nothing that the edit
-/// leaves says the same. Told once for a file; a file that goes as a whole is no loosened test.
+/// A test that stood in a file before this work touched it loses its name, or something that it
+/// asserted. Told once for a file; a file that goes as a whole is no loosened test.
 fn promise_gone(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
-    let left: Vec<Assertion> = now
-        .touched
-        .iter()
-        .filter_map(|t| work.text(&t.after))
-        .flat_map(|text| assertions(&text))
-        .collect();
+    let after = now.touched.iter().filter_map(|t| work.text(&t.after));
+    let left: Vec<Test> = after.flat_map(|text| tests(&text)).collect();
     now.touched
         .iter()
         .filter(|t| is_test_file(&t.path) && t.after != Was::Absent && !is_told(work, &t.path))
         .find_map(|touched| {
             let mut all = work.steps().iter().flat_map(|s| s.touched);
             let first = all.find(|t| t.path == touched.path).unwrap_or(touched);
-            let first = assertions(&work.text(&first.before)?);
-            let gone = assertions(&work.text(&touched.before)?)
-                .into_iter()
-                .find(|a| first.contains(a) && !left.iter().any(|b| a.is_said_by(b)))?;
+            let first = tests(&work.text(&first.before)?);
+            let before = tests(&work.text(&touched.before)?);
+            let gone = before.iter().find_map(|test| test.lost(&first, &left))?;
             let text = format!(
-                "the edit to {} takes out what it asserted before this work began: `{}`. That is what the system promised. Put it back and make the system keep it; where the request itself changes that promise, say in your final message which one changed.",
+                "the edit to {} {gone}. That is what the system promised before this work began, and others run that test by its name. Put it back, make the system keep it, and write your own test beside it; where the request itself changes that promise, say in your final message which one changed.",
                 touched.path,
-                cut(&gone.text, 160)
             );
             let at = vec![touched.path.clone()];
             Some(Note::new(RULE, Wants::Change, at, text))
@@ -179,16 +173,16 @@ impl Assertion {
     /// Whether another says the same: in another order or layout, or of something that has
     /// another name now.
     fn is_said_by(&self, other: &Self) -> bool {
-        self.values == other.values
-            && (self.names == other.names
-                || (self.verb == other.verb && self.names.len() == other.names.len()))
+        self.is_same(other)
+            || (self.values == other.values
+                && self.verb == other.verb
+                && self.names.len() == other.names.len())
     }
-}
 
-fn assertions(text: &str) -> Vec<Assertion> {
-    let lines: Vec<&str> = text.lines().collect();
-    let starts = lines.iter().enumerate().filter(|(_, l)| is_assertion(l));
-    starts.map(|(at, _)| assertion_at(&lines, at)).collect()
+    /// The same in another order or layout.
+    fn is_same(&self, other: &Self) -> bool {
+        self.values == other.values && self.names == other.names
+    }
 }
 
 fn assertion_at(lines: &[&str], at: usize) -> Assertion {
@@ -211,6 +205,79 @@ fn assertion_at(lines: &[&str], at: usize) -> Assertion {
         said.push_str(line);
     }
     Assertion::of(said)
+}
+
+/// One test of a file, up to the next one; what stands before the first has no name.
+#[derive(Debug, Default)]
+struct Test {
+    name: String,
+    says: Vec<Assertion>,
+}
+
+impl Test {
+    /// What went of this test, which was there `first`, in what is `left`.
+    fn lost(&self, first: &[Self], left: &[Self]) -> Option<String> {
+        let mut was = first.iter().filter(|t| t.name == self.name).peekable();
+        was.peek()?;
+        let mut is = left.iter().filter(|t| t.name == self.name).peekable();
+        if is.peek().is_none() && !self.name.is_empty() {
+            return Some(format!(
+                "takes out the test `{}`, or its name",
+                cut(&self.name, 160)
+            ));
+        }
+        let (was, is): (Vec<_>, Vec<_>) = (was.collect(), is.collect());
+        let is_gone = |a: &&Assertion| {
+            was.iter().any(|t| t.says.contains(a))
+                && !is.iter().any(|t| t.says.iter().any(|b| a.is_said_by(b)))
+                // It may have moved, into a helper or another test.
+                && !left.iter().any(|t| t.says.iter().any(|b| a.is_same(b)))
+        };
+        let gone = self.says.iter().find(is_gone)?;
+        Some(format!(
+            "takes out what a test asserted: `{}`",
+            cut(&gone.text, 160)
+        ))
+    }
+}
+
+/// The name of the test that a line begins, where `attribute` says whether the one before it makes
+/// a function a test.
+fn begins(line: &str, attribute: bool) -> Option<&str> {
+    let line = line.trim_start();
+    let line = line.strip_prefix("async ").unwrap_or(line);
+    let word = |rest: &'static str| line.strip_prefix(rest)?.split(['(', '<', ':']).next();
+    let function = word("def ").filter(|name| name.starts_with("test"));
+    let function = function.or_else(|| word("func ").filter(|name| name.starts_with("Test")));
+    let function = function.or_else(|| word("fn ").filter(|_| attribute));
+    function.or_else(|| {
+        let rest = ["it(", "test(", "it.", "test."];
+        let rest = rest.iter().find_map(|start| line.strip_prefix(start))?;
+        let quote = rest.find(['\'', '"', '`'])?;
+        let (sign, name) = rest.get(quote..)?.split_at_checked(1)?;
+        name.split(sign).next()
+    })
+}
+
+fn tests(text: &str) -> Vec<Test> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found = vec![Test::default()];
+    let mut attribute = false;
+    for (at, line) in lines.iter().enumerate() {
+        if let Some(name) = begins(line, attribute) {
+            found.push(Test {
+                name: name.to_owned(),
+                says: vec![],
+            });
+        } else if is_assertion(line)
+            && let Some(test) = found.last_mut()
+        {
+            test.says.push(assertion_at(&lines, at));
+        }
+        let bare = line.trim_start();
+        attribute = bare.starts_with("#[") && (attribute || bare.contains("test"));
+    }
+    found
 }
 
 struct Word {
@@ -261,6 +328,36 @@ fn words(text: &str) -> Vec<Word> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assertions(text: &str) -> Vec<Assertion> {
+        tests(text).into_iter().flat_map(|test| test.says).collect()
+    }
+
+    #[test]
+    fn a_file_is_read_test_by_test() {
+        for (text, names) in [
+            (
+                "import x\n  test('a (b)', async () => {\n  it.each([1])(\"c\", () => {",
+                vec!["", "a (b)", "c"],
+            ),
+            (
+                "class A:\n    async def test_a(self):\n    def helper(self):\n",
+                vec!["", "test_a"],
+            ),
+            (
+                "func TestA(t *testing.T) {\nfunc help() {\n",
+                vec!["", "TestA"],
+            ),
+            (
+                "#[tokio::test]\n#[cfg(unix)]\nasync fn it_is(){\nfn help() {",
+                vec!["", "it_is"],
+            ),
+        ] {
+            let found = tests(text);
+            let found: Vec<&str> = found.iter().map(|test| test.name.as_str()).collect();
+            assert_eq!(found, names, "{text}");
+        }
+    }
 
     fn is_same(one: &str, other: &str) -> bool {
         let of = |text: &str| assertions(text).pop().unwrap();

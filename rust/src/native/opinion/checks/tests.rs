@@ -209,6 +209,30 @@ fn what_a_test_asserted_before_this_work_is_not_written_anew_in_silence() {
 }
 
 #[test]
+fn a_test_that_was_there_keeps_its_name_and_what_it_says_among_others_alike() {
+    let one = |name: &str, at: &str| {
+        format!("test('{name}', () => {{\n  expect({at}.state).toEqual(0)\n}})\n")
+    };
+    let old = one("restores", "query") + &one("saves", "store");
+    let renamed = one("hands back", "query") + &one("saves", "store");
+    let emptied = "test('restores', () => {\n  run()\n})\n".to_owned() + &one("saves", "store");
+    for (after, why) in [
+        (&renamed, "the test `restores`, or its name"),
+        (&emptied, "`expect(query.state).toEqual(0)`"),
+    ] {
+        let mut log = Log::new();
+        let notes = edit(&mut log, "src/a.test.ts", Some(&old), after);
+        assert_eq!(rules(&notes), ["04.7"], "{after}");
+        assert!(notes[0].text.contains(why), "{notes:?}");
+    }
+    let mut log = Log::new();
+    let more = old.clone() + &one("hands back", "query");
+    let more = more.replace("query.state", "found.state");
+    let notes = edit(&mut log, "src/a.test.ts", Some(&old), &more);
+    assert_eq!(rules(&notes), NONE, "beside them, of a renamed thing");
+}
+
+#[test]
 fn a_script_given_on_the_line_is_not_told_again() {
     let mut log = Log::new();
     let script = format!("cargo test one <<'E'\n{}\nE", "secret line\n".repeat(40));

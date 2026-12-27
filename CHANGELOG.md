@@ -36,12 +36,14 @@ The program, its folder, its variables, its services and its extension are calle
   when its drive is full. The daemon in there listens on port 34318: Windows passes 34317 on to Linux, and the one in
   Linux answered in place of Windows' own. An installer that leaves no cdeck there is an error with its reason.
 - Native's own text holds the rules of good work in eight lines: the request's exact words, which reading counts where
-  there are two, neighbours read first, public names kept, a few short tests in the request's words. They were told in up
-  to ten pieces of 2,000 tokens each when their subject came up; now only those of special subjects (data, security,
-  hardware and the like) are.
+  there are two, neighbours read first, public names kept, new things put where callers look already, a few short
+  tests in the request's words. They were told in up to ten pieces of 2,000 tokens each when their subject came up;
+  now only those of special subjects (data, security, hardware and the like) are.
 - Native runs every test there is once, when what was asked is built, and knows that by its log. A model had to put down a
   marker file and a list of its own for it, which cost six and more requests in a job. A line that was held back and is sent
   again runs. With `.cdeck/test_scope.toml`, or with that guard in your own settings, the guard decides as before.
+- A test that was there before the work began is compared with what is left of it by its name. Up to now another test of the
+  file that asserted something alike hid the change, and a new name was no change at all.
 - Checks that a turn leaves failing are one item on the list, with the last line of each tool, where each spelling of the
   same check was an item of its own.
 - A goal set in words is looked at by a stronger model when the smallest does not answer in time.
