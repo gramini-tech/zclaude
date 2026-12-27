@@ -5,17 +5,15 @@
 
 use serde_json::Value;
 
-use self::same::Red;
-pub use self::whole::is_whole;
+pub use self::red::red_behind;
+pub use self::whole::{failed_names, has_whole, is_whole};
 use super::gates::{places, references};
-use super::{
-    Shows, Step, Wants, Work, fired, is_check, is_scratch, prose, shows, shows_line, words,
-};
+use super::{Shows, Step, Wants, Work, fired, is_scratch, prose, shows, shows_line, words};
 use crate::native::command::parts;
 use crate::native::tools::Done;
 use crate::session::block::Block;
 use crate::session::event::{Body, Call, ListChange, RunEnd, Was};
-use crate::session::ids::{ItemId, SessionId};
+use crate::session::ids::SessionId;
 use crate::session::reading::Glance;
 
 mod doubt;
@@ -75,7 +73,7 @@ impl Note {
 
 type Check = fn(&Work<'_>, &Step<'_>) -> Option<Note>;
 
-const CHECKS: [Check; 12] = [
+const CHECKS: [Check; 11] = [
     two_fixes,
     doubt::again,
     doubt::remembered,
@@ -85,7 +83,6 @@ const CHECKS: [Check; 12] = [
     old_home,
     public::check,
     formatted::others,
-    whole::check,
     stands::check,
     prose::check,
 ];
@@ -265,23 +262,6 @@ fn old_home(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     })
 }
 
-/// The checks that failed in this turn, and for which none that passed after answers. One that
-/// failed again in other words stands for both.
-fn left_red(work: &Work<'_>) -> Vec<String> {
-    let mut red: Vec<(String, Red)> = Vec::new();
-    for step in work.now() {
-        let Some(key) = step.key().filter(|k| is_check(k)) else {
-            continue;
-        };
-        let command = step.command().unwrap_or_default();
-        red.retain_mut(|(r, left)| *r != key && !left.is_over(command));
-        if is_failed(step) {
-            red.push((key, Red::of(command)));
-        }
-    }
-    red.into_iter().map(|(key, _)| key).collect()
-}
-
 /// What was listed in this turn, is still open and is not named in the final message (01.27).
 #[must_use]
 pub fn left_open(work: &Work<'_>, message: &str) -> Option<Note> {
@@ -307,36 +287,6 @@ pub fn left_open(work: &Work<'_>, message: &str) -> Option<Note> {
         );
         Note::new("01.27", Wants::Change, vec![], text)
     })
-}
-
-/// What is put on the list for the checks that a turn leaves failing, with the record of each
-/// (00.1). Asked before the turn's end is written.
-#[must_use]
-pub fn red_behind(work: &Work<'_>) -> Vec<Body> {
-    let glance = Glance::of(work.events.iter().copied());
-    let list = glance.list();
-    let is_listed = |check: &String| {
-        let mut open = list.values().filter(|i| i.end.is_none());
-        open.any(|i| i.text.contains(check))
-    };
-    left_red(work)
-        .iter()
-        .map(|check| named(check))
-        .filter(|check| !is_listed(check))
-        .enumerate()
-        .flat_map(|(n, check)| {
-            let id = format!("i{}", list.len() + 1 + n);
-            let said = format!("`{check}` still fails, so it is on the list as {id}.");
-            let add = Body::Listed {
-                item: ItemId(id),
-                change: ListChange::Add {
-                    text: format!("`{check}` fails: make it pass."),
-                    question: false,
-                },
-            };
-            [add, fired("00.1", Wants::Change, &[check], &said)]
-        })
-        .collect()
 }
 
 #[cfg(test)]

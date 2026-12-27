@@ -8,6 +8,7 @@ use super::joined::unchecked;
 use super::public::left_out;
 use super::*;
 use crate::session::event::{Level, Touched};
+use crate::session::ids::ItemId;
 use crate::session::ids::{CallId, PileId};
 
 /// A call as the loop sees it: judged with the log that does not have its result yet, then
@@ -302,17 +303,7 @@ fn a_moved_file_leaves_no_reader_of_its_old_home() {
 }
 
 #[test]
-fn a_whole_suite_does_not_run_again_after_one_failure() {
-    let mut log = Log::new();
-    log.shell("cargo test", 1, "test a::b ... FAILED\n");
-    let notes = run(&mut log, "cargo test", 0);
-    assert_eq!(rules(&notes), ["04.5"]);
-    assert!(notes[0].text.contains("(test a::b)"), "{notes:?}");
-    log.shell("cargo test a::b", 1, "");
-    assert_eq!(rules(&run(&mut log, "cargo test a::b", 0)), NONE);
-    // The last run passed: nothing failed that a whole run would repeat.
-    log.edit("src/a.rs", Some("a"), "b");
-    assert_eq!(rules(&run(&mut log, "cargo test", 0)), NONE);
+fn a_line_that_runs_every_test_is_known_by_what_it_does_not_name() {
     for (line, whole) in [
         ("go test ./...", true),
         ("go test -run TestA ./x", false),
@@ -320,12 +311,21 @@ fn a_whole_suite_does_not_run_again_after_one_failure() {
         ("jest a.test.js", false),
         ("uv run pytest", true),
         ("python -m pytest tests/a.py", false),
+        (
+            "cd /w && python -m pytest tests -q -p no:x 2>&1 | tail -5",
+            true,
+        ),
+        ("pytest tests -k one", false),
+        ("npx vitest run --reporter dot", true),
         ("cargo test --release", true),
+        ("cargo test tests", false),
         ("cargo build", false),
         ("", false),
     ] {
         assert_eq!(is_whole(line), whole, "{line}");
     }
+    let line = "cargo build && cargo test; git status";
+    assert!(has_whole(line) && !is_whole(line));
 }
 
 #[test]
@@ -385,12 +385,17 @@ fn a_check_left_failing_is_named_unless_it_is_on_the_list_or_passed_since() {
     // A look around whose last part says no, and a program that ran.
     log.shell("node --version; test -w . && env | grep -c X", 1, "");
     log.shell("./tool --list", 2, "");
-    assert_eq!(left_red(&log.work()), ["cargo test a", "cargo build"]);
+    // The same tool again, spelled in another way: the last one stands for both.
+    log.shell("cargo test a --release", 1, "");
+    assert_eq!(
+        red::left_red(&log.work()),
+        ["cargo build", "cargo test a --release"]
+    );
     let bodies = red_behind(&log.work());
     assert_eq!(
         bodies.len(),
-        4,
-        "two checks, each listed and recorded: {bodies:?}"
+        2,
+        "one item for both, and its record: {bodies:?}"
     );
     for body in bodies {
         log.push(body);

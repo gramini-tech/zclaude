@@ -1,50 +1,75 @@
-//! 04.5: a whole suite that runs again after a failure, where the tests that failed would do.
+//! Which commands run every test there is, and what such a run says failed.
 
-use super::{Note, SHOWN, Shows, Step, Wants, Work, cut, is_failed, named, parts, shows, words};
+use super::{SHOWN, Shows, cut, parts, shows, words};
+
+/// Flags whose next word is their value, and says nothing of which tests run.
+const VALUED: [&str; 15] = [
+    "-F",
+    "-c",
+    "-j",
+    "-n",
+    "-o",
+    "-p",
+    "--deselect",
+    "--features",
+    "--ignore",
+    "--jobs",
+    "--maxWorkers",
+    "--maxfail",
+    "--package",
+    "--reporter",
+    "--timeout",
+];
+/// Folders that hold all the tests of a project.
+const ALL: [&str; 7] = [".", "./", "src", "test", "tests", "test/", "tests/"];
+
+/// Whether one command of a line runs every test there is.
+fn is_every_test(part: &str) -> bool {
+    if shows(part) != Shows::Test {
+        return false;
+    }
+    let all = words(part);
+    let mut rest = all.iter().map(String::as_str);
+    let program = rest.next().unwrap_or_default();
+    let known: &[&str] = match program {
+        "cargo" => &["test", "nextest", "run"],
+        "go" => return !part.contains("-run"),
+        "npm" | "pnpm" | "yarn" | "bun" => &["test", "t", "run"],
+        "python" | "python3" => &["pytest", "unittest"],
+        "vitest" => &["run"],
+        "pytest" | "jest" | "mocha" | "phpunit" | "rspec" => &[],
+        _ => return false,
+    };
+    // To Cargo such a word is a filter.
+    let folders: &[&str] = if program == "cargo" { &[] } else { &ALL };
+    while let Some(word) = rest.next() {
+        let is_plain = word.starts_with('-') || word.contains('>');
+        if VALUED.contains(&word) {
+            rest.next();
+        } else if !is_plain && !known.contains(&word) && !folders.contains(&word) {
+            return false;
+        }
+    }
+    true
+}
 
 /// Whether a line runs every test there is, and nothing besides.
 #[must_use]
 pub fn is_whole(command: &str) -> bool {
     let parts = parts(command);
     let mut tests = parts.iter().filter(|p| shows(p) != Shows::Read).peekable();
-    tests.peek().is_some()
-        && tests.all(|part| {
-            let all = words(part);
-            let mut rest = all.iter().map(String::as_str).skip(1);
-            let known: &[&str] = match all.first().map(String::as_str) {
-                Some("cargo") => &["test", "nextest", "run"],
-                Some("go") => return shows(part) == Shows::Test && !part.contains("-run"),
-                Some("npm" | "pnpm" | "yarn" | "bun") => &["test", "t"],
-                Some("python" | "python3") => &["pytest", "unittest"],
-                Some("pytest" | "jest" | "vitest" | "mocha" | "phpunit" | "rspec") => &[],
-                _ => return false,
-            };
-            shows(part) == Shows::Test && rest.all(|a| a.starts_with('-') || known.contains(&a))
-        })
+    tests.peek().is_some() && tests.all(|part| is_every_test(part))
 }
 
-/// A whole suite runs again after a failure.
-pub(super) fn check(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
-    let key = now.key().filter(|key| is_whole(key))?;
-    let mut before = work.steps().iter().rev();
-    let red = before
-        .find(|s| s.shows() == Some(Shows::Test))
-        .filter(|s| is_failed(s))?;
-    let failed = failed_names(&red.said());
-    let names = if failed.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", failed.join(", "))
-    };
-    let text = format!(
-        "the whole suite ran again after `{}` failed{names}: run the failed ones, and the tests whose inputs the fix changed.",
-        named(&red.key().unwrap_or_default())
-    );
-    Some(Note::new("04.5", Wants::Leave, vec![key], text))
+/// Whether a line runs every test there is, whatever else it does.
+#[must_use]
+pub fn has_whole(command: &str) -> bool {
+    parts(command).iter().any(|part| is_every_test(part))
 }
 
 /// The names of the tests that a run says failed.
-fn failed_names(output: &str) -> Vec<String> {
+#[must_use]
+pub fn failed_names(output: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for line in output.lines().map(str::trim) {
         let after = ["FAILED ", "FAIL ", "\u{2716} ", "\u{2717} ", "not ok "];

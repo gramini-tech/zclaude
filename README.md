@@ -954,7 +954,8 @@ session goes on by itself when one may have room again and says at what time; St
 
 **It works by rules.** An item of its list closes only with a command that ran after the last edit. A second fix that
 failed, a loosened test, a raised timeout or a public name that went without being asked for puts one line into the
-result. `cdeck stats` counts how often each rule fired, and what every session used and for what.
+result. Every test there is runs once, when the work is built; what failed then runs by name. `cdeck stats` counts how
+often each rule fired, and what every session used and for what.
 
 **A project keeps what it taught**, in a `.cdeck/` folder that git carries to your other machines. `cdeck remember
 "always start the emulator first"` adds to it at once. The house goes over a project's sessions when they have been quiet

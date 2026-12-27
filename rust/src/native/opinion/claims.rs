@@ -51,7 +51,8 @@ record_claims tool at most five statements that the commands do not bear out, th
 first, in the agent's own words, each with its kind: `contradicted` when a result says otherwise; \
 `never_run` when no listed command could have shown it; `not_visible` when a listed command may \
 well have shown it and the shortened result does not say. Give one short sentence on what is \
-missing. An empty list is the usual answer.";
+missing. A run of every test stands although something small was changed after it, when the tests \
+of that change passed later. An empty list is the usual answer.";
 
 fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()

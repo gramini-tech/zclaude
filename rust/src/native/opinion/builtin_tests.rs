@@ -53,7 +53,7 @@ fn the_shipped_pack_unpacks_and_every_text_of_ours_is_in_it() {
     }
     let rules = dir.join(RULES);
     let files = [rules.clone(), rules.join("packs")].map(|d| std::fs::read_dir(d).unwrap());
-    let mut areas = 0;
+    let (mut areas, mut told) = (0, 0);
     for path in files.into_iter().flatten().map(|file| file.unwrap().path()) {
         if path.is_dir() {
             continue;
@@ -61,10 +61,12 @@ fn the_shipped_pack_unpacks_and_every_text_of_ours_is_in_it() {
         let rule = text(&path);
         assert!(!rule.contains("\n  Why:"), "{path:?}");
         let area = Area::read("x.md", &rule);
-        assert!(area.when.is_some() && !area.rules.is_empty(), "{path:?}");
+        assert!(!area.rules.is_empty(), "{path:?}");
         areas += 1;
+        // The general ones are in the core, and are told by no subject.
+        told += usize::from(area.when.is_some());
     }
-    assert!(areas >= 15, "{areas}");
+    assert!(areas >= 15 && (6..areas).contains(&told), "{areas} {told}");
 }
 
 #[test]
@@ -183,6 +185,12 @@ fn the_handovers_guard_runs_where_there_is_something_to_hand_over() {
     std::fs::create_dir(project.path().join("tmp")).unwrap();
     std::fs::write(project.path().join("tmp/HANDOVER.md"), "next: x").unwrap();
     assert!(has_work(handover, project.path()));
+    // Native holds that one by its log, until a project has settings for it.
+    let tests = "/pack/ai-rules/hooks/test_scope.py";
+    assert!(!has_work(tests, project.path()));
+    std::fs::create_dir(project.path().join(".cdeck")).unwrap();
+    std::fs::write(project.path().join(".cdeck/test_scope.toml"), "").unwrap();
+    assert!(has_work(tests, project.path()));
 }
 
 #[cfg(unix)]

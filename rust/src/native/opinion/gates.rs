@@ -16,6 +16,7 @@ use crate::session::ids::SessionId;
 mod children;
 mod outside;
 mod signals;
+mod suite;
 
 /// How long a question to git may take.
 const GIT_LIMIT: Duration = Duration::from_secs(2);
@@ -84,20 +85,26 @@ pub fn gate(work: &Work<'_>, root: &Path, act: &Act) -> Option<Held> {
                 .or_else(|| under_check(work, path))
                 .or_else(|| goes.then(|| deletion(work, root, path)).flatten())
         }
-        Kind::Run { command, .. } => children::of_a_child(work, |_| {
-            children::git_is_the_parents(root, work.cwd, command)
-        })
-        .or_else(|| signals::signals(work, command))
-        .or_else(|| outside::drops_a_store(command))
-        .or_else(|| outside::takes_a_login(command))
-        .or_else(|| outside::is_for_another_machine(root, command))
-        .or_else(|| {
-            let mut gone = removed(command).into_iter();
-            gone.find_map(|file| deletion(work, root, &work.cwd.join(file)))
-        }),
+        Kind::Run { command, .. } => of_a_command(work, root, command),
         Kind::Reach(_) if act.tool == "Agent" => children::are_many(work),
         Kind::Read(_) | Kind::Reach(_) | Kind::Other => None,
     }
+}
+
+fn of_a_command(work: &Work<'_>, root: &Path, command: &str) -> Option<Held> {
+    let deletes = || {
+        let mut gone = removed(command).into_iter();
+        gone.find_map(|file| deletion(work, root, &work.cwd.join(file)))
+    };
+    children::of_a_child(work, |_| {
+        children::git_is_the_parents(root, work.cwd, command)
+    })
+    .or_else(|| signals::signals(work, command))
+    .or_else(|| outside::drops_a_store(command))
+    .or_else(|| outside::takes_a_login(command))
+    .or_else(|| outside::is_for_another_machine(root, command))
+    .or_else(|| suite::is_early(work, command))
+    .or_else(deletes)
 }
 
 /// 03.9: a migration that is in the upstream branch is frozen.

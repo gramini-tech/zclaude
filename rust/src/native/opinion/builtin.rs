@@ -396,11 +396,16 @@ pub fn off(ours: &Value) -> String {
 }
 
 /// Whether a guard that ships has anything to say in this project. The handover's only prints
-/// these two, and at a session's start a person waits for it.
+/// its two files, and at a session's start a person waits for it. What the test guard holds,
+/// Native's gate holds by the log (04.2), so it runs where a project has given it settings.
 #[must_use]
 pub fn has_work(script: &str, root: &Path) -> bool {
-    let reads = ["tmp/HANDOVER.md", ".cdeck/space.toml"];
-    !script.ends_with("session_handover.py") || reads.iter().any(|file| root.join(file).is_file())
+    let reads: &[&str] = match script.rsplit(['/', '\\']).next() {
+        Some("session_handover.py") => &["tmp/HANDOVER.md", ".cdeck/space.toml"],
+        Some("test_scope.py") => &[".cdeck/test_scope.toml"],
+        _ => return true,
+    };
+    reads.iter().any(|file| root.join(file).is_file())
 }
 
 /// A Python of 3.11 or newer on `path`, as the program itself and not a shim. Blocking.
