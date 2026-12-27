@@ -1179,8 +1179,8 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn files_quota_readings_under_the_live_account_and_throttles_them() {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_quota_readings_under_the_live_account_and_throttles_them() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
         let config = dir.path().join("profiles/work/home");

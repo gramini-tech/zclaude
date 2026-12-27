@@ -1307,9 +1307,9 @@ src/router/control.rs FRAGMENT stmts  in a_link_minted_for_the_editor_sets_cooki
 src/router/control.rs FRAGMENT stmts  in node_s_page_is_gone_and_the_app_serves_its_own_favicon = 4.0
 src/router/control.rs FRAGMENT stmts  in opens_the_page_from_a_one_time_ticket_only_the_cli_can_mint = 4.0
 src/router/control.rs VIOLATION logic + calls  in reply
-src/router/harness.rs Host::serve: abc = 50.4
-src/router/harness.rs Host::serve: halstead.effort = 97761.0
-src/router/harness.rs Host::serve: nexits = 8.0
+src/router/harness.rs Host::serve: abc = 44.4
+src/router/harness.rs Host::serve: halstead.effort = 72697.0
+src/router/harness.rs Host::serve: nexits = 7.0
 src/router/harness.rs VIOLATION logic + calls  in Refused::failed
 src/router/harness.rs answer: halstead.effort = 65827.8
 src/router/ledger.rs Row::to_value: abc = 78.7

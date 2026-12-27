@@ -194,7 +194,7 @@ fn words() -> Vec<crate::session::block::Block> {
 
 const SOON: Duration = Duration::from_secs(5);
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_lock_that_is_held_for_an_instant_keeps_no_team_from_starting() {
     let machine = Machine::small();
     machine.open("a", None);

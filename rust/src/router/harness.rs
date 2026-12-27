@@ -29,6 +29,7 @@ use crate::harness::agent::{HarnessLogin, is_signed_out};
 use crate::harness::{Delta, DeltaOf};
 use crate::model::api::ApiError;
 use crate::model::paths::Home;
+use crate::model::pool::blocking;
 use crate::providers::Unsupported;
 use crate::providers::translate::{Blocks, Usage, frame, stream_error};
 use crate::router::attempt::{EventStream, Upstream};
@@ -120,14 +121,6 @@ impl Host {
         SessionId::from(digest.get(..32).unwrap_or(&digest))
     }
 
-    /// The login's session with this subagent, where its agent ever answered in it.
-    fn began(&self, subagent: &str, login: &HarnessLogin) -> Option<SessionId> {
-        let id = Self::session_of(subagent, login);
-        let events = log::read(&self.home, &id, 0).ok()?;
-        let answered = |event: &Event| matches!(event.body, Body::Replied { .. });
-        events.iter().any(answered).then_some(id)
-    }
-
     /// Run the request's task on the login called `name` and answer it as a streamed Anthropic
     /// message.
     ///
@@ -145,29 +138,18 @@ impl Host {
         if body.get("stream").and_then(Value::as_bool) != Some(true) {
             return Err(Refused::plain("a harness answers streamed requests only"));
         }
-        let logins = crate::harness::agent::logins::read(&self.home, &self.machine);
-        let login = logins.iter().find(|l| l.profile == name).ok_or_else(|| {
-            Refused::down(
-                format!("login {name} is not in the harness login store on this machine"),
-                DOWN_SIT_OUT_MS,
-            )
-        })?;
         let subagent = headers
             .get(AGENT_HEADER)
             .and_then(|value| value.to_str().ok())
             .map(str::trim)
             .filter(|subagent| !subagent.is_empty());
-        let mut goes_on = false;
-        if let Some(subagent) = subagent.filter(|_| turns(body) > 1) {
-            goes_on = self.began(subagent, login).is_some();
-            let has_it = |other: &&HarnessLogin| self.began(subagent, other).is_some();
-            if !goes_on && let Some(other) = logins.iter().find(has_it) {
-                return Err(Refused::plain(format!(
-                    "the subagent's session lives on login {}",
-                    other.profile
-                )));
-            }
-        }
+        let seat = Seat {
+            home: self.home.clone(),
+            machine: self.machine.clone(),
+            login: name.to_owned(),
+            follows: subagent.filter(|_| turns(body) > 1).map(str::to_owned),
+        };
+        let (login, goes_on) = blocking(move || seat.find()).await?;
         let prompt = prompt_of(body, goes_on)
             .ok_or_else(|| Refused::plain("the request carries no task text"))?;
         let cwd = match crate::providers::google::rule::working_dir(body) {
@@ -180,8 +162,8 @@ impl Host {
             None => self.cwd.clone(),
         };
         let prompt_tokens = estimate(prompt.len());
-        let id = subagent.map_or_else(SessionId::fresh, |name| Self::session_of(name, login));
-        let mut task = self.start(id, login, cwd, prompt).await?;
+        let id = subagent.map_or_else(SessionId::fresh, |name| Self::session_of(name, &login));
+        let mut task = self.start(id, &login, cwd, prompt).await?;
         task.begun()
             .await
             .map_err(|fault| Refused::failed(name, &fault))?;
@@ -252,6 +234,48 @@ impl Host {
             Some(Err(refused)) => Err(Refused::plain(refused.to_string())),
             None => Err(Refused::down("its session did not start", DOWN_SIT_OUT_MS)),
         }
+    }
+}
+
+/// What a task is to sit on.
+struct Seat {
+    home: Home,
+    machine: String,
+    /// The login's name.
+    login: String,
+    /// The subagent, where the request goes on with an earlier one of its.
+    follows: Option<String>,
+}
+
+impl Seat {
+    /// The login, and whether the subagent's session on it goes on. Reads the session's log.
+    fn find(self) -> Result<(HarnessLogin, bool), Refused> {
+        let logins = crate::harness::agent::logins::read(&self.home, &self.machine);
+        let name = &self.login;
+        let login = logins.iter().find(|l| l.profile == *name).ok_or_else(|| {
+            Refused::down(
+                format!("login {name} is not in the harness login store on this machine"),
+                DOWN_SIT_OUT_MS,
+            )
+        })?;
+        let Some(subagent) = &self.follows else {
+            return Ok((login.clone(), false));
+        };
+        let goes_on = self.began(subagent, login);
+        match logins.iter().find(|other| self.began(subagent, other)) {
+            Some(other) if !goes_on => Err(Refused::plain(format!(
+                "the subagent's session lives on login {}",
+                other.profile
+            ))),
+            _ => Ok((login.clone(), goes_on)),
+        }
+    }
+
+    /// Whether a login's agent ever answered this subagent.
+    fn began(&self, subagent: &str, login: &HarnessLogin) -> bool {
+        let events = log::read(&self.home, &Host::session_of(subagent, login), 0);
+        let answered = |event: &Event| matches!(event.body, Body::Replied { .. });
+        events.is_ok_and(|events| events.iter().any(answered))
     }
 }
 
