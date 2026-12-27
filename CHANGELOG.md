@@ -9,10 +9,18 @@ The program, its folder, its variables, its services and its extension are calle
   out, errored, orphaned, complete, verified, cancelled or reassigned; code allows only the changes in the table of `docs/tasks.md`, and each is
   in the log with its time, author and reason. 0 stops everything else, also at the children, without a request. What
   waits rises with time, unless it is blocked.
-- An item begins with the first change and is verified by its check; the model says neither. A later edit runs the checks beside it
+- An item begins with the first call that works on it and is verified by its check; the model says neither. A later edit runs the checks beside it
   again before the turn ends, and a turn does not end while something is ready. Of 88 failed runs of seven harnesses that we read, all 88 had
   said that they were done, and 47 had missed something that the request states: the points of a request that no item quotes are now named.
 - Before the first change of a request with three points or more, Native is asked once where it means to do otherwise than the words.
+- A window that you set for a model in `modelSettings` holds for that model and its dated ids only. That of `claude-opus-5` was taken for
+  every later version too, and stood above the window that a project asked for.
+- The check of a final message's claims is asked of a model only where something in the turn was not shown by a command.
+- An item that only you can release ("once I say go") is done with your words as evidence, looked up in the log.
+- A child is held to what it changed itself: files that a sibling wrote while its command ran are no longer put down to it.
+- A Z.ai account whose window is used up is no longer offered small work, which it refused once a minute until its reset; and the check
+  of an answer's claims goes to the next account at once instead of waiting for a throttled one. Both together had cost 20 seconds at
+  the end of every third turn.
 - A child's changes reach its lead by themselves, and the lead gives it items, takes them back and hands them to another. The kind chooses account and
   model; the Roles page and `roles.json` set both for each kind. `task` takes `kind`, `item` and `within`; `coding`, `researcher`, `documentation` and `reader` are
   no longer names for a `role` there.

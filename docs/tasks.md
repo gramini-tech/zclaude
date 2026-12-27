@@ -68,9 +68,9 @@ stage the item is in. `set` is a change of its kind, check, time, needs or hold;
 
 What causes each, and what follows:
 
-1. **`start`**: cdeck says it at the first call that works on the next item; an agent says it to take another first. Its clock
+1. **`start`**: cdeck says it as the first call that works on the next item begins; an agent says it to take another first. Its clock
    begins, and its words, its limits and what shows its kind are told with the next request.
-2. **`done`**: its command passed, or its owner named what shows it. A child's answer completes the item it was started for.
+2. **`done`**: its command passed, or its owner named what shows it: a command, or `user:` and words that you wrote after the item was added. A child's answer completes the item it was started for.
 3. **`verify ok`**: cdeck where a command says so, the lead for a child's item after looking at it, or you. What needs it is free,
    and its kind, model and time go on record.
 4. **`verify not ok`**: a verdict against it, or its check fails after a later change. It is new again and keeps its age and time.
@@ -112,7 +112,7 @@ These are never written. The first that fits is shown in place of the stage, for
 | orphaned  | whoever had it has answered or was stopped, or gave it back, and nobody goes on with it                                                                                       | the event that ended that         | the lead                                      |
 | blocked   | an item that it needs is not verified, a question about it is open, something was said to be in the way (`hold`, perhaps until a time), or something urgent is open elsewhere | the event that blocked it         | the lead, only if nobody will free it         |
 | timed out | work on this attempt took longer than its `within`                                                                                                                            | the minute at which that was over | the lead, and again when the time has doubled |
-| idle      | no event, no running call and no word of the model for 10 minutes                                                                                                             | the last sign of life             | the lead                                      |
+| idle      | begun, or to be begun by a child at work, and no event, no running call and no word of the model for 10 minutes                                                               | the last sign of life             | the lead                                      |
 
 A late or idle item may still be completed. The clock informs; it stops nobody.
 
@@ -245,7 +245,7 @@ in those paths; a new child; itself. An item goes from one child to another at m
 | independent, with paths of its own and a command as check                            | a child, at the account and model of its kind    |
 
 When the kind of an item turns out to be another, the lead is told both places and the time that went into it, and decides. Refused by
-code are work that changes files for a child that may change none, a review by whoever made the change, and a third change of hands.
+code are work that changes files for a child that may change none (operations and benchmarking may do without), a review by whoever made the change, and a third change of hands.
 What goes along is the item, its check with the last output, the files as they are and a line for each attempt with its last
 status. The conversation stays behind.
 

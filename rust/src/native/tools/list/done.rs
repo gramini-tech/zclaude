@@ -2,6 +2,7 @@
 
 use super::evidence::{answered, shown_by, word};
 use super::input::Claim;
+use super::quote::said_after;
 use super::{LIMIT, Said, item_of, judged, line_of};
 use crate::native::crew;
 use crate::native::tools::Cx;
@@ -73,49 +74,74 @@ async fn by_command(item: &Item, command: &str, cx: &Cx) -> Result<Proof, String
     })
 }
 
+/// Before words that the user wrote, as evidence.
+const USER: &str = "user:";
+
 async fn by_evidence(item: &Item, evidence: Option<String>, cx: &Cx) -> Result<Proof, String> {
     let evidence = evidence.unwrap_or_default().trim().to_owned();
-    let id = item.id.clone();
-    let is_question = item.add.is_question();
-    if evidence.is_empty() && !is_question {
+    if evidence.is_empty() && !item.add.is_question() {
         return Err(format!(
-            "{id} stays open: give `evidence`, the command that showed it, or what you looked at."
+            "{} stays open: give `evidence`, the command that showed it, what you looked at, or `{USER}` and the words of the user that show it.",
+            item.id
         ));
     }
     let is_child = cx.journal.opened().parent.is_some();
-    let named = evidence.clone();
-    let shown = cx.blocking(move |cx| {
-        judged(cx, |work| {
-            if is_question {
-                answered(work, &id)
-            } else {
-                shown_by(work, &named)
-            }
-        })
-    });
-    let (call, level) = shown.await?;
-    // What only a look shows is for somebody else to look at, where there is somebody.
-    let by = match item.add.check() {
+    let (one, named) = (item.clone(), evidence.clone());
+    let shown = cx.blocking(move |cx| shown_for(cx, &one, &named));
+    let (evidence_call, level) = shown.await.map_err(|why| {
+        let is_given = is_child && item.by.is_some() && item.add.check().is_none();
+        if is_given {
+            format!("{why} Or end your turn: your answer completes {}.", item.id)
+        } else {
+            why
+        }
+    })?;
+    let shown = if item.add.is_question() {
+        "answered".to_owned()
+    } else {
+        let start: String = evidence.chars().take(100).collect();
+        format!("{}: {start}", word(level))
+    };
+    Ok(Proof {
+        done: ListChange::Done {
+            evidence: evidence_call,
+            level,
+        },
+        by: seen_by(item, is_child),
+        shown,
+    })
+}
+
+/// The call or the words that show an item, and how much they show.
+fn shown_for(cx: &Cx, item: &Item, evidence: &str) -> Result<(CallId, Level), String> {
+    let parent = cx.journal.opened().parent.clone();
+    judged(cx, |work| {
+        if item.add.is_question() {
+            return answered(work, &item.id);
+        }
+        let Some(quote) = evidence.strip_prefix(USER) else {
+            return shown_by(work, evidence);
+        };
+        // What was said before it was on the list asked for it, and shows nothing.
+        said_after(work, parent.as_ref(), quote, item.added)
+            .map(|_| (CallId("said".to_owned()), Level::Observed))
+            .ok_or_else(|| {
+                format!(
+                    "The user has not written \"{}\" since {} was added.",
+                    quote.trim(),
+                    item.id
+                )
+            })
+    })
+}
+
+/// Who verifies an item that no command does. What only a look shows is for somebody else to look
+/// at, where there is somebody.
+fn seen_by(item: &Item, is_child: bool) -> Option<How> {
+    match item.add.check() {
         Some(How::Answer) => Some(How::Answer),
         Some(How::Reader | How::User) => None,
         Some(How::Look) if is_child => None,
         _ => Some(How::Look),
-    };
-    let shown = if is_question {
-        "answered".to_owned()
-    } else {
-        format!(
-            "{}: {}",
-            word(level),
-            evidence.chars().take(100).collect::<String>()
-        )
-    };
-    Ok(Proof {
-        done: ListChange::Done {
-            evidence: call,
-            level,
-        },
-        by,
-        shown,
-    })
+    }
 }

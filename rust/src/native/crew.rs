@@ -156,7 +156,7 @@ pub async fn give(cx: &Cx, child: &SessionId, added: Added) -> Result<(), String
 /// Why `child` cannot do this, whatever anybody thinks of it.
 fn misfit(child: &Child, added: &Added, has_made: bool) -> Option<String> {
     let (name, kind) = (&child.name, added.kind?);
-    if kind.changes_files() && child.paths.is_empty() && added.paths.is_empty() {
+    if kind.needs_paths() && child.paths.is_empty() && added.paths.is_empty() {
         return Some(format!(
             "{name} changes no files, and {kind} does: name the `paths` that it may change for this, or choose another."
         ));

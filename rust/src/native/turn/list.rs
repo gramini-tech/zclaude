@@ -5,19 +5,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::checks::{acts, runs};
+use self::begun::is_work;
+use self::checks::runs;
 use super::Loop;
 use super::beside::Ran;
-use crate::model::kinds::Kind;
-use crate::native::opinion::{command_of, shows_line, squeezed};
+use crate::native::opinion::{command_of, squeezed};
 use crate::native::team::Brief;
-use crate::native::wake::now_ms;
 use crate::session::event::{Author, Fault, RunEnd, TurnEnd};
 use crate::session::ids::ItemId;
 use crate::session::journal::Unlisted;
 use crate::session::list::{Changed, Failure, Hold, Item, List, ListChange, Owner, Stage};
 use crate::session::log::LogError;
 
+mod begun;
 mod checks;
 mod failed;
 pub(super) mod left;
@@ -77,7 +77,7 @@ impl Loop {
         if self.cx.past.is_off() || self.journal.list(|list| list.items().is_empty()) {
             return Ok(());
         }
-        self.begin_next(ran)?;
+        self.begin_next(|next| ran.has_changed || is_work(next, &ran.call))?;
         let command = command_of(&ran.call.name, &ran.call.input).map(squeezed);
         let Some(key) = command.filter(|_| matches!(ran.how, RunEnd::Ok | RunEnd::Failed { .. }))
         else {
@@ -96,31 +96,6 @@ impl Loop {
         } else {
             self.is_undone(&shown, "its check fails after later changes")
         }
-    }
-
-    /// The first call that works on the next item begins it.
-    fn begin_next(&self, ran: &Ran) -> Result<(), LogError> {
-        let next = self.journal.list(|list| {
-            let queue = list.at(now_ms()).queue();
-            let next = queue.first()?;
-            let is_work = if next.add.kind.is_none_or(Kind::changes_files) {
-                ran.has_changed
-                    || command_of(&ran.call.name, &ran.call.input)
-                        .map(shows_line)
-                        .is_some_and(acts)
-            } else {
-                matches!(
-                    ran.call.name.as_str(),
-                    "look" | "shell" | "web" | "more" | "edit"
-                )
-            };
-            (is_work && next.stage == Stage::New).then(|| next.id.clone())
-        });
-        let Some(next) = next else {
-            return Ok(());
-        };
-        let by = Some(Author::Harness);
-        written(self.journal.say_of(&next, ListChange::Start, by))
     }
 
     /// The strongest tier that this child may go on at.

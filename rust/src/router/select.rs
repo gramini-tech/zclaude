@@ -5,6 +5,8 @@
 //! profile), anything penalised or already tried removed, and the
 //! conversation's previous target moved to the front when it is still there.
 
+mod helping;
+
 use std::collections::HashMap;
 
 use crate::model::roles::{Mode, Role, Settings};
@@ -639,59 +641,6 @@ impl Picker<'_> {
             account.provider != ProviderId::Google
                 && matches!(account.billing, Billing::Subscription { .. })
         }));
-        out
-    }
-
-    /// Local servers that answer the tier (the weakest that does first), then GLM per Z.ai profile.
-    /// A server that a session of our own was started on serves it with what it has.
-    fn helpers(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
-        let mut servers: Vec<&LocalServer> = self
-            .snapshot
-            .local
-            .iter()
-            .filter(|s| {
-                let is_own = ask.native && ask.session_profile == Some(&*s.name);
-                is_own || s.serves.serves(ask.tier)
-            })
-            .collect();
-        servers.sort_by_key(|s| std::cmp::Reverse(s.serves));
-        let mut out = Vec::new();
-        for server in servers {
-            if self.penalties.penalised(&server.name, self.now_ms, None)
-                || excluded.contains(&server.name)
-            {
-                continue;
-            }
-            if let Some(why) = endpoint_refusal(server, ask) {
-                tracing::debug!(server = %server.name, %why, "an endpoint cannot take this request");
-                continue;
-            }
-            out.push(Resolved::Account {
-                name: server.name.clone(),
-                provider: ProviderId::Local,
-                profile: None,
-                model: Some(server.model.clone()),
-                endpoint: Some(server.url.clone()),
-            });
-        }
-        for profile in &self.snapshot.zai {
-            let name = format!("glm.{profile}");
-            if self.penalties.penalised(&name, self.now_ms, None) || excluded.contains(&name) {
-                continue;
-            }
-            let model = if ask.tier >= Tier::T4 {
-                "latest:fast"
-            } else {
-                "latest"
-            };
-            out.push(Resolved::Account {
-                name,
-                provider: ProviderId::Zai,
-                profile: Some(profile.clone()),
-                model: Some(model.into()),
-                endpoint: None,
-            });
-        }
         out
     }
 
@@ -2069,6 +2018,16 @@ mod tier_tests {
         assert_eq!(
             order(&table, &snapshot(false), Tier::T4),
             ["endpoint:ml", "zai:glm.glm", "session:session"]
+        );
+    }
+
+    #[test]
+    fn a_helper_whose_window_is_used_up_is_not_asked() {
+        let mut spent = snapshot(false);
+        spent.accounts.last_mut().unwrap().eligible.clear();
+        assert_eq!(
+            order(&RouteTable::default(), &spent, Tier::T4),
+            ["endpoint:ml", "session:session"]
         );
     }
 

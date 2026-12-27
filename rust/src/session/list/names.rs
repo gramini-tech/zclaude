@@ -27,20 +27,27 @@ pub fn down(name: &str, id: &ItemId) -> ItemId {
     }
 }
 
+impl Added {
+    /// The same item where others are called otherwise.
+    #[must_use]
+    pub fn renamed(self, name: impl Fn(&ItemId) -> ItemId) -> Self {
+        Self {
+            needs: self.needs.iter().map(&name).collect(),
+            found: self.found.as_ref().map(&name),
+            from: self.from.as_ref().map(&name),
+            ..self
+        }
+    }
+}
+
 impl ListChange {
     /// The same change where items are called otherwise.
     #[must_use]
     pub fn renamed(self, name: impl Fn(&ItemId) -> ItemId) -> Self {
-        let all = |ids: Vec<ItemId>| ids.iter().map(&name).collect();
         match self {
-            Self::Add(add) => Self::Add(Added {
-                needs: all(add.needs),
-                found: add.found.as_ref().map(&name),
-                from: add.from.as_ref().map(&name),
-                ..add
-            }),
+            Self::Add(add) => Self::Add(add.renamed(name)),
             Self::Set(set) => Self::Set(Changed {
-                needs: set.needs.map(all),
+                needs: set.needs.map(|ids| ids.iter().map(name).collect()),
                 ..set
             }),
             other => other,

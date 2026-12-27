@@ -704,6 +704,21 @@ fn own_servers_last(targets: &mut [Resolved], ask: &Ask<'_>) {
 }
 
 impl Choosing<'_> {
+    /// Where somebody waits for the answer, a throttled account is not paced: another can give it.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the table's bounds are small and positive
+    fn burst(&self) -> Burst {
+        let routing = self.routing.lock();
+        let table = &routing
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .table;
+        let most = table.burst_max_attempts as u64;
+        Burst {
+            max_attempts: if self.waited_for { 0 } else { most },
+            max_wait_ms: table.burst_max_wait_ms,
+            quota_threshold_ms: table.burst_quota_threshold_ms,
+        }
+    }
+
     /// The first moment from now to `until_ms` at which this request may have a target: a sit-out
     /// ending that gives it one, or the ranking's next event (a window's reset). A sit-out that
     /// ends without helping this request is no reason to wait.
@@ -1113,12 +1128,11 @@ async fn relay(
         prefer,
         waited_for: is_side,
     };
-    let burst = burst_of(router);
     let attempts = Attempts {
         client: &router.client,
         anthropic_base: &router.anthropic_base,
         logins: router.logins.as_ref(),
-        burst,
+        burst: selector.burst(),
         method: parts.method.clone(),
         // The query string goes on too (Node drops it, port spec 9.1; Claude Code sends `?beta=true`).
         path_and_query: parts.uri.path_and_query().map_or("/", |pq| pq.as_str()),
@@ -1299,20 +1313,6 @@ fn nothing_to_give(router: &Router, tier: Tier, refusals: &[String]) -> (String,
         "nothing can take {tier} work now ({why}). `cdeck router status` shows when that changes"
     );
     (why, message)
-}
-
-/// The router's burst settings, from the table.
-fn burst_of(router: &Router) -> Burst {
-    let routing = router
-        .routing
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    Burst {
-        max_attempts: routing.table.burst_max_attempts as u64,
-        max_wait_ms: routing.table.burst_max_wait_ms,
-        quota_threshold_ms: routing.table.burst_quota_threshold_ms,
-    }
 }
 
 /// What a committed reply needs beyond the upstream's answer.

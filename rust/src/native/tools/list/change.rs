@@ -4,14 +4,14 @@ use futures_util::future::OptionFuture;
 use serde_json::json;
 
 use super::input::{End, Note, Set, Verdict};
+use super::quote::speaker_of;
 use super::{Said, item_of, judged, line_of, named, rank_of};
 use crate::native::crew;
 use crate::native::opinion::Work;
 use crate::native::tools::Cx;
 use crate::session::event::{Author, Body, Event};
-use crate::session::handoff::said_until;
 use crate::session::ids::ItemId;
-use crate::session::list::{Changed, Failure, Hold, How, Item, ListChange, short, words};
+use crate::session::list::{Added, Changed, Failure, Hold, How, Item, ListChange, short};
 use crate::session::options::WITHIN;
 
 /// Say `change` of an item, here or, where it is a child's, to that child.
@@ -105,9 +105,7 @@ pub(super) async fn verify(verdict: Verdict, cx: &Cx) -> Said {
     crew::may(cx, &item, &change, None)?;
     if verdict.ok {
         let since = item.moved;
-        // What changes no file is in the child's answer.
-        let is_an_answer = item.add.kind.is_some_and(|kind| !kind.changes_files());
-        let is_read = by == How::Reader || is_an_answer;
+        let is_read = by == How::Reader || is_an_answer(&item.add);
         let seen = cx.blocking(move |cx| judged(cx, |work| Ok(has_looked(work, since, is_read))));
         if !seen.await? {
             return Err(format!(
@@ -117,6 +115,14 @@ pub(super) async fn verify(verdict: Verdict, cx: &Cx) -> Said {
         }
     }
     tell(cx, &item.id.0, change, None).await
+}
+
+/// Whether a child's answer is all there is to look at, as the item changes no file.
+fn is_an_answer(added: &Added) -> bool {
+    let has_no_paths = added.paths.is_empty();
+    added
+        .kind
+        .is_some_and(|kind| !kind.changes_files() || (has_no_paths && !kind.needs_paths()))
 }
 
 /// Whether anything was read or run after event `since`, or, for a reader's verdict, a child has
@@ -165,36 +171,20 @@ pub(super) fn noted(note: Note, cx: &Cx) -> Said {
     Ok("Noted.".to_owned())
 }
 
-/// Who wrote these words to this session, if whoever leads it did.
-pub(super) fn speaker_of(cx: &Cx, quote: &str) -> Result<Option<Author>, String> {
-    let quoted = words(quote);
-    let has = |text: &str| {
-        let text = words(text);
-        !quoted.is_empty() && text.windows(quoted.len()).any(|run| run == quoted)
-    };
-    let parent = cx.journal.opened().parent.clone();
-    judged(cx, |work| {
-        let by = work
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| match &event.body {
-                Body::Said { by, content, .. } if by.leads(parent.as_ref()) => {
-                    has(&crate::session::block::say_all(content)).then(|| by.clone())
-                }
-                Body::Answered { by, value, .. } if by.leads(parent.as_ref()) => {
-                    has(&value.to_string()).then(|| by.clone())
-                }
-                _ => None,
-            });
-        // What was said before the work moved here has no line of its own any more.
-        let moved = || {
-            let said = said_until(&work.events, u64::MAX);
-            let at = "before".to_owned();
-            said.iter()
-                .any(|text| has(text))
-                .then_some(Author::Owner { at })
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::kinds::Kind;
+
+    #[test]
+    fn what_changes_no_file_is_looked_at_in_the_answer() {
+        let of = |kind, paths: &[&str]| Added {
+            paths: paths.iter().map(|&path| path.to_owned()).collect(),
+            ..Added::new("it").of(kind)
         };
-        Ok(by.or_else(moved))
-    })
+        assert!(is_an_answer(&of(Kind::Research, &[])));
+        assert!(is_an_answer(&of(Kind::Operations, &[])));
+        assert!(!is_an_answer(&of(Kind::Operations, &["deploy"])));
+        assert!(!is_an_answer(&of(Kind::Development, &[])));
+    }
 }

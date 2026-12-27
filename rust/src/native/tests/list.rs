@@ -389,3 +389,109 @@ async fn a_turn_that_leaves_something_begun_leaves_its_status_too() {
         ("The parser reads dates.", false)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_begins_with_its_first_call_and_not_after_it() {
+    let mut rig = Rig::new(vec![
+        list(json!({"add": {"text": "how long it takes", "kind": "exploration"}})),
+        shell("sleep 0.3; echo ready"),
+        Says::Words("It takes a moment."),
+        Says::Words("Yes."),
+        Says::Words("Yes."),
+    ]);
+    rig.say("go").await;
+    let bodies = rig.bodies();
+    let start = bodies
+        .iter()
+        .position(|body| matches!(body, Body::Listed(l) if l.change == ListChange::Start));
+    let ran = bodies
+        .iter()
+        .rposition(|body| matches!(body, Body::Ran { .. }));
+    assert!(start.is_some() && start < ran, "{start:?} {ran:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_new_child_takes_over_names_the_items_of_its_lead_as_the_leads() {
+    let add = json!({"add": [
+        {"text": "the lexer", "kind": "development", "check": "test -e lexer"},
+        {"text": "the parser", "kind": "development", "check": "test -e parser", "needs": ["i1"]},
+    ]});
+    let mut rig = Rig::new(vec![
+        list(add),
+        start(&["src"], &json!({ "item": "i2" })),
+        Says::Words("It is on its way."),
+    ]);
+    rig.tell("make both");
+    rig.until(|rig| !rig.posted().is_empty()).await;
+    let item = rig.posted()[0].1["item"].clone();
+    assert_eq!(
+        (&item["from"], &item["needs"]),
+        (&json!("lead/i2"), &json!(["lead/i1"])),
+        "{item}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_waits_for_other_work_is_not_given_by_an_earlier_reply() {
+    let add = json!({"add": [
+        {"text": "a is there", "kind": "development", "check": "test -e a.txt"},
+        {"text": "what a holds", "kind": "exploration", "check": "answer", "needs": ["i1"]},
+    ]});
+    let mut rig = Rig::new(vec![
+        list(add),
+        Says::Words("I begin."),
+        write("a.txt", "a\n"),
+        Says::Words("It holds an a."),
+    ]);
+    rig.say("make a and say what it holds").await;
+    let ended = rig.bodies().into_iter().filter_map(|body| match body {
+        Body::Listed(listed) if matches!(listed.change, ListChange::Verify { ok: true, .. }) => {
+            Some(listed.item)
+        }
+        _ => None,
+    });
+    let ended: Vec<ItemId> = ended.collect();
+    assert_eq!(ended, ["i1".into(), "i2".into()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn points_that_were_weighed_at_the_end_are_not_named_again() {
+    let request = "1. read the dates as UTC\n2. keep the old flag\n3. work in small steps";
+    let mut rig = Rig::new(vec![
+        Says::Words("Both hold already."),
+        write("a.txt", "a\n"),
+        Says::Words("None."),
+        write("a.txt", "a\n"),
+        Says::Words("Done."),
+    ]);
+    rig.say(request).await;
+    assert_eq!(told(&rig, "points").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn something_urgent_stops_a_child_between_two_calls_of_one_reply() {
+    let first = "touch began; while [ ! -e go ]; do sleep 0.05; done";
+    let calls = [first, "touch second"].map(|run| ("shell", json!({ "run": run })));
+    let script = vec![Says::Calls(calls.into()), Says::Words("Both are there.")];
+    let mut rig = Rig::born(&[], script, Some(&brief(&["src"], None)));
+    rig.tell("Outcome: a");
+    rig.until(|rig| rig.work.join("began").exists()).await;
+    let urgent = Added {
+        rank: Rank::URGENT,
+        ..Added::new("the site is down")
+    };
+    from_the_lead(&mut rig, "p#4", "lead/i8", ListChange::Add(urgent), Some(4));
+    std::fs::write(rig.work.join("go"), "").unwrap();
+    let has_ended = |rig: &Rig| !rig.results().is_empty();
+    rig.until(has_ended).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!rig.work.join("second").exists(), "it waits");
+    let over = ListChange::Verify {
+        ok: true,
+        by: How::Look,
+        shown: "seen".into(),
+    };
+    from_the_lead(&mut rig, "p#7", "lead/i8", over, Some(7));
+    rig.quiet(2).await;
+    assert!(rig.work.join("second").exists());
+}

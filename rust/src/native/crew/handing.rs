@@ -69,13 +69,15 @@ async fn pass_on(cx: &Cx, item: &Item, to: &str) -> Result<String, String> {
 }
 
 /// Whoever had `item` is told that `to` goes on with it. Where this is cut short the keeper does it:
-/// for a moment two have the item, and never nobody.
+/// for a moment two have the item, and never nobody. Where the keeper was first, it is done.
 pub async fn given(cx: &Cx, item: &Item, to: &str) -> Result<(), String> {
-    if item.stage == Stage::Given {
-        return Ok(());
-    }
     let give = ListChange::Give { to: to.to_owned() };
-    say_of(cx, item, give, None).await
+    let said = say_of(cx, item, give, None).await;
+    let is_given = cx.journal.list(|list| {
+        let now = list.get(&item.id);
+        now.is_some_and(|item| item.stage == Stage::Given)
+    });
+    if is_given { Ok(()) } else { said }
 }
 
 /// The item with which somebody else goes on with this one, if it may be given away.
@@ -123,4 +125,29 @@ async fn placed(cx: &Cx, owner: &Owner) -> Option<String> {
         }
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_item_that_the_keeper_gave_away_first_is_given() {
+        let (_dir, cx) = crate::native::tools::testkit::cx();
+        let added = Added {
+            text: "the lexer".to_owned(),
+            ..Added::default()
+        };
+        let id = cx.journal.put(added, None).unwrap();
+        let seen = cx.journal.list(|list| list.get(&id).unwrap().clone());
+        given(&cx, &seen, "a").await.unwrap();
+        given(&cx, &seen, "a").await.unwrap();
+        let end = ListChange::Cancel {
+            why: "no longer wanted".to_owned(),
+        };
+        let other = cx.journal.put(seen.add, None).unwrap();
+        let seen = cx.journal.list(|list| list.get(&other).unwrap().clone());
+        cx.journal.say_of(&other, end, None).unwrap();
+        assert!(given(&cx, &seen, "a").await.is_err());
+    }
 }

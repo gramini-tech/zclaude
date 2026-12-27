@@ -108,7 +108,7 @@ fn name_of(step: &Step<'_>) -> Option<String> {
 fn unknown(work: &Work<'_>, evidence: &str) -> String {
     let last = work.steps().iter().rev().filter_map(name_of).take(5);
     format!(
-        "No command `{}` has ended. Name one as it was run, or by its number. The last ones: {}.",
+        "No command `{}` has ended. Name one as it was run, or by its number, or give `user:` and the words of the user that show it. The last ones: {}.",
         evidence.chars().take(80).collect::<String>(),
         last.collect::<Vec<_>>().join(", ")
     )

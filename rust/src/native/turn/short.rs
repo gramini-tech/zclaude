@@ -11,7 +11,7 @@ use crate::native::team;
 use crate::session::account;
 use crate::session::event::{Author, Body};
 use crate::session::ids::SessionId;
-use crate::session::list::{Added, Changed, Hold, ListChange};
+use crate::session::list::{Added, Changed, Hold, List, ListChange};
 use crate::session::log::LogError;
 
 /// What a rule told, what is to be answered, and the message with the commands for whoever compares
@@ -87,6 +87,8 @@ impl Loop {
             self.journal.append(told)?;
         }
         let mut notes = open;
+        // Where commands have shown all of it, no model is asked, and the turn ends at once.
+        let request = request.filter(|_| !self.journal.list(List::is_proven));
         if let Some(request) = request {
             let asker = self.drive.asker();
             notes.extend(claims::check(asker, &request, claims::LIMIT, cancel).await);

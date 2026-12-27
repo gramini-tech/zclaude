@@ -15,7 +15,7 @@ use crate::native::gate::act::Act;
 use crate::native::team::{self, Start};
 use crate::session::block::Block;
 use crate::session::event::{Author, Body};
-use crate::session::list::{Added, Item};
+use crate::session::list::{Added, Item, down};
 use crate::session::reading::OUTCOME;
 
 mod brief;
@@ -152,14 +152,15 @@ async fn start(child: Child, cx: &Cx) -> Result<String, String> {
     Ok(said)
 }
 
-/// The item that a child takes over, and as it is put on the child's list.
+/// The item that a new child takes over, and as it is put on the child's list, where nothing has the
+/// child's own name yet.
 async fn taken_over(name: Option<&str>, cx: &Cx) -> Result<Option<(Item, Added)>, String> {
     let Some(name) = name else {
         return Ok(None);
     };
     let item = item_of(cx, name)?;
     let next = crew::handing::goes_on(cx, &item).await?;
-    Ok(Some((item, next)))
+    Ok(Some((item, next.renamed(|id| down("", id)))))
 }
 
 async fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {

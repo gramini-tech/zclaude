@@ -191,6 +191,13 @@ impl Kind {
         self.row().changes_files
     }
 
+    /// Whether all of its work is in files of the project. A build, an installation or a measurement
+    /// may change none of them.
+    #[must_use]
+    pub const fn needs_paths(self) -> bool {
+        self.changes_files() && !matches!(self, Self::Benchmarking | Self::Operations)
+    }
+
     /// Whether its check may simply be run again once files have changed: a measurement costs, and
     /// what was installed is changed by more than files.
     #[must_use]
@@ -234,6 +241,13 @@ mod tests {
 
     #[test]
     fn what_only_looks_and_what_is_not_run_again() {
+        let free = Kind::ALL
+            .into_iter()
+            .filter(|kind| kind.changes_files() && !kind.needs_paths());
+        assert_eq!(
+            free.collect::<Vec<_>>(),
+            [Kind::Benchmarking, Kind::Operations]
+        );
         let looks = Kind::ALL.into_iter().filter(|kind| !kind.changes_files());
         assert_eq!(
             looks.collect::<Vec<_>>(),

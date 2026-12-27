@@ -80,7 +80,8 @@ impl Sessions {
             return Ok(());
         };
         let mut news = team::questions(child, name, events);
-        news.extend(team::answer(opened, name, events));
+        let others = team::of_others(glance.list(), child, &opened.cwd);
+        news.extend(team::answer(opened, name, events, &others));
         if !waits_for(&glance, child) && !team::follows_an_answer(events) {
             return Ok(());
         }

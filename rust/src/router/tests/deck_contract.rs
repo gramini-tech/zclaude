@@ -240,7 +240,8 @@ impl Machine {
             .await
     }
 
-    /// The same of the session at `path`, which may be on another machine.
+    /// The same of the session at `path`, which may be on another machine, and may be one that is
+    /// only just being opened.
     pub async fn read_at(
         &self,
         path: &str,
@@ -249,12 +250,13 @@ impl Machine {
     ) -> Vec<Value> {
         let reading = async {
             let path = format!("{path}/events?after={after}");
-            let mut body = self
-                .request("GET", &path, TOKEN)
-                .send()
-                .await
-                .unwrap()
-                .bytes_stream();
+            let ask = async || self.request("GET", &path, TOKEN).send().await.unwrap();
+            let mut reply = ask().await;
+            while reply.status() == http::StatusCode::NOT_FOUND {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                reply = ask().await;
+            }
+            let mut body = reply.bytes_stream();
             let (mut text, mut events) = (String::new(), Vec::new());
             while let Some(piece) = body.next().await {
                 text.push_str(std::str::from_utf8(&piece.unwrap()).unwrap());

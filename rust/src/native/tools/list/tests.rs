@@ -404,3 +404,44 @@ fn what_cannot_be_done_is_given_up_with_the_reason() {
         &["Say what is otherwise with i1."],
     );
 }
+
+#[test]
+fn a_child_whose_evidence_is_weak_hears_that_its_answer_will_do() {
+    let (_dir, mut cx) = cx();
+    led(&mut cx, Added::new("print it").of(Kind::Operations));
+    list(&cx, &json!({"start": "i1"}));
+    command(&cx, "t", "cat a.txt", true);
+    says(
+        &done(&cx, "i1", "t"),
+        false,
+        &["only reads", "your answer completes i1"],
+    );
+}
+
+#[test]
+fn what_only_the_user_can_show_is_done_with_their_words() {
+    let (_dir, cx) = cx();
+    said(&cx, "Do nothing before I say go. Then print it.");
+    list(
+        &cx,
+        &json!({"add": {"text": "the user has said go", "kind": "planning", "check": "look"}}),
+    );
+    // The request itself holds the word too.
+    says(
+        &done(&cx, "i1", "user: go"),
+        false,
+        &["has not written \"go\" since i1"],
+    );
+    says(&done(&cx, "i1", "the user said go"), false, &["`user:`"]);
+    said(&cx, "Go ahead, please.");
+    says(
+        &done(&cx, "i1", "user: go on now"),
+        false,
+        &["has not written"],
+    );
+    says(
+        &done(&cx, "i1", "user: go ahead"),
+        true,
+        &["verified (observed: user: go ahead)"],
+    );
+}

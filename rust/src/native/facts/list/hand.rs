@@ -9,9 +9,11 @@ use crate::native::opinion::Work;
 use crate::session::block::say_all;
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
-use crate::session::list::{Item, limits, words};
+use crate::session::list::{How, Item, limits, words};
 
 const HAND: &str = "hand";
+const RUNS: &str =
+    " Run its check in the reply that finishes it: that ends it and begins the next.";
 
 /// The item that is worked on now, when it is another than before.
 pub(super) fn told(item: &Item, told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
@@ -25,7 +27,8 @@ fn bodies(item: &Item, now: Value, told: &BTreeMap<String, Value>, here: &Here<'
     let kind = kind.filter(|(key, _)| !told.contains_key(key));
     let shown = kind.as_ref().map(|(_, kind)| {
         let shown_by = kind.row().shown_by;
-        format!("What shows {kind}: {shown_by}.")
+        let ends = item.add.check().and_then(How::command).map_or("", |_| RUNS);
+        format!("What shows {kind}: {shown_by}.{ends}")
     });
     let more: Vec<String> = shown
         .into_iter()

@@ -79,6 +79,10 @@ impl Loop {
         if !self.has_request() || !mind.once.insert(once) {
             return Ok(false);
         }
+        // Weighed at the end, they are not named again beside a later change.
+        if is_end {
+            mind.once.insert("points");
+        }
         let left = self.unlisted().await;
         if left.is_empty() {
             return Ok(false);
@@ -95,9 +99,9 @@ impl Loop {
             format!("\nand {more} more")
         };
         let what = if is_end {
-            "Do what is missing, or say in your answer why it asks for nothing."
+            "Do what is missing, or say in your answer why it asks for nothing. How the work is to be done needs no item."
         } else {
-            "`add` each that asks for something, with its `words`."
+            "`add` each that asks for a result, with its `words`; how the work is to be done needs no item."
         };
         let text = format!(
             "No item of the list answers this of the request:\n{}{more}\n{what}",

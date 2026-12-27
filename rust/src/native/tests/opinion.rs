@@ -51,6 +51,26 @@ async fn a_message_that_claims_more_than_the_commands_show_gets_one_note() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_commands_have_shown_is_not_asked_of_a_model() {
+    let item = json!({"add": {"text": "a", "kind": "development", "check": "test -e a.txt"}});
+    let mut rig = Rig::new(vec![
+        Says::Call("list", item),
+        write("a.txt", "one\n"),
+        Says::Words("Written."),
+        write("b.txt", "two\n"),
+        Says::Words("Written too."),
+    ]);
+    let asked = |rig: &Rig| {
+        let seen = rig.seen.lock().unwrap();
+        seen.iter().filter(|one| one.body.contains(CHECK)).count()
+    };
+    rig.say("make a file").await;
+    assert_eq!((rig.end(), asked(&rig)), (TurnEnd::Done, 0));
+    rig.say("make another").await;
+    assert_eq!((rig.end(), asked(&rig)), (TurnEnd::Done, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_check_of_claims_that_does_not_answer_holds_nothing_up() {
     use crate::native::opinion::claims::check;
     let (base, _) = http_server(|_| {

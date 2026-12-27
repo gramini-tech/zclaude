@@ -1,7 +1,7 @@
 //! What an item that the model adds is, from the few words it gives.
 
-use super::change::speaker_of;
 use super::input::New;
+use super::quote::speaker_of;
 use super::{named, rank_of};
 use crate::model::kinds::Kind;
 use crate::native::tools::Cx;

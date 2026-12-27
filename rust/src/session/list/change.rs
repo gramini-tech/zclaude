@@ -396,7 +396,8 @@ impl Stage {
             ) => Some(Self::Cancelled),
             (Self::New | Self::Going | Self::Errored, ListChange::Give { .. }) => Some(Self::Given),
             (Self::New | Self::Going | Self::Errored, ListChange::Set(_))
-            | (Self::Going, ListChange::Noticed(_)) => Some(self),
+            | (Self::Going, ListChange::Noticed(_))
+            | (Self::New, ListChange::Noticed(Notice::Idle { .. })) => Some(self),
             (Self::Complete, ListChange::Set(set)) if set.is_order_only() => Some(self),
             _ => None,
         }

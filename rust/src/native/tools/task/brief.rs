@@ -81,7 +81,7 @@ impl Child {
             Some(word) => named(word)?,
             None => next.and_then(|next| next.kind).unwrap_or(Kind::Development),
         };
-        if kind.changes_files() && self.paths.is_empty() {
+        if kind.needs_paths() && self.paths.is_empty() {
             return Err(format!(
                 "A child for {kind} changes files: name the `paths` that it may change."
             ));

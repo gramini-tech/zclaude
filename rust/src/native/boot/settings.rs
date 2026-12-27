@@ -138,13 +138,21 @@ impl Settings {
             .table("/modelSettings")
             .into_iter()
             .find_map(|(name, v)| {
-                // A dated or qualified id is still that model.
-                model
-                    .starts_with(&name)
-                    .then(|| v.get("autoCompactWindow")?.as_u64())?
+                is_model(model, &name).then(|| v.get("autoCompactWindow")?.as_u64())?
             });
         of_model.or_else(|| self.get("/autoCompactWindow")?.as_u64())
     }
+}
+
+/// Whether `id` is the model `name`, perhaps with a date or a qualifier in brackets. A longer
+/// version is another model.
+fn is_model(id: &str, name: &str) -> bool {
+    let rest = id.strip_prefix(name);
+    let is_date = |rest: &str| {
+        let date = rest.strip_prefix('-').unwrap_or_default();
+        date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())
+    };
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('[') || is_date(rest))
 }
 
 /// A JSON file, comments allowed; `None` when there is none.
@@ -167,5 +175,21 @@ pub fn json_file(path: &Path) -> Result<Option<Value>, Fault> {
             ))
             .with_next("Its settings and hooks count, so nothing runs without them. Correct the file, then say it again.")
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_longer_version_is_another_model() {
+        let name = "claude-opus-5";
+        for id in [name, "claude-opus-5-20260801", "claude-opus-5[1m]"] {
+            assert!(is_model(id, name), "{id}");
+        }
+        for id in ["claude-opus-5-6", "claude-opus-55", "claude-sonnet-5"] {
+            assert!(!is_model(id, name), "{id}");
+        }
     }
 }

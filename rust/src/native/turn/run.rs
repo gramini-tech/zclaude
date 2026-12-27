@@ -10,12 +10,14 @@ const REPEATS_TOLD: u32 = 3;
 const REPEATS_END: u32 = 6;
 
 impl Loop {
-    /// The calls that are to run now. Nothing takes effect before the reply that asks for it is
-    /// kept.
+    /// The calls that are to run now, and that their work has begun. Nothing takes effect before
+    /// the reply that asks for it is kept.
     async fn ready_for(&self, called: Vec<Call>) -> Result<Vec<Call>, LogError> {
         self.before(&called)?;
         self.journal.settled().await?;
-        self.asks_first(called).await
+        let called = self.asks_first(called).await?;
+        self.begins(&called)?;
+        Ok(called)
     }
 
     /// Run a reply's calls: those that only read or lint all at once, the others one by one, in
@@ -30,6 +32,9 @@ impl Loop {
         mind.track.has_changed = false;
         self.ran |= called.iter().any(is_running);
         for group in beside::groups(called) {
+            // Something urgent may have come while the last one ran. A stop ends the wait, and the
+            // calls that are left see it themselves.
+            self.stand_still(&self.cx.cancel).await?;
             if let Some(end) = self.run_all(group, mind).await? {
                 return Ok(Some(end));
             }

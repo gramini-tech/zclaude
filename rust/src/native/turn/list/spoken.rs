@@ -10,7 +10,7 @@ use crate::native::wake::now_ms;
 use crate::session::event::{Author, Level};
 use crate::session::ids::{CallId, ItemId};
 use crate::session::journal::Proof;
-use crate::session::list::{Changed, How, Item, ListChange, Stage, short};
+use crate::session::list::{Changed, How, Item, ListChange, Stage, State, short};
 use crate::session::log::LogError;
 
 /// As much of the last message as may hold its first sentence, in bytes.
@@ -25,8 +25,11 @@ impl Loop {
     /// The last reply answers what was asked: such items need no word of the model.
     pub(in crate::native::turn) async fn answers(&self) -> Result<(), LogError> {
         let asked: Vec<ItemId> = self.journal.list(|list| {
+            let now = list.at(now_ms());
             let open = own_of(list);
             let open = open.filter(|item| item.is_open() && item.add.is_question());
+            // What it needs is not there yet, so no reply can have answered it.
+            let open = open.filter(|item| !matches!(now.state(item), State::Blocked(_)));
             open.map(|item| item.id.clone()).collect()
         });
         for id in asked {

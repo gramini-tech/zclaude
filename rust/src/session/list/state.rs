@@ -119,7 +119,8 @@ impl Moment<'_> {
         if !why.is_empty() {
             return State::Blocked(why);
         }
-        if item.stage == Stage::New {
+        let is_idle = matches!(item.notice, Some(Notice::Idle { .. }));
+        if item.stage == Stage::New && !is_idle {
             return State::Is(Stage::New);
         }
         let is_late = match (&item.owner, item.notice) {
@@ -128,10 +129,10 @@ impl Moment<'_> {
             (_, Some(Notice::Late { spent_ms })) => spent_ms >= item.within_ms(),
             _ => false,
         };
-        match item.notice {
-            _ if is_late => State::TimedOut,
-            Some(Notice::Idle { .. }) => State::Idle,
-            _ => State::Is(Stage::Going),
+        match () {
+            () if is_late => State::TimedOut,
+            () if is_idle => State::Idle,
+            () => State::Is(Stage::Going),
         }
     }
 

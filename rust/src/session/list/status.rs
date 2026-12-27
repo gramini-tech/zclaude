@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Changed, Item, List, ListChange, Moment, Owner, Stage, State};
+use super::{Changed, How, Item, List, ListChange, Moment, Owner, Stage, State};
 use crate::session::event::{Event, Listed};
 
 /// A status is one line of so many letters.
@@ -78,6 +78,17 @@ impl Item {
 }
 
 impl List {
+    /// Whether a command has shown everything that this session did since its last turn ended.
+    #[must_use]
+    pub fn is_proven(&self) -> bool {
+        let here = self.items.iter().filter(|item| item.owner == Owner::Here);
+        let mut now = here.filter(|item| item.moved > self.ended()).peekable();
+        let is_run = |item: &Item| {
+            item.stage == Stage::Verified && matches!(item.seen, Some((How::Run(_), _)))
+        };
+        now.peek().is_some() && now.all(is_run)
+    }
+
     /// What this session has begun and has not said the status of since its last turn ended.
     #[must_use]
     pub fn unsaid(&self) -> Option<&Item> {

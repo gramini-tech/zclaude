@@ -236,6 +236,9 @@ pub fn record_of_kind(kind: Kind, outcomes: &[Outcome]) -> Seen {
     seen_in(outcomes, |one| one.kind == Some(kind))
 }
 
+/// No item is given less time than this unasked: a record of trifles says nothing of real work.
+const LEAST_MIN: u32 = 5;
+
 /// In so many minutes nine of ten of the last items of the kind were done; `None` while there are
 /// too few to say.
 #[must_use]
@@ -419,7 +422,7 @@ pub fn places(home: &Home, parent: Tier) -> Places {
         let place = Place {
             role: here.settings.role_of_agent(kind.as_str()).to_string(),
             tier: Tier::parse(&placed.tier).unwrap_or(parent),
-            usual_min: usual_min(kind, &here.outcomes),
+            usual_min: usual_min(kind, &here.outcomes).map(|min| min.max(LEAST_MIN)),
             record: said_of(&record_of_kind(kind, &here.outcomes)),
         };
         (kind, place)

@@ -514,6 +514,21 @@ fn a_silent_child_is_idle_until_it_moves() {
 }
 
 #[test]
+fn a_child_that_never_began_is_idle_too() {
+    let mut story = Story::new(None);
+    story.starts("k");
+    story.hears("k", 3, "a/i1", add(ranked(5)));
+    let since_ms = story.now;
+    story.now += 12 * MIN;
+    let idle = ListChange::Noticed(Notice::Idle { since_ms });
+    story.say_by(Author::Harness, "a/i1", idle);
+    assert_eq!(story.word("a/i1"), "idle");
+    assert_eq!(story.decides(), [("a/i1".to_owned(), "idle")]);
+    story.hears("k", 4, "a/i1", ListChange::Start);
+    assert_eq!(story.word("a/i1"), "in progress");
+}
+
+#[test]
 fn an_older_log_reads_as_verified_and_cancelled() {
     let mut story = Story::new(None);
     story.say("i1", add(ranked(5)));

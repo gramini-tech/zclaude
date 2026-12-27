@@ -390,6 +390,17 @@ async fn the_check_at_a_turns_end_waits_for_no_account() {
 }
 
 #[tokio::test]
+async fn a_check_that_a_turn_waits_for_does_not_pace_a_throttled_account() {
+    let throttled: Script = |_, _| (429, vec![("retry-after", "1")], "{}");
+    let (base, seen) = fake(throttled).await;
+    let (url, router) = only_roomy(&base, Renewable::new("new", false)).await;
+    let reply = to(&url).header("x-cdeck-why", "claim check").send().await;
+    assert_eq!(reply.unwrap().status(), 503);
+    assert_eq!(seen.lock().unwrap().len(), 1, "it is asked once");
+    drop(router);
+}
+
+#[tokio::test]
 async fn a_check_that_a_turn_waits_for_goes_to_the_owners_server_last() {
     let ok: Script = |_, _| (200, vec![("content-type", "text/event-stream")], OK_STREAM);
     let (base, plan) = fake(ok).await;

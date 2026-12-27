@@ -71,15 +71,23 @@ fn entry(line: &str) -> Option<&str> {
     (is_numbered && rest.starts_with(' ')).then(|| rest.trim())
 }
 
-/// A line cut after each full stop, question mark or the like that a space follows.
+/// A line cut after each full stop, question mark or the like that a space follows, and never within
+/// `code`.
 fn sentences(line: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut from = 0;
+    // A sign without its second one quotes nothing.
+    let mut signs = line.matches('`').count() / 2 * 2;
+    let mut is_code = false;
     let mut marks = line.char_indices().peekable();
     while let Some((at, c)) = marks.next() {
+        if c == '`' && signs > 0 {
+            signs -= 1;
+            is_code = !is_code;
+        }
         let is_wide = matches!(c, '。' | '？' | '！');
         let is_end = matches!(c, '.' | '?' | '!' | ';') && marks.peek().is_some_and(|n| n.1 == ' ');
-        if is_wide || is_end {
+        if !is_code && (is_wide || is_end) {
             let end = at + c.len_utf8();
             out.push(line.get(from..end).unwrap_or_default().trim());
             from = end;
@@ -137,6 +145,21 @@ mod tests {
         assert_eq!(
             uncovered(request, &["the export drops rows", "write unknown"]),
             ["Version 2.5 must read the file too."]
+        );
+    }
+
+    #[test]
+    fn code_in_a_sentence_is_not_cut() {
+        let request = "Mend `sum`, check `import a; assert a.sum(2) == 5`; then say so. Write a \
+                       `note. Add a page. Send it.";
+        assert_eq!(
+            uncovered(request, &[]),
+            [
+                "Mend `sum`, check `import a; assert a.sum(2) == 5`;",
+                "then say so.",
+                "Write a `note.",
+                "Add a page."
+            ]
         );
     }
 
