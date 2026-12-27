@@ -35,6 +35,9 @@ The program, its folder, its variables, its services and its extension are calle
   a share of the drive. WSL gives each distribution a disk of a terabyte whatever the drive holds, and Windows stops
   when its drive is full. The daemon in there listens on port 34318: Windows passes 34317 on to Linux, and the one in
   Linux answered in place of Windows' own. An installer that leaves no cdeck there is an error with its reason.
+- A session in a container gets the programs that your hooks name elsewhere in your home. Up to now such a hook failed in
+  there, and as a guard it refused every call. A hook whose program is not on the machine at all is named once at the
+  start and left out; one that goes away later still refuses.
 - `cdeck run` returns when the work is over. It came back at the end of the first turn, even where that turn had only
   handed work to members or set a wake, and in a container that end took them with it.
 - Native reads a list that a model sent as text also where the text was not closed or its line breaks were not escaped, and

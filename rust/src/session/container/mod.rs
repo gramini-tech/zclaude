@@ -6,6 +6,7 @@
 
 pub mod gives;
 pub mod image;
+pub mod person;
 pub mod roots;
 pub mod wants;
 pub mod wire;
@@ -332,7 +333,7 @@ impl Rig<'_> {
         all.push(same(turn, true));
         all.extend(gives::repository_of(&self.room.root).map(|at| same(at, true)));
         all.extend(id.map(|id| same(self.home.sessions().join(id.as_str()), true)));
-        let ways = gives::of_the_person(&places, Some(&person));
+        let ways = person::of_the_person(&places, Some(&person));
         all.extend(ways.into_iter().map(|at| same(at, false)));
         let shared = self.room.wants.mounts.iter();
         all.extend(shared.map(|one| same(one.at.clone(), one.write)));
@@ -490,7 +491,7 @@ pub fn refusal(home: &Home, env: &Env, room: &Room) -> Option<String> {
     let person = env.get("HOME").map(PathBuf::from);
     let shared = room.wants.mounts.iter().map(|one| &one.at);
     for folder in shared.chain([cwd]) {
-        if gives::holds_logins(folder, &places, person.as_deref()) {
+        if person::holds_logins(folder, &places, person.as_deref()) {
             return Some(format!(
                 "{} holds your logins, so it is not given to a container. Start in the project's folder.",
                 folder.display()

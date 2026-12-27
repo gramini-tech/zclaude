@@ -1,7 +1,7 @@
 //! The person's hooks, as Claude Code runs them: the same settings, the same JSON in and out, the
 //! same names of tools. A guard that fails refuses: what it would have said is not known.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::act::Act;
 use super::rules::Rule;
-use crate::model::proc;
+use crate::model::{hook_files, proc};
 use crate::native::boot::Places;
 use crate::native::boot::settings::{Settings, json_file};
 use crate::native::boot::skills::Plugin;
@@ -173,11 +173,72 @@ struct Hook {
     by: By,
 }
 
+impl Hook {
+    /// One hook of a settings file, or why it is not run here.
+    fn read(
+        event: &str,
+        matcher: &str,
+        hook: &Value,
+        (by, root): (&By, &Path),
+    ) -> Result<Self, String> {
+        let text = |key: &str| hook.get(key).and_then(Value::as_str);
+        let kind = text("type").unwrap_or("command");
+        let command = text("command").filter(|_| kind == "command");
+        let command = command.ok_or_else(|| {
+            format!("A hook on {event} is of the type {kind:?}, which is not run here.")
+        })?;
+        let command = by.placed(command, root);
+        let args = hook.get("args").and_then(Value::as_array);
+        if let Some(program) = hook_files::missing(&command, args.is_some()) {
+            return Err(format!(
+                "A hook is left out: {} is not there.",
+                program.display()
+            ));
+        }
+        let args = args.map(|all| {
+            let all = all.iter().filter_map(Value::as_str);
+            all.map(|one| by.placed(one, root)).collect()
+        });
+        Ok(Self {
+            event: event.to_owned(),
+            matcher: Matcher::of(matcher),
+            only: text("if").map(|rule| Rule::read(rule, root)),
+            command,
+            args,
+            limit: limit_of(hook),
+            is_async: hook.get("async").and_then(Value::as_bool) == Some(true),
+            by: by.clone(),
+        })
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        (&self.event, &self.command, &self.args) == (&other.event, &other.command, &other.args)
+            && format!("{:?}", self.matcher) == format!("{:?}", other.matcher)
+    }
+}
+
+fn limit_of(hook: &Value) -> Duration {
+    let seconds = hook.get("timeout").and_then(Value::as_f64);
+    let set = seconds.and_then(|s| Duration::try_from_secs_f64(s).ok());
+    set.unwrap_or(LIMIT)
+}
+
 /// Whose a hook is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum By {
     Settings,
     Plugin(PathBuf),
+}
+
+impl By {
+    /// A text of the hook with the folders in it that it names.
+    fn placed(&self, text: &str, root: &Path) -> String {
+        let text = text.replace("${CLAUDE_PROJECT_DIR}", &root.to_string_lossy());
+        match self {
+            Self::Plugin(at) => text.replace("${CLAUDE_PLUGIN_ROOT}", &at.to_string_lossy()),
+            Self::Settings => text,
+        }
+    }
 }
 
 /// All hooks of a session, and what each is told of it.
@@ -264,45 +325,12 @@ impl Hooks {
     }
 
     fn add_one(&mut self, event: &str, matcher: &str, hook: &Value, by: &By) {
-        let text = |key: &str| hook.get(key).and_then(Value::as_str);
-        let kind = text("type").unwrap_or("command");
-        let Some(command) = text("command").filter(|_| kind == "command") else {
-            let note = format!("A hook on {event} is of the type {kind:?}, which is not run here.");
-            if !self.notes.contains(&note) {
-                self.notes.push(note);
-            }
-            return;
-        };
-        let placed = |text: &str| {
-            let text = text.replace("${CLAUDE_PROJECT_DIR}", &self.root.to_string_lossy());
-            match by {
-                By::Plugin(at) => text.replace("${CLAUDE_PLUGIN_ROOT}", &at.to_string_lossy()),
-                By::Settings => text,
-            }
-        };
-        let args = hook.get("args").and_then(Value::as_array);
-        let args = args.map(|a| a.iter().filter_map(Value::as_str).map(placed).collect());
-        let new = Hook {
-            event: event.to_owned(),
-            matcher: Matcher::of(matcher),
-            only: text("if").map(|rule| Rule::read(rule, &self.root)),
-            command: placed(command),
-            args,
-            limit: hook
-                .get("timeout")
-                .and_then(Value::as_f64)
-                .and_then(|s| Duration::try_from_secs_f64(s).ok())
-                .unwrap_or(LIMIT),
-            is_async: hook.get("async").and_then(Value::as_bool) == Some(true),
-            by: by.clone(),
-        };
-        // The same one from two places runs once.
-        let is_same = |h: &Hook| {
-            (&h.event, &h.command, &h.args) == (&new.event, &new.command, &new.args)
-                && format!("{:?}", h.matcher) == format!("{:?}", new.matcher)
-        };
-        if !self.all.iter().any(is_same) {
-            self.all.push(new);
+        match Hook::read(event, matcher, hook, (by, &self.root)) {
+            Err(note) if self.notes.contains(&note) => {}
+            Err(note) => self.notes.push(note),
+            // The same one from two places runs once.
+            Ok(new) if self.all.iter().any(|known| known.is(&new)) => {}
+            Ok(new) => self.all.push(new),
         }
     }
 
@@ -548,6 +576,25 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_that_was_never_there_is_told_and_one_that_goes_away_refuses() {
+        let at = scratch("");
+        let guard = at.places.root.join("guard.sh");
+        std::fs::write(&guard, "exit 0").unwrap();
+        let guard = guard.to_str().unwrap();
+        let hooks = hooks(
+            &at,
+            &json!({ "PreToolUse": [one("Bash", "/nowhere/status -q"), one("Read", guard), one("Grep", "/nowhere/status -q")] }),
+        );
+        assert_eq!(before(&hooks, &Act::run("ls", None)), Heard::default());
+        assert_eq!(
+            hooks.notes,
+            ["A hook is left out: /nowhere/status is not there."]
+        );
+        std::fs::remove_file(guard).unwrap();
+        assert!(before(&hooks, &Act::read("/a")).denies());
+    }
+
+    #[test]
     fn a_guard_that_fails_or_hangs_refuses_and_another_hook_does_not() {
         let at = scratch("");
         let hanging =
@@ -556,7 +603,7 @@ mod tests {
             &at,
             &json!({
                 "PreToolUse": [one("Bash", "exit 7"), { "matcher": "Read", "hooks": hanging["hooks"] },
-                    { "matcher": "Grep", "hooks": [{ "type": "command", "command": "/nonexistent", "args": [] }] }],
+                    { "matcher": "Grep", "hooks": [{ "type": "command", "command": "no-such-program", "args": [] }] }],
                 "PostToolUse": [one("", "exit 7")],
                 "Stop": [{ "hooks": [{ "type": "prompt", "prompt": "?" }] }]
             }),

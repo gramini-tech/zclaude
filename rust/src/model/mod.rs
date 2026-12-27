@@ -9,6 +9,7 @@ pub mod collate;
 pub mod credentials;
 pub mod door;
 pub mod env;
+pub mod hook_files;
 pub mod js;
 pub mod jsonc;
 pub mod keychain;

@@ -824,9 +824,7 @@ src/native/files.rs VIOLATION logic + calls  in write
 src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::ToolCall: layer import rule
 src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::self: layer import rule
 src/native/gate/check.rs judge: halstead.effort = 67586.8
-src/native/gate/hooks.rs Hooks: nom = 24.0
-src/native/gate/hooks.rs Hooks: wmc = 68.0
-src/native/gate/hooks.rs Hooks::add_one: halstead.effort = 64079.3
+src/native/gate/hooks.rs Hooks: wmc = 62.0
 src/native/gate/hooks.rs Hooks::read: nargs = 6.0
 src/native/gate/hooks.rs Hooks::run: abc = 50.6
 src/native/gate/hooks.rs Hooks::run: cognitive = 17.0
@@ -1574,9 +1572,7 @@ src/session/ask.rs check_field: nexits = 11.0
 src/session/block.rs Block::say: cyclomatic = 21.0
 src/session/block.rs Block::say: halstead.effort = 86105.8
 src/session/block.rs REPEATED_MATCH Self
-src/session/container/gives.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule
 src/session/container/gives.rs VIOLATION logic + calls  in hardware
-src/session/container/gives.rs of_the_person: halstead.effort = 72007.7
 src/session/container/image.rs ready: halstead.effort = 60582.4
 src/session/container/image.rs ready: nexits = 7.0
 src/session/container/mod.rs ARCHITECTURE layer session ↛ harness via crate::harness::plan: layer import rule
@@ -1591,6 +1587,7 @@ src/session/container/mod.rs Rig<'_>::folders: abc = 56.7
 src/session/container/mod.rs Rig<'_>::folders: halstead.effort = 130636.0
 src/session/container/mod.rs Rig<'_>::podman: halstead.effort = 54126.1
 src/session/container/mod.rs lead: halstead.effort = 63723.4
+src/session/container/person.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule
 src/session/container/wants.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule
 src/session/container/wants.rs ARCHITECTURE layer session ↛ native via crate::native::boot::project: layer import rule
 src/session/container/wants.rs Room::of: halstead.effort = 53841.9

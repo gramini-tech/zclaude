@@ -1,12 +1,10 @@
-//! What of the machine and of the person a session's container is given: devices, and the files that
-//! say how the person works. A path is the same inside as outside, so that it means the same in the
-//! log, in a hook and on the screen.
+//! What of the machine a session's container is given: devices, and the repository of a second working
+//! copy.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::wants::Wants;
-use crate::native::boot::Places;
 use crate::session::event::Fault;
 
 /// Where the makers' tools put what describes an Nvidia card to a container.
@@ -16,28 +14,6 @@ const CARDS: [&str; 4] = [
     "/var/run/cdi/nvidia.yaml",
     "/var/run/cdi/nvidia.json",
 ];
-/// The parts of Claude Code's folder that say how a session works.
-const SAID: [&str; 11] = [
-    "CLAUDE.md",
-    "settings.json",
-    "settings.local.json",
-    "rules",
-    "skills",
-    "commands",
-    "agents",
-    "hooks",
-    "plugins",
-    "output-styles",
-    "statusline.sh",
-];
-/// Never given, whatever names them: logins, and what was said in other projects.
-const KEPT: [&str; 4] = [
-    ".credentials.json",
-    "projects",
-    "history.jsonl",
-    "file-history",
-];
-
 /// The devices, as podman is told of them.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Hardware {
@@ -138,85 +114,6 @@ fn cards(given: &mut Hardware, has_all: bool, there: &dyn Fn(&str) -> bool) -> R
     }
 }
 
-/// What of the person's own is given to read: how they work, never a login or what they said elsewhere.
-#[must_use]
-pub fn of_the_person(at: &Places, person: Option<&Path>) -> Vec<PathBuf> {
-    let texts: String = ["CLAUDE.md", "settings.json", "settings.local.json"]
-        .iter()
-        .filter_map(|name| std::fs::read_to_string(at.config.join(name)).ok())
-        .collect();
-    let mut all: Vec<PathBuf> = Vec::new();
-    let mut give = |path: PathBuf| {
-        if !all.iter().any(|given| path.starts_with(given)) {
-            all.push(path);
-        }
-    };
-    for path in entries(&at.config) {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let is_kept = KEPT.contains(&&*name);
-        if !is_kept && (SAID.contains(&&*name) || is_named(&texts, &name)) {
-            give(path.clone());
-        }
-    }
-    // A skill is often a link to where it is kept.
-    for folder in ["skills", "commands", "agents", "rules"] {
-        for path in entries(&at.config.join(folder)) {
-            let Some(target) = path
-                .is_symlink()
-                .then(|| crate::model::spelling::real(path).ok())
-                .flatten()
-            else {
-                continue;
-            };
-            let within = target.strip_prefix(&at.config).ok();
-            let first = within.and_then(|inside| inside.iter().next());
-            match first {
-                Some(first) if KEPT.iter().any(|kept| first == *kept) => {}
-                Some(first) => give(at.config.join(first)),
-                None if holds_logins(&target, at, person) => {}
-                None => give(target),
-            }
-        }
-    }
-    let of_git =
-        person.map(|person| [person.join(".gitconfig"), person.join(".config/git/config")]);
-    of_git
-        .into_iter()
-        .flatten()
-        .filter(|path| path.is_file())
-        .for_each(give);
-    all
-}
-
-fn entries(folder: &Path) -> Vec<PathBuf> {
-    let all = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let mut all: Vec<PathBuf> = all.map(|entry| entry.path()).collect();
-    all.sort();
-    all
-}
-
-/// Whether the texts name that entry of Claude Code's folder.
-fn is_named(texts: &str, name: &str) -> bool {
-    let mention = format!(".claude/{name}");
-    texts.match_indices(&mention).any(|(at, _)| {
-        let next = texts
-            .get(at + mention.len()..)
-            .and_then(|rest| rest.chars().next());
-        next.is_none_or(|c| !(c.is_alphanumeric() || c == '-' || c == '_'))
-    })
-}
-
-/// Whether a folder has the person's logins in it.
-#[must_use]
-pub fn holds_logins(folder: &Path, at: &Places, person: Option<&Path>) -> bool {
-    let real = |path: &Path| crate::model::spelling::real(path).unwrap_or_else(|_| path.to_owned());
-    let (folder, home) = (real(folder), real(&at.home));
-    folder.starts_with(&home)
-        || home.starts_with(&folder)
-        || real(&at.config).starts_with(&folder)
-        || person.is_some_and(|person| real(person).starts_with(&folder))
-}
-
 /// The repository's own files where `root` is a second working copy of it, which has them elsewhere.
 #[must_use]
 pub fn repository_of(root: &Path) -> Option<PathBuf> {
@@ -283,77 +180,6 @@ mod tests {
         assert!(by_group);
         let elsewhere = hardware(&wants, false, &|_| true).unwrap_err();
         assert!(elsewhere.next.contains("--in none"));
-    }
-
-    #[test]
-    fn the_persons_ways_come_along_and_their_logins_do_not() {
-        let dir = tempfile::tempdir().unwrap();
-        let person = crate::model::spelling::real(dir.path()).unwrap();
-        let config = person.join(".claude");
-        let make = |at: &str| {
-            std::fs::create_dir_all(person.join(at).parent().unwrap()).unwrap();
-            std::fs::write(person.join(at), "x").unwrap();
-        };
-        for at in [
-            ".claude/.credentials.json",
-            ".claude/projects/p/talk.jsonl",
-            ".claude/history.jsonl",
-            ".claude/cache/x",
-            ".claude/kit/hooks/guard.py",
-            ".claude/kit-old/x",
-            ".claude/skills/own/SKILL.md",
-            ".claude/linked/SKILL.md",
-            "elsewhere/skill/SKILL.md",
-            ".cdeck/profiles.json",
-            ".gitconfig",
-            "work/shop/a",
-        ] {
-            make(at);
-        }
-        std::fs::write(
-            config.join("settings.json"),
-            "python3 ~/.claude/kit/hooks/guard.py ~/.claude/projects/p",
-        )
-        .unwrap();
-        #[cfg(unix)]
-        for (to, name) in [
-            ("elsewhere/skill", "a"),
-            (".claude/linked", "b"),
-            (".cdeck", "c"),
-        ] {
-            std::os::unix::fs::symlink(person.join(to), config.join("skills").join(name)).unwrap();
-        }
-        let at = Places {
-            cwd: person.join("work/shop"),
-            root: person.join("work/shop"),
-            login_file: person.join(".claude.json"),
-            home: person.join(".cdeck"),
-            config,
-        };
-        let given = of_the_person(&at, Some(&person));
-        let given: Vec<String> = given
-            .iter()
-            .map(|p| {
-                p.strip_prefix(&person)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        #[cfg(unix)]
-        assert_eq!(
-            given,
-            [
-                ".claude/kit",
-                ".claude/settings.json",
-                ".claude/skills",
-                "elsewhere/skill",
-                ".claude/linked",
-                ".gitconfig"
-            ]
-        );
-        #[cfg(not(unix))]
-        assert!(given.len() == 4, "{given:?}");
     }
 
     #[test]
