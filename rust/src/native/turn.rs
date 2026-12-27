@@ -19,9 +19,8 @@ use super::gate::hooks::{self, Heard};
 use super::house;
 use super::model::{NoReply, Reply, Served, UNREADABLE};
 use super::opinion::rules::Book;
-use super::opinion::{Step, checks, claims, gates, signs};
+use super::opinion::{Step, checks, gates, signs};
 use super::prompt;
-use super::team;
 use super::tools::{self, Cx, Done, Touch};
 use super::wake;
 use super::window::Window;
@@ -30,7 +29,7 @@ use crate::model::env::Env;
 use crate::session::account;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Call, Event, Fault, Kept, Part, Stop, TurnEnd, calls};
-use crate::session::ids::{ItemId, SessionId};
+use crate::session::ids::ItemId;
 use crate::session::journal::Journal;
 use crate::session::log::{LogError, Tail};
 use crate::session::options::Chosen;
@@ -69,6 +68,7 @@ mod beside;
 mod child;
 mod goal;
 mod news;
+mod short;
 
 /// What a reply says that leaves something for later.
 const PROMISES: [&str; 9] = [
@@ -723,41 +723,13 @@ impl Loop {
         mind: &mut Mind,
         cancel: &Cancel,
     ) -> Result<bool, LogError> {
-        Ok(self.is_not_done(&mut mind.check).await?
+        let is_back = self.is_not_done(&mut mind.check).await?
             || (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
-            || self.is_short_of_goal(cancel).await?)
-    }
-
-    /// Look once a turn at what the final message claims beyond the commands, and at what it
-    /// leaves open without a word; whether the model was told something to answer.
-    async fn is_short_of(&self, message: &str, cancel: &Cancel) -> Result<bool, LogError> {
-        let looked = self.cx.past.judge(&self.cx, |work| {
-            let home = self.journal.home();
-            let has_changed = |child: &SessionId| team::has_changed(home, child);
-            (
-                checks::red_behind(work),
-                checks::unsaid(work, message, has_changed),
-                claims::request(work, message),
-            )
-        });
-        let Some((red, open, request)) = looked else {
-            return Ok(false);
-        };
-        for body in red {
-            self.journal.append(body)?;
+            || self.is_short_of_goal(cancel).await?;
+        if !is_back {
+            self.leaves()?;
         }
-        let mut notes = open;
-        if let Some(request) = request {
-            let asker = self.drive.asker();
-            notes.extend(claims::check(asker, &request, claims::LIMIT, cancel).await);
-        }
-        for note in &notes {
-            self.journal.append(note.told())?;
-        }
-        if !notes.is_empty() {
-            self.tell(account::KEY, account::KEPT)?;
-        }
-        Ok(!notes.is_empty() && !cancel.is_cancelled())
+        Ok(is_back)
     }
 
     /// Before calls run: the rules of a subject that comes up, and, before the project is changed

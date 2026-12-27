@@ -87,7 +87,7 @@ pub const CLAUDE_COMMANDS: &[&str] = &[
 pub const OWN_COMMANDS: &[&str] = &[
     "use", "pin", "account", "usage", "sessions", "router", "sync", "setup", "self", "help",
     "exec", "off", "on", "mode", "open", "run", "attach", "move", "box", "house", "remember",
-    "rules", "stats", "acp", "machines",
+    "rules", "stats", "acp", "machines", "slop",
 ];
 
 /// The built-ins and keywords that are never profile names, before the two command lists.

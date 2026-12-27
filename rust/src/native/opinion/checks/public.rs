@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::red::is_test_file;
 use super::{Note, SHOWN};
+use crate::native::clean::is_test;
 use crate::native::opinion::{Step, Wants, Work, is_scratch};
 use crate::session::block::say_all;
 use crate::session::event::{Author, Body, Touched, Was};
@@ -24,10 +24,7 @@ impl Lang {
     /// Of a file that others may import from.
     fn of(path: &str) -> Option<Self> {
         let name = path.rsplit('/').next().unwrap_or(path);
-        if is_test_file(path)
-            || is_scratch(path)
-            || (name.starts_with('_') && name != "__init__.py")
-        {
+        if is_test(path) || is_scratch(path) || (name.starts_with('_') && name != "__init__.py") {
             return None;
         }
         match name.rsplit_once('.')?.1 {

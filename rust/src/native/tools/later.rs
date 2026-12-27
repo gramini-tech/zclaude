@@ -48,7 +48,7 @@ impl Tool for Later {
             "properties": {
                 "seconds": { "type": "number" },
                 "prompt": { "type": "string", "description": "What to do then, with all you need to know for it" },
-                "check": { "type": "string", "description": "A command, such as a look at a build that somebody else runs" },
+                "check": { "type": "string" },
                 "drop": { "type": "string", "description": "A wake to call off, such as w1" }
             }
         })

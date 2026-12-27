@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use serde_json::{Value, json};
 
+use self::fixed::by_opinion;
 use super::boot::{Boot, Places};
 use super::command::only_reads;
 use super::drive::Asker;
 use super::facts;
 use super::fence::Fence;
+use super::opinion::asked;
 use super::opinion::signs::Signs;
-use super::opinion::{Wants, Work, asked, fired, gates};
 use super::tools::input::as_meant;
 use super::tools::shell::ShellEnv;
 use super::tools::{Answer, Cleared, Cx, Done, Tool, Touch, shown_path};
@@ -28,6 +29,7 @@ use crate::session::ids::{AskId, CallId};
 
 pub mod act;
 mod check;
+mod fixed;
 mod grants;
 pub mod hooks;
 pub mod mode;
@@ -722,27 +724,6 @@ fn laws(
         fence,
         signs: Signs::of(&boot.taught),
     }
-}
-
-/// What a rule of cdeck's own holds, by what the session and the project show.
-fn by_opinion(act: &Act, laws: &Laws, cx: &Cx) -> Option<Word> {
-    let judged = |work: &Work<'_>| gates::gate(work, &laws.places.root, act);
-    let Some(held) = cx.past.judge(cx, judged)? else {
-        let (place, line) = laws.signs.refuses(act, &laws.places.root)?;
-        if let Err(error) = cx.journal.append(fired(place, Wants::Leave, &[], "")) {
-            tracing::warn!(%error, "that a rule fired is not in the log");
-        }
-        return Some(Word::No(format!("{line} ({place})")));
-    };
-    if let Err(error) = cx.journal.append(held.body(act, &cx.cwd)) {
-        tracing::warn!(%error, "that a rule fired is not in the log");
-    }
-    let why = format!("{} ({})", held.why, held.rule);
-    Some(if held.may_ask {
-        Word::Person { why }
-    } else {
-        Word::No(why)
-    })
 }
 
 fn denied(why: String) -> Done {

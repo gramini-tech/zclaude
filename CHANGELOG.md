@@ -39,6 +39,19 @@ The program, its folder, its variables, its services and its extension are calle
   there are two, neighbours read first, public names kept, new things put where callers look already, a few short
   tests in the request's words. They were told in up to ten pieces of 2,000 tokens each when their subject came up;
   now only those of special subjects (data, security, hardware and the like) are.
+- Native reads its own change before a commit and at the end of a turn, for what an agent leaves behind: a comment that
+  tells the change or says the code again, a value written several times, a machine's own path, an option or a document
+  that nobody asked for, code copied or used by nothing, an error dropped, a check switched off, a debugging line, tests
+  that differ only in their values, a secret, and wording that no person would write. What is certain has to be put right.
+  What may be meant is said once, and what stays is on the list for you. Of 6,698 commits by people to well-known projects
+  before 2021, 4.7% have anything against them.
+- `cdeck slop` shows the same for any repository: `cdeck slop` for what is not committed, `staged`, a commit or a range,
+  `--for "<request>"` for what was asked, `--json`, and `cdeck slop message <file>` for a commit message.
+- The rules that hold in every project are part of the program and need no Python: no force push, no branch, history or
+  work thrown away without your word, no hosted build service, no second build folder and no build on a full disk, nothing
+  from a confidential folder sent out, no guard lifted by the agent, a whole suite only at its time. They hold with
+  `CDECK_OPINIONS=off` too. `.cdeck/guard.toml`, `space.toml` and `test_scope.toml` set them for a project, and your own hooks
+  in any language run beside them as before.
 - Native runs every test there is once, when what was asked is built, and knows that by its log. A model had to put down a
   marker file and a list of its own for it, which cost six and more requests in a job. A line that was held back and is sent
   again runs. With `.cdeck/test_scope.toml`, or with that guard in your own settings, the guard decides as before.

@@ -26,6 +26,7 @@ use crate::session::reading::{State, live, read};
 
 pub mod boot;
 pub mod cancel;
+pub mod clean;
 pub mod command;
 pub mod commands;
 pub mod compact;

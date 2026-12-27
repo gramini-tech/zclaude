@@ -68,8 +68,8 @@ impl Tool for Ask {
                 } },
                 "many": { "type": "boolean", "description": "More than one may be chosen" },
                 "recommended": { "type": "string", "description": "An option's label, or your answer in words" },
-                "undoable": { "type": "boolean", "description": "Whether the choice can be changed later without loss" },
-                "stops": { "type": "string", "description": "The item that waits for the answer" }
+                "undoable": { "type": "boolean", "description": "It can be changed later without loss" },
+                "stops": { "type": "string" }
             },
             "required": ["question", "recommended", "undoable"]
         })

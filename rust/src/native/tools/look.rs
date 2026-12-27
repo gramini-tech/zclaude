@@ -68,7 +68,7 @@ impl Tool for Look {
     }
 
     fn about(&self) -> &'static str {
-        "Read files, search them and list folders. Put everything you want to see into one call: the operations run at the same time. Each is one of: `read`, a file, or its lines `from` to `to`; images are shown to you. `find`, a regular expression, in the files under `in`; with `glob` only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
+        "Read files, search them and list folders. The operations of a call run at the same time. Each is one of: `read`, a file, or its lines `from` to `to`; images are shown to you. `find`, a regular expression, in the files under `in`; with `glob` only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
     }
 
     fn input(&self) -> Value {
@@ -76,17 +76,16 @@ impl Tool for Look {
             "type": "object",
             "properties": { "ops": { "type": "array", "minItems": 1, "items": {
                 "type": "object",
-                "description": "One of read, find or list, and what goes with it",
                 "properties": {
-                    "read": { "type": "string", "description": "A file" },
-                    "from": { "type": "integer", "description": "First line to read, from 1" },
-                    "to": { "type": "integer", "description": "Last line to read" },
-                    "find": { "type": "string", "description": "A regular expression" },
-                    "in": { "type": "string", "description": "The file or folder to search" },
+                    "read": { "type": "string" },
+                    "from": { "type": "integer", "description": "From 1" },
+                    "to": { "type": "integer" },
+                    "find": { "type": "string" },
+                    "in": { "type": "string", "description": "A file or folder" },
                     "glob": { "type": "string", "description": "Such as *.rs or src/**/*.ts" },
                     "around": { "type": "integer", "description": "Lines shown around each match" },
                     "max": { "type": "integer", "description": "Matches shown, 200 unless given" },
-                    "list": { "type": "string", "description": "A folder" },
+                    "list": { "type": "string" },
                     "depth": { "type": "integer", "description": "1 unless given" }
                 }
             } } },

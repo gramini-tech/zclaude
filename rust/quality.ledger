@@ -853,7 +853,7 @@ src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::run
 src/native/gate/hooks.rs VIOLATION logic + calls  in said
 src/native/gate/hooks.rs said: abc = 48.1
 src/native/gate/hooks.rs said: halstead.effort = 79533.8
-src/native/gate/mod.rs <file>: loc.ploc = 656.0
+src/native/gate/mod.rs <file>: loc.ploc = 639.0
 src/native/gate/mod.rs Gate: nom = 41.0
 src/native/gate/mod.rs Gate: wmc = 127.0
 src/native/gate/mod.rs Gate::ask: halstead.effort = 70751.8
@@ -974,7 +974,6 @@ src/native/opinion/playbook.rs SRP_MODULE lines = 395.0
 src/native/opinion/playbook.rs next: halstead.effort = 69077.2
 src/native/opinion/playbook.rs reads: halstead.effort = 69544.6
 src/native/opinion/playbook.rs reads: nexits = 6.0
-src/native/opinion/prose.rs commit_message: nexits = 6.0
 src/native/opinion/rules.rs Area::read: halstead.effort = 56331.4
 src/native/opinion/rules.rs Book: nom = 21.0
 src/native/opinion/rules.rs Book::told: halstead.effort = 52522.5
@@ -1013,8 +1012,8 @@ src/native/tools/list.rs SRP_MODULE lines = 402.0
 src/native/tools/list.rs VIOLATION logic + calls  in change
 src/native/tools/list.rs shown_by: halstead.effort = 98095.2
 src/native/tools/list.rs shown_by: nexits = 8.0
-src/native/tools/look.rs <file>: loc.ploc = 655.0
-src/native/tools/look.rs SRP_MODULE lines = 655.0
+src/native/tools/look.rs <file>: loc.ploc = 654.0
+src/native/tools/look.rs SRP_MODULE lines = 654.0
 src/native/tools/look.rs VIOLATION logic + calls  in apart
 src/native/tools/look.rs VIOLATION logic + calls  in read
 src/native/tools/look.rs apart: cognitive = 22.0
@@ -1051,10 +1050,10 @@ src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness
 src/native/tools/web.rs fetch: abc = 61.3
 src/native/tools/web.rs fetch: halstead.effort = 115851.5
 src/native/tools/web.rs fetch: nexits = 8.0
-src/native/turn.rs <file>: loc.ploc = 855.0
+src/native/turn.rs <file>: loc.ploc = 830.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
-src/native/turn.rs Loop: nom = 59.0
-src/native/turn.rs Loop: wmc = 180.0
+src/native/turn.rs Loop: nom = 56.0
+src/native/turn.rs Loop: wmc = 172.0
 src/native/turn.rs Loop::after: nexits = 6.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
@@ -1105,7 +1104,7 @@ src/ops/commands/machines.rs SRP_MODULE lines = 141.0
 src/ops/commands/machines.rs line: abc = 40.8
 src/ops/commands/machines.rs line: halstead.effort = 75754.0
 src/ops/commands/mod.rs VIOLATION logic + calls  in session_of
-src/ops/commands/mod.rs run: cyclomatic = 17.0
+src/ops/commands/mod.rs run: cyclomatic = 16.0
 src/ops/commands/moving.rs VIOLATION logic + calls  in run
 src/ops/commands/moving.rs run: nexits = 6.0
 src/ops/commands/one_session.rs SRP_MODULE lines = 127.0

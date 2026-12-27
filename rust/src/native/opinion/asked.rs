@@ -52,15 +52,32 @@ pub fn before(act: &Act, id: Option<&CallId>, cx: &Cx) -> Value {
 
 /// The names of what the person asked for in this session.
 fn of(work: &Work<'_>) -> Vec<&'static str> {
-    let is_asked = work.events.iter().any(|event| match &event.body {
+    wants_branch(work).then_some(BRANCH).into_iter().collect()
+}
+
+/// All that the person said in this session.
+pub(super) fn words(work: &Work<'_>) -> String {
+    let said = work.events.iter().filter_map(|event| match &event.body {
+        Body::Said {
+            by: Author::Owner { .. },
+            content,
+            ..
+        } => Some(say_all(content)),
+        _ => None,
+    });
+    said.collect::<Vec<_>>().join("\n")
+}
+
+/// Whether a message of the person's asks for a new branch or worktree.
+pub(super) fn wants_branch(work: &Work<'_>) -> bool {
+    work.events.iter().any(|event| match &event.body {
         Body::Said {
             by: Author::Owner { .. },
             content,
             ..
         } => wants_a_branch(&say_all(content)),
         _ => false,
-    });
-    is_asked.then_some(BRANCH).into_iter().collect()
+    })
 }
 
 /// Whether a command has to do with what a guard waits for.

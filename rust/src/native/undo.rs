@@ -55,7 +55,7 @@ struct One {
 }
 
 /// Git, without anything that the repository's own settings could make it run.
-fn git(at: &Path, args: &[&str], limit: Duration) -> Option<Vec<u8>> {
+pub(crate) fn git(at: &Path, args: &[&str], limit: Duration) -> Option<Vec<u8>> {
     let mut command = Command::new("git");
     command
         .arg("--no-optional-locks")
@@ -70,6 +70,12 @@ fn git(at: &Path, args: &[&str], limit: Duration) -> Option<Vec<u8>> {
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0");
     proc::output(&mut command, limit).ok()?
+}
+
+/// The top folder of the repository that `at` is in.
+pub(crate) fn top(at: &Path) -> Option<PathBuf> {
+    let root = git(at, &["rev-parse", "--show-toplevel"], SLOW)?;
+    Some(PathBuf::from(String::from_utf8(root).ok()?.trim_end()))
 }
 
 impl Undo {
@@ -87,8 +93,7 @@ impl Undo {
     }
 
     fn read(&self, cwd: &Path, piles: &Piles) -> Option<State> {
-        let root = git(cwd, &["rev-parse", "--show-toplevel"], SLOW)?;
-        let root = PathBuf::from(String::from_utf8(root).ok()?.trim_end());
+        let root = top(cwd)?;
         let args = [
             "status",
             "--porcelain=v2",

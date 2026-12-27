@@ -71,6 +71,56 @@ fn git_in(at: &Path, args: &[&str]) {
     );
 }
 
+/// A project with a bare remote, and the states its work can be in.
+pub(super) struct Repository {
+    pub log: Log,
+}
+
+impl Repository {
+    pub fn git(&self, args: &[&str]) {
+        git_in(&self.log.cwd, args);
+    }
+
+    pub fn write(&self, path: &str, text: &str) {
+        let at = self.log.cwd.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+
+    fn commit(&self, path: &str) {
+        self.write(path, "y = 1\n");
+        self.git(&["add", "."]);
+        self.git(&["commit", "-qm", path]);
+    }
+
+    /// Back to what is pushed, and from there into `state`.
+    pub fn put(&self, state: &str) {
+        self.git(&["reset", "-q", "--hard", "origin/main"]);
+        self.git(&["clean", "-qfd"]);
+        match state {
+            "dirty" => self.write("src/a.py", "x = 2\n"),
+            "scratch only" => self.write("tmp/notes.md", "a draft\n"),
+            "ahead" => self.commit("src/b.py"),
+            "web" => self.commit("src/(web)/p.py"),
+            _ => {}
+        }
+    }
+}
+
+pub(super) fn repository() -> Repository {
+    let repo = Repository { log: Log::new() };
+    let remote = repo.log.dir.path().join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    git_in(&remote, &["init", "-q", "--bare", "-b", "main"]);
+    repo.git(&["init", "-q", "-b", "main"]);
+    repo.write("src/a.py", "x = 1\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "seed"]);
+    repo.git(&["remote", "add", "origin", &remote.to_string_lossy()]);
+    repo.git(&["push", "-qu", "origin", "main"]);
+    repo
+}
+
 #[test]
 fn a_pushed_migration_is_frozen_and_a_new_one_is_not() {
     let log = Log::new();
@@ -223,4 +273,62 @@ fn gits_writing_words_are_told_from_those_that_show() {
     ] {
         assert!(!held(run), "{run}");
     }
+}
+
+#[test]
+fn each_guard_of_every_project_is_asked_at_the_gate() {
+    let mut log = Log::new();
+    log.said("Ship it.");
+    for (path, text) in [
+        ("target/.rustc_info.json", "{}"),
+        ("tmp/inventions/.confidential-terms", "widgetron\n"),
+    ] {
+        std::fs::create_dir_all(log.cwd.join(path).parent().unwrap()).unwrap();
+        std::fs::write(log.cwd.join(path), text).unwrap();
+    }
+    let lift = Act {
+        input: json!({ "content": "allow_branches = true" }),
+        ..Act::write(&log.cwd.join(".cdeck/guard.toml").to_string_lossy())
+    };
+    for (act, expected) in [
+        (Act::run("git push -f", None), "05.9"),
+        (Act::run("gcloud builds submit", None), "cloud-build"),
+        (Act::run("CARGO_TARGET_DIR=t2 cargo doc", None), "07.4"),
+        (Act::run("git add -f tmp/inventions/a.md", None), "11.22"),
+        (
+            Act::harmless("WebSearch", json!({ "query": "widgetron" })),
+            "11.22",
+        ),
+        (
+            Act::other("mcp__a__search", json!({ "q": "widgetron" })),
+            "11.22",
+        ),
+        (lift, "05.24"),
+    ] {
+        let held = gate(&log.work(), &log.cwd, &act).map(|held| held.rule);
+        assert_eq!(held, Some(expected), "{}", act.input);
+    }
+}
+
+#[test]
+fn what_may_never_happen_is_held_without_any_opinion() {
+    let log = Log::new();
+    let work = log.work();
+    let run = |command: &str| {
+        let input = json!({ "command": command });
+        let kind = Kind::Run {
+            command: command.to_owned(),
+            outside: None,
+        };
+        let act = Act {
+            tool: "Bash".to_owned(),
+            input,
+            kind,
+            part: 0,
+        };
+        rule(never(&work, &log.cwd, &act))
+    };
+    assert_eq!(run("git push -f"), Some(("05.9", false)));
+    assert_eq!(run("git push"), None);
+    assert_eq!(run("git commit -m 'It works \u{2014} at last'"), None);
 }

@@ -1,11 +1,10 @@
 //! What is held before it happens: by what the log and the tree show, and with the rule's number.
 
 use std::path::{Component, Path};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Wants, Work, fired, is_check, is_scratch, squeezed, words};
+use super::{Wants, Work, clean, fired, is_check, is_scratch, squeezed, words};
 use crate::native::boot::{Places, project};
 use crate::native::command::parts;
 use crate::native::gate::act::{Act, Kind};
@@ -13,13 +12,24 @@ use crate::session::ask::{Ask, Choice, Field, FieldKind, Stops, Want};
 use crate::session::event::{Body, Was};
 use crate::session::ids::SessionId;
 
+mod ask;
+mod bans;
+mod builds;
 mod children;
+mod confidential;
+mod disk;
+mod flags;
+mod git;
+mod handed;
+mod heredoc;
+mod line;
 mod outside;
 mod signals;
+mod space;
 mod suite;
 
-/// How long a question to git may take.
-const GIT_LIMIT: Duration = Duration::from_secs(2);
+use ask::{ask_git, is_true, settings};
+
 /// A file larger than this is not searched for a name.
 const FILE_MAX: u64 = 1024 * 1024;
 /// As many files are searched, and as many places are shown.
@@ -80,31 +90,66 @@ pub fn gate(work: &Work<'_>, root: &Path, act: &Act) -> Option<Held> {
             }
             let goes = act.input.get("command").and_then(Value::as_str);
             let goes = goes.is_some_and(|command| !removed(command).is_empty());
-            frozen(root, path)
+            bans::is_lifted_by(path, &act.input)
+                .or_else(|| frozen(root, path))
                 .or_else(|| children::is_a_childs(work, path))
                 .or_else(|| under_check(work, path))
                 .or_else(|| goes.then(|| deletion(work, root, path)).flatten())
         }
         Kind::Run { command, .. } => of_a_command(work, root, command),
         Kind::Reach(_) if act.tool == "Agent" => children::are_many(work),
-        Kind::Read(_) | Kind::Reach(_) | Kind::Other => None,
+        Kind::Reach(_) | Kind::Other => confidential::called(root, act),
+        Kind::Read(_) => None,
     }
 }
 
+/// What holds whatever is set, also where the opinions are switched off: work that would be lost, a
+/// guard that would be lifted, a store that would go, and what is not to leave this machine.
+#[must_use]
+pub fn never(work: &Work<'_>, root: &Path, act: &Act) -> Option<Held> {
+    match &act.kind {
+        Kind::Write(path) => bans::is_lifted_by(path, &act.input).or_else(|| frozen(root, path)),
+        Kind::Run { command, .. } => {
+            never_by_a_command(work, root, command, &line::read(work.cwd, command))
+        }
+        Kind::Reach(_) | Kind::Other => confidential::called(root, act),
+        Kind::Read(_) => None,
+    }
+}
+
+fn never_by_a_command(
+    work: &Work<'_>,
+    root: &Path,
+    command: &str,
+    runs: &[line::Run],
+) -> Option<Held> {
+    git::held(work, root, runs)
+        .or_else(|| bans::held(root, command, runs))
+        .or_else(|| confidential::ran(root, runs))
+        .or_else(|| space::held(root, runs))
+        .or_else(|| outside::drops_a_store(command))
+        .or_else(|| outside::takes_a_login(command))
+}
+
 fn of_a_command(work: &Work<'_>, root: &Path, command: &str) -> Option<Held> {
+    let runs = line::read(work.cwd, command);
     let deletes = || {
         let mut gone = removed(command).into_iter();
         gone.find_map(|file| deletion(work, root, &work.cwd.join(file)))
     };
-    children::of_a_child(work, |_| {
+    let of_a_child = children::of_a_child(work, |_| {
         children::git_is_the_parents(root, work.cwd, command)
-    })
-    .or_else(|| signals::signals(work, command))
-    .or_else(|| outside::drops_a_store(command))
-    .or_else(|| outside::takes_a_login(command))
-    .or_else(|| outside::is_for_another_machine(root, command))
-    .or_else(|| suite::is_early(work, command))
-    .or_else(deletes)
+    });
+    of_a_child
+        .or_else(|| never_by_a_command(work, root, command, &runs))
+        .or_else(|| signals::signals(work, command))
+        .or_else(|| outside::is_for_another_machine(root, command))
+        .or_else(|| suite::is_early(work, root, command))
+        .or_else(deletes)
+        .or_else(|| {
+            let (rule, why) = clean::at_commit(work, command)?;
+            Some(Held::no(rule, why))
+        })
 }
 
 /// 03.9: a migration that is in the upstream branch is frozen.
@@ -117,15 +162,8 @@ fn frozen(root: &Path, path: &Path) -> Option<Held> {
         return None;
     }
     let shown = crate::model::spelling::worded(path.strip_prefix(root).ok()?);
-    let git = |args: &[&str]| {
-        let mut command = std::process::Command::new("git");
-        let command = command
-            .args(["--no-optional-locks", "-C"])
-            .arg(root)
-            .args(args);
-        crate::model::proc::output(command, GIT_LIMIT).is_ok_and(|out| out.is_some())
-    };
-    let is_pushed = git(&["cat-file", "-e", &format!("@{{u}}:./{shown}")]);
+    let pushed = format!("@{{u}}:./{shown}");
+    let is_pushed = ask_git(root, &["cat-file", "-e", &pushed]).is_some();
     is_pushed.then(|| {
         Held::no(
             "03.9",

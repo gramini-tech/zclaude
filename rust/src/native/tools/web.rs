@@ -80,8 +80,8 @@ impl Tool for Web {
         json!({
             "type": "object",
             "properties": {
-                "fetch": { "type": "string", "description": "An address" },
-                "search": { "type": "string", "description": "The words to search the web for" }
+                "fetch": { "type": "string" },
+                "search": { "type": "string" }
             }
         })
     }

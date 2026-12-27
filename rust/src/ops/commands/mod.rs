@@ -8,6 +8,7 @@ mod moving;
 mod one_session;
 mod run;
 mod sessions;
+mod slop;
 mod state;
 mod stats;
 mod usage;
@@ -27,8 +28,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "mode" => state::mode(parsed, env),
         "off" => state::off(parsed, env),
         "on" => state::on(parsed, env),
-        "sessions" if parsed.arg(0).is_some() => one_session::run(parsed, env),
-        "sessions" => sessions::sessions(parsed, env),
+        "sessions" => of_sessions(parsed, env),
         "machines" => machines::run(parsed, env),
         "usage" => usage::usage(parsed, env),
         "stats" => stats::run(parsed, env),
@@ -36,9 +36,19 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         "box" => boxes::run(parsed, env),
         "move" => moving::run(parsed, env),
         "house" | "remember" | "rules" => house::run(parsed, env),
+        "slop" => slop::run(parsed),
         other => Err(CliError::internal(format!(
             "`cdeck {other}` is not an ops command"
         ))),
+    }
+}
+
+/// All sessions, or the one that is named.
+fn of_sessions(parsed: &Parsed, env: &Env) -> Outcome {
+    if parsed.arg(0).is_some() {
+        one_session::run(parsed, env)
+    } else {
+        sessions::sessions(parsed, env)
     }
 }
 

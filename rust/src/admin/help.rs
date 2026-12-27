@@ -14,6 +14,7 @@ Give a prompt to a session of its own                              cdeck help ru
   cdeck attach <session>        see it and talk to it in this terminal
   cdeck move <session>          its work goes on, on another harness or account
   cdeck remember|rules|house    what this project has taught, kept for the next session
+  cdeck slop [<commit>]         what is not clean in a change: code, comments, tests and texts
 
 Switch accounts for every session                                  cdeck help switch
   cdeck use [account]           show or set the account new sessions start on, everywhere
@@ -136,6 +137,17 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   list and how it went last. The old one is stopped if it was at
                                   work, and stays readable. For an account that is full, a
                                   provider that is down or a model that will not do it
+
+  cdeck slop [staged | <commit> | <from>..<to>] [--for "<request>"] [--json]
+                                what a change holds that nobody asked for or would write: comments
+                                  that tell of the change or say the code again, copied blocks,
+                                  values without a name, settings and names that nothing uses,
+                                  dropped errors, tests that differ only in their values, leftovers,
+                                  keys, and prose that sounds like a model. Without a commit it is
+                                  what git has not taken in yet. It ends with 1 when it finds
+                                  something, so a commit hook can ask it. Native asks it before each
+                                  commit and at the end of a turn
+  cdeck slop message <file>     the same of a commit's message or a text
 
   What a project teaches is kept in its .cdeck/ folder, or in cdeck's own where you have never
   committed to it. Once its sessions have been quiet for ten minutes, the house goes over them:
@@ -441,7 +453,7 @@ fn topic_of(word: &str) -> &str {
     match word {
         "use" | "pin" => "switch",
         "sessions" | "machines" => "usage",
-        "attach" | "acp" | "move" | "box" | "house" | "remember" | "rules" => "run",
+        "attach" | "acp" | "move" | "box" | "house" | "remember" | "rules" | "slop" => "run",
         "launch" => "start",
         "open" => "router",
         other => other,

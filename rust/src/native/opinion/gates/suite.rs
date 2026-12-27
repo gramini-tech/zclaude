@@ -2,7 +2,13 @@
 //! is so, so no file has to say it. A line that was held here and is sent again runs: whoever does
 //! that has a reason.
 
-use super::{Held, Work, is_scratch};
+use std::path::Path;
+
+use regex::Regex;
+
+use super::line::{self, Run};
+use super::{Held, Work, is_scratch, settings};
+use crate::native::boot::project;
 use crate::native::opinion::Step;
 use crate::native::opinion::checks::{failed_names, has_whole};
 use crate::native::team;
@@ -11,33 +17,86 @@ use crate::session::event::{Author, Body, RunEnd};
 
 /// How each reason here begins, by which a held line is known again.
 const ONCE: &str = "every test there is runs once";
+/// Programs whose words are only words.
+const SAYS: [&str; 6] = ["echo", "printf", "grep", "rg", "git", "cat"];
 /// Words of the person's that are about the tests themselves.
 const TESTS: [&str; 4] = ["test", "tests", "suite", "ci"];
 
-pub(super) fn is_early(work: &Work<'_>, command: &str) -> Option<Held> {
-    if !has_whole(command) || was_held(work, command) {
+/// What the project says of its own batteries, in `.cdeck/test_scope.toml`.
+struct Batteries {
+    wide: Vec<(Regex, String)>,
+    allowed: Vec<Regex>,
+}
+
+impl Batteries {
+    fn of(root: &Path) -> Self {
+        let text = settings(root, "test_scope.toml");
+        let rows = |name: &str| {
+            project::rows(&text, name).into_iter().filter_map(|row| {
+                let of = |key: &str| {
+                    let found = row.iter().find(|(name, _)| name == key);
+                    found.map(|(_, value)| project::text(value))
+                };
+                Some((Regex::new(&of("pattern")?).ok()?, of("reason")))
+            })
+        };
+        let wide = rows("wide").map(|(pattern, reason)| {
+            let reason = reason.unwrap_or_else(|| "the project's battery".to_owned());
+            (pattern, reason)
+        });
+        Self {
+            wide: wide.collect(),
+            allowed: rows("allow").map(|(pattern, _)| pattern).collect(),
+        }
+    }
+
+    /// Why the line is every test there is: by what it is, or by what the project says of it.
+    fn whole(&self, root: &Path, command: &str) -> Option<&str> {
+        let said = |run: &Run| run.script.is_none() && !SAYS.contains(&run.program());
+        let runs = line::read(root, command).into_iter();
+        let lines: Vec<String> = runs.filter(said).map(|run| run.words.join(" ")).collect();
+        let matches = |pattern: &Regex| lines.iter().any(|l| pattern.is_match(l));
+        if self.allowed.iter().any(matches) {
+            return None;
+        }
+        let wide = self.wide.iter().find(|(pattern, _)| matches(pattern));
+        let known = has_whole(command).then_some(ONCE);
+        wide.map(|(_, reason)| reason.as_str()).or(known)
+    }
+}
+
+pub(super) fn is_early(work: &Work<'_>, root: &Path, command: &str) -> Option<Held> {
+    let batteries = Batteries::of(root);
+    let reason = batteries.whole(root, command)?;
+    if was_held(work, command) {
         return None;
     }
-    let held = |why: String| Some(Held::no("04.2", format!("{ONCE}, {why}")));
+    let is_whole = |command: &str| batteries.whole(root, command).is_some();
+    let why = not_yet(work, is_whole)?;
+    let battery = if reason == ONCE {
+        String::new()
+    } else {
+        format!(" (this is {reason})")
+    };
+    Some(Held::no("04.2", format!("{ONCE}, {why}{battery}")))
+}
+
+/// Why this is not the time for the one run, if it is not.
+fn not_yet(work: &Work<'_>, is_whole: impl Fn(&str) -> bool) -> Option<String> {
     if let Some((id, outcome, _)) = team::at_work(&work.events).into_iter().next() {
-        return held(format!(
+        return Some(format!(
             "when all is built, and the child {id} is still at work ({outcome})"
         ));
     }
     let Some(first) = work.steps().iter().find(|step| has_changed(step)) else {
-        if is_about_tests(work) {
-            return None;
-        }
-        return held(
-            "when what was asked is built, and nothing has changed yet. Until then name the test files of what you change"
-                .to_owned(),
-        );
+        let nothing = "when what was asked is built, and nothing has changed yet. Until then name the test files of what you change";
+        return (!is_about_tests(work)).then(|| nothing.to_owned());
     };
     let since = first.seq.max(work.turn_since());
     let mut runs = work.steps().iter().rev();
     let last = runs.find(|step| {
         let has_run = matches!(step.how, RunEnd::Ok | RunEnd::Failed { .. });
-        step.seq > since && has_run && step.command().is_some_and(has_whole)
+        step.seq > since && has_run && step.command().is_some_and(&is_whole)
     })?;
     let failed = failed_names(&last.said());
     let found = match last.how {
@@ -45,7 +104,7 @@ pub(super) fn is_early(work: &Work<'_>, command: &str) -> Option<Held> {
         _ if failed.is_empty() => "and it failed".to_owned(),
         _ => format!("and these failed: {}", failed.join(", ")),
     };
-    held(format!(
+    Some(format!(
         "and for this it has, {found}. Now run by name what failed and the tests of what you changed since; with those green that run stands. If a change since reaches everything, send this line again and it runs"
     ))
 }
@@ -92,7 +151,7 @@ mod tests {
     const ALL: &str = "cd api && cargo test 2>&1 | tail -5";
 
     fn why(log: &Log, command: &str) -> Option<String> {
-        is_early(&log.work(), command).map(|held| held.why)
+        is_early(&log.work(), &log.cwd, command).map(|held| held.why)
     }
 
     fn refused(log: &mut Log, command: &str) {
@@ -121,6 +180,23 @@ mod tests {
         log.said("Now the lexer.");
         log.edit("src/b.rs", None, "b");
         assert_eq!(why(&log, ALL), None);
+    }
+
+    #[test]
+    fn the_projects_batteries_are_whole_runs_and_its_allowed_forms_are_not() {
+        let mut log = Log::new();
+        log.said("Make the parser strict.");
+        assert_eq!(why(&log, "scripts/gate.sh"), None);
+        std::fs::create_dir(log.cwd.join(".cdeck")).unwrap();
+        let settings = "[[wide]]\npattern = 'gate\\.sh'\nreason = \"the full gate\"\n[[allow]]\npattern = \"--quick|^cargo\"\n";
+        std::fs::write(log.cwd.join(".cdeck/test_scope.toml"), settings).unwrap();
+        for command in ["scripts/gate.sh", "bash -c 'scripts/gate.sh'"] {
+            let why = why(&log, command).expect(command);
+            assert!(why.contains("the full gate"), "{why}");
+        }
+        for command in ["echo scripts/gate.sh", "scripts/gate.sh --quick", ALL, "ls"] {
+            assert_eq!(why(&log, command), None, "{command}");
+        }
     }
 
     #[test]

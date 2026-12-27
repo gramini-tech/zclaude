@@ -3,8 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Held, Work, is_scratch, words};
-use crate::native::command::parts;
+use super::{Held, Work, flags, is_scratch, line};
 use crate::native::gate::act::real;
 use crate::native::team::{self, Brief};
 use crate::native::tools::resolve;
@@ -95,42 +94,28 @@ const GIT_WRITES: [&str; 23] = [
 /// 05.4: one session writes the project's repository. What happens in another one, such as a
 /// scratch repository of a test, is not held.
 pub(super) fn git_is_the_parents(root: &Path, cwd: &Path, command: &str) -> Option<Held> {
-    let mut at = cwd.to_owned();
-    for part in parts(command) {
-        let all = words(&part);
-        let mut all = all.iter().map(String::as_str);
-        match all.next() {
-            Some("cd") => at = all.next().map_or_else(|| at.clone(), |to| resolve(&at, to)),
-            Some("git")
-                if written(&at, all).is_some_and(|at| real(&at).starts_with(real(root))) =>
-            {
-                return Some(Held::no("05.4", GIT.to_owned()));
-            }
-            _ => {}
-        }
-    }
-    None
+    let runs = line::read(cwd, command);
+    let mut here = runs
+        .iter()
+        .filter(|run| !run.is_remote && run.script.is_none());
+    here.any(|run| {
+        let writes = |(verb, args, at): (&str, &[String], PathBuf)| {
+            is_writing(verb, args) && real(&at).starts_with(real(root))
+        };
+        flags::git(run).is_some_and(writes)
+    })
+    .then(|| Held::no("05.4", GIT.to_owned()))
 }
 
-/// The folder whose repository a git command writes, from the words after `git`.
-fn written<'a>(at: &Path, mut all: impl Iterator<Item = &'a str>) -> Option<PathBuf> {
-    let mut here = at.to_owned();
-    let verb = loop {
-        match all.next()? {
-            "-C" => here = resolve(at, all.next()?),
-            "-c" => drop(all.next()),
-            word if word.starts_with('-') => {}
-            word => break word,
-        }
-    };
-    let first = all.next();
+fn is_writing(verb: &str, args: &[String]) -> bool {
+    let first = args.first().map(String::as_str);
     let only_shows = match verb {
         "stash" => matches!(first, Some("list" | "show")),
         "worktree" => first == Some("list"),
         "tag" => first.is_none_or(|word| matches!(word, "-l" | "--list" | "-n")),
         _ => false,
     };
-    (GIT_WRITES.contains(&verb) && !only_shows).then_some(here)
+    GIT_WRITES.contains(&verb) && !only_shows
 }
 
 /// 06.3: more than ten children for one thing the person asked for need their word.

@@ -124,6 +124,18 @@ Native calls a hook with Claude Code's own fields and adds one: `owner_asked`, a
 own words in this session (`branch` so far). A guard that lets something pass only on the person's word reads it there; it
 is taken from what the person said, never from what the agent wrote. Claude Code does not send it.
 
+### What Native holds by itself
+
+| When | What is looked at | Where a project sets it |
+| --- | --- | --- |
+| before a command | force push, new branches, work or history thrown away, hosted builds, places a credential may not go | `.cdeck/guard.toml`: `disable`, `[[ban]]` |
+| before a build | a second build folder, room on the disk | `.cdeck/space.toml`: `[[build]]`, `min_free_gib` |
+| before a test run | whether every test may run yet | `.cdeck/test_scope.toml`: `[[wide]]`, `[[allow]]` |
+| before a commit, at the end of a turn | the change itself, by the rules that `cdeck slop` shows | the request: what it names may be there |
+
+A finding has a rule's number, a file and a line. One that is certain holds the commit back until it is gone. One that may be
+meant holds it back once; what is still there at the end of the turn goes on the session's list.
+
 ### A rule of the project
 
 `.cdeck/rules/<name>.md` holds one rule and `.cdeck/memory/<name>.md` one fact. The head is between two lines of `---`:

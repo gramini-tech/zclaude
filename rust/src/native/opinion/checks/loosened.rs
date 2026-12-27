@@ -3,8 +3,8 @@
 //! that takes out, or says otherwise, what a test asserted before this work began: that is what
 //! the system promised to somebody.
 
-use super::red::is_test_file;
 use super::{Note, TOLERANCES, cut, is_failed, names_any, raises};
+use crate::native::clean::is_test;
 use crate::native::opinion::{Change, FIRED, Shows, Step, Wants, Work};
 use crate::session::event::{Body, Was};
 
@@ -50,7 +50,7 @@ const LINES: usize = 30;
 
 /// See the module.
 pub(super) fn check(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
-    if !now.touched.iter().any(|t| is_test_file(&t.path)) {
+    if !now.touched.iter().any(|t| is_test(&t.path)) {
         return None;
     }
     after_a_red(work, now).or_else(|| promise_gone(work, now))
@@ -63,7 +63,7 @@ fn after_a_red(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     }
     let changes = work.changes(now).into_iter();
     changes
-        .filter(|c| is_test_file(&c.path))
+        .filter(|c| is_test(&c.path))
         .find_map(|change| {
             let (what, (line, text)) = loosens(&change)?;
             let text = format!(
@@ -100,7 +100,7 @@ fn promise_gone(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     let left: Vec<Test> = after.flat_map(|text| tests(&text)).collect();
     now.touched
         .iter()
-        .filter(|t| is_test_file(&t.path) && t.after != Was::Absent && !is_told(work, &t.path))
+        .filter(|t| is_test(&t.path) && t.after != Was::Absent && !is_told(work, &t.path))
         .find_map(|touched| {
             let mut all = work.steps().iter().flat_map(|s| s.touched);
             let first = all.find(|t| t.path == touched.path).unwrap_or(touched);

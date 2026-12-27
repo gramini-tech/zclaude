@@ -19,10 +19,13 @@ use crate::session::log::{LogError, Tail};
 use crate::session::pile::Piles;
 use crate::session::reading::live;
 
+pub use super::clean::is_prose;
+
 pub mod asked;
 pub mod builtin;
 pub mod checks;
 pub mod claims;
+pub mod clean;
 pub mod gates;
 pub mod playbook;
 pub mod prose;
@@ -582,15 +585,6 @@ pub fn shows_line(command: &str) -> Shows {
 pub fn is_check(command: &str) -> bool {
     let checks = Shows::Build..=Shows::Test;
     parts(command).iter().any(|p| checks.contains(&shows(p)))
-}
-
-/// Prose says nothing about whether a program works.
-#[must_use]
-pub fn is_prose(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| ["md", "txt", "rst", "adoc"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Drafts and logs of the work itself.

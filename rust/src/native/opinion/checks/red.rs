@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::same::Red;
 use super::{Note, is_failed, named};
+use crate::native::clean::is_test;
 use crate::native::opinion::{Shows, Step, Wants, Work, fired, is_check, shows_line};
 use crate::session::event::{Body, ListChange};
 use crate::session::ids::ItemId;
@@ -13,7 +14,7 @@ use crate::session::reading::Glance;
 /// A test written in this session closes an item, and no run of it ever failed.
 pub(super) fn never(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     let mut touched = work.steps().iter().flat_map(|s| s.touched);
-    if now.name != "list" || !touched.any(|t| is_test_file(&t.path)) {
+    if now.name != "list" || !touched.any(|t| is_test(&t.path)) {
         return None;
     }
     let was_red = |key: &String| {
@@ -42,13 +43,6 @@ fn closed_with(input: &Value) -> impl Iterator<Item = &str> {
 fn test_of(work: &Work<'_>, evidence: &str) -> Option<String> {
     let key = work.steps().get(work.find(evidence)?)?.key()?;
     (shows_line(&key) == Shows::Test).then_some(key)
-}
-
-pub(super) fn is_test_file(path: &str) -> bool {
-    let path = format!("/{}", path.to_lowercase());
-    let name = path.rsplit('/').next().unwrap_or_default();
-    let parts = ["/tests/", "/test/", "_test.", "_tests.", ".test.", "/spec/"];
-    parts.iter().any(|p| path.contains(p)) || name.starts_with("test")
 }
 
 /// The checks that failed in this turn, and for which none that passed after answers: of each tool in

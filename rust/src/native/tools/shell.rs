@@ -60,21 +60,21 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. All output is kept under a number, such as #12; you are shown its start and end. A command that is still running after `seconds` (120 unless given) goes on in the background, and so does one started with `background`: you are told when it ends, so do not poll. All of them end with this session: one that is to stay up afterwards needs a session of its own (`setsid`, or a service) and a file for its output. `job` with `wait` waits up to that many seconds for one, with `stop` ends it. A command can write only in the project and the other folders you were told of; one that must write elsewhere says why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. All output is kept under a number, such as #12; you are shown its start and end. A command that is still running after `seconds` (120 unless given) goes on in the background, and so does one started with `background`: you are told when it ends, so do not poll. All of them end with this session: one that is to stay up afterwards needs a session of its own (`setsid`, or a service) and a file for its output. `job` with `wait` waits up to that many seconds for one, with `stop` ends it. One that must write outside the folders you were told of says why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
     }
 
     fn input(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "run": { "type": "string", "description": "The command" },
+                "run": { "type": "string" },
                 "from": { "type": "string", "description": "A kept output, such as #12, as input" },
                 "seconds": { "type": "number" },
                 "background": { "type": "boolean" },
                 "job": { "type": "string", "description": "A command in the background, such as #12" },
-                "wait": { "type": "number", "description": "Seconds" },
+                "wait": { "type": "number" },
                 "stop": { "type": "boolean" },
-                "outside": { "type": "string", "description": "Why it has to write outside the folders it may write in" }
+                "outside": { "type": "string" }
             }
         })
     }
