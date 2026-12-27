@@ -702,6 +702,16 @@ mod tests {
             !close(&cx, "i2", "cargo clippy").0,
             "too short to be this one"
         );
+        command(
+            &cx,
+            "u",
+            "cd dates && cargo fmt --check --all 2>&1 | tail -3",
+            true,
+        );
+        assert!(
+            close(&cx, "i2", "cargo fmt --check --all").0,
+            "the part that did it names it"
+        );
     }
 
     #[test]

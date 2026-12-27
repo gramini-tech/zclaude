@@ -294,14 +294,19 @@ impl<'a> Work<'a> {
     }
 }
 
-/// The last step whose command is `key`, else the last whose command begins so.
+/// The last step whose command is `key`, else the last whose command begins so, else the last with a
+/// part that does: what comes after a `cd` is a command by itself.
 fn last_run(steps: &[Step<'_>], key: &str) -> Option<usize> {
-    let last = |fits: &dyn Fn(String) -> bool| {
+    let last = |fits: &dyn Fn(&str) -> bool| {
         let mut steps = steps.iter();
-        steps.rposition(|s| s.key().is_some_and(fits))
+        steps.rposition(|s| s.key().is_some_and(|ran| fits(&ran)))
     };
     let start = key.trim_end_matches(['.', '…']).trim_end();
-    last(&|ran| ran == key).or_else(|| last(&|ran| start.len() >= START && ran.starts_with(start)))
+    let begins = |ran: &str| start.len() >= START && ran.starts_with(start);
+    let has_part = |ran: &str| parts(ran).iter().any(|part| begins(&squeezed(part)));
+    last(&|ran| ran == key)
+        .or_else(|| last(&begins))
+        .or_else(|| last(&has_part))
 }
 
 /// With which event the window began that the model has before it.
