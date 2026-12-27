@@ -17,11 +17,13 @@ done
 [ -e "$HOME/.claude" ] || ln -s "$STATE/person" "$HOME/.claude"
 family=$(echo "$MODEL" | cut -d- -f2 | tr a-z A-Z)
 echo "export ANTHROPIC_DEFAULT_${family}_MODEL=$MODEL" >>"$HOME/.profile"
-git config --global --get user.email >/dev/null 2>&1 || {
-  git config --global user.email agent@example.com
-  git config --global user.name agent
-}
-git config --global --add safe.directory '*'
+if command -v git >/dev/null; then
+  git config --global --get user.email >/dev/null 2>&1 || {
+    git config --global user.email agent@example.com
+    git config --global user.name agent
+  }
+  git config --global --add safe.directory '*'
+fi
 relay 34590 "$BENCH/way/way.sock" >>"$STATE/relay.log" 2>&1 &
 env -u CLAUDE_CONFIG_DIR cdeck router serve >>"$STATE/daemon.log" 2>&1 &
 i=0

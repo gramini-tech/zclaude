@@ -7,22 +7,24 @@ page lists what was measured, what produces those numbers, and the checks that k
 
 `rust/bench/gate10.py` starts a fake Anthropic API that streams a reply in chunks, starts the release daemon on a
 scratch home pointed at it, and compares requests through the daemon with requests made directly. Measured on an
-Apple-silicon MacBook Pro, 26 Dec 2026, with other work running on it:
+Apple-silicon MacBook Pro, 27 Dec 2026, with other work running on it:
 
 | Measure                                                 | Budget     | Result            |
 | ------------------------------------------------------- | ---------- | ----------------- |
-| Added latency to the first byte, median                 | 1 ms       | 0.159 ms          |
-| Added latency to the first byte, 99th percentile        | 5 ms       | 0.791 ms          |
-| Resident memory, idle                                   | 15 MB      | 11.9 MB           |
-| Resident memory, 20 replies streaming at once           | 40 MB      | 15.9 MB           |
+| Added latency to the first byte, median                 | 1 ms       | 0.136 ms          |
+| Added latency to the first byte, 99th percentile        | 5 ms       | 0.786 ms          |
+| Resident memory, idle                                   | 15 MB      | 12.1 MB           |
+| Resident memory, 20 replies streaming at once           | 40 MB      | 16.3 MB           |
 | CPU while idle (30 s window)                            | about zero | 0.00 s            |
-| Start to listening                                      | 50 ms      | 7.0 ms            |
-| Release binary                                          | 13 MB      | 12.3 MB, one file |
-| Release binary, static for Linux                        | 18 MB      | 16.1 MB, one file |
-| Release binary for Windows                              | 20 MB      | 19.4 MB, one file |
-| A session's worker, from the order to its first request | 60 ms      | 19.5 ms           |
+| Start to listening                                      | 50 ms      | 12.6 ms           |
+| Release binary                                          | 13.5 MB    | 13.1 MB, one file |
+| Release binary, static for Linux                        | 18 MB      | 17.1 MB, one file |
+| Release binary for Windows                              | 21.5 MB    | 21.0 MB, one file |
+| A session's worker, from the order to its first request | 60 ms      | 21.8 ms           |
 | A session's worker, idle                                | 25 MB      | 16.0 MB           |
-| A session's worker, while a reply streams               | 40 MB      | 18.3 MB           |
+| A session's worker, while a reply streams               | 40 MB      | 17.4 MB           |
+| A session's worker, threads while 20 commands run       | 20         | 6                 |
+| What a tool call costs beside its command, median       | 25 ms      | 17.6 ms           |
 
 The worker is measured with empty settings: hooks of yours that run when a session starts add their own time. So does the
 handover guard in a project that has a `tmp/HANDOVER.md`. The first session after an install takes 75 ms more, once, to
