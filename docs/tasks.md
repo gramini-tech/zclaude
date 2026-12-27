@@ -214,6 +214,7 @@ in those paths; a new child; itself. An item goes from one child to another at m
 | children at work, or an item that waits for them      | the turn rests without a request                                                                            |
 | only what waits for your answer                       | it waits for you                                                                                            |
 | something that nobody will free                       | the lead is told once                                                                                       |
+| nothing, but the agent chose the checks itself, for a request of three points or more | it is asked once which cases the request allows and no run has tried, and to run them |
 
 An item that waits for another begins by itself, so a `hold` on top of its `needs` is not recorded.
 

@@ -22,6 +22,8 @@ The program, its folder, its variables, its services and its extension are calle
   20 seconds that a command runs, so a long build is not taken for that. One that waits for what nobody works at is idle too, and its lead is told once.
 - Every sentence of a request counts among its points, also beside a list. "It must work for whatever file is there" stood before six numbered
   points and was never named as unanswered.
+- Before a request of three points or more is done, Native is asked once which cases it allows that no check has tried, and to run them. Its own
+  checks had tried the example alone: all passed, and what was built broke on the next input.
 - What waits for another item can no longer be put on hold for the same reason. The hold did not end with the wait, and a child gave its item back.
 - What a lead says of a child's item is answered with how the item stands after it, no longer as it stood before. The item of a stopped child that
   cannot answer comes off the list at once; before, `cancel` was answered with "ok" and changed nothing.

@@ -22,7 +22,7 @@ const ADVISER: &str = "adviser";
 /// That of the points that no item answers; its value: whether they were named at the end.
 const NAMES: &str = "points";
 /// A request of so many points is worth a reply of its own before anything is changed.
-const POINTS: usize = 3;
+pub(super) const POINTS: usize = 3;
 /// Points named at once, and how much of each.
 const NAMED: usize = 12;
 const LONG: usize = 200;
@@ -31,7 +31,7 @@ const QUESTION: &str = "Nothing is changed yet. The user can still change this r
 const STANDS: &str = "The request stands as it is written. Go through what you have named: keep to the words, and `ask` where only the user can decide. Then go on.";
 
 /// What the person has asked for since the last turn ended, and after which event.
-fn request(work: &Work<'_>) -> (u64, String) {
+pub(super) fn request(work: &Work<'_>) -> (u64, String) {
     let since = work.turn_since();
     let said = work.events.iter().filter(|event| event.seq > since);
     let said = said.filter_map(|event| match &event.body {
@@ -53,7 +53,7 @@ fn in_a_line(point: &str) -> String {
 
 /// Whether the model was told `key` about that request, with a value that `is_it`. The log knows it
 /// also after the window was folded up or the worker started again.
-fn was_told(work: &Work<'_>, key: &str, is_it: impl Fn(&Value) -> bool) -> bool {
+pub(super) fn was_told(work: &Work<'_>, key: &str, is_it: impl Fn(&Value) -> bool) -> bool {
     let since = work.turn_since();
     let mut later = work.events.iter().filter(|event| event.seq > since);
     later.any(|event| {
@@ -70,7 +70,7 @@ pub(super) fn open_since(told: &BTreeMap<String, Value>) -> Option<&Value> {
 
 impl Loop {
     /// Whether this session has a person's request before it, which it may carry out.
-    fn has_request(&self) -> bool {
+    pub(super) fn has_request(&self) -> bool {
         !self.cx.past.is_off()
             && self.journal.opened().parent.is_none()
             && self.cx.gate.mode() != Mode::Plan

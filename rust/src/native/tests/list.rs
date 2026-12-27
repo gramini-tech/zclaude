@@ -116,6 +116,8 @@ async fn a_longer_request_is_questioned_before_the_first_change_and_its_points_a
         write("a.txt", "a\n"),
         Says::Words("All of it is done."),
         Says::Words("The others ask for nothing."),
+        shell("test -s a.txt"),
+        Says::Words("An empty file was the case that nothing had tried."),
     ]);
     rig.say(request).await;
     let results = rig.results();
@@ -137,7 +139,13 @@ async fn a_longer_request_is_questioned_before_the_first_change_and_its_points_a
     assert!(!points[0].contains("UTC"));
     assert_eq!(
         (stage(&rig, "i1"), rig.requests().len()),
-        (Stage::Verified, 6)
+        (Stage::Verified, 8)
+    );
+    let cases = told(&rig, "cases");
+    assert_eq!(cases.len(), 1, "once a request: {cases:?}");
+    assert!(
+        cases[0].starts_with("The checks of i1 pass, and you chose them."),
+        "{cases:?}"
     );
     // A short one is not questioned.
     let mut rig = Rig::new(vec![write("a.txt", "a\n"), Says::Words("done")]);

@@ -52,13 +52,12 @@ impl Loop {
         mind: &mut Mind,
         cancel: &Cancel,
     ) -> Result<bool, LogError> {
-        Ok(
-            (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
+        Ok(self.asks_for_cases(mind).await?
+            || (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
             // A check that is still red is on the list by now.
             || self.has_more(&mut mind.track).await?
             || self.is_short_of_goal(cancel).await?
-            || (mind.once.insert("kept") && self.is_outside_git().await?),
-        )
+            || (mind.once.insert("kept") && self.is_outside_git().await?))
     }
 
     /// What the list says at the end of a turn: points of the request that it leaves out, what is
