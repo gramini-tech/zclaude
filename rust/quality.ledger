@@ -138,10 +138,7 @@ src/accounts/paths.rs VIOLATION logic + calls  in is_a_profile
 src/accounts/probe.rs REPEATED_MATCH Self
 src/accounts/roles.rs command: halstead.effort = 51059.2
 src/accounts/roles.rs command: nexits = 9.0
-src/accounts/roles.rs put: abc = 63.7
-src/accounts/roles.rs put: cognitive = 21.0
-src/accounts/roles.rs put: halstead.effort = 99257.1
-src/accounts/roles.rs put: nexits = 11.0
+src/accounts/roles.rs put: nexits = 6.0
 src/accounts/server.rs COUPLING_STRUCTURAL IET
 src/accounts/settings_sync.rs SRP_MODULE lines = 457.0
 src/accounts/settings_sync.rs VIOLATION logic + calls  in apply_locked
@@ -308,14 +305,13 @@ src/deck/run.rs worker: cognitive = 23.0
 src/deck/run.rs worker: cyclomatic = 16.0
 src/deck/run.rs worker: halstead.effort = 56381.3
 src/deck/view.rs VIOLATION logic + calls  in View::take
-src/deck/view.rs View: nom = 32.0
-src/deck/view.rs View: wmc = 95.0
+src/deck/view.rs View: nom = 31.0
+src/deck/view.rs View: wmc = 94.0
 src/deck/view.rs View::lines: abc = 42.4
 src/deck/view.rs View::lines: cyclomatic = 17.0
 src/deck/view.rs View::lines: halstead.effort = 85703.3
-src/deck/view.rs View::other: abc = 41.5
 src/deck/view.rs View::other: cyclomatic = 17.0
-src/deck/view.rs View::other: halstead.effort = 75293.9
+src/deck/view.rs View::other: halstead.effort = 68870.9
 src/deck/view.rs ran: abc = 48.1
 src/deck/view.rs ran: cyclomatic = 20.0
 src/deck/view.rs ran: halstead.effort = 117833.7
@@ -498,7 +494,7 @@ src/house/learn.rs Gather<'_>::session: halstead.effort = 154717.7
 src/house/learn.rs parse: abc = 51.0
 src/house/learn.rs parse: halstead.effort = 145743.5
 src/house/learn.rs parse_settle: nexits = 6.0
-src/house/look.rs SRP_MODULE lines = 522.0
+src/house/look.rs SRP_MODULE lines = 518.0
 src/house/look.rs counted: halstead.effort = 79532.0
 src/house/look.rs links: cognitive = 21.0
 src/house/look.rs links: halstead.effort = 65075.2
@@ -519,7 +515,7 @@ src/house/mod.rs VIOLATION logic + calls  in House::remember
 src/house/mod.rs VIOLATION logic + calls  in Model::answer
 src/house/mod.rs sort_wanted: nexits = 7.0
 src/house/mod.rs sources: halstead.effort = 55121.8
-src/house/run.rs <file>: loc.ploc = 628.0
+src/house/run.rs <file>: loc.ploc = 624.0
 src/house/run.rs AtWork<'_, M>: nom = 42.0
 src/house/run.rs AtWork<'_, M>: wmc = 112.0
 src/house/run.rs AtWork<'_, M>::apply: abc = 56.2
@@ -594,7 +590,6 @@ src/launch/shims.rs TQ_UNTESTED forward_as_shim  in forward_as_shim
 src/launch/shims.rs VIOLATION logic + calls  in Shim::command
 src/launch/shims.rs terminal_script: abc = 42.1
 src/launch/shims/windows.rs ARCHITECTURE layer launch ↛ admin via crate::admin::layout::binary_name: layer import rule
-src/launch/shims/windows.rs TQ_UNTESTED forward  in forward
 src/launch/shims/windows.rs VIOLATION logic + calls  in plain_command
 src/launch/shims/windows.rs VIOLATION logic + calls  in refresh
 src/launch/signals_unix.rs SignalGuard::new: halstead.effort = 53368.5
@@ -749,7 +744,6 @@ src/model/registry/v1.rs record: halstead.effort = 90175.2
 src/model/renew_state.rs DUPLICATE similar  in a_missing_or_torn_file_is_an_empty_state_and_unknown_keys_are_dropped
 src/model/renew_state.rs SRP_STRUCT RenewState: LCOM4=2
 src/model/roles.rs REPEATED_MATCH Self
-src/model/roles.rs VIOLATION logic + calls  in Settings::read
 src/model/route_table.rs RouteTable::load: abc = 50.3
 src/model/route_table.rs RouteTable::load: cognitive = 18.0
 src/model/route_table.rs RouteTable::load: cyclomatic = 21.0
@@ -792,8 +786,6 @@ src/native/command.rs scan: abc = 60.2
 src/native/command.rs scan: cognitive = 17.0
 src/native/command.rs scan: cyclomatic = 24.0
 src/native/command.rs scan: halstead.effort = 224637.3
-src/native/compact.rs standing: abc = 43.7
-src/native/compact.rs standing: halstead.effort = 91224.6
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
@@ -878,17 +870,10 @@ src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Stee
 src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan: layer import rule
 src/native/mod.rs VIOLATION logic + calls  in begin
 src/native/mod.rs VIOLATION logic + calls  in prepare
-src/native/mod.rs VIOLATION logic + calls  in work
-src/native/mod.rs begin: abc = 46.9
-src/native/mod.rs begin: halstead.effort = 102383.0
-src/native/mod.rs begin: nexits = 6.0
-src/native/mod.rs prepare: abc = 72.0
-src/native/mod.rs prepare: halstead.effort = 109573.6
-src/native/mod.rs recover: abc = 48.5
-src/native/mod.rs recover: halstead.effort = 73934.2
-src/native/mod.rs recover: nexits = 11.0
-src/native/mod.rs work: nargs = 6.0
-src/native/mod.rs work: nexits = 6.0
+src/native/mod.rs begin: abc = 41.5
+src/native/mod.rs begin: halstead.effort = 50101.8
+src/native/mod.rs prepare: abc = 71.0
+src/native/mod.rs prepare: halstead.effort = 96625.2
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
@@ -941,14 +926,10 @@ src/native/opinion/rules.rs Book::told: halstead.effort = 52522.5
 src/native/opinion/rules.rs VIOLATION logic + calls  in Area::read
 src/native/opinion/rules.rs VIOLATION logic + calls  in When::read
 src/native/opinion/tally.rs Tally::ran: halstead.effort = 51220.5
-src/native/team.rs SRP_MODULE lines = 320.0
 src/native/team.rs VIOLATION logic + calls  in logs_since
 src/native/team/way.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
-src/native/team/way.rs SRP_STRUCT Team: LCOM4=2
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
-src/native/tests.rs Rig: nom = 22.0
-src/native/tests.rs Rig::born: abc = 41.1
 src/native/tests/plan.rs put_out: halstead.effort = 53746.3
 src/native/tools/ask.rs made: halstead.effort = 51031.0
 src/native/tools/edit.rs Draft::make: abc = 51.9
@@ -962,11 +943,6 @@ src/native/tools/edit.rs nearest: halstead.effort = 55127.0
 src/native/tools/edit.rs replace: abc = 41.8
 src/native/tools/edit.rs replace: halstead.effort = 111970.6
 src/native/tools/edit.rs write: halstead.effort = 54278.1
-src/native/tools/list.rs REPEATED_MATCH Self
-src/native/tools/list.rs SRP_MODULE lines = 401.0
-src/native/tools/list.rs VIOLATION logic + calls  in change
-src/native/tools/list.rs shown_by: halstead.effort = 98095.2
-src/native/tools/list.rs shown_by: nexits = 8.0
 src/native/tools/look.rs <file>: loc.ploc = 653.0
 src/native/tools/look.rs SRP_MODULE lines = 653.0
 src/native/tools/look.rs VIOLATION logic + calls  in apart
@@ -997,22 +973,16 @@ src/native/tools/more.rs shown: halstead.effort = 53758.6
 src/native/tools/shell.rs Jobs::start: halstead.effort = 53213.0
 src/native/tools/shell.rs SRP_MODULE lines = 445.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
-src/native/tools/task.rs VIOLATION logic + calls  in known
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/turn.rs Loop: nom = 44.0
-src/native/turn.rs Loop: wmc = 118.0
-src/native/turn.rs Loop::after: nexits = 6.0
+src/native/turn.rs Loop: wmc = 100.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
-src/native/turn.rs Loop::step: nexits = 8.0
-src/native/turn.rs Loop::turn: nexits = 8.0
+src/native/turn.rs Loop::turn: nexits = 6.0
 src/native/turn.rs SRP_STRUCT Loop: LCOM4=1
-src/native/turn.rs VIOLATION logic + calls  in Loop::hear_children
-src/native/turn.rs VIOLATION logic + calls  in Loop::hear_of_jobs
 src/native/turn.rs VIOLATION logic + calls  in Loop::turn
-src/native/turn/news.rs Loop::tell_facts: halstead.effort = 51873.4
 src/native/undo.rs Undo::since: abc = 42.9
 src/native/undo.rs Undo::since: cyclomatic = 18.0
 src/native/undo.rs Undo::since: halstead.effort = 172685.0
@@ -1047,7 +1017,6 @@ src/ops/commands/one_session.rs run: nexits = 9.0
 src/ops/commands/run.rs VIOLATION logic + calls  in parse
 src/ops/commands/run.rs VIOLATION logic + calls  in session
 src/ops/commands/run.rs Watch::take: cyclomatic = 16.0
-src/ops/commands/run.rs parse: cyclomatic = 17.0
 src/ops/commands/run.rs run: abc = 47.8
 src/ops/commands/run.rs run: halstead.effort = 59089.8
 src/ops/commands/run.rs run: nexits = 7.0
@@ -1064,7 +1033,7 @@ src/ops/commands/usage.rs render_table: halstead.effort = 101042.5
 src/ops/live.rs DUPLICATE similar  in record
 src/ops/live.rs count_by: halstead.effort = 77610.4
 src/ops/stats.rs REPEATED_MATCH Self
-src/ops/stats.rs SRP_MODULE lines = 490.0
+src/ops/stats.rs SRP_MODULE lines = 474.0
 src/ops/stats.rs VIOLATION logic + calls  in get
 src/ops/stats.rs VIOLATION logic + calls  in used
 src/ops/stats.rs misses: halstead.effort = 75109.0
@@ -1392,21 +1361,18 @@ src/router/sessions/door.rs Sessions::ensure_worker: halstead.effort = 57137.2
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::busy_but
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::ensure_worker
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door
-src/router/sessions/http.rs Asked::of: cyclomatic = 16.0
-src/router/sessions/http.rs Asked::of: halstead.effort = 61735.5
-src/router/sessions/http.rs SRP_MODULE lines = 287.0
+src/router/sessions/http.rs SRP_MODULE lines = 250.0
 src/router/sessions/http.rs VIOLATION logic + calls  in piece
-src/router/sessions/http.rs answer: halstead.effort = 66438.0
+src/router/sessions/http.rs answer: halstead.effort = 57857.5
 src/router/sessions/http.rs whole: halstead.effort = 54431.2
 src/router/sessions/http.rs write: nexits = 8.0
-src/router/sessions/mod.rs <file>: loc.ploc = 640.0
 src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
 src/router/sessions/mod.rs Following::next: halstead.effort = 65656.5
 src/router/sessions/mod.rs Sessions: nom = 37.0
 src/router/sessions/mod.rs Sessions: wmc = 81.0
 src/router/sessions/mod.rs Sessions::open: abc = 54.4
 src/router/sessions/mod.rs Sessions::open: cyclomatic = 16.0
-src/router/sessions/mod.rs Sessions::open: halstead.effort = 144860.5
+src/router/sessions/mod.rs Sessions::open: halstead.effort = 144225.2
 src/router/sessions/mod.rs Sessions::open: nexits = 10.0
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::check_account
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::holder
@@ -1418,7 +1384,6 @@ src/router/sessions/projects.rs VIOLATION logic + calls  in clone
 src/router/sessions/projects.rs clone: abc = 43.5
 src/router/sessions/projects.rs clone: halstead.effort = 57243.1
 src/router/sessions/projects.rs clone: nexits = 8.0
-src/router/sessions/reports.rs VIOLATION logic + calls  in Sessions::pass_on
 src/router/sessions/shelf.rs FRAGMENT stmts  in a_long_log_keeps_its_title_and_shows_its_end_until_it_was_read = 3.0
 src/router/sessions/shelf.rs FRAGMENT stmts  in one_session_is_read_to_its_end_at_once_however_long_it_is = 3.0
 src/router/sessions/shelf.rs VIOLATION logic + calls  in at_hand
@@ -1604,12 +1569,7 @@ src/session/container/wire.rs ARCHITECTURE layer session ↛ harness via crate::
 src/session/handoff.rs step: cyclomatic = 22.0
 src/session/journal.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
 src/session/journal.rs Journal: nom = 39.0
-src/session/journal.rs Journal: wmc = 68.0
-src/session/journal.rs Journal::take: abc = 57.8
-src/session/journal.rs Journal::take: cognitive = 16.0
-src/session/journal.rs Journal::take: cyclomatic = 18.0
-src/session/journal.rs Journal::take: halstead.effort = 113855.4
-src/session/journal.rs Journal::take: nexits = 11.0
+src/session/journal.rs Journal: wmc = 59.0
 src/session/log.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
 src/session/log.rs VIOLATION logic + calls  in Tail::after
 src/session/log.rs VIOLATION logic + calls  in Tail::from
@@ -1621,13 +1581,10 @@ src/session/log.rs VIOLATION logic + calls  in read
 src/session/log.rs VIOLATION logic + calls  in read_file
 src/session/log.rs Writer::attach: nexits = 8.0
 src/session/log.rs ends: nexits = 7.0
-src/session/reading.rs Glance: nom = 25.0
-src/session/reading.rs Glance: wmc = 41.0
-src/session/reading.rs Glance: wmc = 44.0
-src/session/reading.rs Glance::take: abc = 57.6
-src/session/reading.rs Glance::take: cognitive = 18.0
-src/session/reading.rs Glance::take: cyclomatic = 30.0
-src/session/reading.rs Glance::take: halstead.effort = 131710.6
+src/session/reading.rs Glance: nom = 23.0
+src/session/reading.rs Glance::take: abc = 50.8
+src/session/reading.rs Glance::take: cyclomatic = 24.0
+src/session/reading.rs Glance::take: halstead.effort = 117735.0
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Delta: layer import rule

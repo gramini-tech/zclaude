@@ -6,14 +6,15 @@ use std::path::Path;
 
 use super::checks::Note;
 use super::{Wants, Work, asked, is_scratch, words};
+use crate::model::kinds::Kind;
 use crate::native::clean::tree::Of;
 use crate::native::clean::{By, Change, Found, Limits, judge, words as prose};
 use crate::native::command::parts;
 use crate::native::tools::resolve;
 use crate::native::undo;
 use crate::session::block::say_all;
-use crate::session::event::{Body, ListChange};
-use crate::session::ids::ItemId;
+use crate::session::event::Body;
+use crate::session::list::{Added, How, Rank};
 use crate::session::reading::Glance;
 
 /// As many are told at once; what is left comes up at the next look.
@@ -170,25 +171,21 @@ pub fn at_the_end(work: &Work<'_>) -> Vec<Note> {
 
 /// What stays all the same goes on the list, where the person sees it.
 #[must_use]
-pub fn left(work: &Work<'_>) -> Vec<Body> {
+pub fn left(work: &Work<'_>) -> Option<Added> {
     let glance = Glance::of(work.events.iter().copied());
-    let list = glance.list();
-    let is_listed = |one: &Found| list.values().any(|item| item.text.contains(&one.what));
+    let list = glance.list().items();
+    let is_listed = |one: &Found| list.iter().any(|item| item.text().contains(&one.what));
     let left = found_now(work)
         .into_iter()
         .filter(|one| was_told(work, one) && !is_listed(one));
     let lines: Vec<String> = left.take(TOLD).map(|one| one.line()).collect();
-    if lines.is_empty() {
-        return vec![];
-    }
-    let add = Body::Listed {
-        item: ItemId(format!("i{}", list.len() + 1)),
-        change: ListChange::Add {
-            text: format!("Left as it is, though told: {}", lines.join("; ")),
-            question: false,
-        },
-    };
-    vec![add]
+    (!lines.is_empty()).then(|| {
+        let text = format!("Left as it is, though told: {}", lines.join("; "));
+        Added {
+            rank: Rank::LAST,
+            ..Added::new(text).of(Kind::Refactoring).shown_by(How::User)
+        }
+    })
 }
 
 #[cfg(test)]

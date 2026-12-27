@@ -9,7 +9,8 @@ use serde_json::Value;
 
 use super::block::{Block, Unknown};
 use super::event::Author;
-use super::ids::{AskId, OrderId};
+use super::ids::{AskId, ItemId, OrderId};
+use super::list::ListChange;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Order {
@@ -28,6 +29,19 @@ pub enum What {
     Answer {
         ask: AskId,
         value: Value,
+    },
+    /// Of the list: from whoever leads, an instruction; from a child, what it did with its own.
+    List {
+        /// As the sender calls it; nobody has named one that is new.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<ItemId>,
+        change: ListChange,
+        /// Who decided it, where that was not the sender.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<Author>,
+        /// The event of the sender's log that this is, where it tells and does not ask.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heard: Option<u64>,
     },
     /// End the running turn. The session stays.
     Stop,
@@ -77,6 +91,12 @@ mod tests {
             What::Answer {
                 ask: "a".into(),
                 value: json!({"allow":0}),
+            },
+            What::List {
+                item: Some("i2".into()),
+                change: ListChange::Start,
+                of: Some(Author::Harness),
+                heard: Some(4),
             },
             What::Stop,
             What::Rewind { to: 7 },

@@ -86,6 +86,24 @@ impl ItemId {
         self.0.starts_with(ANSWER)
     }
 
+    /// Of an item on another session's list: how that one is called here, and the item there.
+    #[must_use]
+    pub fn parts(&self) -> Option<(&str, &str)> {
+        self.0.split_once('/')
+    }
+
+    /// This item, on the list of the session that is called `name`.
+    #[must_use]
+    pub fn of_other(&self, name: &str) -> Self {
+        Self(format!("{name}/{self}"))
+    }
+
+    /// The number of an item on a session's own list.
+    #[must_use]
+    pub fn number(&self) -> Option<u64> {
+        self.0.strip_prefix('i')?.parse().ok()
+    }
+
     /// What `child` asks, if that is what this item passes on.
     #[must_use]
     pub fn question_of(&self, child: &SessionId) -> Option<AskId> {

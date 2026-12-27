@@ -14,16 +14,14 @@ use crate::harness::{
 };
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::session::ask::{Ask, Field};
-use crate::session::block::Block;
+use crate::session::ask::Field;
 use crate::session::container::wire;
-use crate::session::event::{Body, Event, Fault, Later, RunEnd, TurnEnd};
-use crate::session::ids::{AskId, CallId, OrderId, PileId};
-use crate::session::journal::Journal;
+use crate::session::event::{Author, Body, Fault, Later};
+use crate::session::ids::{AskId, OrderId};
 use crate::session::log::LogError;
 use crate::session::options::{self, Chosen, MODE};
 use crate::session::order::{Order, Refused, What};
-use crate::session::reading::{State, live, read};
+use crate::session::reading::{State, read};
 
 pub mod boot;
 pub mod cancel;
@@ -31,12 +29,14 @@ pub mod clean;
 pub mod command;
 pub mod commands;
 pub mod compact;
+pub mod crew;
 pub mod drive;
 pub mod facts;
 pub mod fence;
 pub mod files;
 pub mod gate;
 pub mod goal;
+mod hands;
 pub mod heavy;
 pub mod house;
 pub mod keep;
@@ -44,6 +44,7 @@ pub mod mcp;
 pub mod model;
 pub mod opinion;
 pub mod prompt;
+mod recover;
 mod rewind;
 pub mod shell_env;
 pub mod team;
@@ -70,9 +71,6 @@ use tools::web::Net;
 
 /// What every session is told first.
 pub const SYSTEM: &str = include_str!("../../assets/prompt/system.md");
-
-/// Starts in a row that ended inside a command before the turn is given up.
-const CRASHES: usize = 3;
 
 /// The most that is said of a command where they are listed.
 const ABOUT_MAX: usize = 200;
@@ -105,7 +103,9 @@ impl Harness for Native {
     }
 
     fn options(&self, _: Place) -> Vec<Field> {
-        options::fields()
+        let mut all = options::fields();
+        all.push(options::within());
+        all
     }
 
     fn commands(&self, cwd: &Path, home: &Home, env: &Env) -> Vec<Command> {
@@ -161,8 +161,16 @@ fn who(opened: &crate::session::event::Opened, brief: Option<&Brief>) -> hooks::
         id: opened.id.0.clone(),
         parent: opened.parent.as_ref().map(|parent| hooks::Parent {
             id: parent.0.clone(),
-            role: brief.map_or(team::PLAIN, Brief::kind).to_owned(),
+            role: brief.map_or(team::PLAIN, Brief::plain).to_owned(),
         }),
+    }
+}
+
+/// The way to the models, for the work that a child was started for.
+fn models(start: &Start, brief: Option<&Brief>) -> Models {
+    Models {
+        agent: brief.map(|brief| brief.agent().to_owned()),
+        ..start.models.clone()
     }
 }
 
@@ -182,10 +190,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     let env = shell_env::find(&start.env, opened.terminal_path(), boot.settings.env());
     let events = start.journal.events().map_err(fault)?;
     let brief = Brief::of(&events);
-    let models = Models {
-        agent: brief.as_ref().map(|brief| brief.kind().to_owned()),
-        ..start.models.clone()
-    };
+    let models = models(start, brief.as_ref());
     let asker = Asker::new(model::Model::new(models.clone()), reach(start, &env));
     let gate = Arc::new(Gate::new(
         gate::Parts {
@@ -256,21 +261,24 @@ fn door(start: &Start, cx: &tools::Cx, cancel: &Arc<Mutex<Cancel>>) -> Option<z:
         .ok()
 }
 
+/// What tells the loop that there may be something to do, as the end of a command does.
+fn woken_by_jobs(cx: &tools::Cx) -> Arc<Notify> {
+    let wake = Arc::new(Notify::new());
+    let woken = Arc::clone(&wake);
+    cx.jobs.on_end(move || woken.notify_one());
+    wake
+}
+
 /// Start a session's loop; `keeper` is the parent of what it runs.
 fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
-    let cut = team::cut_short(&start.journal).map_err(fault)?;
-    let (gave_up, mut open) = recover(&start.journal).map_err(fault)?;
+    let left = recover::take_up(&start.journal).map_err(fault)?;
     let (boot, asker, cx) = prepare(&start, keeper)?;
-    cx.team.dismiss(&start.journal, cut);
-    let wake = Arc::new(Notify::new());
-    cx.jobs.on_end({
-        let wake = Arc::clone(&wake);
-        move || wake.notify_one()
-    });
+    cx.team.dismiss(&start.journal, left.cut);
+    let wake = woken_by_jobs(&cx);
     let wished = Arc::new(AtomicBool::new(false));
     let cancel = Arc::new(Mutex::new(Cancel::default()));
     let door = door(&start, &cx, &cancel);
-    let mut inner = turn::Loop::new(turn::Parts {
+    let inner = turn::Loop::new(turn::Parts {
         journal: Arc::clone(&start.journal),
         live: start.live,
         drive: Drive::new(asker.clone()),
@@ -282,35 +290,20 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         wake: Arc::clone(&wake),
     })
     .map_err(fault)?;
-    if !gave_up {
+    if !left.gave_up {
         wake.notify_one();
     }
-    let task = tokio::spawn({
-        let (journal, wake, cancel, wished) = (
-            start.journal,
-            Arc::clone(&wake),
-            Arc::clone(&cancel),
-            Arc::clone(&wished),
-        );
-        let mut wakes = wake::Wakes::new(cx.clone());
-        async move {
-            loop {
-                tokio::select! {
-                    () = wake.notified() => {}
-                    () = wakes.due() => {}
-                }
-                if let Err(error) = work(
-                    &mut inner, &mut open, &mut wakes, &journal, &cancel, &wished,
-                )
-                .await
-                {
-                    // The log cannot be written or read: nothing may go on without it.
-                    tracing::error!(%error, "the session stops");
-                    return;
-                }
-            }
-        }
-    });
+    let hands = hands::Hands {
+        inner,
+        open: left.open,
+        wakes: wake::Wakes::new(cx.clone()),
+        journal: start.journal,
+        wake: Arc::clone(&wake),
+        cancel: Arc::clone(&cancel),
+        wished: Arc::clone(&wished),
+    };
+    let task = tokio::spawn(hands.work());
+    let keeper = crew::keeper::begin(&cx);
     let commands = Commands::new(commands::At {
         cx: cx.clone(),
         asker,
@@ -323,120 +316,9 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         cx,
         commands,
         task,
+        keeper,
         _door: door,
     }))
-}
-
-/// Do whatever there is to do now. `open` is the question that the worker before this one stood
-/// still for.
-async fn work(
-    inner: &mut turn::Loop,
-    open: &mut Option<(CallId, Ask)>,
-    wakes: &mut wake::Wakes,
-    journal: &Arc<Journal>,
-    cancel: &Mutex<Cancel>,
-    wished: &AtomicBool,
-) -> Result<(), LogError> {
-    let mut was_stopped = false;
-    loop {
-        // A stop may have come since the work was asked for, and counts.
-        let now = {
-            let mut at = cancel.lock().unwrap_or_else(PoisonError::into_inner);
-            if was_stopped {
-                *at = Cancel::default();
-            }
-            at.clone()
-        };
-        if let Some((call, ask)) = open.take() {
-            tools::ask::wait_on(call, ask, journal, &now).await?;
-        }
-        if !journal.unanswered().is_empty() {
-            inner.turn(&now).await?;
-        } else if wished.load(Ordering::SeqCst) {
-            inner.compact(&now).await?;
-        } else if !inner.hear_of_jobs()? && !wakes.say().await? {
-            return Ok(());
-        }
-        was_stopped = now.is_cancelled();
-    }
-}
-
-/// Settle what a worker that ended in the middle left open. Whether the turn was given up: a
-/// command that ends its worker each time would otherwise do so for ever. And the question that it
-/// stood still for: that one stays open, and the call that asked it gets the answer.
-fn recover(journal: &Journal) -> Result<(bool, Option<(CallId, Ask)>), LogError> {
-    let open = tools::ask::left_open(journal, &live(&journal.events()?));
-    // Whoever waited for any other answer is gone.
-    journal.void_all_but(open.as_ref().map(|(_, ask)| &ask.id))?;
-    if journal.is_folding() {
-        journal.append(Body::Folding { off: true })?;
-    }
-    for pile in in_background(&live(&journal.events()?)) {
-        let text = format!(
-            "The background command #{pile} was ended together with the session, before it was done. What it had printed is kept."
-        );
-        journal.append(facts::tell(
-            &facts::job(&pile),
-            serde_json::Value::Bool(true),
-            text,
-            None,
-        ))?;
-    }
-    let mut lost = journal.running();
-    lost.retain(|call| open.as_ref().is_none_or(|(waits, _)| waits != call));
-    if lost.is_empty() {
-        return Ok((false, open));
-    }
-    for call in lost {
-        journal.append(Body::Ran {
-            call,
-            how: RunEnd::Unknown,
-            shown: vec![Block::text("Interrupted.")],
-            full: None,
-            touched: vec![],
-        })?;
-    }
-    let ends: Vec<bool> = crate::session::log::read(journal.home(), &journal.opened().id, 0)?
-        .into_iter()
-        .filter_map(|event| match event.body {
-            Body::Ran { how, .. } => Some(how == RunEnd::Unknown),
-            Body::Ended { .. } => Some(false),
-            _ => None,
-        })
-        .collect();
-    let in_a_row = ends.iter().rev().take_while(|lost| **lost).count();
-    if in_a_row < CRASHES || open.is_some() {
-        return Ok((false, open));
-    }
-    let how = TurnEnd::Failed(
-        Fault::new("The session ended three times in the middle of a command.")
-            .with_next("Look at what that command does before you go on."),
-    );
-    journal.end(None, how.clone())?;
-    wake::settle(journal, &how, true)?;
-    Ok((true, None))
-}
-
-/// The background commands whose end the model has not been told.
-fn in_background(events: &[&Event]) -> Vec<PileId> {
-    let mut running: Vec<PileId> = Vec::new();
-    for event in events {
-        match &event.body {
-            Body::Ran { shown, .. } => {
-                for block in shown {
-                    if let Block::Output { pile, exit, .. } = block {
-                        running.retain(|p| p != pile);
-                        if exit.is_none() {
-                            running.push(pile.clone());
-                        }
-                    }
-                }
-            }
-            Body::Told { key, .. } => running.retain(|pile| *key != facts::job(pile)),
-            _ => {}
-        }
-    }
-    running
 }
 
 struct AtWork {
@@ -446,6 +328,8 @@ struct AtWork {
     cx: tools::Cx,
     commands: Commands,
     task: tokio::task::JoinHandle<()>,
+    /// Looks after the list.
+    keeper: tokio::task::JoinHandle<()>,
     /// Open as long as the session is at work.
     _door: Option<z::Door>,
 }
@@ -487,10 +371,12 @@ impl AtWork {
 
     async fn carry_out(&self, order: &Order) -> Result<(), Refused> {
         match &order.what {
-            What::Say { .. } => self.wake.notify_one(),
+            What::Say { .. } | What::List { .. } => self.wake.notify_one(),
             What::Answer { ask, value } => {
-                let (ask, value) = (ask.clone(), value.clone());
-                self.cx.blocking(move |cx| keep(cx, &ask, &value)).await;
+                let (ask, value, by) = (ask.clone(), value.clone(), order.by.clone());
+                self.cx
+                    .blocking(move |cx| keep(cx, &ask, &value, &by))
+                    .await;
                 // One that nobody waits for is read as something said.
                 self.wake.notify_one();
             }
@@ -532,7 +418,8 @@ impl AtWork {
 }
 
 /// Some answers stand for the project, and not only for whoever asked.
-fn keep(cx: &tools::Cx, ask: &AskId, value: &Value) {
+fn keep(cx: &tools::Cx, ask: &AskId, value: &Value, by: &Author) {
+    crew::person::answered(cx, ask, value, by);
     let laws = cx.gate.laws();
     if gate::trust::answered(&laws.places, ask, value) {
         cx.gate.outdate();
@@ -554,7 +441,7 @@ impl Running for AtWork {
                     let order = Order {
                         id: OrderId::fresh(),
                         by: order.by.clone(),
-                        what,
+                        what: *what,
                     };
                     let taken = self.cx.journal.take(&order);
                     Some(match taken {
@@ -580,6 +467,7 @@ impl Drop for AtWork {
     fn drop(&mut self) {
         self.stop();
         self.task.abort();
+        self.keeper.abort();
     }
 }
 

@@ -65,7 +65,7 @@ format number.
 | `seen`     | `from`, `len`                                                                                                               | a byte range of another harness's own transcript; the API sends the event it stands for                                                                                                                                                                 |
 | `asked`    | the fields of an ask, below                                                                                                 | somebody wants a value back                                                                                                                                                                                                                             |
 | `answered` | `ask`, `by`, `value`, `assumed?`                                                                                            | `assumed`: the harness went on with its recommendation. A later `answered` for the same ask replaces it                                                                                                                                                 |
-| `listed`   | `item`, `change`                                                                                                            | the session's list changed                                                                                                                                                                                                                              |
+| `listed`   | `item`, `change`, `by?`, `heard?`                                                                                           | the list changed, see [tasks.md](tasks.md). `by` is whoever said it where it was not this session, `heard` the number of the event in the log of the child whose change it is                                                                           |
 | `noted`    | `id`, `text`, `when?`                                                                                                       | something to remember                                                                                                                                                                                                                                   |
 | `later`    | `id`, `due_ms`, `prompt`, `check?`, `every_ms?`                                                                             | a wake to come; with `check`, that command runs every `every_ms` and the model wakes only when it exits 0                                                                                                                                               |
 | `woke`     | `later`, `late_ms`, `result`                                                                                                | `nothing`, `progress`, `done`, `blocked`, `needs_you` or `dropped` (called off)                                                                                                                                                                         |
@@ -97,10 +97,10 @@ An ACP agent's session has these `key`s of `told`: `agent` (what it is and what 
 session it keeps for this one), `plan` (a block of `steps`), `usage`, `notice`, `agent.update` (something it said that
 this version does not know, whole) and `set.<option>` (an option that was not set, and why).
 
-Native has thirteen kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what
-a child was given: `{"outcome","evidence","paths","role?","check?","up_to?"}`, `up_to` being the strongest tier it may go on at. `check` in its log says how the command of its
-brief ended (`{"ran","ok"}`), each time that it was run. `child.<id>` in its parent's log says that it was started
-(`{"outcome","role","paths"}`), that it was told something more (`{"outcome"}`) or, with a value of `false`, that
+Native has these kinds of `key` of its own beside the facts about the place, the model and the project. `brief` is what
+a child was given: `{"outcome","evidence","paths","kind?","role?","up_to?"}`, `up_to` being the strongest tier it may go on at. `check` in its log says how the command of an
+item ended (`{"ran","ok"}`), each time that cdeck ran it. `child.<id>` in its parent's log says that it was started
+(`{"outcome","kind","role","paths"}`), that it was told something more (`{"outcome"}`) or, with a value of `false`, that
 nothing more is waited for. `unheard` names the children at work when the person says something. `rule.<id>` is a rule
 that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck rules` counts them.
 `stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands. `area.<name>` is a rule file, or a rule of the project by
@@ -108,7 +108,9 @@ its path, that was told because its subject came up, with the `value` `"left out
 `untold.<path>`, right after `window`, names a rule that this window goes without. `handed` is what an earlier
 session left, told once a window, and `kept` what a turn left outside git. `goal` is what the person set with
 `/goal` (`{"off":true}` once it is met, given up or cleared), `goal.round` a look at it that sent the model back to work, and
-`forked` the session that this one is a copy of.
+`forked` the session that this one is a copy of. Of the list, `list` is the news that the model had not heard, `list.shown` how far it has seen each item, `hand` what the
+item that begins is held to, `late` that its time is over, `points` the points of the request that no item quotes, `adviser` the question before the
+first change of a longer request, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
 
 A session of a stock Claude Code has `taught`, the project's rules and the list of its facts as they were handed to it at
 the start, and the same `area.<path>` for a rule whose subject came up later.
@@ -264,8 +266,9 @@ or 502.
 | `GET sessions/{id}/piles/{pile}`   |                                                                                                                                                                                                               | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206                                                                                                                                                                                                                                                                                                                                                |
 | `POST sessions/{id}/piles`         | the bytes of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                                                                                                   | `pile`: name it in an `image` block of what is said next                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET sessions/{id}/commands`       |                                                                                                                                                                                                               | what can be called up in it as `/name`: `name`, `about`, and `takes`: what may follow the name                                                                                                                                                                                                                                                                                                                              |
+| `GET sessions/{id}/list?item=I`    |                                                                                                                                                                                                               | `rows`, the list in order, as `/list` shows it; with `item` the `steps` of that one, each with `at_ms`, `by` and `said`                                                                                                                                                                                                                                                                                                     |
 
-`work`, `feed` and `children` under a session belong to its worker alone, which has a ticket for them and for model
+`work`, `feed`, `alive`, `places` and `children` under a session belong to its worker alone, which has a ticket for them and for model
 calls. With it the worker may also ask `GET stats?session=<its own id>`, and nothing else.
 
 ### Between machines
@@ -339,8 +342,8 @@ parent, as a `said` with the id `<child>?<ask>`. The parent may answer it in wor
 child is told whose it was. A permission and anything secret are the user's alone: the parent is not told of them and
 its answer is refused. What a child does after such an answer reaches the parent too, even when the child had ended.
 
-A child works on the account of its role. `role` in its brief names it (`coding`, `researcher`, `documentation`, or a
-role of yours that `roles.json` maps); a child without one is a researcher when it may change nothing, else coding. In
+A child works on the account of its kind of work. `kind` in its brief is one of the thirteen of [tasks.md](tasks.md#kinds-of-work), and each
+belongs to a role that an account holds; `roles.json` may say another. `role` names a role that you wrote yourself. In
 balance mode its requests go to the accounts that hold the role, by the same order as a subagent of Claude Code, and
 stay with the one that has its cache. Where nobody holds the role, in failover mode and for `T1` work it uses its
 parent's account. An account paid by the token takes a child only where the session was started on it. Once roles are
@@ -352,20 +355,20 @@ repository. Rewinding the parent undoes what its children changed since then. No
 common, and their parent's edits there are refused until they have answered; what its commands write is not held.
 
 The daemon chooses the model of a child, by what is on record of such work here: `<home>/router/outcomes.jsonl` has one
-line for each child whose check was run, with its role, the tiers it worked at and whether the check passed at each. Of
+line for each item, of a child or a lead, whose check was run, with its kind, its role, the time it took, the tiers it was worked on at and whether the check passed at each. Of
 the tiers up to the parent's, a child with a `check` starts at the one with the lowest expected cost to a passed check.
 That counts the price of a try, the time that somebody waits for it, and the stronger tries that follow a failure; the
-last 30 tries of a role at a tier are weighed against a fixed belief worth six. Without a check nobody would see a
-failure, so the child starts at its role's own tier. A `tier` that the parent names is taken, but none above its own.
+last 30 tries of a kind at a tier are weighed against the record of its role, worth six tries, and that against a fixed belief worth as much. Without a check nobody would see a
+failure, so the child starts at the tier of its kind. A `tier` that the parent names is taken, but none above its own.
 `placed` in the answer to `POST sessions/{id}/children` has `tier`, `up_to` and `why`.
 
 When two or more children have changed files and no build or test has run since the last of them answered, the parent is
 sent back once before its turn ends: each check saw its own part only.
 
-`check` in a brief is a command that has to succeed. The child's worker runs it when the child ends its turn and has done
+What a child is given is the first item of its list, with its `check`: a command that has to succeed. The child's worker runs it when the child ends its turn and has done
 something since the last time, for at most 15 minutes. A child whose check fails is told its output and goes on, once on
 the model it has. When the check fails again a stronger model goes on, one tier up, in the same session with the same
-paths, up to `up_to`; there it is sent back twice, and then the turn ends. The answer to the parent says how the check ended last, whatever the child says itself. The
+paths, up to `up_to`. It starts with a clean window: the item, its check with the last output and a line for each try, and nothing of the conversation. There it is sent back twice, and then the turn ends. The answer to the parent says how the check ended last, whatever the child says itself. The
 parent's gate has judged the command, as it does for one that the parent runs. A child with `paths` is also told what
 the person said to its parent, the last 8,000 bytes of it.
 
@@ -424,7 +427,7 @@ Only a permission's hook waits, for a person; every other is answered as it come
 
 ## `cdeck run`
 
-`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
+`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
 events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
 and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it

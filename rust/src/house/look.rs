@@ -12,7 +12,7 @@ use crate::native::boot::taught::{self, Entry};
 use crate::native::gate::mark;
 use crate::native::opinion::signs::{LEFT_OUT, SHORTEST, UNTOLD, holds};
 use crate::native::opinion::{FIRED, is_prose};
-use crate::session::event::{Body, Level, ListChange, RunEnd};
+use crate::session::event::{Body, Level, RunEnd};
 
 /// A day in milliseconds.
 pub const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -588,15 +588,11 @@ fn named(text: &str) -> Vec<String> {
 /// Whether work of a session was proven: an item of its list closed with evidence that ran.
 #[must_use]
 pub fn proven(source: &Source) -> bool {
-    source.events.iter().any(|event| {
-        matches!(
-            &event.body,
-            Body::Listed {
-                change: ListChange::Close { level, .. },
-                ..
-            } if *level >= Level::Checked
-        )
-    })
+    let mut levels = source.events.iter().filter_map(|event| match &event.body {
+        Body::Listed(listed) => listed.change.shown_at(),
+        _ => None,
+    });
+    levels.any(|level| level >= Level::Checked)
 }
 
 #[cfg(test)]
@@ -609,6 +605,7 @@ mod tests {
     use crate::native::boot::taught::Entry;
     use crate::session::event::{Event, TurnEnd};
     use crate::session::ids::SessionId;
+    use crate::session::list::ListChange;
 
     fn entry(name: &str, text: &str) -> Entry {
         let folder = std::env::temp_dir().join("house-look-tests");
@@ -871,13 +868,13 @@ mod tests {
             text: String::new(),
             quoted: None,
         };
-        let done = Body::Listed {
-            item: "i".into(),
-            change: ListChange::Close {
+        let done = Body::listed(
+            "i1",
+            ListChange::Done {
                 evidence: "c".into(),
                 level: Level::Ran,
             },
-        };
+        );
         let refused = Body::Ran {
             call: "c".into(),
             how: RunEnd::Denied("see /w/.cdeck/rules/emulator.md".to_owned()),
@@ -909,12 +906,9 @@ mod tests {
 
     #[test]
     fn only_work_with_evidence_is_proven() {
-        let close = |level: Level| Body::Listed {
-            item: "i".into(),
-            change: ListChange::Close {
-                evidence: "c".into(),
-                level,
-            },
+        let close = |level: Level| {
+            let evidence = "c".into();
+            Body::listed("i1", ListChange::Done { evidence, level })
         };
         let with = Source {
             is_theirs: false,

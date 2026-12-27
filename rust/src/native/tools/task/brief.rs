@@ -3,14 +3,17 @@
 use serde_json::{Map, json};
 
 use super::Child;
-use crate::model::roles::Role;
+use crate::model::kinds::Kind;
 use crate::model::tiers::Tier;
 use crate::native::opinion::{claims, rules::Book};
-use crate::native::team::{self, MOST, READER, Start};
+use crate::native::team::{self, Brief, MOST, Start};
+use crate::native::tools::list::named;
 use crate::native::tools::{Cx, resolve};
+use crate::native::wake::now_ms;
 use crate::session::event::Event;
 use crate::session::handoff::{last_within, numbered, said_until};
-use crate::session::ids::SessionId;
+use crate::session::ids::{ItemId, SessionId};
+use crate::session::list::{Added, How, List, Rank};
 use crate::session::options::MODE;
 use crate::session::reading::live;
 
@@ -18,37 +21,94 @@ use crate::session::reading::live;
 const ASKED: usize = 8_000;
 
 /// What a child is started with, and its first words; or what is in the way.
-pub fn prepared(mut child: Child, cx: &Cx) -> Result<(Start, String), String> {
-    let tier = child.may_start(cx)?;
-    child.with_role(cx)?;
+/// `next` is the item that it takes over, as it is put on its own list.
+pub fn prepared(mut child: Child, next: Option<Added>, cx: &Cx) -> Result<(Start, String), String> {
+    let tier = child.may_start(cx);
+    let tier = tier.and_then(|tier| may_begin(next.as_ref(), cx).map(|()| tier))?;
+    let kind = child.kind_with(next.as_ref())?;
+    child.with_role(kind, cx)?;
     let id = SessionId::fresh();
     let events = cx.journal.events().map_err(|error| error.to_string())?;
-    let events = live(&events);
-    let in_the_way = team::in_the_way(&events, &id, Some(&child.paths), &cx.cwd);
-    in_the_way.map_or(Ok(()), |why| {
-        Err(format!(
-            "It was not started: {why}. Give this one other paths, or start it when that one has answered."
-        ))
-    })?;
-    let limits = (!child.paths.is_empty()).then(|| asked(&events));
-    let words = [child.words(), limits.unwrap_or_default()].concat();
+    let words = child.first_words(&id, &live(&events), cx)?;
     let start = Start {
         id,
         tier: tier.map(|tier| tier.to_string()),
         // It may do what this session may, as it is now.
         set: Map::from_iter([(MODE.to_owned(), json!(cx.gate.mode().word()))]),
-        brief: child.into(),
+        item: child.item(kind, next),
+        brief: Brief {
+            outcome: child.outcome,
+            evidence: child.evidence,
+            paths: child.paths,
+            kind: Some(kind),
+            role: child.role,
+            up_to: None,
+        },
     };
     Ok((start, words))
 }
 
+/// Whether something else is so urgent that nothing is started.
+fn may_begin(next: Option<&Added>, cx: &Cx) -> Result<(), String> {
+    let is_urgent = next.is_some_and(|next| next.rank == Rank::URGENT);
+    match emergency(cx).filter(|_| !is_urgent) {
+        Some(urgent) => Err(format!(
+            "{urgent} is urgent: nothing else is started until it is done."
+        )),
+        None => Ok(()),
+    }
+}
+
 impl Child {
+    /// What it is told, unless another child is at work on the same files.
+    fn first_words(&self, id: &SessionId, events: &[&Event], cx: &Cx) -> Result<String, String> {
+        if let Some(why) = team::in_the_way(events, id, Some(&self.paths), &cx.cwd) {
+            return Err(format!(
+                "It was not started: {why}. Give this one other paths, or start it when that one has answered."
+            ));
+        }
+        let limits = if self.paths.is_empty() {
+            String::new()
+        } else {
+            asked(events)
+        };
+        Ok(self.words() + &limits)
+    }
+
+    /// What its work is for, as it is named or as the item that it takes over is.
+    fn kind_with(&self, next: Option<&Added>) -> Result<Kind, String> {
+        let kind = match self.kind.as_deref() {
+            Some(word) => named(word)?,
+            None => next.and_then(|next| next.kind).unwrap_or(Kind::Development),
+        };
+        if kind.changes_files() && self.paths.is_empty() {
+            return Err(format!(
+                "A child for {kind} changes files: name the `paths` that it may change."
+            ));
+        }
+        Ok(kind)
+    }
+
+    /// Its work as the first item of its list.
+    fn item(&self, kind: Kind, next: Option<Added>) -> Added {
+        let next = next.unwrap_or_default();
+        let check = self.check.as_deref().and_then(How::parse);
+        Added {
+            text: self.outcome.trim().to_owned(),
+            kind: Some(kind),
+            check: check.or(next.check),
+            within_min: self.within.filter(|within| *within > 0).or(next.within_min),
+            ..next
+        }
+    }
+
     /// Add what is written for its role to its brief.
-    fn with_role(&mut self, cx: &Cx) -> Result<(), String> {
-        let is_reader = self.role.as_deref() == Some(READER);
-        is_reader.then(|| self.read_all(cx)).transpose()?;
+    fn with_role(&mut self, kind: Kind, cx: &Cx) -> Result<(), String> {
+        if kind == Kind::Review {
+            self.read_all(cx)?;
+        }
         let text = self.role.as_deref().map(|name| written_for(name, cx));
-        let text = text.transpose()?.flatten();
+        let text = text.transpose()?;
         self.brief += &text.map_or_else(String::new, |text| format!("\n\nYour role:\n{text}"));
         Ok(())
     }
@@ -95,9 +155,10 @@ impl Child {
         let whole = cx
             .past
             .with(cx, |work| claims::reader_brief(work, 0, &book));
-        let whole = whole.map_err(|error| error.to_string())?;
-        let whole = whole.ok_or("Nothing was changed, so there is nothing to judge.")?;
-        self.brief = format!("{}\n\n{whole}", self.brief.trim());
+        // Without a change of this session's it is of something else, which the brief names.
+        if let Some(whole) = whole.map_err(|error| error.to_string())? {
+            self.brief = format!("{}\n\n{whole}", self.brief.trim());
+        }
         self.paths.clear();
         Ok(())
     }
@@ -122,22 +183,21 @@ fn asked(events: &[&Event]) -> String {
     )
 }
 
-/// What is written for a role; `None` for a kind of work, which says no more than its name.
-fn written_for(name: &str, cx: &Cx) -> Result<Option<String>, String> {
+/// What the person has written for a role.
+fn written_for(name: &str, cx: &Cx) -> Result<String, String> {
     let roles = cx.more.roles();
     if let Some(role) = roles.iter().find(|role| role.name == name) {
-        return role.text().map(Some).map_err(|error| error.to_string());
-    }
-    let kinds = Role::ALL.into_iter().filter(|role| !role.runs_sessions());
-    let kinds: Vec<&str> = kinds.map(Role::as_str).collect();
-    if name == READER || kinds.contains(&name) {
-        return Ok(None);
+        return role.text().map_err(|error| error.to_string());
     }
     let names: Vec<&str> = roles.iter().map(|role| role.name.as_str()).collect();
-    Err(format!(
-        "There is no role {name:?}. There is {}.",
-        [&[READER], kinds.as_slice(), names.as_slice()]
-            .concat()
-            .join(", ")
-    ))
+    Err(match names.join(", ").as_str() {
+        "" => format!("There is no role {name:?}, nor any other: name the `kind` of work."),
+        names => format!("There is no role {name:?}. There is {names}."),
+    })
+}
+
+/// What is so urgent that everything else waits.
+fn emergency(cx: &Cx) -> Option<ItemId> {
+    let urgent = |list: &List| Some(list.at(now_ms()).emergency()?.id.clone());
+    cx.journal.list(urgent)
 }

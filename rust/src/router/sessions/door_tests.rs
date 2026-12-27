@@ -9,6 +9,7 @@ use crate::model::paths::Home;
 use crate::model::pool::blocking;
 use crate::native::team::Brief;
 use crate::session::event::{Author, Body};
+use crate::session::list::Added;
 
 #[allow(clippy::unnecessary_wraps)] // as the machine tells it
 const fn memory(total: u64, free: u64) -> Option<Memory> {
@@ -131,8 +132,8 @@ impl Machine {
             outcome: String::new(),
             evidence: String::new(),
             paths: vec![],
+            kind: None,
             role: None,
-            check: None,
             up_to: None,
         };
         let open = Open {
@@ -146,7 +147,7 @@ impl Machine {
             path: None,
             room: None,
             set: std::collections::BTreeMap::new(),
-            born: parent.map(|parent| (parent.into(), brief)),
+            born: parent.map(|parent| (parent.into(), brief, Added::new("look"))),
         };
         self.sessions.open(open).unwrap();
     }

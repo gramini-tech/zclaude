@@ -6,13 +6,15 @@
 
 use super::table::ROWS;
 use super::{At, Shown};
+use crate::model::kinds::Kind;
 use crate::native::boot::skills::first_sentence;
 use crate::native::compact;
 use crate::native::gate::hooks::listed::listed;
 use crate::native::wake::{now_ms, span};
 use crate::native::{goal, house, team, turn};
 use crate::session::block::{Better, Block, Cell, Column, Ref, Unit};
-use crate::session::ids::SessionId;
+use crate::session::ids::{ItemId, SessionId};
+use crate::session::list::{Row, history};
 use crate::session::log;
 use crate::session::options::Chosen;
 use crate::session::reading::{Glance, Reading as _, live, read};
@@ -226,6 +228,78 @@ pub fn agents(at: &At, _: &str) -> Shown {
             rows,
         ));
     }
+    Ok(blocks)
+}
+
+/// How long an item took, of what it was given.
+fn took(row: &Row) -> String {
+    format!("{} of {}", span(row.spent_ms), span(row.within_ms))
+}
+
+pub fn list(at: &At, item: &str) -> Shown {
+    if !item.is_empty() {
+        return life(at, item);
+    }
+    let rows = at.cx.journal.list(|list| list.at(now_ms()).rows());
+    if rows.is_empty() {
+        return Ok(vec![Block::text("Nothing is on the list.")]);
+    }
+    let rows = rows.iter().map(|row| {
+        let state = match &row.why {
+            Some(why) => format!("{} ({})", row.state, first_sentence(why, ABOUT)),
+            None => row.state.to_owned(),
+        };
+        vec![
+            words(row.id.0.clone()),
+            words(row.rank.to_string()),
+            words(first_sentence(&row.text, ABOUT)),
+            words(row.kind.map_or("", Kind::as_str)),
+            words(state),
+            words(ago(row.since_ms)),
+            words(took(row)),
+            words(first_sentence(
+                row.check.as_deref().unwrap_or_default(),
+                ABOUT,
+            )),
+        ]
+    });
+    let columns = [
+        "item", "priority", "what", "kind", "state", "since", "time", "check",
+    ];
+    Ok(vec![table(
+        "The list, the next first",
+        &columns,
+        rows.collect(),
+    )])
+}
+
+/// All that happened to one item, with who said it and when.
+fn life(at: &At, item: &str) -> Shown {
+    let id = ItemId::from(item);
+    let row = at.cx.journal.list(|list| {
+        let item = list.get(&id)?;
+        Some(list.at(now_ms()).row(item))
+    });
+    let row = row.ok_or_else(|| format!("There is no item {item:?}: /list shows all."))?;
+    let events = at.events()?;
+    let steps = history(&live(&events), &id);
+    let steps = steps.into_iter().map(|step| {
+        let cells = [ago(step.at_ms), step.by, step.said];
+        cells.map(words).into()
+    });
+    let mut blocks = vec![table(&row.text, &["when", "who", "what"], steps.collect())];
+    let facts = [
+        ("answers", row.words.clone().unwrap_or_default()),
+        ("check", row.check.clone().unwrap_or_default()),
+        ("time", took(&row)),
+        ("attempts", row.tries.to_string()),
+    ];
+    let facts = facts.into_iter().filter(|(_, says)| !says.is_empty());
+    blocks.push(pairs(
+        "",
+        "",
+        facts.map(|(name, says)| (name.to_owned(), says)),
+    ));
     Ok(blocks)
 }
 

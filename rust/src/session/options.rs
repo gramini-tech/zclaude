@@ -14,6 +14,8 @@ use crate::model::tiers::Tier;
 pub const TIER: &str = "tier";
 pub const EFFORT: &str = "effort";
 pub const MODE: &str = "mode";
+/// The minutes that the work asked for may take, from when it is set to the end of the turn.
+pub const WITHIN: &str = "within";
 /// Before the name of a setting: the request to a program, and what the log says of its refusal.
 pub const SET: &str = "set.";
 
@@ -83,6 +85,23 @@ pub fn fields() -> Vec<Field> {
     ]
 }
 
+/// How long the work may take, for a harness that can keep to it.
+#[must_use]
+pub fn within() -> Field {
+    Field {
+        key: WITHIN.to_owned(),
+        label: "Time limit in minutes".to_owned(),
+        is: FieldKind::Number {
+            min: Some(1.0),
+            max: None,
+            step: Some(1.0),
+        },
+        required: false,
+        now: None,
+        help: "For what is asked next. It is told how much is left, and leaves what works before the end.".to_owned(),
+    }
+}
+
 /// Whether `values` can be set where `offered` is all there is; the error says what is wrong. One
 /// that offers nothing beforehand is asked when it runs.
 pub fn check(offered: &[Field], values: &BTreeMap<String, Value>) -> Result<(), String> {
@@ -110,12 +129,31 @@ pub fn refused(key: &str, word: &str, why: &str) -> Body {
     }
 }
 
+/// How long the work may take, and since when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    pub min: u64,
+    pub from_ms: u64,
+}
+
+impl Limit {
+    /// How much of it is over at `now_ms`, in percent, and the minutes that are left.
+    #[must_use]
+    pub const fn at(self, now_ms: u64) -> (u64, u64) {
+        let all = self.min * 60_000;
+        let gone = now_ms.saturating_sub(self.from_ms);
+        let left = all.saturating_sub(gone).div_ceil(60_000);
+        (gone * 100 / if all == 0 { 1 } else { all }, left)
+    }
+}
+
 /// What a session is set to now, as far as anybody has set it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Chosen {
     pub tier: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
+    pub within: Option<Limit>,
     /// What each was before it was set last: a harness that refuses goes on with that.
     before: BTreeMap<&'static str, Option<String>>,
 }
@@ -148,38 +186,50 @@ impl Chosen {
     }
 }
 
+impl Chosen {
+    fn set(&mut self, values: &BTreeMap<String, Value>, at_ms: u64) {
+        let mut before = std::mem::take(&mut self.before);
+        for (key, now) in self.all() {
+            if let Some(word) = values.get(key).and_then(Value::as_str) {
+                before.insert(key, now.replace(word.to_owned()));
+            }
+        }
+        self.before = before;
+        if let Some(min) = values.get(WITHIN).and_then(Value::as_u64) {
+            let from_ms = at_ms;
+            self.within = (min > 0).then_some(Limit { min, from_ms });
+        }
+    }
+
+    /// The harness did not take the option `key`: it goes on with what that was before.
+    fn refuse(&mut self, key: &str, refused: Option<&str>) {
+        let mut before = std::mem::take(&mut self.before);
+        let all = self.all().into_iter();
+        for (name, now) in all.filter(|(name, _)| *name == key) {
+            // Something else may have been set before this no arrived.
+            let was = before.remove(name).flatten();
+            let was = was.filter(|was| Some(was.as_str()) != refused);
+            if now.as_deref() == refused {
+                *now = was;
+            } else {
+                before.insert(name, was);
+            }
+        }
+        self.before = before;
+    }
+}
+
 impl Reading for Chosen {
     type Out = Self;
 
     fn take(&mut self, event: &Event) {
         match &event.body {
             Body::Opened(opened) => self.tier.clone_from(&opened.tier),
-            Body::Set { values } => {
-                let mut before = std::mem::take(&mut self.before);
-                for (key, now) in self.all() {
-                    if let Some(word) = values.get(key).and_then(Value::as_str) {
-                        before.insert(key, now.replace(word.to_owned()));
-                    }
-                }
-                self.before = before;
-            }
+            Body::Set { values } => self.set(values, event.at_ms),
+            Body::Ended { .. } => self.within = None,
             Body::Told { key, value, .. } if value.get("refused").is_some() => {
-                let refused = value.get("value").and_then(Value::as_str);
-                let mut before = std::mem::take(&mut self.before);
-                for (name, now) in self.all() {
-                    if key.strip_prefix(SET) != Some(name) {
-                        continue;
-                    }
-                    // Something else may have been set before this no arrived.
-                    let was = before.remove(name).flatten();
-                    let was = was.filter(|was| Some(was.as_str()) != refused);
-                    if now.as_deref() == refused {
-                        *now = was;
-                    } else {
-                        before.insert(name, was);
-                    }
-                }
-                self.before = before;
+                let key = key.strip_prefix(SET).unwrap_or_default();
+                self.refuse(key, value.get("value").and_then(Value::as_str));
             }
             _ => {}
         }

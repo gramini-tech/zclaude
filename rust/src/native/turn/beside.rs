@@ -6,10 +6,10 @@ use super::millis;
 use crate::native::model::UNREADABLE;
 use crate::native::opinion::Step;
 use crate::native::opinion::checks::{self, stands::only_lints};
-use crate::native::opinion::command_of;
+use crate::native::opinion::{command_of, is_scratch};
 use crate::native::tools::{self, Cx, Done, Touch};
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Body, Call};
+use crate::session::event::{Body, Call, RunEnd};
 use crate::session::log::LogError;
 
 /// The calls in the order they are run: neighbours that change nothing in one group, each of the
@@ -35,8 +35,17 @@ fn is_apart(call: &Call) -> bool {
     is_reading(call) || (is_plain() && lints())
 }
 
-/// Run `call` and record it: the call, and what it said.
-pub(super) async fn ran(call: Call, cx: Cx) -> Result<(Call, String), LogError> {
+/// A call that has run and is on record.
+pub(super) struct Ran {
+    pub call: Call,
+    pub said: String,
+    pub how: RunEnd,
+    /// It changed a file that is part of the work.
+    pub has_changed: bool,
+}
+
+/// Run `call` and record it.
+pub(super) async fn ran(call: Call, cx: Cx) -> Result<Ran, LogError> {
     let began = Instant::now();
     let done = run_one(&call, &cx).await;
     let ms = millis(began);
@@ -49,9 +58,10 @@ pub(super) async fn ran(call: Call, cx: Cx) -> Result<(Call, String), LogError> 
     let (call, mut done, notes) = cx.blocking(judge).await;
     let (lines, notes): (Vec<Block>, Vec<Body>) = notes.into_iter().unzip();
     done.shown.extend(lines);
+    let has_changed = done.touched.iter().any(|one| !is_scratch(&one.path));
     let ran = Body::Ran {
         call: call.id.clone(),
-        how: done.how,
+        how: done.how.clone(),
         shown: done.shown,
         full: done.full,
         touched: done.touched,
@@ -60,7 +70,12 @@ pub(super) async fn ran(call: Call, cx: Cx) -> Result<(Call, String), LogError> 
     for note in notes {
         cx.journal.append(note)?;
     }
-    Ok((call, said))
+    Ok(Ran {
+        call,
+        said,
+        how: done.how,
+        has_changed,
+    })
 }
 
 /// What the checks say of a call that has just run: the lines for its result, and their records.

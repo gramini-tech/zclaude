@@ -11,8 +11,11 @@ use crate::native::opinion::FIRED;
 use crate::native::tools::about::summary;
 use crate::session::ask::Ask;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, Event, Fault, Part, RunEnd, Stop, TurnEnd, calls};
+use crate::session::event::{
+    Author, Body, Event, Fault, Listed, Part, RunEnd, Stop, TurnEnd, calls,
+};
 use crate::session::ids::{AskId, CallId, ItemId};
+use crate::session::list::{List, said_of};
 use crate::session::options::Chosen;
 use crate::session::reading::{CHILD, Glance, Reading as _, live};
 use crate::ui::blocks::{Look, folded, indent, render, render_all};
@@ -70,6 +73,13 @@ fn said_line(look: Look, text: &str) -> Vec<String> {
 fn note(look: Look, mark: &str, text: &str, face: Face) -> Vec<String> {
     let pad = " ".repeat(crate::ui::ansi::width(mark) + 1);
     wrap(look, &[Span::new(text, face)], &format!("{mark} "), &pad)
+}
+
+/// What a change says of its item, where that is worth a line.
+fn said_of_item(look: Look, list: &List, listed: &Listed) -> Vec<String> {
+    let line = list.get(&listed.item);
+    let line = line.and_then(|item| said_of(item, &listed.change));
+    line.map_or_else(Vec::new, |line| note(look, look.mark("·", "-"), &line, DIM))
 }
 
 fn fault_lines(look: Look, fault: &Fault) -> Vec<String> {
@@ -482,10 +492,7 @@ impl View {
             Body::Told {
                 key, value, text, ..
             } => told(look, key, value, text),
-            Body::Listed { item, change } => {
-                let text = self.glance.list().get(item).map_or("", |i| i.text.as_str());
-                note(look, dot, &lines::listed(change, text), DIM)
-            }
+            Body::Listed(listed) => said_of_item(look, self.glance.list(), listed),
             Body::Shown { asked, blocks, .. } => {
                 let mut lines = note(look, look.mark("❯", ">"), asked, DIM);
                 lines.extend(indent(render_all(blocks, look.indented(2)), 2));

@@ -10,8 +10,8 @@ use crate::model::pool::begin;
 use crate::native::boot::Boot;
 use crate::native::facts::{self, Here, Sources};
 use crate::native::tools::Cx;
-use crate::native::{prompt, team};
-use crate::session::block::Block;
+use crate::native::{house, prompt, team};
+use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
 use crate::session::log::LogError;
@@ -20,17 +20,24 @@ use crate::session::reading::live;
 type Prompt = (ItemId, Vec<Block>);
 
 impl Loop {
+    /// The house remembers what the person says is to stand.
+    pub(super) async fn house_hears(&self) {
+        // A child's words are another session's.
+        if self.journal.opened().parent.is_some() {
+            return;
+        }
+        for (_, said) in self.unread.values() {
+            house::hears(say_all(said), &self.boot.places, &self.env).await;
+        }
+    }
+
     /// Tell what is new before a request.
     pub(super) async fn tell_facts(&mut self) -> Result<(), LogError> {
         let unread: Vec<Prompt> = std::mem::take(&mut self.unread).into_values().collect();
-        let unheard = if unread.is_empty() {
-            None
-        } else {
-            self.unheard().await?
-        };
+        let unheard = self.unheard(&unread).await?;
         let (boot, cx) = (Arc::clone(&self.boot), self.cx.clone());
         let (served, ran) = (self.served.clone(), std::mem::take(&mut self.ran));
-        let used = self.used();
+        let (used, within) = (self.used(), self.chosen.within);
         let told = self.window.told().clone();
         let of = Arc::clone(&boot);
         let now = cx.blocking(move |cx| reread(&of, cx)).await;
@@ -41,6 +48,7 @@ impl Loop {
                 cx: &cx,
                 served: served.as_ref(),
                 used,
+                within,
                 ran,
                 now,
             };
@@ -62,8 +70,8 @@ impl Loop {
     }
 
     /// Name the children at work when the person has said something: they have not heard it.
-    async fn unheard(&self) -> Result<Option<Body>, LogError> {
-        if self.journal.children_at_work().is_empty() {
+    async fn unheard(&self, said: &[Prompt]) -> Result<Option<Body>, LogError> {
+        if said.is_empty() || self.journal.children_at_work().is_empty() {
             return Ok(None);
         }
         let events = self.journal.history().await?;

@@ -245,7 +245,7 @@ impl AtWork {
             What::Set { values } => lead::Do::Set {
                 values: values.clone(),
             },
-            What::Rewind { .. } | What::Compact | What::Other(_) => {
+            What::List { .. } | What::Rewind { .. } | What::Compact | What::Other(_) => {
                 return Err(Refused::Cannot(
                     "This agent cannot do that here.".to_owned(),
                 ));

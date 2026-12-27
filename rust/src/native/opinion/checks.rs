@@ -12,9 +12,8 @@ use super::{Shows, Step, Wants, Work, fired, is_scratch, prose, shows, shows_lin
 use crate::native::command::parts;
 use crate::native::tools::Done;
 use crate::session::block::Block;
-use crate::session::event::{Body, Call, ListChange, RunEnd, Was};
+use crate::session::event::{Body, Call, RunEnd, Was};
 use crate::session::ids::SessionId;
-use crate::session::reading::Glance;
 
 mod doubt;
 mod formatted;
@@ -97,8 +96,7 @@ pub fn after(work: &Work<'_>, call: &Call, done: &Done) -> Vec<Note> {
         .collect()
 }
 
-/// What the final message of a turn leaves out: open items, names that are gone, facts from memory,
-/// and that nothing has checked together what several children changed.
+/// What the final message of a turn leaves out: names that are gone, facts from memory, and that nothing has checked together what several children changed.
 #[must_use]
 pub fn unsaid(
     work: &Work<'_>,
@@ -106,7 +104,6 @@ pub fn unsaid(
     has_changed: impl Fn(&SessionId) -> bool,
 ) -> Vec<Note> {
     let notes = [
-        left_open(work, message),
         public::left_out(work, message),
         doubt::from_memory(work, message),
         joined::unchecked(work, has_changed),
@@ -259,33 +256,6 @@ fn old_home(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
             );
             Note::new("02.21", Wants::Change, vec![gone.path.clone()], text)
         })
-    })
-}
-
-/// What was listed in this turn, is still open and is not named in the final message (01.27).
-#[must_use]
-pub fn left_open(work: &Work<'_>, message: &str) -> Option<Note> {
-    let glance = Glance::of(work.events.iter().copied());
-    let list = glance.list();
-    let mut open = Vec::new();
-    for event in &work.events {
-        if let Body::Listed {
-            item,
-            change: ListChange::Add { text, .. },
-        } = &event.body
-            && event.seq > work.turn_since()
-            && list.get(item).is_some_and(|i| i.end.is_none())
-            && !message.contains(&item.0)
-        {
-            open.push(format!("{item}: {}", cut(text, 120)));
-        }
-    }
-    (!open.is_empty()).then(|| {
-        let text = format!(
-            "still open from this message: {}. Finish and close each, or say in your reply, by its number, why it stays open.",
-            open.join("; ")
-        );
-        Note::new("01.27", Wants::Change, vec![], text)
     })
 }
 

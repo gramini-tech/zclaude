@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
@@ -17,9 +17,13 @@ use crate::session::ask::{Ask, Stops};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Fault, Part, RunEnd, TurnEnd};
 use crate::session::ids::{AskId, ItemId};
-use crate::session::options::{EFFORT, MODE, TIER};
+use crate::session::options::{EFFORT, MODE, TIER, WITHIN};
 use crate::session::reading::{Glance, Reading as _};
 use crate::session::talk::Talk;
+
+mod piped;
+
+use piped::piped;
 
 /// The session waits for an answer that nobody here can give.
 const WAITING: i32 = 3;
@@ -38,6 +42,8 @@ struct Asked {
     tier: Option<String>,
     effort: Option<String>,
     mode: Option<String>,
+    /// The minutes it may take.
+    within: Option<u32>,
     profile: Option<String>,
     resume: Option<String>,
     /// The machine to open it on: its name, or `any` for the one with the most room.
@@ -46,49 +52,53 @@ struct Asked {
     image: Option<String>,
 }
 
+/// A time as its minutes.
+fn minutes(text: &str) -> Result<u32, CliError> {
+    let text = text.trim();
+    let (number, each) = match text.strip_suffix('h') {
+        Some(hours) => (hours, 60),
+        None => (text.strip_suffix('m').unwrap_or(text), 1),
+    };
+    let count = number.parse::<u32>().ok().filter(|count| *count > 0);
+    let all = count.and_then(|count| count.checked_mul(each));
+    all.ok_or_else(|| CliError::usage("--within takes minutes or hours, such as 90m or 8h."))
+}
+
+/// An argument as its name and the value written with it.
+fn split(arg: &str) -> (&str, Option<&str>) {
+    let pair = arg.split_once('=').filter(|_| arg.starts_with("--"));
+    pair.map_or((arg, None), |(name, value)| (name, Some(value)))
+}
+
 fn parse(args: &[String]) -> Result<Asked, CliError> {
     let mut asked = Asked::default();
     let mut words: Vec<&str> = Vec::new();
-    let mut rest = args.iter();
+    let mut within = None;
+    let mut rest = args.iter().map(String::as_str);
     while let Some(arg) = rest.next() {
-        let (name, inline) = match arg.split_once('=') {
-            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_owned())),
-            _ => (arg.as_str(), None),
-        };
+        let (name, inline) = split(arg);
         let into = match name {
             "--" => {
-                words.extend(rest.map(String::as_str));
-                break;
+                words.extend(rest.by_ref());
+                continue;
             }
             "--json" => {
                 asked.json = true;
                 continue;
             }
-            "--on" => &mut asked.on,
-            "--tier" => &mut asked.tier,
-            "--effort" => &mut asked.effort,
-            "--mode" => &mut asked.mode,
-            "--profile" => &mut asked.profile,
-            "--resume" => &mut asked.resume,
-            "--in" => &mut asked.image,
-            "--at" => &mut asked.at,
-            flag if flag.starts_with("--") => {
-                return Err(CliError::usage(format!("`cdeck run` has no {flag}."))
-                    .with_hint("`cdeck help run` lists its options."));
-            }
+            "--within" => &mut within,
+            flag if flag.starts_with("--") => asked.option(flag)?,
             word => {
                 words.push(word);
                 continue;
             }
         };
-        let value = inline.or_else(|| rest.next().cloned());
-        *into = Some(
-            value
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| CliError::usage(format!("{name} needs a value.")))?,
-        );
+        let value = inline.or_else(|| rest.next()).filter(|v| !v.is_empty());
+        let value = value.ok_or_else(|| CliError::usage(format!("{name} needs a value.")))?;
+        *into = Some(value.to_owned());
     }
     asked.prompt = words.join(" ");
+    asked.within = within.as_deref().map(minutes).transpose()?;
     Ok(asked)
 }
 
@@ -162,39 +172,6 @@ fn outcome(end: Option<End>, name: &str) -> Outcome {
     }
 }
 
-/// All that is piped in. `None`: whoever started this left the pipe open and sent nothing for
-/// `patience`, as schedulers and editors do; without one it is waited for.
-fn piped(
-    mut from: impl std::io::Read + Send + 'static,
-    patience: Option<Duration>,
-) -> std::io::Result<Option<String>> {
-    let (say, hear) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut all = vec![0; 1];
-        let read = from.read(&mut all).and_then(|n| {
-            all.truncate(n);
-            let _ = say.send(None);
-            if n > 0 {
-                from.read_to_end(&mut all)?;
-            }
-            Ok(all)
-        });
-        let _ = say.send(Some(read));
-    });
-    let first = match patience {
-        Some(patience) => match hear.recv_timeout(patience) {
-            Ok(first) => first,
-            Err(_) => return Ok(None),
-        },
-        None => None,
-    };
-    let read = first.or_else(|| hear.iter().flatten().next());
-    let bytes = read.unwrap_or_else(|| Err(std::io::Error::other("the input was not read")))?;
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|_| std::io::Error::other("what was piped in is not text"))
-}
-
 fn word_of(end: &TurnEnd) -> String {
     match serde_json::to_value(end) {
         Ok(Value::String(word)) => word,
@@ -212,11 +189,35 @@ fn failed(fault: Fault) -> CliError {
     }
 }
 
-/// The options that were given.
-fn set(all: &[(&str, &Option<String>)]) -> Value {
-    all.iter()
-        .filter_map(|(key, word)| Some(((*key).to_owned(), json!(word.as_ref()?))))
-        .collect()
+impl Asked {
+    /// Where the value of an option goes.
+    fn option(&mut self, flag: &str) -> Result<&mut Option<String>, CliError> {
+        Ok(match flag {
+            "--on" => &mut self.on,
+            "--tier" => &mut self.tier,
+            "--effort" => &mut self.effort,
+            "--mode" => &mut self.mode,
+            "--profile" => &mut self.profile,
+            "--resume" => &mut self.resume,
+            "--in" => &mut self.image,
+            "--at" => &mut self.at,
+            _ => {
+                return Err(CliError::usage(format!("`cdeck run` has no {flag}."))
+                    .with_hint("`cdeck help run` lists its options."));
+            }
+        })
+    }
+
+    /// The options that were given, beside the tier.
+    fn set(&self) -> Map<String, Value> {
+        let all = [
+            (EFFORT, json!(self.effort)),
+            (MODE, json!(self.mode)),
+            (WITHIN, json!(self.within)),
+        ];
+        let given = all.into_iter().filter(|(_, value)| !value.is_null());
+        given.map(|(key, value)| (key.to_owned(), value)).collect()
+    }
 }
 
 /// Open the session, or find the one to go on with.
@@ -229,20 +230,17 @@ fn session(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
         let (_, id) = super::session_at(Client::connect(home)?, word)?;
         let machine = word.split_once('/').map(|(machine, _)| machine.trim());
         let talk = Talk::resume(home, AT, machine, id)?;
-        let values = set(&[
-            (TIER, &asked.tier),
-            (EFFORT, &asked.effort),
-            (MODE, &asked.mode),
-        ]);
-        if values.as_object().is_some_and(|values| !values.is_empty()) {
-            talk.set(&values)?;
+        let mut values = asked.set();
+        values.extend(asked.tier.iter().map(|tier| (TIER.to_owned(), json!(tier))));
+        if !values.is_empty() {
+            talk.set(&Value::Object(values))?;
         }
         return Ok(talk);
     }
     let cwd = std::env::current_dir()?;
     let open = json!({
         "cwd": cwd, "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
-        "at": asked.at, "image": asked.image, "set": set(&[(EFFORT, &asked.effort), (MODE, &asked.mode)]),
+        "at": asked.at, "image": asked.image, "set": asked.set(),
     });
     Ok(Talk::open(home, AT, open)?)
 }
@@ -458,6 +456,7 @@ mod tests {
             "plan",
             "--at",
             "any",
+            "--within=8h",
             "--",
             "--now",
         ]))
@@ -472,9 +471,13 @@ mod tests {
                 effort: Some("low".into()),
                 mode: Some("plan".into()),
                 at: Some("any".into()),
+                within: Some(480),
                 ..Asked::default()
             }
         );
+        for wrong in ["--within=soon", "--within=0m", "--within=h"] {
+            assert!(parse(&args(&["x", wrong])).is_err(), "{wrong}");
+        }
         assert_eq!(parse(&args(&["--fast"])).unwrap_err().code, exit::USAGE);
         assert_eq!(
             parse(&args(&["x", "--tier"])).unwrap_err().code,

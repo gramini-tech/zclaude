@@ -33,10 +33,9 @@ use crate::native::model::Model;
 use crate::native::undo;
 use crate::router::ledger;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{
-    Author, Body, Event, Fault, ListChange, Opened, Part, RunEnd, Stop, Was,
-};
+use crate::session::event::{Author, Body, Event, Fault, Opened, Part, RunEnd, Stop, Was};
 use crate::session::ids::{CallId, ItemId, RequestId, SessionId};
+use crate::session::list::ListChange;
 use crate::session::log::{self, LogError, Writer};
 use crate::session::pile::Piles;
 use write::{Note, Seat};
@@ -340,6 +339,17 @@ pub fn sources(home: &Home, root: &Path, env: &Env) -> Vec<Source> {
         .collect()
 }
 
+/// The question that an event puts on the list.
+fn question_in(body: Body) -> Option<String> {
+    let Body::Listed(listed) = body else {
+        return None;
+    };
+    let ListChange::Add(added) = listed.change else {
+        return None;
+    };
+    added.is_question().then_some(added.text)
+}
+
 impl House {
     #[must_use]
     pub fn new(places: Places, home: Home) -> Self {
@@ -509,15 +519,8 @@ impl House {
     pub fn questions(&self, now_ms: u64) -> Result<Vec<String>, Fault> {
         let mut asked: Vec<String> = Vec::new();
         for event in self.log_events()? {
-            if let Body::Listed {
-                change:
-                    ListChange::Add {
-                        text,
-                        question: true,
-                    },
-                ..
-            } = event.body
-                && now_ms.saturating_sub(event.at_ms) < ASKED_MS
+            if now_ms.saturating_sub(event.at_ms) < ASKED_MS
+                && let Some(text) = question_in(event.body)
             {
                 asked.retain(|a| *a != text);
                 asked.push(text);

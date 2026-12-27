@@ -15,13 +15,16 @@ use super::ids::{AskId, ItemId, SessionId};
 use super::log::{LogError, Writer};
 use super::order::{Order, Refused, What};
 use super::pile::{INLINE_MAX, Piles};
-use super::reading::{Glance, Item, Now, Reading as _, live};
+use super::reading::{Glance, Now, Reading as _, live};
 use crate::harness::Place;
 use crate::model::paths::Home;
 
 mod disk;
+mod list;
+mod orders;
 
 pub use disk::OnDisk;
+pub use list::{Proof, Unlisted};
 
 #[derive(Debug)]
 pub struct Journal {
@@ -218,71 +221,32 @@ impl Journal {
         if inner.glance.is_closed() {
             return Err(Refused::Over);
         }
-        let body = match &order.what {
-            What::Say { content } => {
-                let id = ItemId(order.id.0.clone());
-                if inner.items.contains(&id) {
-                    return Ok(Taken::Again);
-                }
-                if content.is_empty() {
-                    return Err(Refused::Invalid("there is nothing in it".to_owned()));
-                }
-                let content = content.iter().map(|b| self.short(b)).collect();
-                Body::Said {
-                    id,
-                    by: order.by.clone(),
-                    content,
-                }
-            }
-            What::Answer { ask, value } => {
-                let assumed = inner.assumed.get(ask).cloned();
-                let open = match (&assumed, inner.asked.get(ask)) {
-                    (_, None) => return Err(Refused::NoAsk(ask.clone())),
-                    (None, Some(_)) if inner.answered.contains(ask) => {
-                        return Err(Refused::Answered(ask.clone()));
-                    }
-                    (_, Some(open)) => open.clone(),
-                };
-                open.check(value).map_err(Refused::Invalid)?;
-                let answered = Body::Answered {
-                    ask: ask.clone(),
-                    by: order.by.clone(),
-                    value: open.loggable(value),
-                    assumed: false,
-                };
-                // Leave that nothing waits for is no news to the model.
-                let is_leave = matches!(open.want, Want::Permit { .. });
-                if (open.stops == Stops::All && assumed.is_none()) || is_leave {
-                    answered
-                } else {
-                    // The team went on: it reads this like anything else that is said to it.
-                    let words = late(&open, value, assumed.as_ref());
-                    inner.append(answered, None).map_err(unwritten)?;
-                    if assumed.as_ref() == Some(value) {
-                        return Ok(Taken::New);
-                    }
-                    Body::Said {
-                        id: ItemId::of_answer(ask),
-                        by: order.by.clone(),
-                        content: vec![Block::text(words)],
-                    }
-                }
-            }
-            What::Set { values } => Body::Set {
-                values: values.clone(),
-            },
-            What::End => Body::Closed,
-            What::Stop | What::Rewind { .. } | What::Compact => return Ok(Taken::New),
-            What::Other(_) => {
-                return Err(Refused::Cannot(
-                    "this version does not know that order".to_owned(),
-                ));
-            }
-        };
-        let event = inner.append(body, None).map_err(unwritten)?;
+        let taken = self.effect(&mut inner, order);
+        let last = inner.log.last();
         drop(inner);
-        self.grew.send_replace(event.seq);
-        Ok(Taken::New)
+        self.grew
+            .send_if_modified(|seen| std::mem::replace(seen, last) != last);
+        taken
+    }
+
+    fn effect(&self, inner: &mut Inner, order: &Order) -> Result<Taken, Refused> {
+        match &order.what {
+            What::List { .. } => inner.take_list(&order.what, &order.by).map(list::taken),
+            What::Say { content } => {
+                let content = content.iter().map(|b| self.short(b)).collect();
+                inner.take_words(&order.id, &order.by, content)
+            }
+            What::Answer { ask, value } => inner.take_answer(ask, value, &order.by),
+            What::Set { values } => inner.write(Body::Set {
+                values: values.clone(),
+            }),
+            What::End => inner.write(Body::Closed),
+            What::Stop | What::Rewind { .. } | What::Compact => Ok(Taken::New),
+            What::Other(_) => {
+                let why = "this version does not know that order";
+                Err(Refused::Cannot(why.to_owned()))
+            }
+        }
     }
 
     /// Text that is too long for a line of the log: its start, and the number of all of it.
@@ -391,12 +355,6 @@ impl Journal {
         self.lock().glance.running().keys().cloned().collect()
     }
 
-    /// What was asked for, and how each piece ended.
-    #[must_use]
-    pub fn list(&self) -> BTreeMap<ItemId, Item> {
-        self.lock().glance.list().clone()
-    }
-
     #[must_use]
     pub fn is_waiting_for_a_wake(&self) -> bool {
         !self.lock().glance.laters().is_empty()
@@ -409,12 +367,6 @@ impl Journal {
         let children = inner.glance.children().iter();
         let at_work = children.filter(|(_, child)| child.at_work);
         at_work.map(|(id, _)| id.clone()).collect()
-    }
-
-    /// Whether it has started `child`, whatever became of that since.
-    #[must_use]
-    pub fn has_child(&self, child: &SessionId) -> bool {
-        self.lock().glance.children().contains_key(child)
     }
 
     /// Whether something was said after event `seq` that no turn has ended with.

@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::At;
-use crate::native::{facts, in_background, wake};
+use crate::native::recover::in_background;
+use crate::native::{facts, wake};
 use crate::session::block::{Block, Cell, Column, Ref};
 use crate::session::copy;
 use crate::session::event::{Body, Event, Opened};

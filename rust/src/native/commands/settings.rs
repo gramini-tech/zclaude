@@ -45,7 +45,7 @@ pub async fn set(at: &At, line: &Line, key: &'static str) -> Result<Left, LogErr
         Err(why) => (format!("Not set: {why}."), Left::Nothing),
         Ok(()) => (
             format!("{key} is {word} now."),
-            Left::Order(What::Set { values }),
+            Left::Order(Box::new(What::Set { values })),
         ),
     };
     at.say(line, text);

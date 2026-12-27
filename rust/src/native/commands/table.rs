@@ -55,7 +55,7 @@ impl Row {
     }
 }
 
-pub static ROWS: [Row; 25] = [
+pub static ROWS: [Row; 26] = [
     row("help", "", "What you can call up here", Does::Show(reports::help)).or(&["commands"]),
     row(
         "btw",
@@ -96,6 +96,13 @@ pub static ROWS: [Row; 25] = [
         Does::Show(reports::agents),
     )
     .or(&["subagents"]),
+    row(
+        "list",
+        "[item]",
+        "What is to be done, by whom and how it stands; with an item, all that happened to it",
+        Does::Show(reports::list),
+    )
+    .or(&["todos", "todo"]),
     row(
         "tasks",
         "",

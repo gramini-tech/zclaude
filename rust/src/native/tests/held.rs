@@ -2,6 +2,7 @@
 
 use super::task::{brief, start};
 use super::*;
+use crate::model::kinds::Kind;
 
 fn shell(run: &str) -> (&'static str, Value) {
     ("shell", json!({ "run": run }))
@@ -62,6 +63,13 @@ async fn linters_of_one_reply_run_at_the_same_time() {
     assert_eq!(ends.collect::<Vec<_>>(), [RunEnd::Ok, RunEnd::Ok]);
 }
 
+fn shown_by(check: &str) -> Added {
+    let check = How::Run(check.into());
+    Added::new("the parser is fast")
+        .of(Kind::Development)
+        .shown_by(check)
+}
+
 /// How the check of a child's brief ended, each time that it was run.
 fn checked(rig: &Rig) -> Vec<bool> {
     let ends = rig.bodies().into_iter().filter_map(|b| match b {
@@ -75,23 +83,22 @@ fn checked(rig: &Rig) -> Vec<bool> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_is_done_when_its_check_says_so() {
-    let mut given = brief(&["src"], None);
-    given.check = Some("cat src/ok".into());
+    let given = brief(&["src"], None);
     let script = vec![
         Says::Words("All done."),
         write("src/ok", "it is\n"),
         Says::Words("Now it is."),
     ];
-    let mut rig = Rig::born(&[], script, Some(&given));
+    let mut rig = Rig::born_for(&[], script, Some((&given, shown_by("cat src/ok"))));
     rig.say("Outcome: a").await;
     assert_eq!(checked(&rig), [false, true]);
     let requests = rig.requests();
     assert!(requests[0].contains("`cat src/ok` is run"));
-    assert!(requests[1].contains("The check of your brief, `cat src/ok`, does not succeed"));
+    assert!(requests[1].contains("The check of i1, `cat src/ok`, does not succeed"));
     assert_eq!((requests.len(), rig.end()), (3, TurnEnd::Done));
     // One that does nothing about it is heard, and its parent learns how the check ended.
     let script = vec![Says::Words("All done."), Says::Words("It cannot be done.")];
-    let mut rig = Rig::born(&[], script, Some(&given));
+    let mut rig = Rig::born_for(&[], script, Some((&given, shown_by("cat src/ok"))));
     rig.say("Outcome: a").await;
     assert_eq!((checked(&rig), rig.requests().len()), (vec![false], 2));
 }
@@ -99,14 +106,16 @@ async fn a_child_is_done_when_its_check_says_so() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_whose_check_goes_on_failing_gets_a_stronger_model_and_no_more_than_it_may() {
     let mut given = brief(&["src"], None);
-    given.check = Some("cat src/ok".into());
     given.up_to = Some("T3".into());
     let tries = |n: usize| (0..n).map(|n| write("src/a.txt", &format!("{n}\n")));
     // Each try changes something, or there would be nothing to check again.
     let script = tries(5).flat_map(|edit| [edit, Says::Words("Done.")]);
-    let mut rig = Rig::born(&[], script.collect(), Some(&given));
-    let values = [("tier".to_owned(), json!("T4"))].into();
-    rig.order(What::Set { values }).unwrap();
+    let mut rig = Rig::born_for(
+        &[],
+        script.collect(),
+        Some((&given, shown_by("cat src/ok"))),
+    );
+    rig.set(&[("tier", json!("T4"))]);
     rig.say("Outcome: a").await;
     // Twice below, then three times with the strongest that it may have.
     assert_eq!(checked(&rig), [false; 5]);
@@ -153,7 +162,7 @@ async fn what_a_child_is_changing_is_left_to_it_and_it_knows_the_persons_words()
         words.ends_with("1. Make it fast, and never touch the vault."),
         "{words}"
     );
-    assert_eq!(posted[2].1["brief"]["check"], "cat lib/ok");
+    assert_eq!(posted[2].1["item"]["check"], json!({ "run": "cat lib/ok" }));
     assert_eq!(rig.journal.now().children, 2);
     assert!(!rig.last_words().contains("not told of what"));
     rig.tell("Keep the old names.");

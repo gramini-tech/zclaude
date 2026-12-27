@@ -8,6 +8,7 @@ import { button, el, inOrder, input, labelled, select, statusLine, text } from "
 import { agoText, lengthText } from "../format.js";
 import { rowsOf } from "../state.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
+import { countText } from "./list-panel.js";
 import { accountOf, project, STATES } from "./session.js";
 
 /** Teams by the session a person talks to: `{lead, members}`, the ones active last first. */
@@ -77,7 +78,6 @@ export function cardBody(team, overview, now) {
   const { opened } = lead;
   const state = stateOfTeam(team);
   const [symbol, word] = STATES[state] ?? ["·", state];
-  const total = (lead.now.open ?? 0) + (lead.now.closed ?? 0);
   // The item in hand, else the first line of what it last said, else how it was asked for.
   const does = [lead.now.item, lead.now.last, lead.now.title].find(Boolean) || "no message yet";
   const instead = { failed: lead.now.fault?.what, waiting: "waiting on you", queued: queueText(lead.now.before) };
@@ -85,7 +85,8 @@ export function cardBody(team, overview, now) {
   const away = isAway(lead);
   const facts = [
     away ? `as it was ${agoText(lead.at.seen_ms, now)}` : "",
-    total > 0 ? `${lead.now.closed}/${total} done` : "",
+    state === "idle" && lead.now.open > 0 ? `stopped with ${lead.now.open} open` : "",
+    countText(lead.now),
     members.length > 0 ? `${members.length} ${members.length === 1 ? "member" : "members"}` : "",
     opened.harness,
     !away && lead.now.at_ms ? agoText(lead.now.at_ms, now) : "",

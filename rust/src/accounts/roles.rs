@@ -8,9 +8,11 @@ use serde_json::{Map, Value, json};
 use crate::model::api::{ApiError, Call, Ctx, Reply};
 use crate::model::cli::{self, CliError, Outcome, Parsed, Stream, Style, exit};
 use crate::model::env::Env;
+use crate::model::kinds::Kind;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::roles::{self, Mode, Role, Settings};
+use crate::model::tiers::{Tier, Tiers};
 use crate::providers::ProviderId;
 
 use crate::accounts::api::io_error;
@@ -28,7 +30,7 @@ pub(crate) fn kind_word(profile: &Profile) -> &'static str {
 pub fn payload(home: &Home) -> Value {
     let registry = support::registry(home);
     let settings = Settings::read(&roles::file(home));
-    let tiers = crate::model::tiers::Tiers::load(home);
+    let tiers = Tiers::load(home);
     let profiles: Vec<Value> = registry
         .sorted()
         .into_iter()
@@ -57,9 +59,29 @@ pub fn payload(home: &Home) -> Value {
         "inUse": registry.profiles.iter().any(|p| !p.roles.is_empty()),
         "agents": settings.agent_map(),
         "ownAgents": settings.agents.iter().map(|(a, r)| (a.clone(), Value::from(r.as_str()))).collect::<Map<_, _>>(),
+        "kinds": kinds(&settings, &tiers),
+        "tiers": Tier::ALL.map(Tier::as_str),
         "chain": settings.chain,
         "profiles": profiles,
     })
+}
+
+/// Each kind of work: whose account does it, at which model it starts, and what of that is the
+/// owner's own setting.
+fn kinds(settings: &Settings, tiers: &Tiers) -> Vec<Value> {
+    let of_role = |role: Role| role.tier_in(settings, tiers.of_role(role.as_str()));
+    let kind = |kind: Kind| {
+        let has_role = |(agent, _): &(String, Role)| agent == kind.as_str();
+        json!({
+            "kind": kind.as_str(),
+            "for": kind.row().is_for,
+            "role": settings.role_of_agent(kind.as_str()).as_str(),
+            "tier": settings.tier_of_kind(kind, of_role).as_str(),
+            "ownRole": settings.agents.iter().any(has_role),
+            "ownTier": settings.kind_tiers.iter().any(|(of, _)| *of == kind),
+        })
+    };
+    Kind::ALL.map(kind).into()
 }
 
 /// Roles given in a body: a list of names, a comma list, or null for none.
@@ -105,77 +127,133 @@ pub(crate) fn assign(
     Ok(given)
 }
 
-/// `PUT roles`: any of `mode`, `agents` (type to role; null removes the owner's entry),
-/// `chain` (profile names, the masters' tie-break) and `profiles` (name to roles).
+/// What a map in a body gives, name by name; `None` where the body has no such map.
+fn map_in<'a>(
+    body: &'a Value,
+    key: &str,
+    what: &str,
+) -> Result<Option<&'a Map<String, Value>>, ApiError> {
+    let given = body.get(key).filter(|value| !value.is_null());
+    let as_map = |value: &'a Value| {
+        let wrong = || ApiError::invalid(format!("{key} maps {what}."));
+        value.as_object().ok_or_else(wrong)
+    };
+    given.map(as_map).transpose()
+}
+
+fn set_mode(settings: &mut Settings, mode: &Value) -> Result<(), ApiError> {
+    settings.mode = mode.as_str().and_then(Mode::parse).ok_or_else(|| {
+        ApiError::invalid("mode is failover or balance.")
+            .with_hint("failover: one master does a session's work; balance: subagents go to profiles with their role.")
+    })?;
+    Ok(())
+}
+
+fn set_agents(settings: &mut Settings, agents: &Map<String, Value>) -> Result<(), ApiError> {
+    for (agent, role) in agents {
+        let agent = agent.trim();
+        if agent.is_empty() {
+            return Err(ApiError::invalid("A subagent type needs a name."));
+        }
+        settings.agents.retain(|(a, _)| a != agent);
+        if role.is_null() {
+            continue;
+        }
+        let role = role.as_str().and_then(Role::parse).ok_or_else(|| {
+            let all = Role::ALL.map(Role::as_str).join(", ");
+            ApiError::invalid(format!("{role} is not a role ({all})."))
+        })?;
+        settings.agents.push((agent.to_owned(), role));
+    }
+    Ok(())
+}
+
+fn set_kind_tiers(settings: &mut Settings, tiers: &Map<String, Value>) -> Result<(), ApiError> {
+    for (name, tier) in tiers {
+        let kind = Kind::parse(name).ok_or_else(|| {
+            let all = Kind::ALL.map(Kind::as_str).join(", ");
+            ApiError::invalid(format!("{name} is no kind of work ({all})."))
+        })?;
+        settings.kind_tiers.retain(|(of, _)| *of != kind);
+        if tier.is_null() {
+            continue;
+        }
+        let tier = tier.as_str().and_then(Tier::parse).ok_or_else(|| {
+            let all = Tier::ALL.map(Tier::as_str).join(", ");
+            ApiError::invalid(format!("{tier} is not a tier ({all})."))
+        })?;
+        settings.kind_tiers.push((kind, tier));
+    }
+    Ok(())
+}
+
+fn chain_given(registry: &Registry, chain: &Value) -> Result<Vec<String>, ApiError> {
+    let wrong = || ApiError::invalid("chain is a list of profile names.");
+    let names = chain.as_array().ok_or_else(wrong)?;
+    let names: Vec<String> = names
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    for name in &names {
+        crate::accounts::api::require(registry, name, None)?;
+    }
+    Ok(names)
+}
+
+/// What a body gives for `key`; null is nothing.
+fn given<'a>(body: &'a Value, key: &str) -> Option<&'a Value> {
+    body.get(key).filter(|value| !value.is_null())
+}
+
+/// Who does which work, and with which model it starts, as a body changes them.
+fn set_work(new: &mut Settings, body: &Value) -> Result<(), ApiError> {
+    if let Some(agents) = map_in(body, "agents", "a subagent type to a role")? {
+        set_agents(new, agents)?;
+    }
+    if let Some(tiers) = map_in(body, "kindTiers", "a kind of work to a tier")? {
+        set_kind_tiers(new, tiers)?;
+    }
+    Ok(())
+}
+
+/// The settings as a body changes them.
+fn changed(old: &Settings, registry: &Registry, body: &Value) -> Result<Settings, ApiError> {
+    let mut new = old.clone();
+    if let Some(mode) = given(body, "mode") {
+        set_mode(&mut new, mode)?;
+    }
+    if let Some(chain) = given(body, "chain") {
+        new.chain = chain_given(registry, chain)?;
+    }
+    set_work(&mut new, body)?;
+    Ok(new)
+}
+
+/// `PUT roles`: any of `mode`, `agents` (type or kind of work to role; null removes the owner's
+/// entry), `kindTiers` (kind of work to the tier it starts at, or null), `chain` (profile names,
+/// the masters' tie-break) and `profiles` (name to roles).
 pub fn put(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let body = &call.body;
     if !body.is_object() {
         return Err(ApiError::invalid(
-            "Send any of mode, agents, chain and profiles.",
+            "Send any of mode, agents, kindTiers, chain and profiles.",
         ));
     }
     let file = roles::file(ctx.home);
-    let mut settings = Settings::read(&file);
     let mut registry = support::registry(ctx.home);
-    let mut settings_changed = false;
-    if let Some(mode) = body.get("mode").filter(|m| !m.is_null()) {
-        settings.mode = mode.as_str().and_then(Mode::parse).ok_or_else(|| {
-            ApiError::invalid("mode is failover or balance.")
-                .with_hint("failover: one master does a session's work; balance: subagents go to profiles with their role.")
-        })?;
-        settings_changed = true;
+    let old = Settings::read(&file);
+    let new = changed(&old, &registry, body)?;
+    let profiles = map_in(body, "profiles", "a profile name to its roles")?;
+    for (name, value) in profiles.into_iter().flatten() {
+        assign(&mut registry, name, value)?;
     }
-    if let Some(agents) = body.get("agents").filter(|a| !a.is_null()) {
-        let agents = agents
-            .as_object()
-            .ok_or_else(|| ApiError::invalid("agents maps a subagent type to a role."))?;
-        for (agent, role) in agents {
-            let agent = agent.trim();
-            if agent.is_empty() {
-                return Err(ApiError::invalid("A subagent type needs a name."));
-            }
-            settings.agents.retain(|(a, _)| a != agent);
-            if !role.is_null() {
-                let role = role.as_str().and_then(Role::parse).ok_or_else(|| {
-                    ApiError::invalid(format!(
-                        "{role} is not a role (master, researcher, coding, documentation)."
-                    ))
-                })?;
-                settings.agents.push((agent.to_owned(), role));
-            }
-        }
-        settings_changed = true;
+    if new != old {
+        new.write(&file).map_err(|e| io_error(&e))?;
     }
-    if let Some(chain) = body.get("chain").filter(|c| !c.is_null()) {
-        let names: Vec<String> = chain
-            .as_array()
-            .ok_or_else(|| ApiError::invalid("chain is a list of profile names."))?
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        for name in &names {
-            crate::accounts::api::require(&registry, name, None)?;
-        }
-        settings.chain = names;
-        settings_changed = true;
-    }
-    let mut changed_profiles = Vec::new();
-    if let Some(profiles) = body.get("profiles").filter(|p| !p.is_null()) {
-        let profiles = profiles
-            .as_object()
-            .ok_or_else(|| ApiError::invalid("profiles maps a profile name to its roles."))?;
-        for (name, value) in profiles {
-            assign(&mut registry, name, value)?;
-            changed_profiles.push(name.clone());
-        }
-    }
-    if settings_changed {
-        settings.write(&file).map_err(|e| io_error(&e))?;
-    }
-    if !changed_profiles.is_empty() {
+    if let Some(profiles) = profiles.filter(|profiles| !profiles.is_empty()) {
         save_registry(ctx.home, &registry).map_err(|e| io_error(&e))?;
-        for name in &changed_profiles {
+        for name in profiles.keys() {
             (ctx.emit)(json!({ "kind": "profiles", "name": name }));
         }
     }

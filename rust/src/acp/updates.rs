@@ -15,8 +15,9 @@ use crate::session::ask::{Ask, Field, FieldKind};
 use crate::session::block::{Block, Ref, StepState};
 use crate::session::event::{Author, Body, Call, Event, Part, RunEnd, calls};
 use crate::session::ids::{CallId, ItemId, PileId};
+use crate::session::list::{Item, List, Owner, Stage};
 use crate::session::options::Chosen;
-use crate::session::reading::{Glance, Item, ItemEnd, Reading as _};
+use crate::session::reading::{Glance, Reading as _};
 
 /// Reads a pile; `None` for one that is too large to show, or gone.
 pub(super) type Read<'a> = &'a dyn Fn(&PileId) -> Option<Vec<u8>>;
@@ -120,7 +121,7 @@ impl View {
             Body::Ran {
                 call, how, shown, ..
             } => vec![self.ran(call, how, shown, read)],
-            Body::Listed { .. } => self.planned(self.glance.list().values().map(entry).collect()),
+            Body::Listed(_) => self.planned(entries(self.glance.list())),
             Body::Told { key, value, .. } if key == "plan" => self.steps(value),
             Body::Answered {
                 value,
@@ -276,17 +277,18 @@ impl View {
                     StepState::Running => "in_progress",
                     StepState::Done | StepState::Failed | StepState::Dropped => "completed",
                 };
-                (step.label, status)
+                (step.label, "medium", status)
             })
             .collect();
         self.planned(entries)
     }
 
-    fn planned(&mut self, entries: Vec<(String, &str)>) -> Vec<Value> {
+    /// Entries with their words, how urgent each is and how it stands.
+    fn planned(&mut self, entries: Vec<(String, &str, &str)>) -> Vec<Value> {
         let entries: Vec<Value> = entries
             .into_iter()
-            .map(|(content, status)| {
-                json!({ "content": content, "priority": "medium", "status": status })
+            .map(|(content, priority, status)| {
+                json!({ "content": content, "priority": priority, "status": status })
             })
             .collect();
         if entries == self.plan {
@@ -365,13 +367,30 @@ pub(super) fn note(text: &str) -> Value {
     chunk("agent_message_chunk", &ItemId::fresh(), text)
 }
 
-/// An entry of the list, and how it stands.
-fn entry(item: &Item) -> (String, &'static str) {
-    match &item.end {
-        None => (item.text.clone(), "pending"),
-        Some(ItemEnd::Closed { .. }) => (item.text.clone(), "completed"),
-        Some(ItemEnd::Dropped { .. }) => (format!("{} (dropped)", item.text), "completed"),
-    }
+/// The list as a plan: what this session does, and what its children do.
+fn entries(list: &List) -> Vec<(String, &'static str, &'static str)> {
+    let items = list.items().iter();
+    let ours = items.filter(|item| item.owner != Owner::Team);
+    ours.map(entry).collect()
+}
+
+/// An entry of the list, in the protocol's few words.
+fn entry(item: &Item) -> (String, &'static str, &'static str) {
+    let text = item.text();
+    let priority = match item.add.rank.number() {
+        0..=3 => "high",
+        4..=6 => "medium",
+        _ => "low",
+    };
+    let (text, status) = match item.stage {
+        Stage::New => (text.to_owned(), "pending"),
+        Stage::Going => (text.to_owned(), "in_progress"),
+        Stage::Complete | Stage::Verified => (text.to_owned(), "completed"),
+        // It has no word for these.
+        Stage::Errored => (format!("{text} (errored)"), "pending"),
+        Stage::Cancelled | Stage::Given => (format!("{text} ({})", item.stage.word()), "completed"),
+    };
+    (text, priority, status)
 }
 
 fn say_blocks(blocks: &[Block]) -> String {

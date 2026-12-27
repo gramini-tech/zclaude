@@ -17,8 +17,9 @@ use super::{
 use crate::native::boot::{self, taught, taught::Entry};
 use crate::native::gate::{mark, trust};
 use crate::session::block::Block;
-use crate::session::event::{Body, Event, Fault, ListChange, Part, RunEnd, Stop, Touched};
+use crate::session::event::{Body, Event, Fault, Part, RunEnd, Stop, Touched};
 use crate::session::ids::{CallId, ItemId};
+use crate::session::list::{Added, How, ListChange};
 use crate::session::log::Writer;
 use crate::session::pile::Piles;
 
@@ -95,13 +96,8 @@ impl<M: Mind> AtWork<'_, M> {
     /// Put a question in the inbox; it holds nothing up.
     fn ask_person(&mut self, text: String) -> Result<(), Fault> {
         self.say(&text)?;
-        self.log(Body::Listed {
-            item: ItemId::fresh(),
-            change: ListChange::Add {
-                text,
-                question: true,
-            },
-        })?;
+        let question = Added::new(text).shown_by(How::Answer);
+        self.log(Body::listed(ItemId::fresh(), ListChange::Add(question)))?;
         Ok(())
     }
 

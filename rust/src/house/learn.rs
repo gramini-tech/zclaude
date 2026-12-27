@@ -693,8 +693,9 @@ pub fn parse_settle(text: &str) -> Option<(bool, usize)> {
 pub(super) mod tests {
     use super::*;
     use crate::session::block::Block;
-    use crate::session::event::{Call, Level, ListChange, Stop, Touched, Was};
+    use crate::session::event::{Call, Level, Stop, Touched, Was};
     use crate::session::ids::SessionId;
+    use crate::session::list::ListChange;
 
     pub fn source(id: &str, bodies: &[Body]) -> Source {
         let events = bodies
@@ -764,13 +765,13 @@ pub(super) mod tests {
     }
 
     pub fn proof() -> Body {
-        Body::Listed {
-            item: "i".into(),
-            change: ListChange::Close {
+        Body::listed(
+            "i1",
+            ListChange::Done {
                 evidence: "c1".into(),
                 level: Level::Ran,
             },
-        }
+        )
     }
 
     /// A command that failed and the change after it, in a session that ends proven.

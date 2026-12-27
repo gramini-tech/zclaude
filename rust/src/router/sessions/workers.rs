@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use serde_json::json;
 
-use super::{Line, Sessions, Spawn, Starts, locked};
+use super::line::Starts;
+use super::{Line, Sessions, Spawn, locked};
 use crate::harness::Place;
 use crate::model::pool::blocking;
 use crate::session::event::{Fault, TurnEnd};
 use crate::session::ids::SessionId;
 use crate::session::journal::Journal;
+use crate::session::list::Failure;
 use crate::session::worker::{Dial, dialled};
 
 /// How often it is looked whether the next one may start.
@@ -112,6 +114,8 @@ impl Sessions {
             let fault =
                 Fault::new("The session's process ended three times without getting anywhere.")
                     .with_next("`cdeck router status` names the log that says why.");
+            // Where nothing was begun there is nothing to say of the list.
+            let _ = journal.fail(Failure::Crashed);
             let _ = journal.end(None, TurnEnd::Failed(fault));
         }
         line.grew.send_modify(|_| {});

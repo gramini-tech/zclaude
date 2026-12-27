@@ -1,0 +1,332 @@
+//! The list during a turn: what is said without the model, what sends it back, and what it is not
+//! asked for.
+
+use super::task::{brief, start};
+use super::*;
+use crate::model::kinds::Kind;
+use crate::session::list::{Changed, Rank, Stage};
+
+fn shell(run: &str) -> Says {
+    Says::Call("shell", json!({ "run": run }))
+}
+
+fn list(input: Value) -> Says {
+    Says::Call("list", input)
+}
+
+fn stage(rig: &Rig, item: &str) -> Stage {
+    rig.journal
+        .list(|list| list.get(&item.into()).unwrap().stage)
+}
+
+/// What was said of an item, by the word for the change and who said it.
+fn changes(rig: &Rig, id: &str) -> Vec<(String, bool)> {
+    let all = rig.bodies().into_iter().filter_map(|body| match body {
+        Body::Listed(listed) if listed.item == id.into() => {
+            let word = serde_json::to_value(&listed.change).unwrap()["do"].to_string();
+            Some((
+                word.trim_matches('"').to_owned(),
+                listed.by == Some(Author::Harness),
+            ))
+        }
+        _ => None,
+    });
+    all.collect()
+}
+
+/// The words of the facts that were told under `key`.
+fn told(rig: &Rig, key: &str) -> Vec<String> {
+    let all = rig.bodies().into_iter().filter_map(|body| match body {
+        Body::Told { key: of, text, .. } if of == key && !text.is_empty() => Some(text),
+        _ => None,
+    });
+    all.collect()
+}
+
+/// An order of whoever leads this session about an item of its list.
+fn from_the_lead(rig: &mut Rig, id: &str, item: &str, change: ListChange, heard: Option<u64>) {
+    let order = Order {
+        id: OrderId(id.into()),
+        by: Author::Session {
+            session: "p".into(),
+        },
+        what: What::List {
+            item: Some(item.into()),
+            change,
+            of: None,
+            heard,
+        },
+    };
+    assert_eq!(rig.journal.take(&order), Ok(Taken::New));
+    held(rig.running.as_mut().unwrap().order(&order)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_begins_the_next_item_and_its_check_ends_it_without_a_word() {
+    let add = json!({"add": [
+        {"text": "one", "kind": "development", "check": "test -e a.txt"},
+        {"text": "two", "kind": "development", "check": "test -e b.txt"},
+    ]});
+    let mut rig = Rig::new(vec![
+        list(add),
+        write("a.txt", "a\n"),
+        shell("test -e a.txt"),
+        write("b.txt", "b\n"),
+        Says::Words("Both are done."),
+    ]);
+    rig.say("go").await;
+    let own = |word: &str| (word.to_owned(), true);
+    let life = [
+        ("add".to_owned(), false),
+        own("start"),
+        own("done"),
+        own("verify"),
+    ];
+    assert_eq!(changes(&rig, "i1"), life);
+    assert_eq!(changes(&rig, "i2"), life, "its check is run at the end");
+    assert_eq!((rig.requests().len(), rig.end()), (5, TurnEnd::Done));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_goes_on_while_something_is_ready_and_not_for_ever() {
+    let mut rig = Rig::new(vec![
+        list(json!({"add": "the export"})),
+        Says::Words("All done."),
+        Says::Words("Yes, all done."),
+        Says::Words("I said so."),
+        Says::Words("never asked"),
+    ]);
+    rig.say("do the export").await;
+    let ready = told(&rig, "ready");
+    assert_eq!(ready.len(), 2, "{ready:?}");
+    assert!(ready[0].contains("i1 (5) the export: new"), "{ready:?}");
+    assert_eq!((rig.requests().len(), rig.journal.now().open), (4, 1));
+    // What it says itself is no news to it.
+    assert_eq!(told(&rig, "list"), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_longer_request_is_questioned_before_the_first_change_and_its_points_are_named() {
+    let request = "1. read the dates as UTC\n2. keep the old flag\n3. warn when both are given";
+    let add = json!({"add": {"text": "UTC", "kind": "development", "words": "the dates as UTC", "check": "test -e a.txt"}});
+    let mut rig = Rig::new(vec![
+        list(add),
+        write("a.txt", "a\n"),
+        Says::Words("None."),
+        write("a.txt", "a\n"),
+        Says::Words("All of it is done."),
+        Says::Words("The others ask for nothing."),
+    ]);
+    rig.say(request).await;
+    let results = rig.results();
+    assert!(
+        results[1].contains("a question comes before the first change"),
+        "{results:?}"
+    );
+    assert_eq!(told(&rig, "adviser").len(), 2);
+    let points = told(&rig, "points");
+    assert_eq!(
+        points.len(),
+        2,
+        "beside the first change and at the end: {points:?}"
+    );
+    assert!(
+        points[0].contains("- keep the old flag\n- warn when both are given"),
+        "{points:?}"
+    );
+    assert!(!points[0].contains("UTC"));
+    assert_eq!(
+        (stage(&rig, "i1"), rig.requests().len()),
+        (Stage::Verified, 6)
+    );
+    // A short one is not questioned.
+    let mut rig = Rig::new(vec![write("a.txt", "a\n"), Says::Words("done")]);
+    rig.say("make a").await;
+    assert_eq!((told(&rig, "adviser").len(), rig.requests().len()), (0, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_later_change_breaks_is_found_before_the_end() {
+    let add = json!({"add": {"text": "a says yes", "kind": "development", "check": "grep -q yes src/a.sh"}});
+    let mut rig = Rig::new(vec![
+        list(add),
+        write("src/a.sh", "echo yes\n"),
+        shell("grep -q yes src/a.sh"),
+        shell("echo 'echo no' > src/a.sh"),
+        Says::Words("All done."),
+        shell("echo 'echo yes' > src/a.sh"),
+        Says::Words("Now it is."),
+    ]);
+    rig.say("make a").await;
+    let undone = told(&rig, "undone");
+    assert_eq!(undone.len(), 1, "{:#?}", rig.bodies());
+    assert!(
+        undone[0].contains("i1 was done and is not any more"),
+        "{undone:?}"
+    );
+    assert_eq!(stage(&rig, "i1"), Stage::Verified);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_waits_for_what_it_needs_without_a_request() {
+    let given = brief(&["src"], None);
+    let item = Added {
+        needs: vec!["lead/i7".into()],
+        ..Added::new("the parser is fast").of(Kind::Development)
+    };
+    let mut rig = Rig::born_for(&[], vec![Says::Words("Done.")], Some((&given, item)));
+    let i7 = |change| (change, Some(3));
+    let (change, heard) = i7(ListChange::Add(Added::new("the grammar")));
+    from_the_lead(&mut rig, "p#3", "lead/i7", change, heard);
+    let urgent = Added {
+        rank: Rank::URGENT,
+        ..Added::new("the site is down")
+    };
+    from_the_lead(&mut rig, "p#4", "lead/i8", ListChange::Add(urgent), Some(4));
+    rig.tell("Outcome: a");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(rig.requests().len(), 0, "everybody stands still");
+    let over = ListChange::Verify {
+        ok: true,
+        by: How::Look,
+        shown: "it is up".into(),
+    };
+    from_the_lead(&mut rig, "p#5", "lead/i8", over, Some(5));
+    rig.quiet(1).await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_item_from_the_lead_wakes_a_child_that_has_answered() {
+    let script = vec![
+        Says::Words("The first is done."),
+        Says::Words("The second too."),
+    ];
+    let mut rig = Rig::born(&[], script, Some(&brief(&["src"], None)));
+    rig.say("Outcome: a").await;
+    assert_eq!(
+        (stage(&rig, "i1"), rig.requests().len()),
+        (Stage::Complete, 1)
+    );
+    let second = Added::new("the second part").of(Kind::Research);
+    let order = Order {
+        id: OrderId("p#9".into()),
+        by: Author::Session {
+            session: "p".into(),
+        },
+        what: What::List {
+            item: None,
+            change: ListChange::Add(second),
+            of: None,
+            heard: None,
+        },
+    };
+    assert_eq!(rig.journal.take(&order), Ok(Taken::New));
+    held(rig.running.as_mut().unwrap().order(&order)).unwrap();
+    rig.until(|rig| rig.requests().len() == 2).await;
+    assert!(
+        rig.last_words()
+            .contains("On your list:\\ni2 (5) the second part: new")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_child_leaves_is_put_before_the_lead_once() {
+    let mut rig = Rig::new(vec![
+        start(&["src"], &json!({})),
+        Says::Words("It is on its way."),
+        list(json!({"cancel": {"item": "a/i1", "why": "not needed"}})),
+        Says::Words("Then without it."),
+    ]);
+    rig.tell("make it fast");
+    let child = rig.waiting(2).await;
+    let heard = |seq: u64, change: ListChange| Order {
+        id: OrderId(format!("{child}#{seq}")),
+        by: Author::Session {
+            session: child.clone(),
+        },
+        what: What::List {
+            item: Some("a/i1".into()),
+            change,
+            of: None,
+            heard: Some(seq),
+        },
+    };
+    let why = crate::session::list::Failure::Cannot("the disk is full".into());
+    for order in [
+        heard(
+            3,
+            ListChange::Add(Added::new("the parser is fast").of(Kind::Development)),
+        ),
+        heard(4, ListChange::Start),
+        heard(5, ListChange::Fail { why }),
+    ] {
+        assert_eq!(rig.journal.take(&order), Ok(Taken::New));
+        held(rig.running.as_mut().unwrap().order(&order)).unwrap();
+    }
+    rig.until(|rig| rig.requests().len() >= 3).await;
+    let asked = told(&rig, "decide.a/i1");
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(
+        asked[0].contains("a/i1 (5) the parser is fast: errored (the disk is full)"),
+        "{asked:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_is_told_as_it_runs_out() {
+    let mut rig = Rig::new(vec![Says::Words("in time")]);
+    rig.set(&[("within", json!(10))]);
+    rig.say("go").await;
+    assert!(
+        rig.requests()[0].contains("10 min"),
+        "{}",
+        rig.requests()[0]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_whole_list_and_the_life_of_an_item_are_shown_without_a_model() {
+    let mut rig = Rig::new(vec![
+        list(
+            json!({"add": {"text": "the export", "kind": "development", "check": "test -e a.txt"}}),
+        ),
+        write("a.txt", "a\n"),
+        Says::Words("done"),
+    ]);
+    rig.say("go").await;
+    let seen = rig.requests().len();
+    let rank = ListChange::Set(Changed {
+        rank: Rank::of(2),
+        ..Changed::default()
+    });
+    assert!(
+        rig.journal.say_of(&"i1".into(), rank, None).is_err(),
+        "it is over"
+    );
+    for (line, parts) in [
+        ("/list", ["the export", "verified (its check passes)"]),
+        ("/list i1", ["complete i1: the export", "cdeck"]),
+        ("/list i9", ["There is no item", "/list"]),
+    ] {
+        let content = vec![Block::text(line)];
+        rig.order(What::Say { content }).unwrap();
+        let shown = |rig: &Rig| {
+            let bodies = rig.bodies().into_iter().rev();
+            let mut shown = bodies.filter_map(|body| match body {
+                Body::Shown { asked, blocks, .. } if asked == line => {
+                    Some(crate::session::block::say_all(&blocks))
+                }
+                _ => None,
+            });
+            shown.next()
+        };
+        rig.until(|rig| shown(rig).is_some()).await;
+        let said = shown(&rig).unwrap();
+        assert!(
+            parts.iter().all(|part| said.contains(part)),
+            "{line}: {said}"
+        );
+    }
+    assert_eq!(rig.requests().len(), seen);
+}

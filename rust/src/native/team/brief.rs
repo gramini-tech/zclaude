@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::model::kinds::Kind;
 use crate::native::gate::act::real;
 use crate::native::opinion::is_scratch;
 use crate::native::tools::{resolve, shown_path};
@@ -30,11 +31,12 @@ pub struct Brief {
     pub evidence: String,
     /// What it may change, from the session's folder.
     pub paths: Vec<String>,
+    /// What its work is for; unknown in an older log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
+    /// A role that the person wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
-    /// A command that has to succeed when it is done, whatever it says of its work.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub check: Option<String>,
     /// The strongest tier that it may go on at when its check fails, as the router placed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up_to: Option<String>,
@@ -60,16 +62,26 @@ impl Brief {
         is_scratch(&shown) || self.paths.iter().any(is_inside)
     }
 
-    /// The kind of session it makes, as roles.json names kinds: that says whose account it works on.
+    /// What roles.json knows it by: that says whose account it works on.
     #[must_use]
-    pub fn kind(&self) -> &str {
+    pub fn agent(&self) -> &str {
+        let kind = self.kind.map(Kind::as_str);
+        self.role
+            .as_deref()
+            .or(kind)
+            .unwrap_or_else(|| self.plain())
+    }
+
+    /// The type of child that it is for hooks, which know those of Claude Code.
+    #[must_use]
+    pub fn plain(&self) -> &str {
         let plain = if self.paths.is_empty() { LOOKER } else { PLAIN };
         self.role.as_deref().unwrap_or(plain)
     }
 
     /// The first thing its model is told.
     #[must_use]
-    pub fn told(&self) -> Body {
+    pub fn told(&self, check: Option<&str>) -> Body {
         let paths = if self.paths.is_empty() {
             "You change no file. With what you found outside the project give its address, and the version or date that it holds for.".to_owned()
         } else {
@@ -78,7 +90,7 @@ impl Brief {
                 self.paths.join(", ")
             )
         };
-        let check = self.check.as_ref().map_or_else(String::new, |check| {
+        let check = check.map_or_else(String::new, |check| {
             format!(" When you say that you are done, `{check}` is run, and its end goes to whoever started you.")
         });
         Body::Told {
@@ -177,13 +189,13 @@ fn in_the_last_turn<'a>(events: impl Iterator<Item = (&'a Event, String)>) -> Ve
     last
 }
 
-/// How the check of a child's brief ended last in a turn.
-pub(super) fn checked(turn: &[&Event], check: &str) -> String {
+/// How the check of a child's brief ended last in a turn, which leaves its item `is_done` or not.
+pub(super) fn checked(turn: &[&Event], check: &str, is_done: bool) -> String {
     let ended = turn.iter().rev().find_map(|event| match &event.body {
         Body::Told { key, value, .. } if key == CHECKED => value.get("ok")?.as_bool(),
         _ => None,
     });
-    match ended {
+    match ended.or(is_done.then_some(true)) {
         Some(true) => format!("its check `{check}` passed at the end"),
         Some(false) => format!("its check `{check}` failed at the end, so it is not done"),
         None => format!("its check `{check}` was not run"),

@@ -11,8 +11,9 @@ use tokio::sync::watch;
 use super::{Given, Open, Sessions, answer_of, locked};
 use crate::model::api::{ApiError, Reply};
 use crate::native::team::{self, Start};
-use crate::session::event::{Author, Body, Opened};
+use crate::session::event::{Author, Body, Listed, Opened};
 use crate::session::ids::{AskId, SessionId};
+use crate::session::list::{How, ListChange};
 use crate::session::log;
 use crate::session::order::What;
 use crate::session::reading::{Glance, live};
@@ -99,11 +100,11 @@ impl Sessions {
             return Err(ApiError::not_found(format!("There is no child {child}.")));
         }
         match &mut given.what {
-            What::Say { .. } | What::Stop => {}
+            What::Say { .. } | What::Stop | What::List { .. } => {}
             What::Answer { ask, value } => *value = self.decided(child, ask, value)?,
             _ => {
                 return Err(ApiError::invalid(
-                    "a child is only told something, answered or stopped",
+                    "a child is only told something, answered, stopped or given an item",
                 ));
             }
         }
@@ -131,10 +132,20 @@ impl Sessions {
         self.opened(id).is_ok_and(|opened| opened.parent.is_some())
     }
 
-    /// The first facts of a log.
+    /// The first facts of a log. A child's work is the first item of its list.
     pub(super) fn first_facts(open: &mut Open) -> Vec<Body> {
         let mut first: Vec<Body> = Vec::new();
-        first.extend(open.born.as_ref().map(|(_, brief)| brief.told()));
+        if let Some((parent, brief, item)) = &open.born {
+            first.push(brief.told(item.check().and_then(How::command)));
+            first.push(Body::Listed(Listed {
+                item: "i1".into(),
+                change: ListChange::Add(item.clone()),
+                by: Some(Author::Session {
+                    session: parent.clone(),
+                }),
+                heard: None,
+            }));
+        }
         if !open.set.is_empty() {
             first.push(Body::Set {
                 values: std::mem::take(&mut open.set),

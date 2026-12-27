@@ -508,7 +508,7 @@ fn leading_model() -> String {
             words("I wait for it.")
         } else if is_lead {
             let start = json!({"start": {"outcome": "known", "evidence": "a list", "brief": "List it.",
-                "check": "true", "paths": []}});
+                "kind": "exploration", "check": "true", "paths": []}});
             call("task", &start)
         } else if has("tool_result") {
             words("It holds a file.")

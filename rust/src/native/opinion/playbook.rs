@@ -18,6 +18,7 @@ use crate::native::tools::shell::{Shell, WHOLE};
 use crate::native::tools::{Cx, resolve};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, RunEnd};
+use crate::session::list::Item;
 
 /// What `look` writes when it shows a part of a file.
 const CUT: [&str; 2] = ["[lines ", "more lines:"];
@@ -306,19 +307,18 @@ fn missing(name: &str, text: &str, headings: &[String]) -> Vec<String> {
 /// The items of the list that have no row in this part's table.
 fn unlisted(name: &str, part: &str, cx: &Cx) -> Vec<String> {
     let rows = table(part).concat().join("\n");
-    let list = cx.journal.list();
-    let left = list.iter().filter(|(id, _)| !rows.contains(&id.0));
-    left.map(|(id, item)| format!("{name:?} has no row for {id}: {}", item.text))
-        .collect()
+    let row = |item: &Item| format!("{name:?} has no row for {}: {}", item.id, item.text());
+    let is_left = |item: &&Item| !rows.contains(&item.id.0);
+    cx.journal
+        .list(|list| list.items().iter().filter(is_left).map(row).collect())
 }
 
 fn unjudged(work: &Work<'_>, words: &str) -> Vec<String> {
-    if work.steps().iter().any(|step| was_read(work, step, words)) {
-        return vec![];
-    }
-    vec![format!(
-        "no child has judged it: start one (`task`) with `role: \"reader\"` and the words {words:?} in its brief, and wait for it"
-    )]
+    let is_read = work.steps().iter().any(|step| was_read(work, step, words));
+    let line = format!(
+        "no child has judged it: start one (`task`) with `kind: \"review\"` and the words {words:?} in its brief, and wait for it"
+    );
+    (!is_read).then_some(line).into_iter().collect()
 }
 
 fn empty_cells(name: &str, part: &str) -> Vec<String> {

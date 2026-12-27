@@ -1,8 +1,9 @@
 use super::*;
 use crate::native::opinion::builtin;
 use crate::native::tools::testkit::cx;
-use crate::session::event::{Call, ListChange, Part, Stop};
+use crate::session::event::{Call, Part, Stop};
 use crate::session::ids::ItemId;
+use crate::session::list::{Added, ListChange};
 
 const SKILL: &str = "---\ndescription: d\n---\n# Do a thing\n\nintro $ARGUMENTS\n\n## Phase 0: Read\n\nRead `docs/a.md`.\n\n### Deeper\n\nstill in\n\n## Phase 1: Write\n\nWrite it.\n\n## Phase 2: Check\n\nCheck.\n\n## Gotchas\n\nTake care.\n";
 
@@ -170,13 +171,7 @@ async fn a_phase_is_left_only_when_the_log_and_the_files_show_what_it_asks_for()
     );
     assert!(rig.go_on().await.unwrap().starts_with("## Phase 1: Write"));
 
-    let listed = Body::Listed {
-        item: "i1".into(),
-        change: ListChange::Add {
-            text: "a thing".into(),
-            question: false,
-        },
-    };
+    let listed = Body::listed("i1", ListChange::Add(Added::new("a thing")));
     rig.cx.journal.append(listed).unwrap();
     rig.put("tmp/out-1.md", "# Considerations\n\n| row | how |\n|:--|---|\n| C1 | <how> |\n| C2 | |\n\n# Asks\n\n| ask |\n|---|\n| other |\n");
     let why = rig.held_by().await;

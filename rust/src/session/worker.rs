@@ -21,10 +21,10 @@ use super::container;
 use super::event::{Body, Fault, Opened, TurnEnd};
 use super::ids::{AskId, SessionId};
 use super::journal::{Journal, Taken, unwritten};
+use super::list::List;
 use super::log::{self, LogError};
 use super::options;
 use super::order::{Order, Refused, What};
-use super::reading::Now;
 use crate::harness::{self, Delta, Live, Models, Place, Running, Start};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -137,6 +137,9 @@ pub struct Feed {
     /// What the session is doing, when the log grew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// The last change of its list, told with the state.
+    #[serde(default)]
+    pub list: u64,
     /// The questions that are open, told with the state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<AskId>,
@@ -145,7 +148,9 @@ pub struct Feed {
 }
 
 impl Feed {
-    fn tell(&mut self, now: &Now) {
+    fn tell(&mut self, journal: &Journal) {
+        let now = journal.now();
+        self.list = journal.list(List::seq);
         self.state = Some(now.state.word().to_owned());
         self.asks = now.asks.iter().map(|open| open.ask.id.clone()).collect();
     }
@@ -489,7 +494,7 @@ async fn feed(link: Link, journal: Arc<Journal>, live: Live) {
         feed.seq = *grew.borrow_and_update();
         if feed.seq > last {
             settle(&journal).await;
-            feed.tell(&journal.now());
+            feed.tell(&journal);
         }
         if feed.seq > last || !feed.live.is_empty() {
             last = feed.seq;
@@ -553,7 +558,7 @@ impl Link {
             seq: now.seq,
             ..Feed::default()
         };
-        feed.tell(&now);
+        feed.tell(journal);
         self.feed(&feed).await;
     }
 

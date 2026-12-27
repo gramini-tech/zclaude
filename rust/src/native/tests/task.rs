@@ -7,6 +7,7 @@ pub(super) fn start(paths: &[&str], more: &Value) -> Says {
     let mut start = json!({
         "outcome": "the parser is fast", "evidence": "the benchmark", "brief": "Look at parse.rs.",
         "tier": "T4", "paths": paths,
+        "kind": if paths.is_empty() { "exploration" } else { "development" },
     });
     for (key, value) in more.as_object().unwrap() {
         start[key] = value.clone();
@@ -85,8 +86,8 @@ pub(super) fn brief(paths: &[&str], role: Option<&str>) -> Brief {
         outcome: "the parser is fast".into(),
         evidence: "the benchmark".into(),
         paths: paths.iter().map(|&p| p.to_owned()).collect(),
+        kind: None,
         role: role.map(str::to_owned),
-        check: None,
         up_to: None,
     }
 }
@@ -206,7 +207,8 @@ async fn a_child_is_not_started_without_what_it_needs() {
         start(&["src"], &json!({ "evidence": " " })),
         start(&["/etc"], &json!({})),
         start(&["src"], &json!({ "role": "nobody" })),
-        start(&[], &json!({ "role": "reader" })),
+        start(&[], &json!({ "kind": "testing" })),
+        start(&["src"], &json!({ "kind": "poetry" })),
         Says::Call("task", json!({ "tell": { "id": "s-0", "text": "hello" } })),
         start(&[], &json!({ "role": "tester" })),
         Says::Words("One is at work."),
@@ -215,15 +217,16 @@ async fn a_child_is_not_started_without_what_it_needs() {
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("tester.md"), role).unwrap();
     rig.tell("go");
-    rig.waiting(7).await;
+    rig.waiting(8).await;
     let results = rig.results();
     for (at, why) in [
         "`evidence` is empty",
         "/etc is outside the project",
-        "There is no role \"nobody\". There is reader, researcher, coding, documentation, tester.",
-        "Nothing was changed",
+        "There is no role \"nobody\". There is tester.",
+        "A child for testing changes files",
+        "There is no kind \"poetry\"",
         "no child s-0",
-        "is at work.",
+        "The child a is at work.",
     ]
     .iter()
     .enumerate()

@@ -111,6 +111,8 @@ const RUN: &str = r#"Give a prompt to a session of its own
       --effort E                how hard the model thinks: low, medium, high, xhigh or max. Without
                                   it, the `effortLevel` of your Claude Code settings
       --mode M                  how much it may do unasked: plan, ask, edits, auto or bypass
+      --within T                how long it may take: 90m, 8h. It is told how much is left, and
+                                  leaves what works before the end
       --json                    every event of the session as a line of JSON
 
   cdeck box                     what the sessions of the project here work in, and whether it starts

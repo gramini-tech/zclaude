@@ -12,9 +12,11 @@ use std::collections::BTreeSet;
 use course::course;
 
 use super::window::{Message, Role, Window, carried_out, fact, weight, words};
+use crate::native::team::Brief;
 use crate::session::event::{Body, Event, calls};
 use crate::session::handoff::{numbered, said_until};
-use crate::session::reading::{Glance, Item};
+use crate::session::list::Item;
+use crate::session::reading::Glance;
 
 mod course;
 
@@ -85,6 +87,49 @@ pub fn carried(events: &[&Event], messages: &[Message], summary: Option<&str>) -
     carried_out(&all)
 }
 
+/// What a stronger model starts from when it takes over `item`: the request, the item with what its
+/// check printed last, and which files were changed. The conversation of those before it stays out,
+/// since a model that has it repeats what it says.
+#[must_use]
+pub fn afresh(events: &[&Event], item: &Item, check: &str, printed: &str) -> String {
+    let mut blocks = vec![fact(
+        "A weaker model has worked on this until now, and its check fails. You take over from the files as they are; its conversation is in the session's log and not here.",
+    )];
+    let said = numbered(&said_until(events, u64::MAX));
+    if !said.is_empty() {
+        blocks.push(fact("What you were asked, word for word:"));
+        blocks.push(words(&said));
+    }
+    if let Some(Body::Told { text, .. }) =
+        Brief::of(events.iter().copied()).map(|b| b.told(Some(check)))
+    {
+        blocks.push(fact(&text));
+    }
+    let tried = match item.add.tried.as_slice() {
+        [] => String::new(),
+        tried => format!(" Tried before that: {}.", tried.join("; ")),
+    };
+    blocks.push(fact(&format!(
+        "What is to be done: {} {}. Its check is `{check}`. Read what that says and what was changed, find the cause, and make it pass without changing what it checks.{tried}",
+        item.id,
+        item.text()
+    )));
+    if !printed.trim().is_empty() {
+        blocks.push(fact("What the check printed last:"));
+        blocks.push(words(printed.trim()));
+    }
+    let rest = standing(events);
+    if !rest.is_empty() {
+        blocks.push(fact(&rest));
+    }
+    carried_out(&[Message {
+        role: Role::User,
+        blocks,
+        upto: 0,
+        kept: None,
+    }])
+}
+
 /// The last messages that fit, from a reply on, so that every call in them has its result.
 fn tail_of(messages: &[Message]) -> &[Message] {
     let mut size = 0;
@@ -102,35 +147,8 @@ fn tail_of(messages: &[Message]) -> &[Message] {
     messages.get(from..).unwrap_or_default()
 }
 
-/// What is open, changed and in use, from the events.
-fn standing(events: &[&Event]) -> String {
-    let mut out = Vec::new();
-    let glance = Glance::of(events.iter().copied());
-    let open: Vec<String> = glance
-        .list()
-        .iter()
-        .filter(|(_, item)| item.end.is_none())
-        .map(|(id, Item { text, .. })| format!("- {id}: {text}"))
-        .collect();
-    if !open.is_empty() {
-        out.push(format!("Open on the session's list:\n{}", open.join("\n")));
-    }
-    let children = glance.children().iter();
-    let at_work: Vec<String> = children
-        .filter(|(_, child)| child.at_work)
-        .map(|(id, child)| format!("- {id}: {}", child.outcome))
-        .collect();
-    if !at_work.is_empty() {
-        out.push(format!("Children at work:\n{}", at_work.join("\n")));
-    }
-    let wakes: Vec<String> = glance
-        .laters()
-        .values()
-        .map(|later| format!("- {}: {}", later.id, later.prompt))
-        .collect();
-    if !wakes.is_empty() {
-        out.push(format!("Wakes that you have set:\n{}", wakes.join("\n")));
-    }
+/// The files that were changed, the last ones last, and the skills that were opened.
+fn used<'a>(events: &[&'a Event]) -> (Vec<&'a str>, BTreeSet<&'a str>) {
     let mut files: Vec<&str> = Vec::new();
     let mut skills = BTreeSet::new();
     for event in events {
@@ -149,6 +167,38 @@ fn standing(events: &[&Event]) -> String {
             _ => {}
         }
     }
+    (files, skills)
+}
+
+/// What is open, changed and in use, from the events.
+fn standing(events: &[&Event]) -> String {
+    let mut out = Vec::new();
+    let glance = Glance::of(events.iter().copied());
+    let now_ms = events.last().map_or(0, |event| event.at_ms);
+    let open = glance.list().at(now_ms).open_lines();
+    if !open.is_empty() {
+        out.push(format!(
+            "Open on the session's list, by urgency:\n{}",
+            open.join("\n")
+        ));
+    }
+    let children = glance.children().iter();
+    let at_work: Vec<String> = children
+        .filter(|(_, child)| child.at_work)
+        .map(|(id, child)| format!("- {} ({id}): {}", child.name, child.outcome))
+        .collect();
+    if !at_work.is_empty() {
+        out.push(format!("Children at work:\n{}", at_work.join("\n")));
+    }
+    let wakes: Vec<String> = glance
+        .laters()
+        .values()
+        .map(|later| format!("- {}: {}", later.id, later.prompt))
+        .collect();
+    if !wakes.is_empty() {
+        out.push(format!("Wakes that you have set:\n{}", wakes.join("\n")));
+    }
+    let (mut files, skills) = used(events);
     if !files.is_empty() {
         let last = files.split_off(files.len().saturating_sub(FILES));
         out.push(format!(
@@ -194,7 +244,8 @@ mod tests {
 
     use super::*;
     use crate::session::block::Block;
-    use crate::session::event::{Author, Call, ListChange, Part, RunEnd, Stop, Touched, Was};
+    use crate::session::event::{Author, Call, Part, RunEnd, Stop, Touched, Was};
+    use crate::session::list::{Added, ListChange};
 
     fn event(seq: u64, body: Body) -> Event {
         Event {
@@ -261,13 +312,7 @@ mod tests {
             ),
             event(
                 4,
-                Body::Listed {
-                    item: "i1".into(),
-                    change: ListChange::Add {
-                        text: "Fix the login".into(),
-                        question: false,
-                    },
-                },
+                Body::listed("i1", ListChange::Add(Added::new("Fix the login"))),
             ),
             said(5, "And this."),
         ];
@@ -285,7 +330,7 @@ mod tests {
         assert_eq!(text.matches("And this.").count(), 1);
         for part in [
             "We are half way.",
-            "- i1: Fix the login",
+            "i1 (5) Fix the login: new",
             "a.rs",
             "Skills in use: plan",
         ] {

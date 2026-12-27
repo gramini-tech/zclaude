@@ -7,18 +7,19 @@ use serde_json::{Value, json};
 
 use crate::model::api::{ApiError, Call, Reply};
 use crate::model::paths::Home;
-use crate::model::roles::Role;
 use crate::native::opinion::tally::Report;
 use crate::router::ledger::{self, at_of, team_of, weighted};
-use crate::router::placing::{self, Outcome};
+use crate::router::placing;
 use crate::session::block::{Better, Block, Cell, Column, Ref, Unit};
 use crate::session::event::{Author, Body, Event};
 use crate::session::ids::{AskId, SessionId};
 use crate::session::log;
 use crate::session::reading::Reading;
 
+mod passed;
 mod worked;
 
+use passed::passed;
 use worked::Worked;
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
@@ -433,25 +434,6 @@ fn used(rows: &[Value]) -> Block {
     group("Used", blocks)
 }
 
-/// How often the check of a child's work passed, by which the router places the next.
-fn passed(outcomes: &[Outcome]) -> Option<Block> {
-    let mut rows = Vec::new();
-    for role in Role::ALL {
-        for (tier, (good, all)) in placing::record_of(role, outcomes) {
-            let named = [role.to_string(), tier.to_string()].map(Cell::Words);
-            let counts = [good, all].map(|count| number(count as u64));
-            rows.push(named.into_iter().chain(counts).collect());
-        }
-    }
-    let names = ["work", "model", "passed", "of the last"];
-    let table = Block::Table {
-        columns: names.map(|name| column(name, None)).into(),
-        rows,
-    };
-    let title = "Checks of children on this machine, by which the next are placed";
-    (!outcomes.is_empty()).then(|| group(title, vec![table]))
-}
-
 fn read_again(misses: &BTreeMap<Missed, (u64, u64)>) -> Option<Block> {
     if misses.is_empty() {
         return None;
@@ -722,28 +704,6 @@ mod tests {
         assert!(text("stats?days=30").contains("requests: 5"));
         assert_eq!(get("stats?days=0").unwrap_err().kind.status(), 400);
         assert_eq!(get("stats?session=none").unwrap_err().kind.status(), 404);
-    }
-
-    #[test]
-    fn the_checks_of_children_are_counted_by_the_work_and_its_model() {
-        let ended = |id: &str, tries: &[(&str, bool)]| Outcome {
-            id: id.into(),
-            at: 0,
-            role: "coding".into(),
-            tries: tries
-                .iter()
-                .map(|(tier, ok)| ((*tier).into(), *ok))
-                .collect(),
-        };
-        let outcomes = [
-            ended("a", &[("T4", false), ("T3", true)]),
-            ended("b", &[("T4", true)]),
-        ];
-        let said = passed(&outcomes).unwrap().say();
-        for line in ["coding | T3 | 1 | 1", "coding | T4 | 1 | 2"] {
-            assert!(said.contains(line), "{line} in\n{said}");
-        }
-        assert_eq!(passed(&[]), None);
     }
 
     #[test]

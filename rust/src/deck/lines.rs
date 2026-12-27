@@ -4,19 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::session::event::{ListChange, Touched, WakeResult};
-
-/// A change of the list; `text` is that of its item.
-pub(super) fn listed(change: &ListChange, text: &str) -> String {
-    match change {
-        ListChange::Add { text, .. } => format!("listed: {text}"),
-        ListChange::Close { level, .. } => {
-            let level = format!("{level:?}").to_lowercase();
-            format!("done ({level}): {text}")
-        }
-        ListChange::Drop { owner_words } => format!("dropped: {text} ({owner_words})"),
-    }
-}
+use crate::session::event::{Touched, WakeResult};
 
 /// `None` where a wake found nothing, which nobody needs to read.
 pub(super) const fn woken(result: WakeResult) -> Option<&'static str> {

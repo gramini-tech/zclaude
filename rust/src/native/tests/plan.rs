@@ -335,11 +335,7 @@ async fn a_program_is_started_again_for_another_model_or_effort() {
     say(&mut rig, "on").await;
     let args = lines(&rig, "args");
     assert!(args.len() == 1 && !args[0].contains("--effort"), "{args:?}");
-    let values = [("tier", "T1"), ("effort", "low")].map(|(key, word)| (key.into(), json!(word)));
-    rig.order(What::Set {
-        values: values.into(),
-    })
-    .unwrap();
+    rig.set(&[("tier", json!("T1")), ("effort", json!("low"))]);
     say(&mut rig, "and on").await;
     let args = lines(&rig, "args");
     let session = kept(&rig)[0].clone().unwrap().session;

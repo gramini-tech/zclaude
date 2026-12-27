@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::block::{Block, say_all};
-use super::event::{Author, Body, Event, Later, ListChange, Opened, RunEnd, TurnEnd, calls};
+use super::event::{Author, Body, Event, Later, Listed, Opened, RunEnd, TurnEnd, calls};
 use super::ids::ItemId;
+use super::list::{Added, ListChange};
 use super::options::{Chosen, EFFORT, MODE};
 use super::reading::{Glance, live, read};
 
@@ -28,16 +29,10 @@ pub fn left_by(from: &Opened, events: &[Event]) -> Vec<Body> {
     let chosen = read::<Chosen>(events);
     let events = live(events);
     let glance = Glance::of(events.iter().copied());
-    let open = glance.list().iter().filter(|(_, item)| item.end.is_none());
-    let mut out: Vec<Body> = open
-        .map(|(id, item)| Body::Listed {
-            item: id.clone(),
-            change: ListChange::Add {
-                text: item.text.clone(),
-                question: item.question,
-            },
-        })
-        .collect();
+    let at_ms = events.last().map_or(0, |event| event.at_ms);
+    let open = glance.list().at(at_ms).still_open().into_iter();
+    let open = open.map(|(id, added)| Body::listed(id, ListChange::Add(added)));
+    let mut out: Vec<Body> = open.collect();
     // A team that may only plan does not get to change things by moving. The tier is in what
     // opens the new session.
     let kept = [(MODE, chosen.mode), (EFFORT, chosen.effort)];
@@ -81,13 +76,8 @@ pub fn wake(later: Later, can: bool) -> Body {
         None => String::new(),
         Some(check) => format!(" (once `{check}` succeeds)"),
     };
-    Body::Listed {
-        item: later.id,
-        change: ListChange::Add {
-            text: format!("Left for later{what}: {}", later.prompt),
-            question: false,
-        },
-    }
+    let text = format!("Left for later{what}: {}", later.prompt);
+    Body::listed(later.id, ListChange::Add(Added::new(text)))
 }
 
 /// Whether the work was broken off: whoever takes it over goes on without being told to.
@@ -180,13 +170,11 @@ fn told<'a>(bodies: impl Iterator<Item = &'a Body>) -> Vec<Block> {
                 out.push(Block::text(text));
                 out.extend(quoted.as_deref().map(Block::text));
             }
-            Body::Listed { item, change } => {
-                if let ListChange::Add { text, .. } = change {
-                    open.push((item, text));
-                } else {
-                    open.retain(|(id, _)| *id != item);
-                }
-            }
+            Body::Listed(Listed { item, change, .. }) => match change {
+                ListChange::Add(added) => open.push((item, &added.text)),
+                ListChange::Start | ListChange::Set(_) | ListChange::Noticed(_) => {}
+                _ => open.retain(|(id, _)| *id != item),
+            },
             _ => {}
         }
     }
@@ -342,13 +330,7 @@ mod tests {
     }
 
     fn listed(item: &str, text: &str) -> Body {
-        Body::Listed {
-            item: item.into(),
-            change: ListChange::Add {
-                text: text.into(),
-                question: false,
-            },
-        }
+        Body::listed(item, ListChange::Add(Added::new(text)))
     }
 
     #[test]
@@ -357,12 +339,12 @@ mod tests {
             said("a", "fix the test\nand never push"),
             listed("i1", "the test"),
             listed("i2", "the docs"),
-            Body::Listed {
-                item: "i2".into(),
-                change: ListChange::Drop {
-                    owner_words: "no docs".into(),
+            Body::listed(
+                "i2",
+                ListChange::Cancel {
+                    why: "no docs".into(),
                 },
-            },
+            ),
             replied(
                 "r",
                 vec![
@@ -398,7 +380,7 @@ mod tests {
         assert_eq!(words, ["fix the test\nand never push", "use the emulator"]);
         let glance = Glance::of(&third);
         assert_eq!(glance.title(), "fix the test");
-        assert_eq!(glance.list().len(), 1);
+        assert_eq!(glance.list().items().len(), 1);
         let told = say_all(&facts(&third));
         for part in [
             "2. use the emulator",

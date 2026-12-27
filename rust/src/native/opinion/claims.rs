@@ -17,7 +17,8 @@ use super::{Wants, Work, is_scratch};
 use crate::native::cancel::Cancel;
 use crate::native::drive::Asker;
 use crate::session::block::say_all;
-use crate::session::event::{Author, Body, ListChange, Was};
+use crate::session::event::{Author, Body, Listed, Was};
+use crate::session::list::ListChange;
 
 mod evidence;
 
@@ -243,10 +244,10 @@ fn asks(work: &Work<'_>) -> String {
                 content,
                 ..
             } => Some(format!("- {}", say_all(content))),
-            Body::Listed {
-                change: ListChange::Add { text, .. },
+            Body::Listed(Listed {
+                change: ListChange::Add(added),
                 ..
-            } => Some(format!("- listed: {text}")),
+            }) => Some(format!("- listed: {}", added.text)),
             _ => None,
         })
         .collect();

@@ -7,14 +7,16 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::list::item_of;
 use super::{Cx, Done, Tool, Touch};
 use crate::model::tiers::Tier;
+use crate::native::crew;
 use crate::native::gate::act::Act;
-use crate::native::team::{self, Brief, Start};
+use crate::native::team::{self, Start};
 use crate::session::block::Block;
 use crate::session::event::{Author, Body};
-use crate::session::ids::SessionId;
-use crate::session::reading::{OUTCOME, live};
+use crate::session::list::{Added, Item};
+use crate::session::reading::OUTCOME;
 
 mod brief;
 use brief::prepared;
@@ -37,8 +39,13 @@ struct Child {
     brief: String,
     tier: Option<String>,
     paths: Vec<String>,
+    kind: Option<String>,
     role: Option<String>,
     check: Option<String>,
+    /// The item of the list that it takes over.
+    item: Option<String>,
+    /// The minutes that it may take.
+    within: Option<u32>,
 }
 
 impl Child {
@@ -53,26 +60,13 @@ impl Child {
     }
 }
 
-impl From<Child> for Brief {
-    fn from(child: Child) -> Self {
-        Self {
-            outcome: child.outcome,
-            evidence: child.evidence,
-            paths: child.paths,
-            role: child.role,
-            check: child.check.filter(|run| !run.trim().is_empty()),
-            up_to: None,
-        }
-    }
-}
-
 impl Tool for Task {
     fn name(&self) -> &'static str {
         "task"
     }
 
     fn about(&self) -> &'static str {
-        "Give independent work to a child, a session of its own in the same folder. `start` it with the `outcome` you want to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), and the `paths` it may change, none for one that only looks. `check` is a command that must succeed when it is done: it is run for you, and a child that fails it is sent back to work, then given a stronger model. Name one wherever a command can tell: the router chooses the model by how such work has ended here, and starts low only where a failure would be seen. `tier` (T4 grunt work, T3 bounded judgement, T2 hard work) is only for when the user named one or you know better. Its answer comes to you by itself: go on with your own work, and end your turn when there is none. No two at work share a path, and you leave theirs alone. `role` says what kind of work it is, which also chooses its account: `coding`, `researcher` (what a child without paths is), `documentation`, one of your named roles, or `reader`, which judges what this session has changed against the rules. When one asks something, its question comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
+        "Give independent work to a child, a session of its own in the same folder; children are called a, b, c. `start` it with the `outcome` you want to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), its `kind` of work, which chooses account and model, and the `paths` it may change, none for one that only looks. `item` hands over one of the list. `check` is a command that must succeed when it is done: it is run for you, and a child that fails it is sent back to work, then given a stronger model. Name one wherever a command can tell. A `review` judges what this session has changed against the rules. `tier` (T4 grunt work to T2 hard work) and `role`, one of your named ones, are only for when the user named one or you know better. Its answer comes to you by itself: go on with your own work, and end your turn when there is none. No two at work share a path, and you leave theirs alone. When one asks something, its question comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
     }
 
     fn input(&self) -> Value {
@@ -86,9 +80,10 @@ impl Tool for Task {
                         "outcome": text, "evidence": text, "brief": text,
                         "tier": { "enum": ["T1", "T2", "T3", "T4", "T5"] },
                         "paths": { "type": "array", "items": text },
-                        "role": text, "check": text
+                        "kind": text, "role": text, "check": text, "item": text,
+                        "within": { "type": "integer" }
                     },
-                    "required": ["outcome", "evidence", "brief", "paths"]
+                    "required": ["outcome", "evidence", "brief", "paths", "kind"]
                 },
                 "tell": { "type": "object", "properties": { "id": text, "text": text }, "required": ["id", "text"] },
                 "answer": { "type": "object", "properties": { "question": text, "text": text }, "required": ["question", "text"] },
@@ -142,8 +137,29 @@ async fn led(input: &Value, cx: &Cx) -> Result<String, String> {
 }
 
 async fn start(child: Child, cx: &Cx) -> Result<String, String> {
-    let (start, words) = cx.blocking(move |cx| prepared(child, cx)).await?;
-    send(&start, &words, cx).await
+    let places = cx.team.places(&cx.journal.opened().id).await;
+    let (item, next) = taken_over(child.item.as_deref(), cx).await?.unzip();
+    let prepared = cx.blocking(move |cx| prepared(child, next, cx)).await;
+    let (mut start, words) = prepared?;
+    let place = places.zip(start.item.kind);
+    let usual =
+        place.and_then(|(places, kind)| places.get(&kind).and_then(|place| place.usual_min));
+    start.item.within_min = start.item.within_min.or(usual);
+    let said = send(&start, &words, cx).await?;
+    if let Some(item) = item {
+        crew::handing::given(cx, &item, &crew::letter(&start.id, cx)).await?;
+    }
+    Ok(said)
+}
+
+/// The item that a child takes over, and as it is put on the child's list.
+async fn taken_over(name: Option<&str>, cx: &Cx) -> Result<Option<(Item, Added)>, String> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let item = item_of(cx, name)?;
+    let next = crew::handing::goes_on(cx, &item).await?;
+    Ok(Some((item, next)))
 }
 
 async fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
@@ -151,6 +167,7 @@ async fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
     let value = json!({
         "outcome": start.brief.outcome,
         "role": start.brief.role,
+        "kind": start.brief.kind,
         "paths": start.brief.paths,
     });
     let told = crate::native::facts::tell(&team::key(&start.id), value, String::new(), None);
@@ -158,7 +175,19 @@ async fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
     let me = &cx.journal.opened().id;
     let sent = cx.team.start(me, start, words).await;
     match sent {
-        Ok(placed) => Ok(format!("The child {} is at work{}.", start.id, at(&placed))),
+        Ok(placed) => {
+            let said = format!(
+                "The child {} is at work{}.",
+                crew::letter(&start.id, cx),
+                at(&placed)
+            );
+            let key = crew::handing::placed_key(&start.id);
+            let placed = crate::native::facts::tell(&key, placed, String::new(), None);
+            cx.journal
+                .append(placed)
+                .map_err(|error| error.to_string())?;
+            Ok(said)
+        }
         Err(why) => {
             let _ = team::call_off(&cx.journal, &start.id, "");
             Err(format!("The child was not started: {why}."))
@@ -178,21 +207,15 @@ fn at(placed: &Value) -> String {
     format!(" at {tier} ({why}){up}")
 }
 
-fn known(id: &str, cx: &Cx) -> Result<SessionId, String> {
-    let id = SessionId::from(id.trim());
-    if cx.journal.has_child(&id) {
-        Ok(id)
-    } else {
-        Err(format!("This session has no child {id}."))
-    }
-}
-
 async fn tell(id: &str, text: &str, cx: &Cx) -> Result<String, String> {
-    let id = known(id, cx)?;
-    lead(&id, text, cx, |me| cx.team.say(me, &id, text))
+    let id = crew::known(id, cx)?;
+    crew::lead(&id, text, cx, |me| cx.team.say(me, &id, text))
         .await
         .map_err(|why| format!("It was not told: {why}."))?;
-    Ok(format!("{id} is told, and answers when it is done."))
+    Ok(format!(
+        "{} is told, and answers when it is done.",
+        crew::letter(&id, cx)
+    ))
 }
 
 /// Answer a question of a child, by the name it was passed on under: one may have asked several.
@@ -213,53 +236,25 @@ async fn answer(question: &str, text: &str, cx: &Cx) -> Result<String, String> {
         _ => None,
     });
     let (id, asked) = asked.ok_or_else(|| format!("No child has asked you {question}."))?;
-    lead(&id, text, cx, |me| cx.team.answer(me, &id, &asked, text))
+    crew::lead(&id, text, cx, |me| cx.team.answer(me, &id, &asked, text))
         .await
         .map_err(|why| format!("It was not answered: {why}."))?;
-    Ok(format!("{id} has your answer and goes on."))
-}
-
-/// Send `words` to a child, which is at work from then on.
-async fn lead<'a, F>(
-    id: &SessionId,
-    words: &str,
-    cx: &'a Cx,
-    order: impl FnOnce(&'a SessionId) -> F,
-) -> Result<(), String>
-where
-    F: Future<Output = Result<(), String>>,
-{
-    let was_at_work = cx.journal.children_at_work().contains(id);
-    if !was_at_work {
-        let events = cx
-            .journal
-            .history()
-            .await
-            .map_err(|error| error.to_string())?;
-        if let Some(why) = team::in_the_way(&live(&events), id, None, &cx.cwd) {
-            return Err(why);
-        }
-        let outcome: String = words.trim().chars().take(200).collect();
-        let value = json!({ "outcome": outcome });
-        let told = crate::native::facts::tell(&team::key(id), value, String::new(), None);
-        cx.journal.append(told).map_err(|error| error.to_string())?;
-    }
-    let sent = order(&cx.journal.opened().id).await;
-    if sent.is_err() && !was_at_work {
-        let _ = team::call_off(&cx.journal, id, "");
-    }
-    sent
+    Ok(format!(
+        "{} has your answer and goes on.",
+        crew::letter(&id, cx)
+    ))
 }
 
 async fn stop(id: &str, cx: &Cx) -> Result<String, String> {
-    let id = known(id, cx)?;
+    let id = crew::known(id, cx)?;
+    let name = crew::letter(&id, cx);
     if !cx.journal.children_at_work().contains(&id) {
-        return Ok(format!("{id} is not at work."));
+        return Ok(format!("{name} is not at work."));
     }
     team::call_off(&cx.journal, &id, "").map_err(|error| error.to_string())?;
     let me = &cx.journal.opened().id;
     let stopped = cx.team.stop(me, &id).await;
     stopped
         .map_err(|why| format!("Nobody waits for it any more, but it was not stopped: {why}."))?;
-    Ok(format!("{id} is stopped. What it changed stays."))
+    Ok(format!("{name} is stopped. What it changed stays."))
 }

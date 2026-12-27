@@ -1,0 +1,51 @@
+//! What an item that the model adds is, from the few words it gives.
+
+use super::change::speaker_of;
+use super::input::New;
+use super::{named, rank_of};
+use crate::model::kinds::Kind;
+use crate::native::tools::Cx;
+use crate::session::ids::ItemId;
+use crate::session::list::{Added, How, List};
+
+/// The item that is meant, and what there is to say of how it was read.
+pub(super) fn meant(new: New, cx: &Cx) -> Result<(Added, String), String> {
+    let text = new.text.trim().to_owned();
+    if text.is_empty() {
+        return Err("An item needs a text.".to_owned());
+    }
+    let mut note = String::new();
+    let check = new.check.as_deref().and_then(How::parse);
+    let check = check.or_else(|| text.ends_with('?').then_some(How::Answer));
+    let found: Option<ItemId> = new.found.as_deref().map(|id| id.trim().into());
+    let kind = kind_of(new.kind.as_deref(), found.as_ref(), cx)?;
+    let words = new.words.filter(|words| !words.trim().is_empty());
+    let words = match words {
+        Some(quote) if speaker_of(cx, &quote)?.is_none() => {
+            note = format!(" Without its words: the user did not write {quote:?}.");
+            None
+        }
+        words => words,
+    };
+    let added = Added {
+        kind: Some(kind),
+        words,
+        rank: rank_of(new.rank)?.unwrap_or_default(),
+        check,
+        within_min: new.within.filter(|within| *within > 0),
+        needs: new.needs.iter().map(|id| id.trim().into()).collect(),
+        found,
+        paths: new.paths,
+        ..Added::new(text)
+    };
+    Ok((added, note))
+}
+
+/// The kind that is named, else that of the item whose work brought this up.
+fn kind_of(word: Option<&str>, found: Option<&ItemId>, cx: &Cx) -> Result<Kind, String> {
+    if let Some(word) = word {
+        return named(word);
+    }
+    let of = |list: &List| list.get(found?).and_then(|item| item.add.kind);
+    Ok(cx.journal.list(of).unwrap_or(Kind::Development))
+}

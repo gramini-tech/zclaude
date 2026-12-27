@@ -123,19 +123,6 @@ fn walk(folder: &std::path::Path) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_ask_of_this_message_is_closed_or_named() {
-    let mut rig = Rig::new(vec![
-        Says::Call("list", json!({ "add": "the export" })),
-        Says::Words("All done."),
-        Says::Words("i1 waits for your key."),
-    ]);
-    rig.say("do the export").await;
-    let notes = told(&rig, "rule.01.27");
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert_eq!(rig.requests().len(), 3);
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn the_house_answers_for_itself_and_hears_a_standing_word() {
     let mut rig = Rig::new(vec![Says::Words("fixed")]);
     rig.order(What::Say {

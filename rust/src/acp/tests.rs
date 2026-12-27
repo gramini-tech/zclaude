@@ -279,7 +279,7 @@ fn the_open_list_is_the_editor_s_plan() {
     let drop = json!({ "do": "drop", "owner_words": "leave it" });
     let plan = take(&mut view, 3, &listed("2", drop));
     assert_eq!(plan[0]["entries"][1]["status"], "completed");
-    assert_eq!(plan[0]["entries"][1]["content"], "say so (dropped)");
+    assert_eq!(plan[0]["entries"][1]["content"], "say so (cancelled)");
 }
 
 #[test]

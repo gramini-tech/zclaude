@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use futures_util::StreamExt as _;
-use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, header};
+use http::{HeaderMap, HeaderValue, Request, Response, StatusCode, header};
 use http_body_util::{BodyExt as _, Full, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+pub use super::asked::Asked;
 use super::{Given, Open, Sessions, answer_of};
 use crate::harness::{self, Place};
 use crate::model::api::{ApiError, Reply};
@@ -22,69 +23,6 @@ use crate::session::ids::{PileId, SessionId};
 /// The largest image a session takes: providers refuse 5 MB of base64, and an image that is
 /// refused once is refused with every later request.
 const IMAGE_MAX: usize = 3_700_000;
-
-/// Which call it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Asked {
-    Harnesses,
-    /// The folders that teams worked in, and where each comes from.
-    Projects,
-    Open,
-    Show(SessionId),
-    Order(SessionId),
-    Move(SessionId),
-    Remove(SessionId),
-    Events(SessionId),
-    Pile(SessionId, PileId),
-    /// An image for the session, to be named in what is said next.
-    Image(SessionId),
-    /// What can be called up in it by name.
-    Commands(SessionId),
-    Work(SessionId),
-    Feed(SessionId),
-    /// A session starts a child.
-    Child(SessionId),
-    /// A session says something to a child of its own.
-    Tell(SessionId, SessionId),
-}
-
-impl Asked {
-    /// `None`: not a call about sessions.
-    #[must_use]
-    pub fn of(method: &Method, path: &str) -> Option<Self> {
-        let path = path.strip_prefix("/__cdeck/api/")?;
-        let parts: Vec<&str> = path.split('/').collect();
-        Some(match (method.as_str(), parts.as_slice()) {
-            ("GET", ["harnesses"]) => Self::Harnesses,
-            ("GET", ["projects"]) => Self::Projects,
-            ("POST", ["sessions"]) => Self::Open,
-            ("GET", ["sessions", id]) => Self::Show((*id).into()),
-            ("POST", ["sessions", id, "orders"]) => Self::Order((*id).into()),
-            ("POST", ["sessions", id, "move"]) => Self::Move((*id).into()),
-            ("DELETE", ["sessions", id]) => Self::Remove((*id).into()),
-            ("GET", ["sessions", id, "events"]) => Self::Events((*id).into()),
-            ("GET", ["sessions", id, "piles", pile]) => Self::Pile((*id).into(), (*pile).into()),
-            ("POST", ["sessions", id, "piles"]) => Self::Image((*id).into()),
-            ("GET", ["sessions", id, "commands"]) => Self::Commands((*id).into()),
-            ("POST", ["sessions", id, "work"]) => Self::Work((*id).into()),
-            ("POST", ["sessions", id, "feed"]) => Self::Feed((*id).into()),
-            ("POST", ["sessions", id, "children"]) => Self::Child((*id).into()),
-            ("POST", ["sessions", id, "children", child]) => {
-                Self::Tell((*id).into(), (*child).into())
-            }
-            _ => return None,
-        })
-    }
-
-    /// The session whose worker alone may call this.
-    #[must_use]
-    pub const fn worker_of(&self) -> Option<&SessionId> {
-        match self {
-            Self::Work(id) | Self::Feed(id) | Self::Child(id) | Self::Tell(id, _) => Some(id),
-            _ => None,
-        }
-    }
-}
 
 fn named<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
@@ -104,11 +42,16 @@ fn read<T: DeserializeOwned>(body: Value) -> Result<T, ApiError> {
     serde_json::from_value(body).map_err(|error| ApiError::invalid(error.to_string()))
 }
 
-/// A number from the query, 0 where it is missing.
-fn number(query: Option<&str>, name: &str) -> u64 {
+fn text(query: Option<&str>, name: &str) -> Option<String> {
     url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
         .find(|(key, _)| key == name)
-        .and_then(|(_, value)| value.parse().ok())
+        .map(|(_, value)| value.into_owned())
+}
+
+/// A number from the query, 0 where it is missing.
+fn number(query: Option<&str>, name: &str) -> u64 {
+    text(query, name)
+        .and_then(|value| value.parse().ok())
         .unwrap_or(0)
 }
 
@@ -119,20 +62,18 @@ pub async fn answer(
     request: Request<Incoming>,
 ) -> Response<Body> {
     match asked {
-        Asked::Harnesses => said(off(|| Ok(known())).await),
-        Asked::Projects => {
+        Asked::Harnesses
+        | Asked::Projects
+        | Asked::Show(_)
+        | Asked::Commands(_)
+        | Asked::List(_)
+        | Asked::Places(_)
+        | Asked::Alive(_) => {
+            let item = text(request.uri().query(), "item");
             let sessions = Arc::clone(sessions);
-            said(off(move || sessions.projects()).await)
-        }
-        Asked::Show(id) => {
-            let sessions = Arc::clone(sessions);
-            said(off(move || sessions.show(&id)).await)
+            said(off(move || looked_up(&sessions, asked, item.as_deref())).await)
         }
         Asked::Remove(id) => said(sessions.remove(&id).await),
-        Asked::Commands(id) => {
-            let sessions = Arc::clone(sessions);
-            said(off(move || sessions.commands(&id)).await)
-        }
         Asked::Image(id) => said(image(sessions, id, request).await),
         Asked::Events(id) => {
             // A browser that reconnects by itself says how far it was.
@@ -160,6 +101,20 @@ pub async fn answer(
             Ok(body) => said(write(sessions, asked, body).await),
             Err(refused) => refused,
         },
+    }
+}
+
+/// What can be said from the disk alone.
+fn looked_up(sessions: &Arc<Sessions>, asked: Asked, item: Option<&str>) -> Reply {
+    match asked {
+        Asked::Harnesses => Ok(known()),
+        Asked::Projects => sessions.projects(),
+        Asked::Show(id) => sessions.show(&id),
+        Asked::Commands(id) => sessions.commands(&id),
+        Asked::List(id) => sessions.list(&id, item),
+        Asked::Places(id) => Ok(json!(sessions.places(&id)?)),
+        Asked::Alive(id) => Ok(json!(sessions.alive(&id)?)),
+        _ => Err(ApiError::invalid("that call takes a body")),
     }
 }
 

@@ -14,6 +14,7 @@ pub mod js;
 pub mod jsonc;
 pub mod keychain;
 pub mod kill_switch;
+pub mod kinds;
 pub mod launch;
 pub mod lines;
 pub mod lock;

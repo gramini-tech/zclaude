@@ -11,6 +11,7 @@ import { rowsOf } from "../state.js";
 import { createReading } from "../reading.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
 import { createComposer, createSettings } from "./composer.js";
+import { countText, createListPanel } from "./list-panel.js";
 import { createLog, STRETCH } from "./team-log.js";
 
 export const STATES = {
@@ -84,6 +85,7 @@ function createTeam(called, actions, draft) {
   const log = createLog({ ctx, reading, hooks, foot: asks });
   const composer = createComposer({ api, session: id, reading, draft, hooks });
   const settings = createSettings({ api, session: id });
+  const list = createListPanel({ api, id });
   const title = el("h1", { text: "reading…" });
   const state = el("span", { class: "pill state", role: "status" });
   const facts = el("span", { class: "muted small" });
@@ -113,6 +115,7 @@ function createTeam(called, actions, draft) {
     el("header", { class: "head" }, back, title, state, facts, used),
     pills,
     settings.node,
+    list.node,
     banner,
     loading,
     log.node,
@@ -254,8 +257,6 @@ function createTeam(called, actions, draft) {
     const opened = shown?.opened ?? row?.opened;
     if (!opened) return;
     title.textContent = view.title || "New session";
-    const total = (view.open ?? 0) + (view.closed ?? 0);
-    const count = total > 0 ? `${view.closed}/${total} done` : "";
     facts.textContent = [
       project(opened.cwd),
       row?.at?.label ?? opened.machine,
@@ -263,7 +264,7 @@ function createTeam(called, actions, draft) {
       opened.harness,
       accountOf(row ?? shown),
       opened.tier,
-      count,
+      countText(view),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -305,6 +306,7 @@ function createTeam(called, actions, draft) {
     if (stamp === painted) return;
     painted = stamp;
     settings.update(shown?.options);
+    list.update(view);
     paintMembers();
     paintAsks(view);
     paintAssumed(view);
@@ -327,6 +329,7 @@ function createTeam(called, actions, draft) {
     }
     if (caughtUp && !log.atEnd() && added > 0) jump.hidden = false;
     if (caughtUp && fresh.some((event) => MOVES.has(event.event))) refresh();
+    if (fresh.some((event) => event.event === "listed")) list.changed();
     if (!caughtUp && reading.seq >= shown.now.seq) arrived();
     paintWorking(current());
   }
@@ -481,6 +484,7 @@ function createTeam(called, actions, draft) {
     stop() {
       isLeft = true;
       stream?.stop();
+      list.stop();
       clearInterval(ticker);
       for (const timer of [scheduled, settling, retry]) clearTimeout(timer);
     },

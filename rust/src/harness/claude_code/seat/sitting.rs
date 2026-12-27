@@ -721,7 +721,7 @@ impl Running for Reached {
             // The log refuses what nobody knows.
             What::Answer { .. } | What::Stop | What::Other(_) => Ok(()),
             What::End => cannot("It ends where it runs."),
-            What::Set { .. } | What::Rewind { .. } => {
+            What::Set { .. } | What::Rewind { .. } | What::List { .. } => {
                 cannot("Claude Code does that in its own window.")
             }
         }

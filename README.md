@@ -589,7 +589,7 @@ login that expired, a quarantine, a sit-out after errors) is shown the same way,
 A profile can hold roles: `master` (main sessions), `researcher`, `coding` and `documentation`.
 cdeck recognises a subagent as Claude Code starts it (Explore and Plan are researchers,
 general-purpose is coding, a type named after a role is that role), knows the children of a Native
-session by the role in their brief, and sends their requests to the
+session by the [kind of work](docs/tasks.md#kinds-of-work) they were given, and sends their requests to the
 profile holding its role whose room is most urgent, so a role narrows the candidates and the order
 still decides among them. Two modes: **balance** (the default) spreads subagents over their role's
 profiles and keeps the main session on the masters; **failover** keeps everything a session sends on
@@ -881,6 +881,7 @@ cdeck run "fix the failing test"         # one piece of work without a screen; e
 cdeck run --on claude-code "..."         # the same, done by your installed Claude Code
 cdeck box                                # what this project's sessions work in, tried out; "cdeck box sh" opens it
 cdeck run --in none "..."                # ... on the machine itself, where the project has a box
+cdeck run --within 8h "..."              # ... in this time: it is told as it runs out, and leaves what works
 cdeck sessions                           # what is open, and the ids; the start of an id is enough
 cdeck attach 3f2a                        # see a session and talk to it here; Ctrl-C twice leaves it at work
 cdeck move 3f2a --as personal            # another account or harness goes on with its work
@@ -900,10 +901,17 @@ Claude Code gives them. A few that change how you work:
 | `/goal <what is to be so>` | works on until the commands that were run show it; `/goal check <command>` leaves that to a command |
 | `/fork [name]` | copies the conversation into a session of its own, to try something else |
 | `/context`, `/usage` | what fills the window; what the session and its children have used, and what for |
+| `/list [item]` | all that is to be done, by the session and its children, in order; or everything that happened to one item |
 | `/agents`, `/tasks`, `/diff` | the children and how they stand; what runs in the background; every file changed |
 
-**Children start on the model that fits.** When a session gives work to a child with a command that checks it, the router
-starts the child where such work has passed at the least cost, and hands it to a stronger model when the check fails twice.
+**One list holds the work.** Each point of your request becomes an item that quotes your words, with a priority from 0 to 9, a
+command that shows it is done, a time and the items it needs. 0 stops everything else, also at the children. A turn ends when every item
+is verified or cancelled, or says what is still open. The list is on the disk: a session whose process ended goes on from it.
+[How it works](docs/tasks.md).
+
+**Children start on the model that fits.** Every item has one of thirteen kinds of work, which choose the account and the
+model. With a command that checks it, the router starts a child where such work has passed at the least cost, and hands
+it to a stronger model with a clean window when the check fails twice.
 
 **A project says what its sessions work in.** With a `[box]` in `.cdeck/project.toml`, every Native session there,
 from whichever surface it is opened, works in a podman container with the project's own tools and the machine's own
@@ -952,7 +960,7 @@ assumed, and you can overturn it. What cannot be undone waits for you, while the
 **A full account does not end it either.** The next account takes over in the middle of a session. With none left, the
 session goes on by itself when one may have room again and says at what time; Stop calls that off.
 
-**It works by rules.** An item of its list closes only with a command that ran after the last edit. A second fix that
+**It works by rules.** An item of its list is done only by a command that ran after the last edit, and is checked again when a later edit touches what it rests on. A second fix that
 failed, a loosened test, a raised timeout or a public name that went without being asked for puts one line into the
 result. Every test there is runs once, when the work is built; what failed then runs by name. `cdeck stats` counts how
 often each rule fired, and what every session used and for what.

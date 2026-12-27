@@ -15,6 +15,7 @@ use crate::native::opinion::signs;
 use crate::native::window::Window;
 use crate::native::{prompt, tools};
 use crate::session::event::{Body, Event, Fault, TurnEnd};
+use crate::session::list::Item;
 use crate::session::log::{LogError, Tail};
 use crate::session::reading::{Reading as _, live};
 
@@ -144,15 +145,33 @@ impl Loop {
             let summary = summary.to_owned();
             self.journal.append(Body::Folded { summary })?;
         }
-        let upto = self.window.seq();
         let events = self.journal.history().await?;
         let carried = carried(&events, &mut self.window, summary);
+        self.goes_on_in(carried).await?;
+        self.begin("compact").await
+    }
+
+    /// Whoever takes over from here has the request, `item` with what its check says, and the
+    /// files, in a window of its own.
+    pub(super) async fn starts_afresh(
+        &mut self,
+        item: &Item,
+        check: &str,
+        printed: &str,
+    ) -> Result<(), LogError> {
+        self.catch_up().await?;
+        let events = self.journal.history().await?;
+        let carried = compact::afresh(&live(&events), item, check, printed);
+        self.goes_on_in(carried).await
+    }
+
+    async fn goes_on_in(&mut self, carried: String) -> Result<(), LogError> {
+        let upto = self.window.seq();
         // The next window starts from the files as they are now.
         self.reread().await;
         self.open(Some(carried), upto)?;
         self.full = None;
-        self.catch_up().await?;
-        self.begin("compact").await
+        self.catch_up().await
     }
 
     pub(super) async fn rolled(&mut self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {

@@ -21,6 +21,11 @@ const ROLES = {
   inUse: true,
   agents: { Explore: "researcher", Plan: "researcher", "general-purpose": "coding", docs: "documentation" },
   ownAgents: { docs: "documentation" },
+  kinds: [
+    { kind: "research", for: "facts from outside", role: "researcher", tier: "T3", ownRole: false, ownTier: false },
+    { kind: "planning", for: "what to do", role: "coding", tier: "T2", ownRole: true, ownTier: false },
+  ],
+  tiers: ["T1", "T2", "T3", "T4", "T5"],
   chain: ["work"],
   profiles: [
     { name: "work", provider: "anthropic", roles: ["master"], assigned: true, mainSession: true },
@@ -165,6 +170,31 @@ test("a subagent type goes to a role, an owner's entry is removed, a new type is
   again.dispatch("submit");
   await settled();
   assert.match(read(main), /chef is not a role \(master, researcher, coding, documentation\)\./u);
+});
+
+test("a kind of work goes to another role or starts at another model, and back to what is usual", async () => {
+  const one = world();
+  one.answers.roles.agents.research = "researcher";
+  const { app, main } = boot(one, { hash: "#roles" });
+  await app.start();
+  const rows = main.byTag("tr").filter((tr) => tr.byTag("td")[0]?.textContent === "research");
+  assert.equal(rows.length, 1, "a kind stands in its own table, not among the names");
+  const [role, tier] = rows[0].byTag("select");
+  assert.match(read(role), /researcher \(default\)/u);
+  role.value = "coding";
+  role.dispatch("change");
+  await settled();
+  assert.deepEqual(puts(one)[0].body, { agents: { research: "coding" } });
+  const [, again] = rowOf(main, "research").byTag("select");
+  again.value = "T2";
+  again.dispatch("change");
+  await settled();
+  assert.deepEqual(puts(one)[1].body, { kindTiers: { research: "T2" } });
+  const own = rowOf(main, "planning").byTag("select")[0];
+  own.value = "";
+  own.dispatch("change");
+  await settled();
+  assert.deepEqual(puts(one)[2].body, { agents: { planning: null } }, "null is what cdeck does by itself");
 });
 
 test("the master order moves a profile up and down, drops one and adds one that can run a session", async () => {

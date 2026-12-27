@@ -249,7 +249,7 @@ impl AtWork {
             },
             What::Stop | What::End => Do::Stop,
             What::Set { values } => Do::Set(values.clone()),
-            What::Compact | What::Rewind { .. } | What::Other(_) => {
+            What::List { .. } | What::Compact | What::Rewind { .. } | What::Other(_) => {
                 return Err(Refused::Cannot(
                     "Claude Code does that in its own window.".to_owned(),
                 ));

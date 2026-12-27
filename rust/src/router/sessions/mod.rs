@@ -2,16 +2,21 @@
 //! a process of its own. What is here is the way between them and whoever watches: orders go in,
 //! events come out, and a worker is started when there is something for one to do.
 
+mod asked;
 mod children;
 pub mod door;
 pub mod http;
+mod line;
+mod lists;
 mod moving;
 mod placed;
 pub mod projects;
 pub mod removal;
 mod reports;
 mod resume;
+mod schedule;
 pub mod shelf;
+mod shown;
 #[cfg(test)]
 pub mod testkit;
 mod workers;
@@ -27,7 +32,7 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::Stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, broadcast, oneshot, watch};
+use tokio::sync::{broadcast, watch};
 
 use crate::harness::seen::Seen;
 use crate::harness::{Delta, Place};
@@ -41,13 +46,15 @@ use crate::native::team::Brief;
 use crate::native::tools::look::media_type;
 use crate::session::container::{self, Room};
 use crate::session::event::{Author, Body, Fault, Opened};
-use crate::session::ids::{AskId, ItemId, OrderId, PileId, SessionId};
+use crate::session::ids::{ItemId, OrderId, PileId, SessionId};
+use crate::session::list::Added;
 use crate::session::log::{self, LogError, Tail, Writer};
 use crate::session::options;
-use crate::session::order::{Order, Refused, What};
+use crate::session::order::{Refused, What};
 use crate::session::pile::{INLINE_MAX, Piles};
 use crate::session::reading::{Glance, Now, Reading as _, State};
 use crate::session::worker::{self, Dial, Feed, HOLD, Orders, Queued, Settled, Work};
+use line::Line;
 use projects::Origin;
 pub use workers::spawn_worker;
 
@@ -76,98 +83,6 @@ pub struct Sessions {
     changed: Box<dyn Fn(Value) + Send + Sync>,
     /// What memory the machine has.
     memory: fn() -> Option<Memory>,
-}
-
-/// What is known of a session while somebody has to do with it.
-struct Line {
-    queue: Mutex<Queue>,
-    has_orders: Notify,
-    grew: watch::Sender<u64>,
-    words: broadcast::Sender<Delta>,
-    /// Whether a word of any reply has come.
-    spoke: watch::Sender<bool>,
-    starts: Mutex<Starts>,
-    /// The state it was announced in, and the questions that were open then.
-    told: Mutex<(String, Vec<AskId>)>,
-}
-
-struct Queue {
-    /// Numbers go on from the clock, so that what a worker settles for the daemon before this
-    /// one is never taken for an order of this one.
-    last: u64,
-    waiting: VecDeque<Waiting>,
-}
-
-impl Default for Queue {
-    fn default() -> Self {
-        Self {
-            last: crate::model::time::now_ms().unsigned_abs(),
-            waiting: VecDeque::new(),
-        }
-    }
-}
-
-struct Waiting {
-    queued: Queued,
-    taken: oneshot::Sender<Result<(), Refused>>,
-}
-
-#[derive(Default)]
-struct Starts {
-    /// A worker was started and has not ended.
-    running: bool,
-    /// The log's size at the last start, and how many starts in a row found it so.
-    size: u64,
-    in_a_row: u32,
-    began: door::Began,
-}
-
-impl Default for Line {
-    fn default() -> Self {
-        Self {
-            queue: Mutex::default(),
-            has_orders: Notify::new(),
-            grew: watch::Sender::new(0),
-            words: broadcast::channel(1024).0,
-            spoke: watch::Sender::new(false),
-            starts: Mutex::default(),
-            told: Mutex::default(),
-        }
-    }
-}
-
-impl Line {
-    /// Put an order where the worker finds it, and hear what became of it.
-    fn give(&self, by: Author, given: Given) -> oneshot::Receiver<Result<(), Refused>> {
-        let (taken, answer) = oneshot::channel();
-        let mut queue = locked(&self.queue);
-        queue.last += 1;
-        let n = queue.last;
-        queue.waiting.push_back(Waiting {
-            queued: Queued {
-                n,
-                order: Order {
-                    id: given.id,
-                    by,
-                    what: given.what,
-                },
-            },
-            taken,
-        });
-        drop(queue);
-        self.has_orders.notify_one();
-        answer
-    }
-
-    /// The same where nobody listens; `false`: it waits there already.
-    fn leave(&self, by: Author, given: Given) -> bool {
-        let is_it = |waiting: &Waiting| waiting.queued.order.id == given.id;
-        if locked(&self.queue).waiting.iter().any(is_it) {
-            return false;
-        }
-        drop(self.give(by, given));
-        true
-    }
 }
 
 /// What a harness is set to by the first facts of a log.
@@ -207,7 +122,7 @@ pub struct Open {
     pub set: BTreeMap<String, Value>,
     /// The session that starts it, and what for: never a surface's to say.
     #[serde(skip)]
-    pub born: Option<(SessionId, Brief)>,
+    pub born: Option<(SessionId, Brief, Added)>,
 }
 
 /// What a surface sends to order something.
@@ -321,7 +236,7 @@ impl Sessions {
             return Err(ApiError::invalid(why));
         }
         self.tidy();
-        let parent = open.born.map(|(parent, _)| parent);
+        let parent = open.born.map(|(parent, ..)| parent);
         // A child starts none, so this is all there is above it.
         let root = parent.clone().unwrap_or_else(|| open.id.clone());
         let opened = Opened {
@@ -498,6 +413,7 @@ impl Sessions {
         let line = self.line(id);
         if !feed.live.is_empty() {
             line.spoke.send_replace(true);
+            locked(&line.sign).at_ms = crate::model::time::now_ms().unsigned_abs();
         }
         for word in feed.live {
             let _ = line.words.send(word);
@@ -509,6 +425,7 @@ impl Sessions {
         });
         // Lists are told of a new state and of another question, not of each event.
         if let Some(state) = feed.state {
+            self.heard_of_list(id, &line, feed.list);
             let now = (state.clone(), feed.asks);
             let last = std::mem::replace(&mut *locked(&line.told), now.clone());
             if last != now {

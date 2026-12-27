@@ -22,8 +22,13 @@ use super::opinion::gates;
 use super::tools::{Cx, shown_path};
 use crate::session::event::Body;
 use crate::session::ids::PileId;
+use crate::session::options::Limit;
 
+pub mod list;
 mod start;
+mod used;
+
+use used::{Room, Time};
 
 /// A server's own words, and those of one instruction file that changed: at most this much.
 const WORDS_MAX: usize = 4 * 1024;
@@ -31,9 +36,6 @@ const WORDS_MAX: usize = 4 * 1024;
 const ROLES: usize = 1500;
 /// How long `git status` may take for the one count that the first request has.
 const COUNT_LIMIT: Duration = Duration::from_secs(1);
-/// Where a window fills up enough to say so.
-const ROOM: [u64; 3] = [90, 75, 50];
-
 /// What facts are read from.
 pub struct Here<'a> {
     pub boot: &'a Boot,
@@ -41,6 +43,8 @@ pub struct Here<'a> {
     pub served: Option<&'a Served>,
     /// How much of the window is used, in percent.
     pub used: Option<u64>,
+    /// How long the request may take.
+    pub within: Option<Limit>,
     /// Whether the model itself ran something since facts were last read.
     pub ran: bool,
     /// The sources as they are now.
@@ -86,8 +90,8 @@ pub trait Fact: Sync {
     }
 }
 
-static ALL: [&dyn Fact; 10] = [
-    &Place, &Date, &Git, &Model, &Leave, &Room, &Follow, &Skills, &Roles, &Servers,
+static ALL: [&dyn Fact; 11] = [
+    &Place, &Date, &Git, &Model, &Leave, &Room, &Time, &Follow, &Skills, &Roles, &Servers,
 ];
 
 /// The events that tell what is new against `told`, the last values of this window.
@@ -95,6 +99,7 @@ static ALL: [&dyn Fact; 10] = [
 pub fn news(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
     let facts = ALL.iter().filter_map(|fact| differing(*fact, told, here));
     let mut news: Vec<Body> = facts.collect();
+    news.extend(list::told(told, here));
     news.extend(start::handed(here, told.contains_key(start::KEY)));
     nested(told, here, &mut news);
     news.extend(rewritten(here));
@@ -450,35 +455,6 @@ impl Leave {
     }
 }
 
-struct Room;
-
-impl Fact for Room {
-    fn key(&self) -> &'static str {
-        crate::session::reading::ROOM
-    }
-
-    fn read(&self, here: &Here<'_>) -> Option<Value> {
-        let used = here.used?;
-        ROOM.iter().find(|at| used >= **at).map(|at| json!(at))
-    }
-
-    fn first(&self, now: &Value, _: &Here<'_>) -> String {
-        let rest = if now.as_u64() == Some(90) {
-            " Soon it is folded up: what is only in your head and not in a file, the list or a reply may be lost."
-        } else {
-            ""
-        };
-        format!("{now}% of this conversation's window is used.{rest}")
-    }
-
-    fn changed(&self, was: &Value, now: &Value, here: &Here<'_>) -> String {
-        if now.as_u64() < was.as_u64() {
-            return String::new();
-        }
-        self.first(now, here)
-    }
-}
-
 /// The instruction files, which the frozen text has as they were.
 struct Follow;
 
@@ -734,6 +710,7 @@ mod tests {
                 cx: &self.cx,
                 served: None,
                 used: self.used,
+                within: None,
                 ran: self.ran,
                 now: Sources::read(&self.boot),
             };

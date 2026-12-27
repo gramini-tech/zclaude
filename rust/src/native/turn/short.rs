@@ -1,5 +1,6 @@
 //! What a turn that would end falls short of, by what its log shows.
 
+use super::list::written;
 use super::{Loop, Mind};
 use crate::model::paths::Home;
 use crate::native::cancel::Cancel;
@@ -8,13 +9,14 @@ use crate::native::opinion::checks::Note;
 use crate::native::opinion::{Work, checks, claims, clean, kept};
 use crate::native::team;
 use crate::session::account;
-use crate::session::event::Body;
+use crate::session::event::{Author, Body};
 use crate::session::ids::SessionId;
+use crate::session::list::{Added, Changed, Hold, ListChange};
 use crate::session::log::LogError;
 
 /// What a rule told, what is to be answered, and the message with the commands for whoever compares
 /// them.
-type Seen = (Vec<Body>, Vec<Note>, Option<serde_json::Value>);
+type Seen = (Option<(Added, Body)>, Vec<Note>, Option<serde_json::Value>);
 
 fn looked_at(work: &Work<'_>, message: &str, home: &Home) -> Seen {
     let has_changed = |child: &SessionId| team::has_changed(home, child);
@@ -29,19 +31,44 @@ fn looked_at(work: &Work<'_>, message: &str, home: &Home) -> Seen {
 impl Loop {
     /// Whether what the log shows sends the model back to work.
     pub(super) async fn is_sent_back(
-        &self,
+        &mut self,
         words: &str,
         mind: &mut Mind,
         cancel: &Cancel,
     ) -> Result<bool, LogError> {
-        let is_back = self.is_not_done(&mut mind.check).await?
-            || (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
-            || self.is_short_of_goal(cancel).await?
-            || (mind.once.insert("kept") && self.is_outside_git().await?);
+        let is_back = self.is_not_done(&mut mind.track).await?
+            || (!self.cx.past.is_off() && self.is_open_still(mind).await?)
+            || self.falls_short(words, mind, cancel).await?;
         if !is_back {
             self.leaves().await?;
         }
         Ok(is_back)
+    }
+
+    async fn falls_short(
+        &mut self,
+        words: &str,
+        mind: &mut Mind,
+        cancel: &Cancel,
+    ) -> Result<bool, LogError> {
+        Ok(
+            (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
+            // A check that is still red is on the list by now.
+            || self.has_more(&mut mind.track).await?
+            || self.is_short_of_goal(cancel).await?
+            || (mind.once.insert("kept") && self.is_outside_git().await?),
+        )
+    }
+
+    /// What the list says at the end of a turn: points of the request that it leaves out, what is
+    /// ready, and what only this session can decide.
+    async fn is_open_still(&self, mind: &mut Mind) -> Result<bool, LogError> {
+        self.answers().await?;
+        if self.names_points(mind, true).await? || self.has_more(&mut mind.track).await? {
+            return Ok(true);
+        }
+        self.is_answered()?;
+        self.decides().await
     }
 
     /// Look once a turn at what the final message claims beyond the commands, and at what it
@@ -53,8 +80,9 @@ impl Loop {
         let Some((red, open, request)) = looked else {
             return Ok(false);
         };
-        for body in red {
-            self.journal.append(body)?;
+        if let Some((added, told)) = red {
+            written(self.journal.put(added, Some(Author::Harness)).map(|_| ()))?;
+            self.journal.append(told)?;
         }
         let mut notes = open;
         if let Some(request) = request {
@@ -93,12 +121,23 @@ impl Loop {
     /// What the model was told of and left as it is goes on the list, where the person sees it.
     async fn leaves(&self) -> Result<(), LogError> {
         let listed = self.cx.blocking(|cx| cx.past.judge(cx, clean::left));
-        for body in listed.await.unwrap_or_default() {
-            self.journal.append(body)?;
-        }
-        if let Some(text) = self.outside_git(kept::left).await {
-            self.tell(kept::KEY, &text)?;
-        }
-        Ok(())
+        let added = listed.await.flatten();
+        added.map_or(Ok(()), |added| self.leaves_to_the_person(added))?;
+        let text = self.outside_git(kept::left).await;
+        text.map_or(Ok(()), |text| self.tell(kept::KEY, &text))
+    }
+
+    fn leaves_to_the_person(&self, added: Added) -> Result<(), LogError> {
+        let by = || Some(Author::Harness);
+        let item = self.journal.put(added, by());
+        // Nobody is sent back to it.
+        let hold = Changed {
+            hold: Some(Hold {
+                why: "left for the user to decide".to_owned(),
+                until_ms: None,
+            }),
+            ..Changed::default()
+        };
+        written(item.and_then(|item| self.journal.say_of(&item, ListChange::Set(hold), by())))
     }
 }

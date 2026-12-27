@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -16,11 +16,10 @@ use super::drive::{Drive, Wish};
 use super::facts;
 use super::gate::act::{Act, Kind};
 use super::gate::hooks::{self, Heard};
-use super::house;
 use super::model::Served;
 use super::opinion::gates;
 use super::opinion::rules::Book;
-use super::tools::{self, Cx, Touch};
+use super::tools::{self, Cx};
 use super::wake;
 use super::window::Window;
 use crate::harness::Live;
@@ -45,9 +44,6 @@ const REPLY: u64 = 16_000;
 const RESERVE: u64 = 20_000;
 /// How often a reply that ran into its limit is asked to go on.
 const GO_ON: u32 = 3;
-/// The same call with the same result this often gets a word, and this often ends the turn.
-const REPEATS_TOLD: u32 = 3;
-const REPEATS_END: u32 = 6;
 /// A turn that hooks do not let end goes on at most this often.
 const SENT_BACK: u32 = 5;
 /// The tokens that a reply may have: what the person set, never above what the model can write (when
@@ -64,11 +60,16 @@ pub(super) fn reply_limit(room: u64, size: u64, model: Option<u64>, person: Opti
 
 mod ask;
 mod beside;
-mod child;
+mod climb;
 mod goal;
+mod list;
 mod news;
+mod points;
+mod rest;
 mod roll;
+mod run;
 mod short;
+mod still;
 
 /// What a reply says that leaves something for later.
 const PROMISES: [&str; 9] = [
@@ -142,8 +143,8 @@ struct Mind {
     last: Option<(String, Value, String)>,
     repeats: u32,
     has_called: bool,
-    /// Of a child: the check of its brief.
-    check: child::Check,
+    /// How far its list is.
+    track: list::Track,
 }
 
 impl Loop {
@@ -177,30 +178,38 @@ impl Loop {
         let mut mind = Mind::default();
         let mut was_done = self.was_done().await?;
         loop {
-            let mut how = if std::mem::take(&mut was_done) {
+            let how = if std::mem::take(&mut was_done) {
                 self.catch_up().await?;
-                TurnEnd::Done
+                Some(TurnEnd::Done)
             } else {
-                match self.step(cancel, &mut mind).await? {
-                    Some(how) => how,
-                    None => continue,
-                }
+                self.step(cancel, &mut mind).await?
             };
-            if how == TurnEnd::Done {
-                how = self.hear_children(cancel).await?;
-            }
-            wake::for_room(&self.journal, &mut how).await?;
-            if let TurnEnd::Failed(fault) = &how {
-                let more = json!({ "error": fault.what });
-                self.moment(hooks::STOP_FAILURE, "", more).await;
-            }
-            // A turn that is done reads first what was said in the meantime.
-            let upto = (how == TurnEnd::Done).then(|| self.window.seq());
-            if self.journal.end(upto, how.clone())? {
-                wake::settle(&self.journal, &how, mind.has_called)?;
+            let how = match how {
+                Some(TurnEnd::Done) => self.rest(&mut mind, cancel).await?,
+                how => how,
+            };
+            let Some(how) = how else { continue };
+            if self.has_ended(how, &mind).await? {
                 return self.take_back().await;
             }
         }
+    }
+
+    /// Put the turn's end in the log; `false` where something was said meanwhile.
+    async fn has_ended(&mut self, mut how: TurnEnd, mind: &Mind) -> Result<bool, LogError> {
+        wake::for_room(&self.journal, &mut how).await?;
+        if let TurnEnd::Failed(fault) = &how {
+            let more = json!({ "error": fault.what });
+            self.moment(hooks::STOP_FAILURE, "", more).await;
+        }
+        self.breaks_off(&how)?;
+        // A turn that is done reads first what was said in the meantime.
+        let upto = (how == TurnEnd::Done).then(|| self.window.seq());
+        let has_ended = self.journal.end(upto, how.clone())?;
+        if has_ended {
+            wake::settle(&self.journal, &how, mind.has_called)?;
+        }
+        Ok(has_ended)
     }
 
     /// Take a prompt that a hook refused out of the conversation.
@@ -234,41 +243,6 @@ impl Loop {
                 _ => None,
             });
         Ok(last == Some(true))
-    }
-
-    /// A turn is not over while children are at work for it: whoever waits for its end waits for
-    /// theirs. Returns when there is something to read, or nobody left to wait for.
-    async fn hear_children(&mut self, cancel: &Cancel) -> Result<TurnEnd, LogError> {
-        let mut grew = self.journal.follow();
-        loop {
-            grew.borrow_and_update();
-            if cancel.is_cancelled() {
-                return Ok(TurnEnd::Stopped);
-            }
-            let due = self.journal.laters().iter().map(|later| later.due_ms).min();
-            let left = due.map(|due| due.saturating_sub(wake::now_ms()));
-            if self.journal.said_after(self.window.seq())
-                || self.journal.children_at_work().is_empty()
-                || left == Some(0)
-                || self.hear_of_jobs()?
-            {
-                return Ok(TurnEnd::Done);
-            }
-            if self.wished.swap(false, Ordering::SeqCst) {
-                if !self.roll(cancel, "manual").await? {
-                    return Ok(TurnEnd::Stopped);
-                }
-                continue;
-            }
-            tokio::select! {
-                () = self.wake.notified() => {}
-                changed = grew.changed() => if changed.is_err() {
-                    return Ok(TurnEnd::Stopped);
-                },
-                () = cancel.cancelled() => {}
-                () = tokio::time::sleep(Duration::from_millis(left.unwrap_or(u64::MAX >> 22))) => {}
-            }
-        }
     }
 
     /// Run the hooks for a moment, and hear what they add.
@@ -330,12 +304,18 @@ impl Loop {
         for body in news {
             self.journal.append(body)?;
         }
-        self.journal.append(Body::Said {
+        self.says("A command in the background has ended.")?;
+        Ok(true)
+    }
+
+    /// Say something to the model that begins a turn.
+    fn says(&self, words: &str) -> Result<(), LogError> {
+        let said = self.journal.append(Body::Said {
             id: ItemId::fresh(),
             by: Author::Harness,
-            content: vec![Block::text("A command in the background has ended.")],
-        })?;
-        Ok(true)
+            content: vec![Block::text(words)],
+        });
+        said.map(|_| ())
     }
 
     /// Which model is asked for, and how hard it is to think: as the session is set, else as the
@@ -385,15 +365,28 @@ impl Loop {
         Ok(None)
     }
 
-    /// The house remembers what the person says is to stand.
-    async fn house_hears(&self) {
-        // A child's words are another session's.
-        if self.journal.opened().parent.is_some() {
-            return;
+    /// Read what has come, and have the hooks and the list know that work goes on; `false` where it
+    /// was stopped meanwhile.
+    async fn wakes_up(&mut self, cancel: &Cancel) -> Result<bool, LogError> {
+        if self.cx.gate.take_stale() {
+            self.reread().await;
         }
-        for (_, said) in self.unread.values() {
-            house::hears(say_all(said), &self.boot.places, &self.env).await;
+        self.catch_up().await?;
+        self.begin_once().await?;
+        if !self.unread.is_empty() {
+            self.tries_again()?;
         }
+        self.stand_still(cancel).await
+    }
+
+    /// Whatever comes before a request; the turn's end where there is to be none.
+    async fn is_held(&mut self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {
+        if cancel.is_cancelled() || !self.wakes_up(cancel).await? {
+            return Ok(Some(TurnEnd::Stopped));
+        }
+        self.catch_up().await?;
+        let refused = self.submit().await?;
+        Ok(refused.or_else(|| self.cx.gate.take_halt().map(|why| halted(&why))))
     }
 
     /// One request and what follows from its reply; the turn's end when there is one.
@@ -402,19 +395,8 @@ impl Loop {
         cancel: &Cancel,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
-        if cancel.is_cancelled() {
-            return Ok(Some(TurnEnd::Stopped));
-        }
-        if self.cx.gate.take_stale() {
-            self.reread().await;
-        }
-        self.catch_up().await?;
-        self.begin_once().await?;
-        if let Some(end) = self.submit().await? {
+        if let Some(end) = self.is_held(cancel).await? {
             return Ok(Some(end));
-        }
-        if let Some(why) = self.cx.gate.take_halt() {
-            return Ok(Some(halted(&why)));
         }
         self.tell_facts().await?;
         let (size, room) = (self.size(), self.room());
@@ -441,11 +423,25 @@ impl Loop {
         if *stop == Stop::Refused {
             return Ok(Some(TurnEnd::Refused));
         }
+        let is_answer = self.is_answer_first(cancel)?;
         let called: Vec<Call> = calls(parts).cloned().collect();
         if !called.is_empty() {
             mind.has_called = true;
             return self.run(called, mind).await;
         }
+        if is_answer {
+            return Ok(None);
+        }
+        self.without_calls(parts, stop, mind, cancel).await
+    }
+
+    async fn without_calls(
+        &mut self,
+        parts: &[Part],
+        stop: &Stop,
+        mind: &mut Mind,
+        cancel: &Cancel,
+    ) -> Result<Option<TurnEnd>, LogError> {
         match stop {
             Stop::Length => {
                 mind.went_on += 1;
@@ -476,7 +472,7 @@ impl Loop {
 
     /// The model has nothing left to do; what the log shows, or a hook, may see that otherwise.
     async fn finish(
-        &self,
+        &mut self,
         parts: &[Part],
         mind: &mut Mind,
         cancel: &Cancel,
@@ -514,12 +510,7 @@ impl Loop {
         for body in self.book.told(called, &self.cx.cwd, &places.root, told) {
             self.journal.append(body)?;
         }
-        let is_change =
-            |act: &Act| matches!(&act.kind, Kind::Write(path) if path.starts_with(&places.root));
-        let changes = called.iter().any(|call| {
-            let tool = tools::find(&call.name);
-            tool.is_some_and(|t| t.acts(&call.input, &self.cx.cwd).iter().any(is_change))
-        });
+        let changes = called.iter().any(|call| self.changes(call));
         if !changes || !places.root.join(".git").exists() || gates::production(places).is_some() {
             return Ok(());
         }
@@ -539,6 +530,15 @@ impl Loop {
             tracing::warn!(%error, "the next session asks again whether this is production");
         }
         Ok(())
+    }
+
+    /// Whether a call would change a file of the project.
+    fn changes(&self, call: &Call) -> bool {
+        let root = &self.boot.places.root;
+        let is_change =
+            |act: &Act| matches!(&act.kind, Kind::Write(path) if path.starts_with(root));
+        let tool = tools::find(&call.name);
+        tool.is_some_and(|t| t.acts(&call.input, &self.cx.cwd).iter().any(is_change))
     }
 
     fn has_promised(&self, parts: &[Part]) -> bool {
@@ -561,74 +561,6 @@ impl Loop {
             })
             .map(|_| ())
     }
-
-    async fn ready_for(&self, called: &[Call]) -> Result<(), LogError> {
-        self.before(called)?;
-        // Nothing takes effect before the reply that asks for it is kept.
-        self.journal.settled().await.map(|_| ())
-    }
-
-    /// Run a reply's calls: those that only read or lint all at once, the others one by one, in
-    /// order.
-    async fn run(
-        &mut self,
-        called: Vec<Call>,
-        mind: &mut Mind,
-    ) -> Result<Option<TurnEnd>, LogError> {
-        self.ready_for(&called).await?;
-        mind.check.is_open = true;
-        self.ran |= called.iter().any(is_running);
-        for group in beside::groups(called) {
-            let mut running = tokio::task::JoinSet::new();
-            for call in group {
-                running.spawn(beside::ran(call, self.cx.clone()));
-            }
-            while let Some(ended) = running.join_next().await {
-                match ended {
-                    Ok(Ok((call, said))) => {
-                        if let Some(end) = self.count(call, said, mind)? {
-                            return Ok(Some(end));
-                        }
-                    }
-                    Ok(Err(error)) => return Err(error),
-                    // The tool's own code failed: the call stays without a result, which the
-                    // model is told as such.
-                    Err(error) => tracing::error!(%error, "a tool broke"),
-                }
-            }
-            if let Some(why) = self.cx.gate.take_halt() {
-                return Ok(Some(halted(&why)));
-            }
-        }
-        Ok(None)
-    }
-
-    /// Watch for a model that does the same thing over and over.
-    fn count(
-        &self,
-        call: Call,
-        said: String,
-        mind: &mut Mind,
-    ) -> Result<Option<TurnEnd>, LogError> {
-        let now = (call.name, call.input, said);
-        if mind.last.as_ref() == Some(&now) {
-            mind.repeats += 1;
-        } else {
-            mind.repeats = 1;
-            mind.last = Some(now);
-        }
-        if mind.repeats == REPEATS_TOLD {
-            self.tell(
-                "repeat",
-                "The same call has now given the same result three times. Do something else, or say what is in the way.",
-            )?;
-        }
-        Ok((mind.repeats >= REPEATS_END).then(|| {
-            TurnEnd::Failed(Fault::new(
-                "The model made the same call six times with the same result, so the turn was ended.",
-            ))
-        }))
-    }
 }
 
 fn halted(why: &str) -> TurnEnd {
@@ -650,8 +582,4 @@ pub(super) fn text_of(parts: &[Part]) -> Option<String> {
 
 fn millis(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
-fn is_running(call: &Call) -> bool {
-    tools::find(&call.name).is_some_and(|t| t.touch(&call.input) == Touch::Run)
 }

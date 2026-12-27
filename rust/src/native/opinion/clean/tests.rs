@@ -1,5 +1,6 @@
 use super::*;
 use crate::native::opinion::testkit::Log;
+use crate::session::list::ListChange;
 
 const DIRTY: &str = "def f():\n    # Added to fix the bug\n    return 1\n";
 const CLEAN: &str = "def f():\n    return 1\n";
@@ -75,18 +76,16 @@ fn what_may_have_a_reason_holds_once_and_then_stands_on_the_list() {
     let mut log = session(DOUBTED);
     let (_, why) = at_commit(&log.work(), "git commit -am x").unwrap();
     assert!(why.contains("2 places"), "{why}");
-    assert_eq!(left(&log.work()).len(), 0, "nobody told it of that yet");
+    assert_eq!(left(&log.work()), None, "nobody told it of that yet");
     let told = at_the_end(&log.work());
     assert_eq!(told.len(), 1);
     log.push(told[0].told());
     assert_eq!(rule(&log, "git commit -am x"), None);
     assert_eq!(at_the_end(&log.work()).len(), 0);
-    let kept = left(&log.work());
-    assert!(
-        matches!(&kept[0], Body::Listed { change: ListChange::Add { text, .. }, .. } if text.contains("a.py:2"))
-    );
-    log.push(kept[0].clone());
-    assert_eq!(left(&log.work()).len(), 0, "listed once");
+    let kept = left(&log.work()).unwrap();
+    assert!(kept.text.contains("a.py:2"), "{kept:?}");
+    log.push(Body::listed("i1", ListChange::Add(kept)));
+    assert_eq!(left(&log.work()), None, "listed once");
 }
 
 #[test]

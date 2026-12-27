@@ -214,6 +214,7 @@ const PAGE: &[(&str, &str, Carried)] = &[
     module!("pages/sign-in.js"),
     module!("pages/stats.js"),
     module!("pages/sync.js"),
+    module!("pages/list-panel.js"),
     module!("pages/team-log.js"),
     module!("pages/updates.js"),
 ];

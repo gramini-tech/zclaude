@@ -11,10 +11,20 @@ use crate::session::log;
 use crate::session::order::What;
 use crate::session::reading::{Glance, live};
 
-/// Whether the parent with these events waits for the child.
-fn waits_for(theirs: &[Event], child: &SessionId) -> bool {
-    let glance = Glance::of(live(theirs));
-    glance.children().get(child).is_some_and(|c| c.at_work)
+/// Whether the child has come to the end of a turn, and to no new one since.
+fn has_answered(events: &[&Event]) -> bool {
+    let mut last = events.iter().rev();
+    let last = last.find(|event| matches!(event.body, Body::Ended { .. } | Body::Said { .. }));
+    last.is_some_and(|event| matches!(event.body, Body::Ended { .. }))
+}
+
+/// Whether the parent waits for the child.
+fn waits_for(theirs: &Glance, child: &SessionId) -> bool {
+    theirs
+        .list()
+        .children()
+        .get(child)
+        .is_some_and(|c| c.at_work)
 }
 
 fn has_heard(theirs: &[Event], item: &ItemId) -> bool {
@@ -34,12 +44,24 @@ impl Sessions {
     }
 
     fn try_report(self: &Arc<Self>, child: &SessionId) -> Result<(), log::LogError> {
+        self.learn(child, &self.line(child))?;
         let opened = log::ends(&log::dir_of(&self.home, child)?, 0)?.0;
-        let Some(parent) = &opened.parent else {
-            return Ok(());
-        };
+        match &opened.parent {
+            Some(parent) => self.report_to(parent, child, &opened),
+            None => Ok(()),
+        }
+    }
+
+    fn report_to(
+        self: &Arc<Self>,
+        parent: &SessionId,
+        child: &SessionId,
+        opened: &Opened,
+    ) -> Result<(), log::LogError> {
+        // Before its answer: whoever reads that finds the list as it is by then.
+        self.tell_lead(child, parent)?;
         let events = log::read(&self.home, child, 0)?;
-        self.tell_news(child, parent, &opened, &live(&events))
+        self.tell_news(child, parent, opened, &live(&events))
     }
 
     fn tell_news(
@@ -49,27 +71,27 @@ impl Sessions {
         opened: &Opened,
         events: &[&Event],
     ) -> Result<(), log::LogError> {
-        let mut news = team::questions(child, events);
-        let answer = team::answer(opened, events);
-        let ended = answer.as_ref().map(|answer| answer.id.clone());
-        news.extend(answer);
-        if news.is_empty() {
+        if team::questions(child, "", events).is_empty() && !has_answered(events) {
             return Ok(());
         }
         let theirs = log::read(&self.home, parent, 0)?;
-        if !waits_for(&theirs, child) && !team::follows_an_answer(events) {
+        let glance = Glance::of(live(&theirs));
+        let Some(name) = glance.list().children().get(child).map(|one| &one.name) else {
+            return Ok(());
+        };
+        let mut news = team::questions(child, name, events);
+        news.extend(team::answer(opened, name, events));
+        if !waits_for(&glance, child) && !team::follows_an_answer(events) {
             return Ok(());
         }
         news.retain(|one| !has_heard(&theirs, &one.id));
         for one in news {
-            if self.pass_on(child, parent, &one) && Some(&one.id) == ended.as_ref() {
-                self.learn(events, &one.id);
-            }
+            self.pass_on(child, parent, &one);
         }
         Ok(())
     }
 
-    fn pass_on(self: &Arc<Self>, child: &SessionId, parent: &SessionId, answer: &Answer) -> bool {
+    fn pass_on(self: &Arc<Self>, child: &SessionId, parent: &SessionId, answer: &Answer) {
         let given = Given {
             id: OrderId(answer.id.0.clone()),
             at: String::new(),
@@ -80,13 +102,17 @@ impl Sessions {
         let by = Author::Session {
             session: child.clone(),
         };
-        let line = self.line(parent);
+        if self.hand(parent, by, given) {
+            tracing::info!(session = %child, %parent, "told what it says");
+        }
+    }
+
+    /// Leave an order for a session and have somebody there who takes it; whether it is new.
+    pub(super) fn hand(self: &Arc<Self>, to: &SessionId, by: Author, given: Given) -> bool {
+        let line = self.line(to);
         // Nobody waits to hear that it was taken; the order stays until it is.
         let is_new = line.leave(by, given);
-        if is_new {
-            tracing::info!(session = %child, %parent, "told what it says");
-            self.ensure_worker(parent, &line);
-        }
+        is_new.then(|| self.ensure_worker(to, &line));
         is_new
     }
 

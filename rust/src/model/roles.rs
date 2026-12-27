@@ -8,13 +8,15 @@
 //! stays an alternate the route table uses. The routing mode, the subagent-type map and the
 //! failover chain's tie-break live in `~/.cdeck/roles.json`, which only Rust reads.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
+use crate::model::kinds::Kind;
 use crate::model::paths::Home;
-use crate::model::store::{self, Read};
 use crate::model::tiers::Tier;
+
+mod stored;
 
 pub const ROLES_VERSION: u64 = 1;
 
@@ -191,6 +193,8 @@ pub struct Settings {
     /// Roles the owner moved to another tier (`roles.json` `tiers`); the others follow the tier
     /// table's `roles`.
     pub tiers: Vec<(Role, Tier)>,
+    /// Kinds of work that the owner has start at another tier (`kindTiers`).
+    pub kind_tiers: Vec<(Kind, Tier)>,
     /// The owner lets an Anthropic account that is past its plan spend extra-usage credits and
     /// stay in the ranking (`overageOk`); off, such an account counts as full.
     pub overage_ok: bool,
@@ -202,88 +206,24 @@ pub fn file(home: &Home) -> PathBuf {
 }
 
 impl Settings {
-    /// Never fails: a missing or broken file is the defaults (a broken one is logged).
+    /// The tier that work of `kind` starts at: as the owner set it, else that of its role, unless
+    /// the kind by itself starts at another than its role does.
     #[must_use]
-    pub fn read(path: &Path) -> Self {
-        match store::read_json(path) {
-            Read::Json(value) => Self::from_value(&value),
-            Read::Missing => Self::default(),
-            Read::Unreadable(why) => {
-                tracing::warn!(%why, "roles.json is unreadable; the defaults are in use");
-                Self::default()
+    pub fn tier_of_kind(&self, kind: Kind, of_role: impl Fn(Role) -> Tier) -> Tier {
+        let own = self.kind_tiers.iter().find(|(of, _)| *of == kind);
+        let by_role = || {
+            if kind.starts_at() == kind.role().default_tier() {
+                of_role(self.role_of_agent(kind.as_str()))
+            } else {
+                kind.starts_at()
             }
-        }
-    }
-
-    #[must_use]
-    pub fn from_value(value: &Value) -> Self {
-        let agents = value
-            .get("agents")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-            .filter_map(|(agent, role)| {
-                let role = Role::parse(role.as_str()?)?;
-                (!agent.trim().is_empty()).then(|| (agent.trim().to_owned(), role))
-            })
-            .collect();
-        let chain = value
-            .get("chain")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        let tiers = value
-            .get("tiers")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-            .filter_map(|(role, tier)| Some((Role::parse(role)?, Tier::parse(tier.as_str()?)?)))
-            .collect();
-        Self {
-            mode: value
-                .get("mode")
-                .and_then(Value::as_str)
-                .and_then(Mode::parse)
-                .unwrap_or_default(),
-            agents,
-            chain,
-            tiers,
-            overage_ok: value.get("overageOk") == Some(&Value::Bool(true)),
-        }
-    }
-
-    #[must_use]
-    pub fn to_value(&self) -> Value {
-        let agents: Map<String, Value> = self
-            .agents
-            .iter()
-            .map(|(agent, role)| (agent.clone(), role.as_str().into()))
-            .collect();
-        let tiers: Map<String, Value> = self
-            .tiers
-            .iter()
-            .map(|(role, tier)| (role.as_str().to_owned(), tier.as_str().into()))
-            .collect();
-        json!({
-            "version": ROLES_VERSION,
-            "mode": self.mode.as_str(),
-            "agents": agents,
-            "chain": self.chain,
-            "tiers": tiers,
-            "overageOk": self.overage_ok,
-        })
-    }
-
-    pub fn write(&self, path: &Path) -> std::io::Result<()> {
-        store::write_json_atomic(path, &self.to_value(), 0o600)
+        };
+        own.map_or_else(by_role, |(_, tier)| *tier)
     }
 
     /// The role a subagent type works in: the owner's map (exact, then any case), the
-    /// built-ins (Explore and Plan research, general-purpose codes), a type named after a
-    /// role, and `coding` for any other: a subagent is work, and coding is the general role.
+    /// built-ins (Explore and Plan research, general-purpose codes), a kind of work, a type named
+    /// after a role, and `coding` for any other: a subagent is work, and coding is the general role.
     #[must_use]
     pub fn role_of_agent(&self, agent: &str) -> Role {
         let agent = agent.trim();
@@ -307,6 +247,7 @@ impl Settings {
                     .find(|(name, _)| name.eq_ignore_ascii_case(agent))
                     .map(|(_, role)| *role)
             })
+            .or_else(|| Kind::parse(agent).map(Kind::role))
             .or_else(|| Role::parse(agent))
             .unwrap_or(Role::Coding)
     }
@@ -327,6 +268,8 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]

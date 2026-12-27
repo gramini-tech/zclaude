@@ -1,0 +1,236 @@
+# The list: how work is kept, handed on and shown to be done
+
+Every session has one list. A lead's holds its own items and those of its children, so it is the master list of the team.
+Each change is one event in the session's log, with its time, who said it and why. How an item stands, which one is next and how
+long it took are worked out from those events when somebody asks.
+
+The tables on this page are compared with the code by a test (`rust/src/session/list/tests.rs`).
+
+## An item
+
+| Field     | What it says                                                                                               |
+| --------- | ---------------------------------------------------------------------------------------------------------- |
+| `text`    | what is to be done                                                                                         |
+| `kind`    | what the work is for, one of the words below                                                               |
+| `words`   | the part of your request that it answers, word for word; a quote that you did not write is left out        |
+| `rank`    | 0 to 9, 5 where nobody says; 0 stops everything else                                                       |
+| `check`   | a command that succeeds when it is done, or `answer`, `look`, `reader`, `user`                             |
+| `within`  | about how many minutes it may take; else the time in which 9 of 10 of its kind were done here, else 30     |
+| `needs`   | items that have to be verified before it                                                                   |
+| `found`   | the item whose work brought it up                                                                          |
+| `from`    | the item of somebody else that it goes on with                                                             |
+
+At home an item is `i3`. The lead calls the one of its child a `a/i3`, and a child calls the lead's own `lead/i3`.
+
+## Kinds of work
+
+An item has one kind: what the work is for, whichever file it touches. Work with two purposes is two items. The kind chooses
+the account role, the model it starts on, what counts as proof and the usual time. The Roles page of the console, or `roles.json`,
+sets another role or starting model for each kind.
+
+| Kind            | What it is for                                              | Account       | Starts at | Changes files | Checked again | What shows that it is done                                                                                                 |
+| --------------- | ----------------------------------------------------------- | ------------- | --------- | ------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `research`      | facts from outside: documentation, versions, issues, papers | researcher    | T3        | no            | yes           | each fact with its address and date; look it up rather than remember it                                                    |
+| `exploration`   | how this project or machine is now                          | researcher    | T3        | no            | yes           | file and line, or the command that shows it                                                                                |
+| `planning`      | what to do, and in which order                              | master        | T2        | no            | yes           | its steps are items on the list, each with its kind, its check and what it needs                                           |
+| `design`        | how something looks and is used                             | coding        | T3        | yes           | yes           | a picture of it in the running app                                                                                         |
+| `development`   | something that was not there before                         | coding        | T3        | yes           | yes           | a command that compares it with something other than your own expectation, and tries a case that the request does not give |
+| `debugging`     | the cause of a fault, and its repair                        | coding        | T3        | yes           | yes           | the command that showed the fault, seen failing before the repair and passing after it                                     |
+| `refactoring`   | the same behaviour in a better shape                        | coding        | T3        | yes           | yes           | the tests from before pass, and none of them was changed                                                                   |
+| `testing`       | tests, and what they find                                   | coding        | T3        | yes           | yes           | the test command, and each new test seen failing once                                                                      |
+| `review`        | a judgement of what somebody made                           | coding        | T2        | no            | yes           | each finding with its place and a quote; never by whoever made it                                                          |
+| `documentation` | text that people read                                       | documentation | T4        | yes           | yes           | the commands and names in it exist, and it reads like a person wrote it                                                    |
+| `benchmarking`  | a number, to compare or decide                              | coding        | T3        | yes           | no            | the command that measures, with the commit, the machine and how often it ran                                               |
+| `data`          | moving, changing or reading out data                        | coding        | T3        | yes           | yes           | a count or a sum against the source, which stays until then                                                                |
+| `operations`    | build, release, install, set up                             | coding        | T3        | yes           | no            | a command on the target that only reads                                                                                    |
+
+"Checked again" says whether its command is run again when files beside its own have changed since. A measurement and an
+installation cost something or change something, so they are named as out of date and left to the agent.
+
+The starting model holds until enough checks of that kind are on record; then the router takes the tier with the lowest expected
+cost to a passed check. No child starts above its lead.
+
+## Stages
+
+A change moves an item from the stage on the left to the one in the cell. An empty cell is refused, and the answer says which
+stage the item is in. `set` is a change of its kind, check, time, needs or hold; `set rank` changes its place only.
+
+| Stage       | `start`     | `done`   | `verify ok` | `verify not ok` | `fail`  | `cancel`  | `give`     | `set`       | `set rank`  |
+| ----------- | ----------- | -------- | ----------- | --------------- | ------- | --------- | ---------- | ----------- | ----------- |
+| new         | in progress |          |             |                 | errored | cancelled | reassigned | new         | new         |
+| in progress |             | complete |             |                 | errored | cancelled | reassigned | in progress | in progress |
+| errored     | in progress |          |             |                 |         | cancelled | reassigned | errored     | errored     |
+| complete    |             |          | verified    | new             |         | cancelled |            |             | complete    |
+| verified    |             |          |             | new             |         |           |            |             |             |
+| cancelled   |             |          |             |                 |         |           |            |             |             |
+| reassigned  |             |          |             |                 |         |           |            |             |             |
+
+What causes each, and what follows:
+
+1. **`start`**: cdeck says it at the first call that works on the next item; an agent says it to take another first. Its clock
+   begins, and its words, its limits and what shows its kind are told with the next request.
+2. **`done`**: its command passed, or its owner named what shows it. A child's answer completes the item it was started for.
+3. **`verify ok`**: cdeck where a command says so, the lead for a child's item after looking at it, or you. What needs it is free,
+   and its kind, model and time go on record.
+4. **`verify not ok`**: a verdict against it, or its check fails after a later change. It is new again and keeps its age and time.
+5. **`fail`**: its worker ended four times, its turn failed for good, its check fails with the strongest model it may have, or its
+   owner says what is in the way.
+6. **`give`**: somebody else goes on with it. A new item names the old one and takes over its words, check, needs and time, with
+   a line for each attempt. Whatever needed the old one needs the new one.
+7. **`cancel`**: nobody needs it any more. What needs it stays blocked and is told to whoever leads.
+
+A log from before this list reads the same way: `close` as verified, `drop` as cancelled.
+
+## Who may say it
+
+| Change                             | A child, of its own | The lead, of its own | The lead, of a child's | You | cdeck |
+| ---------------------------------- | ------------------- | -------------------- | ---------------------- | --- | ----- |
+| start                              | yes                 | yes                  | yes                    | yes | yes   |
+| set rank, needs, within, hold      | yes                 | yes                  | yes                    | yes | yes   |
+| set a check where there is none    | yes                 | yes                  | yes                    | yes | no    |
+| set another check                  | no                  | yes                  | yes                    | yes | no    |
+| done                               | yes                 | yes                  | no                     | no  | yes   |
+| verify ok                          | no                  | no                   | yes                    | yes | yes   |
+| verify not ok                      | yes                 | yes                  | yes                    | yes | yes   |
+| fail                               | yes                 | yes                  | no                     | no  | yes   |
+| cancel what it added itself        | yes                 | yes                  | yes                    | yes | no    |
+| cancel what it was given           | no                  | yes                  | yes                    | yes | no    |
+| cancel what has the person's words | no                  | no                   | no                     | yes | no    |
+| give to another                    | no                  | yes                  | yes                    | yes | no    |
+
+Nobody verifies their own work: cdeck does it by the command, a reader by a fresh look, you by your word. An item with your words
+leaves the list only by words of yours.
+
+## States that follow from the time
+
+These are never written. The first that fits is shown in place of the stage, for an item that is not finished.
+
+| State     | When                                                                                                                                                                          | Since                             | Who is told                                   |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | --------------------------------------------- |
+| orphaned  | whoever had it has answered or was stopped, or gave it back, and nobody goes on with it                                                                                       | the event that ended that         | the lead                                      |
+| blocked   | an item that it needs is not verified, a question about it is open, something was said to be in the way (`hold`, perhaps until a time), or something urgent is open elsewhere | the event that blocked it         | the lead, only if nobody will free it         |
+| timed out | work on this attempt took longer than its `within`                                                                                                                            | the minute at which that was over | the lead, and again when the time has doubled |
+| idle      | no event, no running call and no word of the model for 10 minutes                                                                                                             | the last sign of life             | the lead                                      |
+
+A late or idle item may still be completed. The clock informs; it stops nobody.
+
+**Time** is working time: it runs while a turn of the session is open, and an item's own clock only while it is in hand and not
+blocked. Time in which the machine slept or the worker was gone is taken off again. Every event has its time, so every state has a
+beginning, and the same log gives the same times on any machine.
+
+**A limit for the whole request** is set with `cdeck run --within 8h`, or with `limit` in the list. The agent is told when 50, 75 and
+90 % of it are over.
+
+## Which item is next
+
+Worked out whenever the list is read:
+
+1. what is urgent (0),
+2. what was begun already,
+3. the higher priority, after ageing and inheritance,
+4. the one that more items wait for,
+5. the older one.
+
+**Ageing:** an item rises by one for every 15 minutes of working time in which it could have been begun, up to 1. A blocked one does
+not. **Inheritance:** what an item needs is as urgent as the item.
+
+## The copy on the disk, and the scheduler
+
+The log is the truth and is written before anything else happens. Beside it lies `list.json`: the list as one object, with the number
+of the last event in it. A session's worker writes it anew at most every 10 seconds, off the threads that wait for the model,
+and in one step, so no reader sees half of it. Whoever needs the list reads this copy and the end of the log after it. A copy that is
+missing, damaged or of another version is ignored, and the list is read from the log.
+
+Once every 5 minutes the daemon goes round all sessions with one timer. It asks no model. For a session whose log has not changed it
+reads one date. For the others it
+
+- starts a lead again whose worker ended in the middle of its work, from its log and its list,
+- reports to leads what their children did while they could not be told,
+- leaves alone what you stopped, and what ended with something open.
+
+While a turn is open the session's worker looks at its own list as often: whether something is late, somebody is silent, or
+the machine was away.
+
+## A. Something urgent
+
+| Who sets 0             | What happens                                                                                                                             |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| you, or the lead       | each child finishes its running call and then waits without a request; clocks stop; the lead works on nothing else and starts no child    |
+| a child                | it turns to it at once; its lead is asked whether everybody is to stop for it (`set` it to 0) or not (another rank)                      |
+
+What the urgent item needs is urgent too. When it is verified or cancelled, all go on where they were.
+
+## B. A new task turns up
+
+| Found by | Inside its own paths                                              | Outside them                                                     |
+| -------- | ----------------------------------------------------------------- | ---------------------------------------------------------------- |
+| a child  | `add` with `found`; it takes its turn, and the lead sees it       | `add` with `to: "lead"`: the lead decides who does it            |
+| the lead | `add`, or `add` with `to: "a"`, which checks the paths of others  | `task` with `item` starts a child for it                         |
+
+## C. An item is complete
+
+| Its check       | Who verifies it                                                                    | Requests                  |
+| --------------- | ---------------------------------------------------------------------------------- | ------------------------- |
+| a command       | cdeck; the run that just passed counts if no code changed since                    | none                      |
+| `answer`        | cdeck: there is a reply after the question                                         | none                      |
+| `look`          | for a lead's own item what it looked at; for a child's the lead, after its own look | part of one it makes anyway |
+| `reader`        | a child of kind `review` that did not do the work                                  | those of that child       |
+| `user`          | you; only this item waits for that                                                 | none                      |
+
+What it frees goes on by itself: the same agent takes it next, another child is told by cdeck, and the lead is woken only for an
+item of its own or one that nobody has.
+
+## D. Nobody works on it
+
+The lead takes the first that fits: `cancel` it if nobody wants it; the same child again, which knows the files; another child at work
+in those paths; a new child; itself. An item goes from one child to another at most twice; after that the lead does it or asks.
+
+## E. An agent wants to end its turn
+
+| What is left                                          | What happens                                                                                                |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| checks that have not run since something changed      | cdeck runs each once                                                                                        |
+| points of your request that no item quotes            | told once, with the points                                                                                  |
+| something ready                                       | it is sent back with what is next, at most twice while the list does not change; then the turn ends and the deck says what is open |
+| children at work, or an item that waits for them      | the turn rests without a request                                                                            |
+| only what waits for your answer                       | it waits for you                                                                                            |
+| something that nobody will free                       | the lead is told once                                                                                       |
+
+## F. Errored, timed out, idle
+
+| What happened                                        | By itself                                                             | What the lead can do                                                     |
+| ---------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| a worker ended                                       | it is started again from its log, up to three times                   |                                                                          |
+| it ended again and again, or its turn failed for good | errored, with the reason                                             | the same child on another model, another child, itself, or `cancel`      |
+| an account says "again at 14:00"                     | blocked until then                                                    |                                                                          |
+| its check fails                                      | the same model once more, then a stronger one with a clean window     | once that is over: cut it in two, mend the check if that is wrong, ask   |
+| its time is over                                     | it goes on                                                            | more time, a hint, somebody else, or stop it                             |
+| 10 minutes without a sign of life                    | the daemon starts a dead worker again                                 | say something to it, stop it, or give the item away                      |
+
+## G. When things break
+
+- A `needs` that would close a circle is refused, and the answer names the circle.
+- Every message between sessions has an id made from its event, so a second one has no effect.
+- `give` first makes the new item, then tells the old owner. Cut short between the two, both have it until the round after; never nobody.
+- A rewound session has the list that it had then. Its children's changes are told to it again.
+- `cdeck move` takes the open items along with priority, needs, check, words and time.
+
+## H. Who does what
+
+| The item                                                                             | Goes to                                          |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| planning, a few minutes of work, or files that the lead is changing                  | the lead                                         |
+| a review                                                                             | a fresh child, never whoever made the change     |
+| inside the paths of a child at work, and of its kind of account                      | that child                                       |
+| much to read for a short answer                                                      | a child without paths                            |
+| independent, with paths of its own and a command as check                            | a child, at the account and model of its kind    |
+
+When the kind of an item turns out to be another, the lead is told both places and the time that went into it, and decides. Refused by
+code are work that changes files for a child that may change none, a review by whoever made the change, and a third change of hands.
+What goes along is the item, its check with the last output, the files as they are and a line for each attempt. The
+conversation stays behind.
+
+## Where to see it
+
+`/list` shows the master list on every surface, and `/list a/i3` all that happened to one item. The console and VS Code have it as a
+panel on the session's page, the deck counts it on each card, and `GET sessions/{id}/list` gives the same rows as JSON.

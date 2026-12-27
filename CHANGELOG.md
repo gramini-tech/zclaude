@@ -4,6 +4,23 @@
 
 The program, its folder, its variables, its services and its extension are called cdeck. The repository's address stays.
 
+- Native keeps one list for each session, and the lead's holds those of its children too. An item has a priority from 0 to 9, one
+  of thirteen kinds of work, the words of yours that it answers, a check, a time and the items it needs. It is new, in progress, blocked, idle, timed
+  out, errored, orphaned, complete, verified, cancelled or reassigned; code allows only the changes in the table of `docs/tasks.md`, and each is
+  in the log with its time, author and reason. 0 stops everything else, also at the children, without a request. What
+  waits rises with time, unless it is blocked.
+- An item begins with the first change and is verified by its check; the model says neither. A later edit runs the checks beside it
+  again before the turn ends, and a turn does not end while something is ready. Of 88 failed runs of seven harnesses that we read, all 88 had
+  said that they were done, and 47 had missed something that the request states: the points of a request that no item quotes are now named.
+- Before the first change of a request with three points or more, Native is asked once where it means to do otherwise than the words.
+- A child's changes reach its lead by themselves, and the lead gives it items, takes them back and hands them to another. The kind chooses account and
+  model; the Roles page and `roles.json` set both for each kind. `task` takes `kind`, `item` and `within`; `coding`, `researcher`, `documentation` and `reader` are
+  no longer names for a `role` there.
+- A child whose check keeps failing goes on at a stronger model with a clean window instead of the whole conversation.
+- The list lies on the disk beside the log. Every 5 minutes the daemon looks round once, asks no model, and starts a lead again whose process ended in the middle of
+  its work.
+- `/list` shows it on every surface, `/list a/i3` the history of an item, the console has it on the session's page, and
+  `cdeck run --within 8h` gives a request a time. `cdeck stats` counts passed checks by kind of work, with the usual time of each.
 - `cdeck self install` moves a machine from 0.7.0: `~/.zclaude` becomes `~/.cdeck` by one rename and stays as a link, so
   every profile keeps its login and an open session goes on. Services, the renewal schedule, shims, secrets, the MCP
   entry and the VS Code item move to the new name. Over SSH, where the Keychain is shut, the services move the secrets

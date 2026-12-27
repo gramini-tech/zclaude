@@ -1,25 +1,30 @@
 //! The worker's way to the daemon, with the ticket of its session and for that session alone.
 
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::RequestBuilder;
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
-use super::Start;
+use super::places::{Alive, Places};
 use crate::harness::Models;
 use crate::session::block::Block;
-use crate::session::ids::{AskId, OrderId, SessionId};
-use crate::session::journal::Journal;
+use crate::session::ids::SessionId;
 
 /// How long the daemon may take: it lets the first of several children go ahead.
 const LIMIT: Duration = Duration::from_secs(60);
+
+/// So long it holds what the daemon said of the places: the record grows slowly.
+const FRESH: Duration = Duration::from_mins(10);
 
 /// The way to the children, through the daemon.
 #[derive(Debug, Default)]
 pub struct Team {
     client: OnceLock<reqwest::Client>,
     models: Models,
+    /// Where work of each kind goes, and when the daemon said so.
+    places: tokio::sync::Mutex<Option<(Instant, Option<Arc<Places>>)>>,
 }
 
 impl Team {
@@ -28,6 +33,7 @@ impl Team {
         Self {
             client: OnceLock::new(),
             models,
+            places: tokio::sync::Mutex::default(),
         }
     }
 
@@ -52,7 +58,12 @@ impl Team {
         Err(why.unwrap_or("the daemon refused it").to_owned())
     }
 
-    async fn post(&self, parent: &SessionId, path: &str, body: &Value) -> Result<Value, String> {
+    pub(super) async fn post(
+        &self,
+        parent: &SessionId,
+        path: &str,
+        body: &Value,
+    ) -> Result<Value, String> {
         let rest = format!("sessions/{parent}/children{path}");
         self.call(|client, api| client.post(format!("{api}/{rest}")).json(body))
             .await
@@ -67,70 +78,31 @@ impl Team {
         serde_json::from_value(blocks.unwrap_or_default()).map_err(|error| error.to_string())
     }
 
-    /// Open a child and give it its first words; where the router placed it.
-    pub async fn start(
-        &self,
-        parent: &SessionId,
-        start: &Start,
-        words: &str,
-    ) -> Result<Value, String> {
-        let mut opened = self.post(parent, "", &json!(start)).await?;
-        self.say(parent, &start.id, words).await?;
-        Ok(opened
-            .get_mut("placed")
-            .map(Value::take)
-            .unwrap_or_default())
+    async fn ask<T: DeserializeOwned>(&self, own: &SessionId, what: &str) -> Result<T, String> {
+        let asks = |client: &reqwest::Client, api: String| {
+            client.get(format!("{api}/sessions/{own}/{what}"))
+        };
+        let said = self.call(asks).await?;
+        serde_json::from_value(said).map_err(|error| error.to_string())
     }
 
-    pub async fn say(
-        &self,
-        parent: &SessionId,
-        child: &SessionId,
-        words: &str,
-    ) -> Result<(), String> {
-        let what = json!({ "do": "say", "content": [Block::text(words)] });
-        self.order(parent, child, what).await
-    }
-
-    /// Stop children that nobody waits for any more, without waiting for that either.
-    pub fn dismiss(self: &Arc<Self>, journal: &Journal, children: Vec<SessionId>) {
-        for child in children {
-            let (team, me) = (Arc::clone(self), journal.opened().id.clone());
-            tokio::spawn(async move {
-                if let Err(why) = team.stop(&me, &child).await {
-                    tracing::warn!(%child, why, "a child was not stopped");
-                }
-            });
+    /// Where the router would have work of each kind done; `None` where it cannot be asked.
+    pub async fn places(&self, own: &SessionId) -> Option<Arc<Places>> {
+        let mut known = self.places.lock().await;
+        if let Some((at, places)) = &*known
+            && at.elapsed() < FRESH
+        {
+            return places.clone();
         }
+        let asked = self.ask::<Places>(own, "places").await;
+        let asked = asked.inspect_err(|why| tracing::debug!(why, "the places are not known"));
+        let places = asked.ok().map(Arc::new);
+        *known = Some((Instant::now(), places.clone()));
+        places
     }
 
-    pub async fn stop(&self, parent: &SessionId, child: &SessionId) -> Result<(), String> {
-        self.order(parent, child, json!({ "do": "stop" })).await
-    }
-
-    /// Answer what a child asked, in words.
-    pub async fn answer(
-        &self,
-        parent: &SessionId,
-        child: &SessionId,
-        ask: &AskId,
-        words: &str,
-    ) -> Result<(), String> {
-        let what = json!({ "do": "answer", "ask": ask, "value": words });
-        self.order(parent, child, what).await
-    }
-
-    async fn order(
-        &self,
-        parent: &SessionId,
-        child: &SessionId,
-        mut what: Value,
-    ) -> Result<(), String> {
-        if let Some(what) = what.as_object_mut() {
-            what.insert("id".to_owned(), json!(OrderId::fresh()));
-        }
-        self.post(parent, &format!("/{child}"), &what)
-            .await
-            .map(|_| ())
+    /// The last sign of life of each child at work.
+    pub async fn alive(&self, own: &SessionId) -> Result<Vec<Alive>, String> {
+        self.ask(own, "children").await
     }
 }

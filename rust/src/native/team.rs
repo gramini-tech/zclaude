@@ -8,27 +8,32 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use self::asks::undecided;
+pub use self::asks::{is_for_a_session, questions};
 use self::brief::checked;
 pub use self::brief::{BRIEF, Brief, CHECKED, PLAIN, at_work, in_the_way, tries};
 pub use self::way::Team;
 use super::gate::act::real;
 use super::opinion::{claims, is_scratch, steps};
+use super::tools::resolve;
+use crate::model::kinds::Kind;
 use crate::model::paths::Home;
 use crate::session::account::Account;
-use crate::session::ask::{Ask, FieldKind, Stops, Want};
-use crate::session::block::{Block, say_all};
+use crate::session::block::Block;
 use crate::session::event::{Body, Event, Opened, RunEnd, TurnEnd};
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::journal::Journal;
+use crate::session::list::{Added, List, Owner, Stage};
 use crate::session::log::{self, LogError};
 use crate::session::pile::Piles;
-use crate::session::reading::{CHILD, Glance, Reading as _, live};
+use crate::session::reading::{CHILD, Glance, live};
 
+mod asks;
 mod brief;
+mod orders;
+pub mod places;
 mod way;
 
-/// The role of a child that judges a batch and changes nothing.
-pub const READER: &str = "reader";
 /// Alive at once, of one session.
 pub const MOST: usize = 8;
 /// Commands and files named in an answer.
@@ -54,7 +59,7 @@ pub struct Answer {
 /// The answer of a child whose events are `events`, those that a rewind took back left out.
 /// `None` while it is at work, and before it was.
 #[must_use]
-pub fn answer(opened: &Opened, events: &[&Event]) -> Option<Answer> {
+pub fn answer(opened: &Opened, name: &str, events: &[&Event]) -> Option<Answer> {
     let glance = Glance::of(events.iter().copied());
     if !glance.unanswered().is_empty() {
         return None;
@@ -72,8 +77,8 @@ pub fn answer(opened: &Opened, events: &[&Event]) -> Option<Answer> {
     let brief = Brief::of(events.iter().copied());
     let shown = format!(
         "{} {}{}",
-        ended(id, how),
-        did(turn, brief.as_ref(), cwd),
+        ended(name, how),
+        did(turn, brief.as_ref(), glance.list(), cwd),
         climbed(&tries(events))
     );
     let words = words(turn, how, brief.as_ref(), cwd);
@@ -96,7 +101,7 @@ fn climbed(tries: &[(String, bool)]) -> String {
     }
 }
 
-fn ended(id: &SessionId, how: &TurnEnd) -> String {
+fn ended(id: &str, how: &TurnEnd) -> String {
     match how {
         TurnEnd::Done => format!("The child {id} has answered."),
         TurnEnd::Stopped => format!("The child {id} was stopped before it was done."),
@@ -111,7 +116,7 @@ fn words(turn: &[&Event], how: &TurnEnd, brief: Option<&Brief>, cwd: &Path) -> O
     if said.is_empty() {
         return (*how == TurnEnd::Done).then(|| SILENT.to_owned());
     }
-    let is_reader = brief.is_some_and(|brief| brief.role.as_deref() == Some(READER));
+    let is_reader = brief.is_some_and(|brief| brief.kind == Some(Kind::Review));
     Some(if is_reader {
         findings(&said, cwd)
     } else {
@@ -128,78 +133,6 @@ pub fn follows_an_answer(events: &[&Event]) -> bool {
         _ => None,
     });
     last.is_some_and(ItemId::is_answer)
-}
-
-/// What it chose without being told to, and what it still asks: its own words may leave that out.
-fn undecided(glance: &Glance) -> Option<String> {
-    let now = glance.out();
-    let chose = now.assumed.iter().map(|one| {
-        format!(
-            "- It asked \"{}\" and went on with: {}.",
-            one.ask.title,
-            one.ask.say(&one.value)
-        )
-    });
-    let open = now
-        .asks
-        .iter()
-        .map(|open| format!("- It still asks: {}", open.ask.title));
-    let lines: Vec<String> = chose.chain(open).collect();
-    (!lines.is_empty()).then(|| format!("What it left to others:\n{}", lines.join("\n")))
-}
-
-/// What a child asks that another session may decide, each once: a permission is the user's to give,
-/// and with what can be undone it has gone on.
-#[must_use]
-pub fn questions(child: &SessionId, events: &[&Event]) -> Vec<Answer> {
-    let now = Glance::of(events.iter().copied()).out();
-    let asks = now.asks.into_iter().map(|open| open.ask);
-    asks.filter(|ask| is_for_a_session(ask) && !ask.undoable)
-        .map(|ask| Answer {
-            id: ItemId::of_question(child, &ask.id),
-            content: vec![Block::text(question(child, &ask))],
-        })
-        .collect()
-}
-
-/// Whether a session may answer this. Nothing secret goes through a model.
-#[must_use]
-pub fn is_for_a_session(ask: &Ask) -> bool {
-    match &ask.want {
-        Want::Form { fields } => fields.iter().all(|f| !matches!(f.is, FieldKind::Secret)),
-        Want::Text => true,
-        Want::Permit { .. } | Want::Other(_) => false,
-    }
-}
-
-fn question(child: &SessionId, ask: &Ask) -> String {
-    let meanwhile = if ask.stops == Stops::All {
-        "waits for the answer"
-    } else {
-        "goes on with its other work"
-    };
-    let mut lines = vec![format!(
-        "The child {child} asks, and {meanwhile}: {}",
-        ask.title
-    )];
-    lines.extend(Some(say_all(&ask.why)).filter(|why| !why.is_empty()));
-    let options = match &ask.want {
-        Want::Form { fields } => fields.as_slice(),
-        _ => &[],
-    };
-    for field in options {
-        if let FieldKind::Choice { options, .. } = &field.is {
-            lines.extend(options.iter().map(|o| match o.help.as_str() {
-                "" => format!("- {}", o.label),
-                help => format!("- {}: {help}", o.label),
-            }));
-        }
-    }
-    let own = ask.recommended.as_ref().map(|value| ask.say(value));
-    lines.extend(own.map(|own| format!("It would choose: {own}")));
-    let name = ItemId::of_question(child, &ask.id);
-    lines.push(format!("The user sees this question too, and the first answer counts. If their words to you or the work settle it, give the answer with `task` {{\"answer\": {{\"question\": \"{name}\", \"text\": ...}}}}. If only they can decide, leave it to them."));
-    lines.join("\n")
 }
 
 /// What a reader found, without what it could not quote.
@@ -224,20 +157,34 @@ fn findings(said: &str, cwd: &Path) -> String {
 }
 
 /// What its log shows of a turn, which its own words need not say.
-fn did(turn: &[&Event], brief: Option<&Brief>, cwd: &Path) -> String {
+fn did(turn: &[&Event], brief: Option<&Brief>, list: &List, cwd: &Path) -> String {
     let (files, ran) = done_in(turn);
-    let is_outside = |file: &&String| brief.is_some_and(|b| !b.covers(&real(&cwd.join(file)), cwd));
+    // An item that came later may have brought paths of its own.
+    let more: Vec<&String> = list
+        .items()
+        .iter()
+        .flat_map(|item| &item.add.paths)
+        .collect();
+    let is_outside = |file: &&String| {
+        let path = real(&cwd.join(file));
+        let is_later = more
+            .iter()
+            .any(|own| path.starts_with(real(&resolve(cwd, own))));
+        !is_later && brief.is_some_and(|brief| !brief.covers(&path, cwd))
+    };
     let outside: Vec<String> = files.iter().filter(is_outside).cloned().collect();
     let some = |before: &str, all: &[String]| {
         (!all.is_empty()).then(|| format!("{before} {}", listed(all)))
     };
-    let check = brief.and_then(|brief| brief.check.as_deref());
+    let first = list.items().iter().find(|item| item.owner == Owner::Here);
+    let is_done = first.is_some_and(|item| item.stage == Stage::Verified);
+    let check = first.and_then(|item| item.add.check()?.command());
     let out = [
         some("Its log shows changes to", &files)
             .or_else(|| Some("Its log shows no change to a file".to_owned())),
         some("outside what it was to change:", &outside),
         some("the commands", &ran).or_else(|| Some("no command".to_owned())),
-        check.map(|check| checked(turn, check)),
+        check.map(|check| checked(turn, check, is_done)),
     ];
     let out: Vec<String> = out.into_iter().flatten().collect();
     format!("{}.", out.join("; "))
@@ -307,6 +254,8 @@ pub struct Start {
     /// What its harness is set to.
     pub set: serde_json::Map<String, Value>,
     pub brief: Brief,
+    /// Its work, as the first item of its list.
+    pub item: Added,
 }
 
 /// The parent waits for `child` no more. In the log before the child is stopped, so that its
@@ -385,32 +334,40 @@ pub fn logs_since(journal: &Journal, stretch: &[Event]) -> Theirs {
 mod tests {
     use super::super::opinion::testkit::Log;
     use super::*;
+    use crate::session::ask::{Ask, FieldKind, Stops, Want};
     use crate::session::event::Fault;
+    use crate::session::list::{How, ListChange};
 
-    fn child(brief: &Brief) -> (Opened, Log) {
+    fn child(brief: &Brief, check: Option<&str>) -> (Opened, Log) {
         let mut log = Log::new();
         let mut opened = log::testkit::opened("k");
         opened.cwd.clone_from(&log.cwd);
         opened.parent = Some("p".into());
         log.push(Body::Opened(opened.clone()));
-        log.push(brief.told());
+        log.push(brief.told(check));
+        let item = Added {
+            check: check.and_then(How::parse),
+            kind: brief.kind,
+            ..Added::new(brief.outcome.clone())
+        };
+        log.push(Body::listed("i1", ListChange::Add(item)));
         log.said("Outcome: x");
         (opened, log)
     }
 
-    fn brief(role: Option<&str>) -> Brief {
+    fn brief(kind: Kind) -> Brief {
         Brief {
             outcome: "x".into(),
             evidence: "y".into(),
             paths: vec!["src".into()],
-            role: role.map(str::to_owned),
-            check: None,
+            kind: Some(kind),
+            role: None,
             up_to: None,
         }
     }
 
     fn words(opened: &Opened, log: &Log) -> Option<(String, Vec<String>)> {
-        let answer = answer(opened, &log.events.iter().collect::<Vec<_>>())?;
+        let answer = answer(opened, "a", &log.events.iter().collect::<Vec<_>>())?;
         let words = answer.content.iter().map(Block::say).collect();
         Some((answer.id.0, words))
     }
@@ -422,7 +379,7 @@ mod tests {
 
     #[test]
     fn an_answer_says_what_the_log_shows_beside_what_the_child_says() {
-        let (opened, mut log) = child(&brief(None));
+        let (opened, mut log) = child(&brief(Kind::Development), Some("make fast"));
         assert_eq!(words(&opened, &log), None, "it is at work");
         log.edit("src/a.rs", Some("a"), "b");
         log.edit("docs/b.md", None, "b");
@@ -435,16 +392,11 @@ mod tests {
         assert_eq!(
             said,
             [
-                "The child k has answered. Its log shows changes to src/a.rs, docs/b.md; outside what it was to change: docs/b.md; the commands `cargo test parse` (exit 101).",
+                "The child a has answered. Its log shows changes to src/a.rs, docs/b.md; outside what it was to change: docs/b.md; the commands `cargo test parse` (exit 101); its check `make fast` was not run.",
                 "All green."
             ]
         );
         // The next turn is another answer, of what was done in it.
-        log.events[1].body = Brief {
-            check: Some("make fast".into()),
-            ..brief(None)
-        }
-        .told();
         let checked = json!({ "ran": "make fast", "ok": false });
         log.said("once more");
         log.push(super::super::facts::tell(
@@ -460,7 +412,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                "The child k could not go on: no account has room. Its log shows no change to a file; no command; its check `make fast` failed at the end, so it is not done."
+                "The child a could not go on: no account has room. Its log shows no change to a file; no command; its check `make fast` failed at the end, so it is not done."
             ]
         );
     }
@@ -506,9 +458,9 @@ mod tests {
 
     #[test]
     fn what_a_child_cannot_decide_reaches_its_parent_and_what_it_chose_alone_is_told_at_the_end() {
-        let (opened, mut log) = child(&brief(None));
+        let (opened, mut log) = child(&brief(Kind::Development), Some("make fast"));
         let id = SessionId::from("k");
-        let asked = |log: &Log| questions(&id, &log.events.iter().collect::<Vec<_>>());
+        let asked = |log: &Log| questions(&id, "a", &log.events.iter().collect::<Vec<_>>());
         let secret = ask("a0", false, Stops::All, FieldKind::Secret);
         let mut permit = ask("a1", false, Stops::All, FieldKind::Switch);
         permit.want = Want::Permit { grants: vec![] };
@@ -523,7 +475,7 @@ mod tests {
         let said = one.content[0].say();
         assert!(
             said.starts_with(
-                "The child k asks, and waits for the answer: Keep the table?\nThe report reads it.\n- Keep: A view.\n- Drop\nIt would choose: Keep\n"
+                "The child a asks, and waits for the answer: Keep the table?\nThe report reads it.\n- Keep: A view.\n- Drop\nIt would choose: Keep\n"
             ),
             "{said}"
         );
@@ -560,18 +512,20 @@ mod tests {
     }
 
     #[test]
-    fn a_child_is_the_kind_that_its_role_or_its_paths_make_it() {
-        let mut one = brief(Some("documentation"));
-        assert_eq!(one.kind(), "documentation");
-        one.role = None;
-        assert_eq!(one.kind(), PLAIN);
+    fn a_child_is_known_by_its_kind_and_to_hooks_by_whether_it_changes_files() {
+        let mut one = brief(Kind::Documentation);
+        assert_eq!((one.agent(), one.plain()), ("documentation", PLAIN));
+        one.kind = None;
+        assert_eq!(one.agent(), PLAIN, "from an older log");
         one.paths.clear();
-        assert_eq!(one.kind(), "Explore");
+        assert_eq!((one.agent(), one.plain()), ("Explore", "Explore"));
+        one.role = Some("tester".into());
+        assert_eq!((one.agent(), one.plain()), ("tester", "tester"));
     }
 
     #[test]
     fn a_reader_is_heard_for_what_it_can_quote() {
-        let (opened, mut log) = child(&brief(Some(READER)));
+        let (opened, mut log) = child(&brief(Kind::Review), None);
         std::fs::write(log.cwd.join("a.rs"), "fn a() {\n    retry();\n}\n").unwrap();
         log.replied(r#"[{"rule":"02.18","file":"a.rs","line":2,"quote":"retry();","why":"It hides the fault."},{"rule":"02.2","file":"a.rs","line":1,"quote":"fn b()","why":"No."}]"#);
         end(&mut log, TurnEnd::Done);

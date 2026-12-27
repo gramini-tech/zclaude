@@ -17,6 +17,7 @@ pub mod event;
 pub mod handoff;
 pub mod ids;
 pub mod journal;
+pub mod list;
 pub mod log;
 pub mod options;
 pub mod order;

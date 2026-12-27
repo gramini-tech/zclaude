@@ -59,6 +59,21 @@ pub enum Read {
     Json(Value),
 }
 
+impl Read {
+    /// What was read; one that is there and cannot be read is logged, and counts as missing.
+    #[must_use]
+    pub fn or_logged(self, name: &str) -> Option<Value> {
+        match self {
+            Self::Json(value) => Some(value),
+            Self::Missing => None,
+            Self::Unreadable(why) => {
+                tracing::warn!(%why, "{name} is unreadable; the defaults are in use");
+                None
+            }
+        }
+    }
+}
+
 /// Read a JSON file without ever failing on its content.
 #[must_use]
 pub fn read_json(path: &Path) -> Read {

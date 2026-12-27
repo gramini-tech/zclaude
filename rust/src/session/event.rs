@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::ask::Ask;
 use super::block::{Block, Unknown};
 use super::ids::{AskId, CallId, ItemId, PileId, RequestId, SessionId};
+use super::list::ListChange;
 
 /// The version of these lines, in every log's first one. It rises only when an old reader would
 /// take a line for something it is not; new kinds and fields do not raise it.
@@ -96,10 +97,7 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         assumed: bool,
     },
-    Listed {
-        item: ItemId,
-        change: ListChange,
-    },
+    Listed(Listed),
     /// To remember; the house makes it a file.
     Noted {
         id: ItemId,
@@ -343,22 +341,17 @@ pub enum Was {
     Lost,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "do", rename_all = "snake_case")]
-pub enum ListChange {
-    Add {
-        text: String,
-        /// A question, which only an answer closes.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        question: bool,
-    },
-    Close {
-        evidence: CallId,
-        level: Level,
-    },
-    Drop {
-        owner_words: String,
-    },
+/// Something said of an item of the list, or of one on the list of a session that works with this one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Listed {
+    pub item: ItemId,
+    pub change: ListChange,
+    /// Who decided it; nobody named: the session itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Author>,
+    /// Of another session's item: the event of its log that this is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<u64>,
 }
 
 /// How far an item's evidence reaches, weakest first.
@@ -441,6 +434,17 @@ impl Fault {
 }
 
 impl Body {
+    /// What the session itself says of one of its items.
+    #[must_use]
+    pub fn listed(item: impl Into<ItemId>, change: ListChange) -> Self {
+        Self::Listed(Listed {
+            item: item.into(),
+            change,
+            by: None,
+            heard: None,
+        })
+    }
+
     /// How the turn that `item` was said in has ended, when this says so. A line that the harness
     /// answered itself has no turn, and is over with its answer.
     #[must_use]
@@ -478,6 +482,7 @@ pub fn calls(parts: &[Part]) -> impl Iterator<Item = &Call> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::list::Added;
     use serde_json::json;
 
     fn event(body: Body) -> Event {
@@ -487,6 +492,20 @@ mod tests {
             ms: Some(5),
             body,
         }
+    }
+
+    fn of_items() -> [Body; 2] {
+        let done = ListChange::Done {
+            evidence: "c".into(),
+            level: Level::Ran,
+        };
+        let heard = Listed {
+            item: "a/i2".into(),
+            change: ListChange::Add(Added::new("x")),
+            by: Some(Author::Harness),
+            heard: Some(7),
+        };
+        [Body::listed("i1", done), Body::Listed(heard)]
     }
 
     fn of_every_kind() -> Vec<Body> {
@@ -556,13 +575,6 @@ mod tests {
                 value: json!("x"),
                 assumed: true,
             },
-            Body::Listed {
-                item: "i".into(),
-                change: ListChange::Close {
-                    evidence: "c".into(),
-                    level: Level::Ran,
-                },
-            },
             Body::Later(Later {
                 id: "l".into(),
                 due_ms: 9,
@@ -593,7 +605,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_one_line_and_comes_back_as_it_went() {
-        for body in of_every_kind() {
+        for body in of_every_kind().into_iter().chain(of_items()) {
             let event = event(body);
             let line = serde_json::to_string(&event).unwrap();
             assert!(!line.contains('\n'));

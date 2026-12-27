@@ -113,7 +113,9 @@ function gridBlock(roles, page) {
 function agentRows(roles, page) {
   const { view } = page;
   const own = roles.ownAgents ?? {};
+  const kinds = new Set((roles.kinds ?? []).map((one) => one.kind));
   return Object.entries(roles.agents)
+    .filter(([agent]) => !kinds.has(agent))
     .toSorted(([a], [b]) => a.localeCompare(b))
     .map(([agent, role]) => {
       const choice = select(
@@ -173,12 +175,49 @@ function addAgentForm(roles, page) {
   );
 }
 
-function agentsBlock(roles, page) {
+/** A choice whose first entry is what cdeck does without one. */
+function choiceOf(label, options, value, isOwn, change) {
+  const usual = isOwn ? "default" : `${value} (default)`;
+  const choice = select([["", usual], ...options.map((one) => [one, one])], isOwn ? value : "");
+  choice.setAttribute("aria-label", label);
+  choice.addEventListener("change", () => change(choice.value || null));
+  return choice;
+}
+
+/** One kind of work: what it is for, whose account does it and at which model it starts. */
+function kindCells(one, roles, page) {
+  const { kind } = one;
+  const role = choiceOf(`${kind} goes to`, roles.roles, one.role, one.ownRole, (value) =>
+    save(page, kind, { agents: { [kind]: value } }, () => `${kind} goes to ${value ?? "its default role"}.`),
+  );
+  const tier = choiceOf(`${kind} starts at`, roles.tiers, one.tier, one.ownTier, (value) =>
+    save(page, kind, { kindTiers: { [kind]: value } }, () => `${kind} starts at ${value ?? "its default model"}.`),
+  );
+  const { error } = page.view;
+  const refused = error?.name === kind ? el("span", { class: "refused", text: error.text }) : null;
+  return [kind, el("span", { class: "muted" }, one.for, refused), role, tier];
+}
+
+function kindsBlock(roles, page) {
   return section(
-    "Subagents",
+    "Kinds of work",
     el("p", {
       class: "muted",
-      text: "Which role each kind of subagent goes to in balance mode. Any other type goes to coding.",
+      text: "Every item on a team's list has a kind. A child that works on one goes to an account of this role, and starts at this model until enough checks are on record to choose a better one.",
+    }),
+    table(
+      ["Kind", "", "Goes to", "Starts at"],
+      (roles.kinds ?? []).map((one) => kindCells(one, roles, page)),
+    ),
+  );
+}
+
+function agentsBlock(roles, page) {
+  return section(
+    "Subagents by name",
+    el("p", {
+      class: "muted",
+      text: "Which role each type of subagent goes to in balance mode, where it has a name of its own. Any other type goes to coding.",
     }),
     table(["Type", "Goes to", ""], agentRows(roles, page)),
     addAgentForm(roles, page),
@@ -238,6 +277,7 @@ export function createRolesPage(actions) {
         view.error?.name === "page" ? notice(view.error.text, "error") : null,
         modeBlock(roles, page),
         gridBlock(roles, page),
+        kindsBlock(roles, page),
         agentsBlock(roles, page),
         chainBlock(roles, page),
       );

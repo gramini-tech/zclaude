@@ -9,8 +9,9 @@ use serde::Serialize;
 use super::account::Account;
 use super::ask::Ask;
 use super::block::say_all;
-use super::event::{Author, Body, Event, Fault, Later, Level, ListChange, Opened, TurnEnd, calls};
+use super::event::{Author, Body, Event, Fault, Later, Opened, TurnEnd, calls};
 use super::ids::{AskId, CallId, ItemId, SessionId};
+use super::list::{Child, List, Owner, Rank, Stage, State as Stands};
 
 /// Before the id of a child, in the key of the fact that says what became of it: its outcome while
 /// it is at work, `false` once it was called off.
@@ -136,7 +137,11 @@ pub struct Now {
     pub title: String,
     pub asks: Vec<Open>,
     pub open: usize,
+    /// The items that were verified.
     pub closed: usize,
+    pub urgent: usize,
+    pub errored: usize,
+    pub late: usize,
     /// The open item that was touched last.
     pub item: Option<String>,
     /// What the team chose without you, newest last.
@@ -170,42 +175,16 @@ pub struct Glance {
     assumed: Vec<Assumed>,
     account: Account,
     room: Option<u64>,
-    list: BTreeMap<ItemId, Item>,
-    touched: Option<ItemId>,
+    list: List,
     laters: BTreeMap<ItemId, Later>,
     /// The wakes that were said and whose turn has not ended, each with how late it came.
     woken: BTreeMap<ItemId, u64>,
-    /// The children it has started, by what each is to bring about.
-    children: BTreeMap<SessionId, Child>,
     fault: Option<Fault>,
     /// Its conversation is being folded up.
     folding: bool,
     closed: bool,
     at_ms: u64,
     seq: u64,
-}
-
-/// A session that this one has started.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Child {
-    pub outcome: String,
-    /// Its answer is still to come.
-    pub at_work: bool,
-}
-
-/// An entry of a session's list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Item {
-    pub text: String,
-    pub question: bool,
-    pub end: Option<ItemEnd>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ItemEnd {
-    Closed { evidence: CallId, level: Level },
-    Dropped { owner_words: String },
 }
 
 /// What a member's brief opens with, ahead of what is to come out of its work.
@@ -254,10 +233,15 @@ impl Glance {
         &self.title
     }
 
-    /// The session's list, in the order its items were added.
+    /// What is to be done, and the sessions that it has started.
     #[must_use]
-    pub fn list(&self) -> &BTreeMap<ItemId, Item> {
+    pub const fn list(&self) -> &List {
         &self.list
+    }
+
+    #[must_use]
+    pub fn into_list(self) -> List {
+        self.list
     }
 
     #[must_use]
@@ -305,24 +289,6 @@ impl Glance {
         &self.woken
     }
 
-    /// The sessions that this one has started.
-    #[must_use]
-    pub fn children(&self) -> &BTreeMap<SessionId, Child> {
-        &self.children
-    }
-
-    fn take_child(&mut self, id: SessionId, value: &serde_json::Value) {
-        if let Some(outcome) = value.get("outcome").and_then(serde_json::Value::as_str) {
-            let child = Child {
-                outcome: outcome.to_owned(),
-                at_work: true,
-            };
-            self.children.insert(id, child);
-        } else if let Some(child) = self.children.get_mut(&id) {
-            child.at_work = false;
-        }
-    }
-
     fn answered(&mut self, id: &AskId, value: &serde_json::Value, assumed: bool) {
         let open = self.asks.remove(id).map(|open| open.ask);
         self.order.retain(|o| o != id);
@@ -334,6 +300,12 @@ impl Glance {
                 value: value.clone(),
             });
         }
+    }
+
+    /// The sessions that this one has started.
+    #[must_use]
+    pub const fn children(&self) -> &BTreeMap<SessionId, Child> {
+        self.list.children()
     }
 
     #[must_use]
@@ -363,34 +335,6 @@ impl Glance {
                 fault: fault.clone(),
             },
             None => State::Idle,
-        }
-    }
-
-    fn list_change(&mut self, id: &ItemId, change: &ListChange) {
-        match change {
-            ListChange::Add { text, question } => {
-                self.list.entry(id.clone()).or_insert_with(|| Item {
-                    text: text.clone(),
-                    question: *question,
-                    end: None,
-                });
-                self.touched = Some(id.clone());
-            }
-            ListChange::Close { evidence, level } => {
-                if let Some(item) = self.list.get_mut(id) {
-                    item.end = Some(ItemEnd::Closed {
-                        evidence: evidence.clone(),
-                        level: *level,
-                    });
-                }
-            }
-            ListChange::Drop { owner_words } => {
-                if let Some(item) = self.list.get_mut(id) {
-                    item.end = Some(ItemEnd::Dropped {
-                        owner_words: owner_words.clone(),
-                    });
-                }
-            }
         }
     }
 }
@@ -423,13 +367,6 @@ impl Reading for Glance {
                     let late = event.at_ms.saturating_sub(later.due_ms);
                     self.woken.insert(id.clone(), late);
                 }
-                // What it asks is no answer: it is still at work.
-                if let Author::Session { session } = by
-                    && id.question_of(session).is_none()
-                    && let Some(child) = self.children.get_mut(session)
-                {
-                    child.at_work = false;
-                }
                 self.said.push(id.clone());
                 self.said_at = event.seq;
             }
@@ -440,11 +377,6 @@ impl Reading for Glance {
             }
             Body::Folded { .. } => self.room = None,
             Body::Told { key, value, .. } if key == ROOM => self.room = value.as_u64(),
-            Body::Told { key, value, .. } => {
-                if let Some(id) = key.strip_prefix(CHILD) {
-                    self.take_child(id.into(), value);
-                }
-            }
             Body::Replied { parts, .. } => {
                 self.running
                     .extend(calls(parts).map(|c| (c.id.clone(), c.name.clone())));
@@ -468,7 +400,6 @@ impl Reading for Glance {
                 assumed,
                 ..
             } => self.answered(ask, value, *assumed),
-            Body::Listed { item, change } => self.list_change(item, change),
             Body::Later(later) => {
                 self.laters.insert(later.id.clone(), later.clone());
             }
@@ -487,10 +418,15 @@ impl Reading for Glance {
             Body::Closed => self.closed = true,
             _ => {}
         }
+        self.list.take(event, !self.said.is_empty());
     }
 
     fn out(&self) -> Now {
-        let open = self.list.values().filter(|i| i.end.is_none()).count();
+        let items = || self.list.items().iter().filter(|i| i.owner != Owner::Team);
+        // As of the last event: what time alone changes is asked of the list itself.
+        let moment = self.list.at(self.at_ms);
+        let late = |item: &&super::list::Item| moment.state(item) == Stands::TimedOut;
+        let is_urgent = |i: &&super::list::Item| i.is_open() && i.add.rank == Rank::URGENT;
         Now {
             state: self.state(),
             title: self.title.clone(),
@@ -499,24 +435,17 @@ impl Reading for Glance {
                 .iter()
                 .filter_map(|id| self.asks.get(id).cloned())
                 .collect(),
-            open,
-            closed: self
-                .list
-                .values()
-                .filter(|i| matches!(i.end, Some(ItemEnd::Closed { .. })))
-                .count(),
-            item: self
-                .touched
-                .as_ref()
-                .and_then(|id| self.list.get(id))
-                .filter(|i| i.end.is_none())
-                .or_else(|| self.list.values().find(|i| i.end.is_none()))
-                .map(|i| i.text.clone()),
+            open: items().filter(|i| i.is_open()).count(),
+            closed: items().filter(|i| i.stage == Stage::Verified).count(),
+            urgent: items().filter(is_urgent).count(),
+            errored: items().filter(|i| i.stage == Stage::Errored).count(),
+            late: items().filter(late).count(),
+            item: self.list.in_hand().map(|i| i.text().to_owned()),
             assumed: self.assumed.clone(),
             last: title_of(&self.account.text()),
             room: self.room,
             wakes_ms: self.laters.values().map(|later| later.due_ms).min(),
-            children: self.children.values().filter(|c| c.at_work).count(),
+            children: self.list.children().values().filter(|c| c.at_work).count(),
             at_ms: self.at_ms,
             seq: self.seq,
         }

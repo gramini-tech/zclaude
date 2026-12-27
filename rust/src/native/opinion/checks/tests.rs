@@ -7,9 +7,10 @@ use super::doubt::from_memory;
 use super::joined::unchecked;
 use super::public::left_out;
 use super::*;
-use crate::session::event::{Level, Touched};
+use crate::session::event::Touched;
 use crate::session::ids::ItemId;
 use crate::session::ids::{CallId, PileId};
+use crate::session::list::ListChange;
 
 /// A call as the loop sees it: judged with the log that does not have its result yet, then
 /// written down.
@@ -95,7 +96,7 @@ fn the_third_failure_with_fixes_between_ends_the_guessing() {
 #[test]
 fn a_test_that_closes_an_item_has_been_seen_red() {
     let close = |log: &mut Log, evidence: &CallId| {
-        let input = json!({ "close": { "item": "i", "evidence": evidence.0 } });
+        let input = json!({ "done": { "item": "i", "evidence": evidence.0 } });
         call(log, "list", input, RunEnd::Ok, "", vec![])
     };
     let mut log = Log::new();
@@ -237,13 +238,12 @@ fn a_script_given_on_the_line_is_not_told_again() {
     let mut log = Log::new();
     let script = format!("cargo test one <<'E'\n{}\nE", "secret line\n".repeat(40));
     log.shell(&script, 1, "");
-    let bodies = red_behind(&log.work());
-    assert_eq!(bodies.len(), 2);
-    assert!(format!("{bodies:?}").len() < 1_200, "{bodies:?}");
-    for body in bodies {
-        log.push(body);
-    }
-    assert_eq!(red_behind(&log.work()), vec![], "it is on the list now");
+    let (item, told) = red_behind(&log.work()).unwrap();
+    let said = format!("{item:?}{told:?}");
+    assert!(said.len() < 1_600, "{said}");
+    log.push(Body::listed("i1", ListChange::Add(item)));
+    log.push(told);
+    assert_eq!(red_behind(&log.work()), None, "it is on the list now");
 }
 
 #[test]
@@ -415,48 +415,14 @@ fn a_check_left_failing_is_named_unless_it_is_on_the_list_or_passed_since() {
         red::left_red(&log.work()),
         ["cargo build", "cargo test a --release"]
     );
-    let bodies = red_behind(&log.work());
-    assert_eq!(
-        bodies.len(),
-        2,
-        "one item for both, and its record: {bodies:?}"
-    );
-    for body in bodies {
-        log.push(body);
-    }
-    assert_eq!(red_behind(&log.work()), vec![], "they are on the list now");
-}
-
-#[test]
-fn an_item_of_this_message_is_closed_or_named_before_the_turn_ends() {
-    let mut log = Log::new();
-    let listed = |log: &mut Log, id: &str, change: ListChange| {
-        log.push(Body::Listed {
-            item: ItemId(id.into()),
-            change,
-        });
-    };
-    let add = |text: &str| ListChange::Add {
-        text: text.into(),
-        question: false,
-    };
-    listed(&mut log, "i1", add("of an earlier message"));
-    log.ended();
-    listed(&mut log, "i2", add("the export"));
-    listed(&mut log, "i3", add("the import"));
-    let close = ListChange::Close {
-        evidence: "c".into(),
-        level: Level::Ran,
-    };
-    listed(&mut log, "i3", close);
-    let note = left_open(&log.work(), "All done.").unwrap();
+    let (item, told) = red_behind(&log.work()).unwrap();
     assert!(
-        note.text.contains("i2: the export")
-            && !note.text.contains("i1")
-            && !note.text.contains("i3"),
-        "{note:?}"
+        item.text.contains("cargo build") && item.text.contains("cargo test a --release"),
+        "one item for both: {item:?}"
     );
-    assert_eq!(left_open(&log.work(), "i2 waits for the key."), None);
+    log.push(Body::listed("i1", ListChange::Add(item)));
+    log.push(told);
+    assert_eq!(red_behind(&log.work()), None, "they are on the list now");
 }
 
 #[test]

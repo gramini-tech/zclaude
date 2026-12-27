@@ -7,6 +7,7 @@ import { clock, lengthText } from "../format.js";
 import { markdown } from "../markdown.js";
 import { blockNode, blocksNodes, fold, unknownText } from "../blocks.js";
 import { answerText, asking, authorText } from "../asks.js";
+import { listedText } from "./list-panel.js";
 
 /** How near the end counts as being there, in pixels. */
 const AT_END = 40;
@@ -137,16 +138,10 @@ function createCall(part, ctx) {
   };
 }
 
-/** The words for a list change. */
-function listedLine({ item, change }, texts) {
-  if (change.do === "add") {
-    texts.set(item, change.text);
-    return line("note", "☐", words(`${change.question ? "open question" : "to do"}: ${change.text}`));
-  }
-  const what = texts.get(item) ?? item;
-  if (change.do === "close") return line("note", "✔", words(`done: ${what} (${change.level})`));
-  if (change.do === "drop") return line("note", "–", words(`dropped: ${what}`));
-  return line("note", "·", words(`${change.do}: ${what}`));
+/** The line of a list change; none where nobody needs to read it. */
+function listedLine(event, texts) {
+  const said = listedText(event, texts);
+  return said && line("note", said[0], words(said[1]));
 }
 
 function faultLine(fault, retry) {

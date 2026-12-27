@@ -15,16 +15,20 @@ use crate::harness::{Live, Models};
 use crate::model::paths::Home;
 use crate::model::testkit::{Answer, Requests, Seen, http_server};
 use crate::native::tools::testkit::held;
-use crate::session::event::{Author, Was};
+use crate::session::block::Block;
+use crate::session::event::{Author, Event, Listed, RunEnd, TurnEnd, Was};
 use crate::session::ids::{ItemId, OrderId, RequestId, SessionId};
-use crate::session::journal::Taken;
+use crate::session::journal::{Journal, Taken};
+use crate::session::list::{Added, How, ListChange};
 use crate::session::log::{self, Writer};
 
 mod commands;
 mod held;
 mod later;
+mod list;
 mod opinion;
 mod plan;
+mod seen;
 mod stall;
 mod task;
 
@@ -33,6 +37,8 @@ const CHECK: &str = r#""tool_choice":{"type":"tool","name":"record_claims"}"#;
 
 /// In the calls that go to the daemon about children.
 const CHILDREN: &str = "/children";
+/// And where work of each kind goes, which this daemon does not know.
+const PLACES: &str = "/places";
 
 /// What the model says next.
 #[derive(Clone)]
@@ -117,6 +123,37 @@ struct Rig {
     orders: u32,
 }
 
+/// Files that are there from the start.
+fn written(dir: &Path, files: &[(&str, &Value)]) {
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text.to_string()).unwrap();
+    }
+}
+
+/// The log of a new session `s`, with what whoever leads it has given it.
+fn logged(home: &Home, work: &Path, brief: Option<(&Brief, Added)>) {
+    let mut opened = log::testkit::opened("s");
+    opened.cwd = work.to_owned();
+    opened.parent = brief.as_ref().map(|_| "p".into());
+    let mut log = Writer::open(home, opened).unwrap();
+    let Some((brief, item)) = brief else {
+        return;
+    };
+    let told = brief.told(item.check().and_then(How::command));
+    log.append(told).unwrap();
+    let given = Body::Listed(Listed {
+        item: "i1".into(),
+        change: ListChange::Add(item),
+        by: Some(Author::Session {
+            session: "p".into(),
+        }),
+        heard: None,
+    });
+    log.append(given).unwrap();
+}
+
 type Script = Mutex<VecDeque<Says>>;
 
 fn replied(request: &Seen, script: &Script, checks: &Script) -> Answer {
@@ -124,6 +161,9 @@ fn replied(request: &Seen, script: &Script, checks: &Script) -> Answer {
         let next = checks.lock().unwrap().pop_front();
         let none = Says::Call("record_claims", json!({ "claims": [] }));
         return stream(&next.unwrap_or(none));
+    }
+    if request.target.contains(PLACES) {
+        return Answer::status(404, "{}");
     }
     if request.target.contains(CHILDREN) {
         return Answer::status(200, "{}");
@@ -151,25 +191,26 @@ impl Rig {
 
     /// The same for a session that the session `p` has started with this brief.
     fn born(files: &[(&str, &Value)], script: Vec<Says>, brief: Option<&Brief>) -> Self {
+        let item = brief.map(|brief| {
+            let item = Added::new(brief.outcome.clone());
+            brief.kind.map_or(item.clone(), |kind| item.of(kind))
+        });
+        Self::born_for(files, script, brief.zip(item))
+    }
+
+    /// The same with the item that is the first of its list.
+    fn born_for(
+        files: &[(&str, &Value)],
+        script: Vec<Says>,
+        brief: Option<(&Brief, Added)>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for (name, text) in files {
-            let path = dir.path().join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text.to_string()).unwrap();
-        }
+        written(dir.path(), files);
         let home = Home::at(dir.path().join("home"));
-        let work = crate::model::spelling::real(dir.path())
-            .unwrap()
-            .join("work");
+        let real = crate::model::spelling::real(dir.path()).unwrap();
+        let work = real.join("work");
         std::fs::create_dir_all(&work).unwrap();
-        let mut opened = log::testkit::opened("s");
-        opened.cwd.clone_from(&work);
-        opened.parent = brief.map(|_| "p".into());
-        let mut log = Writer::open(&home, opened).unwrap();
-        if let Some(brief) = brief {
-            log.append(brief.told()).unwrap();
-        }
-        drop(log);
+        logged(&home, &work, brief);
         let script = Mutex::new(VecDeque::from(script));
         let checks: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let of_claims = Arc::clone(&checks);
@@ -251,19 +292,10 @@ impl Rig {
         running.order(&order).await
     }
 
-    /// Wait until nothing is left to do and `seen` requests were made.
-    async fn quiet(&self, seen: usize) {
-        let until = std::time::Instant::now() + Duration::from_secs(20);
-        loop {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            let is_quiet = self.journal.unanswered().is_empty()
-                && !self.running.as_ref().unwrap().is_busy()
-                && self.seen.lock().unwrap().len() >= seen;
-            if is_quiet {
-                return;
-            }
-            assert!(std::time::Instant::now() < until, "{:#?}", self.bodies());
-        }
+    fn set(&mut self, values: &[(&str, Value)]) {
+        let values = values.iter().cloned();
+        let values = values.map(|(key, value)| (key.to_owned(), value)).collect();
+        self.order(What::Set { values }).unwrap();
     }
 
     async fn say(&mut self, text: &str) {
@@ -271,42 +303,6 @@ impl Rig {
         let content = vec![Block::text(text)];
         self.ordered(What::Say { content }).await.unwrap();
         self.quiet(before + 1).await;
-    }
-
-    fn bodies(&self) -> Vec<Body> {
-        let events = self.journal.events().unwrap();
-        events.into_iter().map(|e| e.body).collect()
-    }
-
-    /// The requests of the conversation as they were sent, without their cache marks.
-    fn requests(&self) -> Vec<String> {
-        let seen = self.seen.lock().unwrap();
-        let plain = |r: &Seen| r.body.replace(window::MARK, "}");
-        let is_ours = |r: &&Seen| !r.body.contains(CHECK) && !r.target.contains(CHILDREN);
-        let ours = seen.iter().filter(is_ours);
-        ours.map(plain).collect()
-    }
-
-    /// The words of the last request's messages.
-    fn last_words(&self) -> String {
-        let request: Value = serde_json::from_str(self.requests().last().unwrap()).unwrap();
-        request["messages"].to_string()
-    }
-
-    fn seq_of(&self, said: &str) -> u64 {
-        let events = self.journal.events().unwrap();
-        let has = |e: &&Event| matches!(&e.body, Body::Said { content, .. } if content == &[Block::text(said)]);
-        events.iter().find(has).unwrap().seq
-    }
-
-    fn end(&self) -> TurnEnd {
-        let ends = self.bodies().into_iter().rev();
-        ends.into_iter()
-            .find_map(|b| match b {
-                Body::Ended { how, .. } => Some(how),
-                _ => None,
-            })
-            .unwrap()
     }
 }
 
@@ -733,10 +729,7 @@ async fn what_a_project_brings_waits_for_a_yes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_mode_can_be_changed_while_it_works() {
     let mut rig = Rig::new(vec![write("a.txt", "one\n"), Says::Words("no")]);
-    let set = |word: &str| What::Set {
-        values: [("mode".to_owned(), json!(word))].into(),
-    };
-    rig.order(set("plan")).unwrap();
+    rig.set(&[("mode", json!("plan"))]);
     rig.say("make a file").await;
     assert!(rig.last_words().contains("plan mode") && !rig.work.join("a.txt").exists());
 }
@@ -781,11 +774,7 @@ async fn the_model_and_its_effort_follow_what_was_set_last() {
     };
     rig.say("one").await;
     assert_eq!(asked(&rig), (json!("T2"), json!({ "effort": "high" })));
-    let values = [("tier", "T1"), ("effort", "max")].map(|(key, word)| (key.into(), json!(word)));
-    rig.order(What::Set {
-        values: values.into(),
-    })
-    .unwrap();
+    rig.set(&[("tier", json!("T1")), ("effort", json!("max"))]);
     rig.say("two").await;
     assert_eq!(asked(&rig), (json!("T1"), json!({ "effort": "max" })));
     // Another worker knows it from the log.

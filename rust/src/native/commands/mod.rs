@@ -123,7 +123,7 @@ impl Line {
 pub enum Left {
     Nothing,
     /// Carry this out, as if a surface had asked for it.
-    Order(What),
+    Order(Box<What>),
     /// It is a prompt like any other.
     Prompt,
 }
@@ -194,7 +194,7 @@ impl Commands {
             Does::Rename => rename(&at, line)?,
             Does::Compact => {
                 at.say(line, "The conversation is being folded up.");
-                return Ok(Left::Order(What::Compact));
+                return Ok(Left::Order(Box::new(What::Compact)));
             }
             Does::Set(key) => return settings::set(&at, line, key).await,
             Does::Goal => return set_goal(&at, line).await,
