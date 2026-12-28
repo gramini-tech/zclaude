@@ -70,7 +70,7 @@ export function lengthText(ms) {
   const seconds = Math.round(Number(ms) / 1000);
   if (Number.isNaN(seconds) || seconds <= 0) return `${Math.round(Number(ms) || 0)} ms`;
   if (seconds < 60) return `${seconds} s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} m ${seconds % 60} s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} m${seconds % 60 ? ` ${seconds % 60} s` : ""}`;
   const hours = Math.floor(seconds / 3600);
   if (hours < 48) return `${hours} h ${Math.floor((seconds % 3600) / 60)} m`;
   return `${Math.floor(hours / 24)} d ${hours % 24} h`;

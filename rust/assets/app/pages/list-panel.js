@@ -42,7 +42,7 @@ export function rowCells(row, now) {
     row.kind ?? "",
     el("span", {}, state, why, said),
     agoText(row.since_ms, now),
-    timeText(row),
+    el("span", { class: "nowrap", text: timeText(row) }),
     row.owner ?? "lead",
     row.check ?? "",
   ];

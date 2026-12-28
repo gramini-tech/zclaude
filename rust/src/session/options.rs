@@ -61,7 +61,12 @@ pub fn fields() -> Vec<Field> {
             "How strong. In the middle of a session the next request reads the conversation anew.",
             Tier::ALL
                 .iter()
-                .map(|tier| choice(tier.as_str(), tier.describe()))
+                .map(|tier| {
+                    choice(
+                        tier.as_str(),
+                        tier.claude_family().unwrap_or_default().to_owned(),
+                    )
+                })
                 .collect(),
         ),
         one(

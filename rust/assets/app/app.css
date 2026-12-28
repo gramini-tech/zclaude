@@ -691,6 +691,10 @@ h2 {
   display: none !important;
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .small {
   font-size: 12px;
 }
