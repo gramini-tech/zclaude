@@ -453,6 +453,21 @@ fn a_child_whose_evidence_is_weak_hears_that_its_answer_will_do() {
 }
 
 #[test]
+fn a_finding_is_shown_by_where_it_was_read() {
+    let (_dir, mut cx) = cx();
+    let mut added = Added::new("which versions are maintained").of(Kind::Research);
+    added.check = Some(How::Look);
+    led(&mut cx, added);
+    list(&cx, &json!({"start": "i1"}));
+    let sources = "example.org/versions says so, read today";
+    let out = done(&cx, "i1", sources);
+    says(&out, false, &["No command"]);
+    let web = json!({"url": "https://example.org/versions"});
+    ran(&cx, ("w", "web", web), true, &[], "");
+    says(&done(&cx, "i1", sources), true, &["i1", "complete"]);
+}
+
+#[test]
 fn what_only_the_user_can_show_is_done_with_their_words() {
     let (_dir, cx) = cx();
     said(&cx, "Do nothing before I say go. Then print it.");

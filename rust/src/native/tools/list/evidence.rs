@@ -136,6 +136,18 @@ fn against(work: &Work<'_>, at: usize, step: &Step<'_>) -> Option<String> {
     })
 }
 
+/// The last look at something after event `since`: what shows a finding is where it was read, and
+/// the words beside it say so.
+#[must_use]
+pub fn read_after(work: &Work<'_>, since: u64) -> Option<(CallId, Level)> {
+    let mut steps = work.steps().iter().rev();
+    let last = steps.find(|step| {
+        let has_read = matches!(step.name, "look" | "shell" | "web" | "more");
+        step.seq > since && has_read && *step.how == RunEnd::Ok
+    });
+    last.map(|step| (step.id.clone(), Level::Observed))
+}
+
 /// The call `evidence` names, and the level it shows. The error says what is missing.
 pub fn shown_by(work: &Work<'_>, evidence: &str) -> Result<(CallId, Level), String> {
     let steps = work.steps();

@@ -1,6 +1,6 @@
 //! That an item is done, with what shows it.
 
-use super::evidence::{answered, shown_by, word};
+use super::evidence::{answered, read_after, shown_by, word};
 use super::input::Claim;
 use super::quote::said_after;
 use super::{LIMIT, Said, item_of, judged, line_of};
@@ -112,6 +112,11 @@ async fn by_evidence(item: &Item, evidence: Option<String>, cx: &Cx) -> Result<P
     })
 }
 
+/// Whether its result is what was found, and no change to anything.
+fn is_finding(item: &Item) -> bool {
+    item.add.kind.is_some_and(|kind| !kind.changes_files())
+}
+
 /// The call or the words that show an item, and how much they show.
 fn shown_for(cx: &Cx, item: &Item, evidence: &str) -> Result<(CallId, Level), String> {
     let parent = cx.journal.opened().parent.clone();
@@ -120,7 +125,8 @@ fn shown_for(cx: &Cx, item: &Item, evidence: &str) -> Result<(CallId, Level), St
             return answered(work, &item.id);
         }
         let Some(quote) = evidence.strip_prefix(USER) else {
-            return shown_by(work, evidence);
+            let found = is_finding(item).then(|| read_after(work, item.begun));
+            return shown_by(work, evidence).or_else(|why| found.flatten().ok_or(why));
         };
         // What was said before it was on the list asked for it, and shows nothing.
         said_after(work, parent.as_ref(), quote, item.added)
