@@ -33,6 +33,7 @@ The program, its folder, its variables, its services and its extension are calle
 - A check that Native ran into `| tail` or `| grep` and that passed is not run again before the turn ends. One that takes 18 minutes had been.
 - A check that is stopped at its 15 minutes is no longer called failed: Native is told that nobody knows whether it passes, and to make it faster.
 - `check; echo done` no longer shows that an item is done, and neither does a search as the check that finds nothing.
+- `cdeck self install` adds no second PATH line to a shell profile that has the one of the shims.
 - A link or a path under your home directory that was synced from Windows points to the same place on the other machines. It had arrived there
   as `C:\Users\…`, so a skill that is linked from another folder was gone on every one of them.
 - Research, exploration, planning and review are done with what was read and where, in words; they no longer need a command as evidence.

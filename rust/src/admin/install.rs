@@ -145,21 +145,7 @@ fn place_binary(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result
         return Ok(done);
     }
     match profile_for(env, os) {
-        Some(profile) => {
-            let existing = fs::read_to_string(&profile).unwrap_or_default();
-            if !existing.contains(PATH_MARK) {
-                // The line goes on a line of its own and adds nothing else, so removing it
-                // gives the file back as it was.
-                let line = format!("export PATH=\"{}:$PATH\" {PATH_MARK}\n", dir.display());
-                let mut text = existing;
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                text.push_str(&line);
-                write_keeping_mode(&profile, &text)?;
-                done.profile = Some(profile);
-            }
-        }
+        Some(profile) => done.profile = add_path_line(&profile, &dir)?.then_some(profile),
         None => {
             done.note = Some(format!(
                 "Add {} to your PATH (fish: fish_add_path {}).",
@@ -169,6 +155,24 @@ fn place_binary(exe: &Path, home: &Home, env: &Env, os: &str) -> std::io::Result
         }
     }
     Ok(done)
+}
+
+/// Put `dir` on PATH in a shell profile; whether a line was needed. The shims' own line names the
+/// same directory, so one of the two is enough.
+fn add_path_line(profile: &Path, dir: &Path) -> std::io::Result<bool> {
+    let mut text = fs::read_to_string(profile).unwrap_or_default();
+    if text.contains(PATH_MARK) || text.contains(crate::launch::shims::RC_MARKER) {
+        return Ok(false);
+    }
+    // The line goes on a line of its own and adds nothing else, so removing it
+    // gives the file back as it was.
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let line = format!("export PATH=\"{}:$PATH\" {PATH_MARK}\n", dir.display());
+    text.push_str(&line);
+    write_keeping_mode(profile, &text)?;
+    Ok(true)
 }
 
 /// Write a shell profile in place, keeping its mode.
@@ -301,6 +305,18 @@ mod tests {
         );
         assert_eq!(remove_traces(&w.home, &env).profiles, vec![rc.clone()]);
         assert_eq!(fs::read_to_string(&rc).unwrap().trim(), "export A=1");
+    }
+
+    #[test]
+    fn a_profile_with_the_line_of_the_shims_gets_no_second_one() {
+        let w = world();
+        let env = env_of(&w.user, "/usr/bin", "/bin/zsh");
+        let rc = w.user.join(".zshrc");
+        let line = format!("export PATH=x {}\n", crate::launch::shims::RC_MARKER);
+        fs::write(&rc, &line).unwrap();
+        let done = install_self(&w.exe, &w.home, &env, "macos").unwrap();
+        assert!(done.profile.is_none());
+        assert_eq!(fs::read_to_string(&rc).unwrap(), line);
     }
 
     #[test]

@@ -248,8 +248,7 @@ src/admin/flow_tests.rs DUPLICATE similar  in an_update_downloads_verifies_runs_
 src/admin/install.rs VIOLATION logic + calls  in install_self
 src/admin/install.rs VIOLATION logic + calls  in place_binary
 src/admin/install.rs VIOLATION logic + calls  in remove_traces
-src/admin/install.rs place_binary: abc = 45.3
-src/admin/install.rs place_binary: halstead.effort = 74590.6
+src/admin/install.rs place_binary: halstead.effort = 60927.4
 src/admin/install.rs place_binary: nexits = 7.0
 src/admin/layout.rs REPEATED_MATCH Self
 src/admin/release.rs Source::download: abc = 42.7
