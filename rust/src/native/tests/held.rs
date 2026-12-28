@@ -325,7 +325,7 @@ async fn a_session_of_its_own_keeps_its_window_and_is_told_to_doubt_its_reading(
     let requests = rig.requests();
     let last = &requests[3];
     assert!(last.contains("This is attempt 2 at i1"));
-    assert!(last.contains(r#""role":"assistant""#) && !last.contains("output_config"));
+    assert!(last.contains(r#""role":"assistant""#) && last.contains(r#""effort":"medium""#));
     assert!(requests[2].contains("development: Build what is asked"));
     assert_eq!((requests.len(), rig.end()), (5, TurnEnd::Done));
 }

@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::effort::Effort;
 use super::roles::Role;
 use super::tiers::Tier;
 
@@ -203,6 +204,16 @@ impl Kind {
     #[must_use]
     pub const fn starts_at(self) -> Tier {
         self.row().starts_at
+    }
+
+    /// How hard it is thought about where nobody says: what others build on, or rely on as the
+    /// verdict, more than the rest.
+    #[must_use]
+    pub const fn thinks(self) -> Option<Effort> {
+        match self.starts_at() {
+            Tier::T1 | Tier::T2 => Some(Effort::High),
+            _ => None,
+        }
     }
 
     #[must_use]

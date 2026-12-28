@@ -108,12 +108,13 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   machine itself. Without it, the project's box where it has one
       --profile <name>          the account it is to use first
       --tier T                  how strong a model it works with (T1 to T5; default T2)
-      --effort E                how hard the model thinks: low, medium, high, xhigh or max. Without
-                                  it, the `effortLevel` of your Claude Code settings
+      --effort E                how hard it thinks: low, medium, high, xhigh or max. Without it, the
+                                  `effortLevel` of your Claude Code settings; without that, native
+                                  thinks high at T1 and T2 about what to build and whether it is right
       --mode M                  how much it may do unasked: plan, ask, edits, auto or bypass
-      --finish T                a weaker model that takes over once a test has run on what was
-                                  changed. It gives the work back when repairs do not help
-      --finish-effort E         how hard that one thinks; without it, as hard as the first
+      --writer-effort E         how hard native thinks while it writes what it has decided; without
+                                  it, medium. As much as --effort: no difference is made
+      --writer T                a weaker model that does the writing
       --within T                how long it may take: 90m, 8h. It is told how much is left, and
                                   leaves what works before the end
       --json                    every event of the session as a line of JSON

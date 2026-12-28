@@ -184,11 +184,11 @@ A status is what an agent says of itself, so it moves no item to another stage. 
 ## How much time and thought
 
 A lead says with an item, or as it starts a child, how hard that is to think (`effort`) and about how long it may take (`within`). The child is
-told both. Neither is a limit, and running past it never makes an item done. Without a word the child thinks as your settings say, or as its model
-does by itself.
+told both. Neither is a limit, and running past it never makes an item done. Without a word a child that plans, reviews, analyses or settles what is wanted
+(each kind that starts at T2) thinks at high: others build on what it says. Any other thinks as your settings say, or as its model does by itself.
 
-Effort belongs to a conversation: when it changes, the provider may have to store the whole window anew. So a child never thinks less hard than
-before in the same window, and a session that nobody leads keeps the effort that you set.
+When the effort changes, a provider may have to store the whole window anew; not every model does. So a child never thinks less hard than before in the same window.
+A session that nobody leads decides and judges at one effort and writes at another: "To decide, to write and to judge" in [harness.md](harness.md).
 
 When there is more in an item than its brief says:
 

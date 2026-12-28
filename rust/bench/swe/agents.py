@@ -86,12 +86,12 @@ def made_up(into: Path, exact: list[str]) -> None:
 
 class Native(BaseInstalledAgent):
     def __init__(
-        self, *args, effort: str = "high", finish: str | None = None, finish_effort: str | None = None, **more
+        self, *args, effort: str = "high", writer: str | None = None, writer_effort: str | None = None, **more
     ):
         self._effort = effort
-        # The exact weaker model that the work is handed over to, and how hard it thinks.
-        self._finish = finish
-        self._finish_effort = finish_effort
+        # The exact weaker model that writes, where it is another, and how hard is thought meanwhile.
+        self._writer = writer
+        self._writer_effort = writer_effort
         super().__init__(*args, **more)
 
     @staticmethod
@@ -104,11 +104,11 @@ class Native(BaseInstalledAgent):
 
     @property
     def _exact(self) -> list[str]:
-        return [model for model in (self.model, self._finish) if model]
+        return [model for model in (self.model, self._writer) if model]
 
     def _told(self) -> str:
-        settings = {"effort": self._effort, "finish-effort": self._finish_effort}
-        settings["finish"] = self._finish and TIERS[family(self._finish)]
+        settings = {"effort": self._effort, "writer-effort": self._writer_effort}
+        settings["writer"] = self._writer and TIERS[family(self._writer)]
         return " ".join(f"--{name} {value}" for name, value in settings.items() if value)
 
     def get_version_command(self) -> str | None:

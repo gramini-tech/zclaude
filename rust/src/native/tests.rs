@@ -183,6 +183,15 @@ fn replied(request: &Seen, script: &Script, checks: &Script) -> Answer {
     stream(&next.unwrap_or(Says::Words("done")))
 }
 
+/// Most tests are about something else than who writes, too: at medium effort nobody else does.
+fn decides_and_writes_at_once(dir: &Path) {
+    let settings = dir.join("claude/settings.json");
+    if !settings.exists() {
+        std::fs::create_dir_all(dir.join("claude")).unwrap();
+        std::fs::write(settings, "{\"effortLevel\":\"medium\"}").unwrap();
+    }
+}
+
 impl Rig {
     /// A session whose model says `script`, and "done" once that is over.
     fn new(script: Vec<Says>) -> Self {
@@ -220,6 +229,7 @@ impl Rig {
         let kept = boot::Places::of(&work, &home, &Env::default()).kept();
         std::fs::create_dir_all(&kept).unwrap();
         std::fs::write(kept.join("guard.toml"), "disable = [\"product\"]\n").unwrap();
+        decides_and_writes_at_once(dir.path());
         logged(&home, &work, brief);
         let script = Mutex::new(VecDeque::from(script));
         let checks: Arc<Mutex<VecDeque<Says>>> = Arc::default();

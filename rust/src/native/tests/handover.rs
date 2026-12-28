@@ -23,9 +23,19 @@ fn edit(text: &str) -> Says {
     write("a.txt", text)
 }
 
-/// A session with one test that passes and one that fails, and `finish` as the tier that finishes.
-fn rig(script: Vec<Says>, finish: &str) -> Rig {
-    let mut rig = Rig::new(script);
+/// The effort of each request.
+fn efforts(rig: &Rig) -> Vec<Value> {
+    let requests = rig.requests();
+    let effort = |body: &String| {
+        let request: Value = serde_json::from_str(body).unwrap();
+        request["output_config"]["effort"].clone()
+    };
+    requests.iter().map(effort).collect()
+}
+
+/// A session of a person who has set nothing, with one test that passes and one that fails.
+fn rig(script: Vec<Says>) -> Rig {
+    let rig = Rig::with(&[("claude/settings.json", &json!({}))], script);
     for (name, code) in [("good", 0), ("bad", 1)] {
         let folder = rig.work.join(name);
         std::fs::create_dir_all(&folder).unwrap();
@@ -33,66 +43,88 @@ fn rig(script: Vec<Says>, finish: &str) -> Rig {
         std::fs::write(&script, format!("#!/bin/sh\nexit {code}\n")).unwrap();
         std::fs::set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
     }
-    rig.set(&[("finish", json!(finish))]);
     rig
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_weaker_model_finishes_and_each_message_begins_with_the_first() {
+async fn it_is_decided_and_judged_at_high_effort_and_written_at_medium() {
     let script = vec![
         check("good"),
         edit("one\n"),
-        check("bad"),
-        edit("two\n"),
-        check("bad"),
-        edit("three\n"),
-        check("bad"),
-        edit("four\n"),
-        check("bad"),
         check("good"),
         Says::Words("Done."),
-        Says::Words("It is."),
+        Says::Words("It is right."),
+        Says::Words("Yes."),
     ];
-    let mut rig = rig(script, "T3");
+    let mut rig = rig(script);
     rig.say("change it").await;
-    assert_eq!(tiers(&rig)[..3], ["T2"; 3]);
-    assert_eq!(tiers(&rig)[3..9], ["T3"; 6]);
-    assert_eq!(tiers(&rig)[9..], ["T2"; 2], "given back");
-    let before = tiers(&rig).len();
-    rig.say("is it changed?").await;
-    assert_eq!(tiers(&rig)[before..], ["T2"]);
+    assert_eq!(efforts(&rig), ["high", "high", "medium", "medium", "high"]);
+    assert!(tiers(&rig).iter().all(|tier| tier == "T2"));
     let requests = rig.requests();
-    assert!(!requests.iter().any(|body| body.contains("finisher")));
+    assert!(requests[4].contains("now it is judged") && !requests[3].contains("now it is judged"));
+    rig.say("is it changed?").await;
+    assert_eq!(
+        efforts(&rig)[5..],
+        ["high"],
+        "nothing is written for a question"
+    );
+    assert!(!rig.requests()[5].contains("\"writer\""));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn whoever_finishes_thinks_as_hard_as_it_is_set_to_and_nobody_else_does() {
-    for (own, expected) in [
-        (Some("high"), ["low", "low", "high"]),
-        (None, ["low", "low", "low"]),
-    ] {
-        let script = vec![edit("one\n"), check("good"), Says::Words("Done.")];
-        let mut rig = rig(script, "T3");
-        let own = own.map(|effort| ("finish_effort", json!(effort)));
-        let set: Vec<_> = [("effort", json!("low"))].into_iter().chain(own).collect();
-        rig.set(&set);
-        rig.say("change it").await;
-        let requests = rig.requests();
-        let efforts = requests.iter().map(|body| {
-            let request: Value = serde_json::from_str(body).unwrap();
-            request["output_config"]["effort"].clone()
-        });
-        assert_eq!(efforts.take(3).collect::<Vec<_>>(), expected);
+async fn what_product_settles_is_decided_before_the_first_change() {
+    let frame = "Outcome: a. Scope: b. Success: c. Stories: d. Journeys: e. Approach: f.";
+    let item = json!({ "text": "Settle it", "kind": "product", "evidence": frame });
+    let script = vec![
+        Says::Call("list", json!({ "add": [item] })),
+        edit("one\n"),
+        Says::Words("Done."),
+        Says::Words("It is right."),
+    ];
+    let mut rig = rig(script);
+    rig.say("change it").await;
+    assert_eq!(efforts(&rig), ["high", "medium", "medium", "high"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_three_repairs_that_do_not_help_the_first_one_goes_on() {
+    let mut script = Vec::new();
+    for text in ["one\n", "two\n", "three\n", "four\n"] {
+        script.extend([edit(text), check("bad")]);
     }
+    script.extend([edit("five\n"), check("good"), Says::Words("Done.")]);
+    let mut rig = rig(script);
+    rig.say("change it").await;
+    let (high, medium) = (json!("high"), json!("medium"));
+    let expected = [vec![high.clone()], vec![medium; 7], vec![high; 3]].concat();
+    assert_eq!(efforts(&rig), expected, "and it ends the request itself");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_a_weaker_model_finishes() {
-    for finish in ["T1", "T2"] {
-        let script = vec![edit("one\n"), check("good"), Says::Words("Done.")];
-        let mut rig = rig(script, finish);
+async fn who_writes_is_set_and_never_stronger_than_who_decides() {
+    let at = |tier: &str, effort: &str| (tier.to_owned(), json!(effort));
+    let first = || at("T2", "high");
+    for (set, writer) in [
+        (vec![("writer_effort", "low")], at("T2", "low")),
+        (vec![("writer", "T3")], at("T3", "high")),
+        (
+            vec![("writer", "T3"), ("writer_effort", "max")],
+            at("T3", "max"),
+        ),
+        (vec![("writer", "T1")], first()),
+        (vec![("writer_effort", "high")], first()),
+        (vec![("effort", "low")], at("T2", "low")),
+    ] {
+        let mut rig = rig(vec![
+            edit("one\n"),
+            Says::Words("Done."),
+            Says::Words("Yes."),
+        ]);
+        let values: Vec<_> = set.iter().map(|(key, word)| (*key, json!(word))).collect();
+        rig.set(&values);
         rig.say("change it").await;
-        assert!(tiers(&rig).iter().all(|tier| tier == "T2"), "{finish}");
+        let second = (tiers(&rig)[1].clone(), efforts(&rig)[1].clone());
+        assert_eq!(second, writer, "{set:?}");
     }
 }
 

@@ -103,12 +103,13 @@ impl Child {
     fn item(&self, kind: Kind, next: Option<Added>) -> Result<Added, String> {
         let next = next.unwrap_or_default();
         let check = self.check.as_deref().and_then(How::parse);
+        let effort = effort_of(self.effort.as_deref())?;
         Ok(Added {
             text: self.outcome.trim().to_owned(),
             kind: Some(kind),
             check: check.or(next.check),
             within_min: self.within.filter(|within| *within > 0).or(next.within_min),
-            effort: effort_of(self.effort.as_deref())?.or(next.effort),
+            effort: effort.or(next.effort).or(kind.thinks()),
             ..next
         })
     }
@@ -211,4 +212,31 @@ fn written_for(name: &str, cx: &Cx) -> Result<String, String> {
 fn emergency(cx: &Cx) -> Option<ItemId> {
     let urgent = |list: &List| Some(list.at(now_ms()).emergency()?.id.clone());
     cx.journal.list(urgent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::effort::Effort;
+
+    #[test]
+    fn a_child_that_judges_thinks_hard_unless_its_lead_says_how_hard() {
+        let given = json!({ "outcome": "a", "evidence": "b", "brief": "c", "paths": [] });
+        let quiet: Child = serde_json::from_value(given.clone()).unwrap();
+        let mut named = given;
+        named["effort"] = json!("low");
+        let named: Child = serde_json::from_value(named).unwrap();
+        let effort = |child: &Child, kind| child.item(kind, None).unwrap().effort;
+        for kind in [Kind::Product, Kind::Planning, Kind::Review, Kind::Analysis] {
+            assert_eq!(effort(&quiet, kind), Some(Effort::High), "{kind}");
+            assert_eq!(effort(&named, kind), Some(Effort::Low), "{kind}");
+        }
+        assert_eq!(effort(&quiet, Kind::Development), None);
+        let of_item = Added {
+            effort: Some(Effort::Medium),
+            ..Added::default()
+        };
+        let next = quiet.item(Kind::Review, Some(of_item)).unwrap();
+        assert_eq!(next.effort, Some(Effort::Medium), "as the item has it");
+    }
 }

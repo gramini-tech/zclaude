@@ -58,8 +58,8 @@ impl Loop {
         ))
     }
 
-    /// A child thinks as hard as what it has in hand says, and not less than before: with every change
-    /// its whole conversation is read anew.
+    /// A child thinks as hard as what it has in hand says, and not less than before: some
+    /// models store the whole conversation anew with every change.
     fn thinks_harder(&self) -> Result<(), LogError> {
         let wanted = self.journal.list(|list| {
             let queue = list.at(now_ms()).queue();

@@ -13,6 +13,9 @@ use crate::session::list::{Added, List as Items, missing};
 /// The same for a strong model.
 pub const RULE_LIGHT: &str = "Each new problem goes to product first: in the reply with your first change, `add` an item of kind product whose `evidence` has `Outcome:`, `Scope:`, `Success:`, `Stories:`, `Journeys:` and `Approach:`, a few words each. A question that changes nothing needs none.";
 
+/// The same where what is decided is then written with less thought.
+pub const RULE_DECIDES: &str = "Each new problem goes to product first: before anything is changed, and once you have read enough to decide all of it, `add` an item of kind product whose `evidence` has `Outcome:`, `Scope:`, `Success:`, `Stories:` and `Journeys:`, a few words each, and `Approach:`. The code is then written with less thought than you have now, from what stands in this conversation. So `Approach:` names each file with what changes in it, each name and signature that somebody outside would use, and what is easy to get wrong. When it is written, all of it is judged against the request. A question that changes nothing needs none.";
+
 /// How it is done, told once a window.
 pub const RULE: &str = "Each new problem goes to product first, however small. In the reply with your first step, `add` an item of kind product whose `evidence` has `Outcome:`, `Scope:` (what is in, what is out), `Success:` (how one sees from outside that it is solved), `Stories:` (who wants what, and why), `Journeys:` (each step they take, also where it goes wrong) and `Approach:`. A few words each are enough for one small story. All that is built waits for it. A question that changes nothing needs none.";
 

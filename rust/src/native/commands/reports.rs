@@ -150,7 +150,13 @@ pub fn status(at: &At, _: &str) -> Shown {
             format!("{} {}", opened.harness, env!("CARGO_PKG_VERSION")),
         ),
         ("model", or(chosen.tier, turn::TIER)),
-        ("effort", or(chosen.effort, "as the settings have it")),
+        (
+            "effort",
+            or(
+                chosen.effort,
+                "as the settings have it, else as the work asks",
+            ),
+        ),
         ("mode", at.cx.gate.mode().word().to_owned()),
         (
             "account",
@@ -159,11 +165,15 @@ pub fn status(at: &At, _: &str) -> Shown {
         ("folder", opened.cwd.display().to_string()),
         ("machine", opened.machine.clone()),
     ];
-    if let Some(tier) = chosen.finish {
-        let effort = chosen
-            .finish_effort
-            .map(|effort| format!(", {effort} effort"));
-        rows.push(("finished by", tier + &effort.unwrap_or_default()));
+    let own = [
+        chosen.writer,
+        chosen
+            .writer_effort
+            .map(|effort| format!("{effort} effort")),
+    ];
+    let own: Vec<String> = own.into_iter().flatten().collect();
+    if !own.is_empty() {
+        rows.push(("written with", own.join(", ")));
     }
     if let Some(image) = &opened.image {
         rows.push(("container", image.clone()));

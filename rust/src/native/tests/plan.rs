@@ -334,7 +334,10 @@ async fn a_program_is_started_again_for_another_model_or_effort() {
     say(&mut rig, "go").await;
     say(&mut rig, "on").await;
     let args = lines(&rig, "args");
-    assert!(args.len() == 1 && !args[0].contains("--effort"), "{args:?}");
+    assert!(
+        args.len() == 1 && args[0].contains("--effort medium"),
+        "{args:?}"
+    );
     rig.set(&[("tier", json!("T1")), ("effort", json!("low"))]);
     say(&mut rig, "and on").await;
     let args = lines(&rig, "args");

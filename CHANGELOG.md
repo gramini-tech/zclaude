@@ -36,15 +36,14 @@ The program, its folder, its variables, its services and its extension are calle
 - `opus`, `sonnet`, `haiku` and `fable` mean the newest model of that name in cdeck's catalogue, in every session on a Claude plan. Claude Code
   takes the word for the newest one that its own version knows, so a machine with an older program worked with an older model and nobody was told.
   A model that you name in `ANTHROPIC_DEFAULT_OPUS_MODEL` or its like stays.
-- `--finish-effort E` sets how hard the model that finishes thinks. It had thought as hard as the first one is set to, which is little for a weaker model.
 - The tag behind a field of a Go struct is no longer called a value that wants a name. The language allows none there, and a benchmark run that did as
   it was told moved the field into a type of its own, which broke whoever builds the struct.
 - Fewer refusals, which cost a reply each and 7% of the price of eleven benchmark runs. The check of an item may be the whole suite, since it runs
   when the item is done. A suite whose last run took under a minute may run again. A named package of a Go module is not every test there is. A commit
   that was held for something that may have its reason goes through when it is made again, as the message had always said.
-- `--finish T` lets a weaker model finish a request, after the first test that runs on what was changed. It gives the work back when a test still fails
-  after three repairs or the turn would end short. Nothing is set by default: nobody has measured yet what it saves. It first waited for a test that
-  passes, which never came in a project with a failing test of its own, and came late elsewhere.
+- Native decides and judges at high effort and writes at medium, in one conversation, in a session at T1 or T2 where neither you nor your settings say
+  how hard to think. `--writer-effort E` sets how hard it thinks while it writes, `--writer T` lets a weaker model do the writing. After three repairs that
+  leave a test failing the first one goes on. A child that plans, reviews, analyses or settles what is wanted thinks at high where its lead names no effort.
 - Native puts new behaviour where today's callers already call it, and its tests into the project's test file for that code. Two benchmark runs had failed
   only because a new test file of theirs used the same names as the grader's, and others because they wrote a new class beside the one in use.
 - Two scripts of the same name in two folders are two checks. `b/test.sh` was not run where `a/test.sh` had just passed.

@@ -46,7 +46,8 @@ impl Loop {
         mind: &mut Mind,
         cancel: &Cancel,
     ) -> Result<bool, LogError> {
-        let is_back = self.is_not_done(&mut mind.track).await?
+        let is_back = self.judges()?
+            || self.is_not_done(&mut mind.track).await?
             || (!self.cx.past.is_off() && self.leaves_open(words, mind).await?)
             || self.falls_short(words, mind, cancel).await?;
         self.goes_on_or_leaves(is_back, words).await?;
