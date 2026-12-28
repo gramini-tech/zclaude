@@ -18,6 +18,7 @@ use super::boot::{Boot, Places};
 use super::gate::mark;
 use super::gate::mode::Mode;
 use super::gate::word::PLANS;
+use super::guide::Guide;
 use super::model::Served;
 use super::opinion::gates;
 use super::tools::{Cx, shown_path};
@@ -41,6 +42,8 @@ const COUNT_LIMIT: Duration = Duration::from_secs(1);
 pub struct Here<'a> {
     pub boot: &'a Boot,
     pub cx: &'a Cx,
+    /// How much the model is told of how to go about its work.
+    pub guide: Guide,
     pub served: Option<&'a Served>,
     /// How much of the window is used, in percent.
     pub used: Option<u64>,
@@ -729,6 +732,7 @@ mod tests {
             let here = Here {
                 boot: &self.boot,
                 cx: &self.cx,
+                guide: Guide::Full,
                 served: None,
                 used: self.used,
                 within: None,

@@ -59,7 +59,7 @@ The starting model holds until enough checks of that kind are on record; then th
 cost to a passed check. No child starts above its lead.
 
 Whoever begins an item of a kind is told in a few sentences how such work is done well, once for each kind and window: a child in its first
-words, a lead with its next request. The texts are in `rust/assets/prompt/kinds.md`. They stand beside the work, so what is stored of the
+words, a lead with its next request. A lead at T1 or T2 is not told: it knows (see "How much Native tells a model" in `harness.md`). The texts are in `rust/assets/prompt/kinds.md`. They stand beside the work, so what is stored of the
 system text stays the same for every session.
 
 ## Product goes first

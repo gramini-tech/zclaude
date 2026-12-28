@@ -26,6 +26,14 @@ The program, its folder, its variables, its services and its extension are calle
 - The check of a final message's claims is asked of a model only where something in the turn was not shown by a command.
 - A child whose worker hangs is idle after 10 minutes also where it had not begun yet, or hangs with a command open; its worker says every
   20 seconds that a command runs, so a long build is not taken for that. One that waits for what nobody works at is idle too, and its lead is told once.
+- Native tells a strong model less. A session at T1 or T2 gets the tools, the user's rules and what to do where a request can be read in two ways; how to
+  go about the work, the demand to list every point and the reminders are for T3 and below. In 56 benchmark runs with one strong model, Native had
+  thought in 47% of its replies and twice as long as a plain loop with the same model, which thought in 32%.
+- `--finish T` lets a weaker model finish a request, after the first test that passes on what was changed. It gives the work back when two tests in a row
+  fail or the turn would end short. Nothing is set by default: nobody has measured yet what it saves.
+- Native puts new behaviour where today's callers already call it, and its tests into the project's test file for that code. Two benchmark runs had failed
+  only because a new test file of theirs used the same names as the grader's, and others because they wrote a new class beside the one in use.
+- Two scripts of the same name in two folders are two checks. `b/test.sh` was not run where `a/test.sh` had just passed.
 - A turn of Native ends sooner. Two questions at its end are gone: which points of the request no item quotes, and which cases no check has
   tried. In twelve benchmark runs, graded as their code stood at the first "done" and again at the end, neither turned a failure into a pass.
 - A check that still fails when the turn would end is no longer put on the list. A small model looks whether the last message says that it fails,

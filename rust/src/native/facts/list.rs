@@ -42,7 +42,10 @@ pub fn told(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
     if let Some(item) = hand {
         all.extend(hand::told(&item, told, here));
         all.extend(late(&item, told));
-        all.extend(unsaid(&item, unsaid_min, told));
+        // Nobody reads the status of a strong model that works alone, but whoever leads it does.
+        if !here.guide.is_light() || here.cx.journal.opened().parent.is_some() {
+            all.extend(unsaid(&item, unsaid_min, told));
+        }
     }
     all
 }

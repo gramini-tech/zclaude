@@ -159,6 +159,9 @@ pub fn status(at: &At, _: &str) -> Shown {
         ("folder", opened.cwd.display().to_string()),
         ("machine", opened.machine.clone()),
     ];
+    if let Some(tier) = chosen.finish {
+        rows.push(("finished by", tier));
+    }
     if let Some(image) = &opened.image {
         rows.push(("container", image.clone()));
     }

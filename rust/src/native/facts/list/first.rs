@@ -17,7 +17,11 @@ pub(super) fn told(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body>
         return Vec::new();
     }
     let kind = Kind::Product;
-    let text = format!("{}\n{kind}: {}", product::RULE, kind.told());
+    let text = if here.guide.is_light() {
+        product::RULE_LIGHT.to_owned()
+    } else {
+        format!("{}\n{kind}: {}", product::RULE, kind.told())
+    };
     let is_known = tell(&format!("kind.{kind}"), json!(true), String::new(), None);
     vec![is_known, tell(PRODUCT, json!(true), text, None)]
 }

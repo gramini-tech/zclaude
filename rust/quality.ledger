@@ -891,7 +891,7 @@ src/native/opinion/builtin.rs install_from: nexits = 6.0
 src/native/opinion/builtin.rs unpack: nexits = 7.0
 src/native/opinion/checks/loosened.rs words: halstead.effort = 62333.1
 src/native/opinion/checks/same.rs Check: wmc = 42.0
-src/native/opinion/checks/same.rs Check::of: halstead.effort = 86396.4
+src/native/opinion/checks/same.rs Check::of: halstead.effort = 86334.4
 src/native/opinion/checks/same.rs VIOLATION logic + calls  in Check::all
 src/native/opinion/checks/same.rs VIOLATION logic + calls  in Red::is_over
 src/native/opinion/checks/tests.rs call: nargs = 6.0
@@ -963,8 +963,8 @@ src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
-src/native/turn.rs Loop: nom = 39.0
-src/native/turn.rs Loop: wmc = 93.0
+src/native/turn.rs Loop: nom = 36.0
+src/native/turn.rs Loop: wmc = 90.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
 src/native/turn.rs Loop::turn: nexits = 6.0

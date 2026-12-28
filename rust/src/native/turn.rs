@@ -12,7 +12,7 @@ use tokio::sync::Notify;
 use super::boot::Boot;
 use super::cancel::Cancel;
 use super::compact;
-use super::drive::{Drive, Wish};
+use super::drive::Drive;
 use super::facts;
 use super::gate::act::{Act, Kind};
 use super::gate::hooks::{self, Heard};
@@ -61,6 +61,7 @@ mod beside;
 mod climb;
 mod end;
 mod goal;
+mod handover;
 mod list;
 mod news;
 mod plan;
@@ -70,6 +71,9 @@ mod room;
 mod run;
 mod short;
 mod still;
+mod wish;
+
+use handover::Hand;
 
 /// What a reply says that leaves something for later.
 const PROMISES: [&str; 9] = [
@@ -126,6 +130,8 @@ pub struct Loop {
     has_begun: bool,
     /// A prompt that a hook refused, by its event: it is taken back once the turn has ended.
     refused: Option<u64>,
+    /// Who has the request at hand.
+    hand: Hand,
 }
 
 /// What the loop keeps in mind during one turn.
@@ -171,6 +177,7 @@ impl Loop {
             ran: false,
             has_begun: false,
             refused: None,
+            hand: Hand::default(),
         })
     }
 
@@ -302,17 +309,6 @@ impl Loop {
             content: vec![Block::text(words)],
         });
         said.map(|_| ())
-    }
-
-    /// Which model is asked for, and how hard it is to think: as the session is set, else as the
-    /// person's settings have it.
-    fn wish(&self) -> Wish {
-        let settings = &self.boot.settings;
-        Wish {
-            tier: self.chosen.tier.clone().unwrap_or_else(|| TIER.to_owned()),
-            effort: (self.chosen.effort.clone())
-                .or_else(|| settings.effort().as_ref().map(ToString::to_string)),
-        }
     }
 
     /// The window of the model that answers, as far as it is known, and what the person set.

@@ -36,6 +36,7 @@ pub mod fence;
 pub mod files;
 pub mod gate;
 pub mod goal;
+pub mod guide;
 mod hands;
 pub mod heavy;
 pub mod house;
@@ -69,8 +70,11 @@ use tools::more::Shelf;
 use tools::shell::{Jobs, Keeper};
 use tools::web::Net;
 
-/// What every session is told first.
-pub const SYSTEM: &str = include_str!("../../assets/prompt/system.md");
+/// All that a session may be told first: what holds for every model, then how to go about the work.
+pub const SYSTEM: &str = concat!(
+    include_str!("../../assets/prompt/system.md"),
+    include_str!("../../assets/prompt/guided.md")
+);
 
 /// The most that is said of a command where they are listed.
 const ABOUT_MAX: usize = 200;
@@ -104,7 +108,7 @@ impl Harness for Native {
 
     fn options(&self, _: Place) -> Vec<Field> {
         let mut all = options::fields();
-        all.push(options::within());
+        all.extend([options::within(), options::finish()]);
         all
     }
 

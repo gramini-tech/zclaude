@@ -140,6 +140,7 @@ impl Taught {
 pub fn section_of(title: &str) -> &'static str {
     match title {
         "How to work" => "work",
+        "How to go about it" => "guide",
         "How to write" => "write",
         _ => "",
     }

@@ -49,11 +49,16 @@ impl Loop {
         let is_back = self.is_not_done(&mut mind.track).await?
             || (!self.cx.past.is_off() && self.leaves_open(words, mind).await?)
             || self.falls_short(words, mind, cancel).await?;
-        if !is_back {
-            self.says_how_far(words)?;
-            self.leaves().await?;
-        }
+        self.goes_on_or_leaves(is_back, words).await?;
         Ok(is_back)
+    }
+
+    async fn goes_on_or_leaves(&mut self, goes_on: bool, words: &str) -> Result<(), LogError> {
+        if goes_on {
+            return self.takes_over();
+        }
+        self.says_how_far(words)?;
+        self.leaves().await
     }
 
     async fn falls_short(

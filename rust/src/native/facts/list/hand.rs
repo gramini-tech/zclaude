@@ -20,6 +20,11 @@ const RUNS: &str =
 pub(super) fn told(item: &Item, told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
     let now = json!(format!("{}.{}", item.id, item.tries));
     let new = Some(now).filter(|now| told.get(HAND) != Some(now));
+    // A strong model has just said itself what it does.
+    if here.guide.is_light() && item.by.is_none() && item.add.tried.is_empty() {
+        let silent = |now| vec![tell(HAND, now, String::new(), None)];
+        return new.map_or_else(Vec::new, silent);
+    }
     new.map_or_else(Vec::new, |now| bodies(item, now, told, here))
 }
 

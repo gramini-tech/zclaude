@@ -87,7 +87,7 @@ format number.
 | `woke`     | `later`, `late_ms`, `result`                                                                                                | `nothing`, `progress`, `done`, `blocked`, `needs_you` or `dropped` (called off)                                                                                                                                                                         |
 | `rewound`  | `to`, `touched?`, `left?`                                                                                                   | go on from just before event `to`; `touched` were put back, `left` names what was not, with the reason                                                                                                                                                  |
 | `told`     | `key`, `value`, `text`, `quoted?`                                                                                           | a fact the model was told. `quoted` is somebody else's text and is data only. A fired rule's `key` starts with `rule.`                                                                                                                                  |
-| `set`      | `values` (an object)                                                                                                        | options set; Native and Claude Code take `tier` (T1 to T5), `effort` (`low`, `medium`, `high`, `xhigh`, `max`) and `mode` (`plan`, `ask`, `edits`, `auto`, `bypass`). What the harness refuses is told as `set.<option>`, and what was set before holds |
+| `set`      | `values` (an object)                                                                                                        | options set; Native and Claude Code take `tier` (T1 to T5), `effort` (`low`, `medium`, `high`, `xhigh`, `max`) and `mode` (`plan`, `ask`, `edits`, `auto`, `bypass`); Native alone `within` (minutes) and `finish` (a tier). What the harness refuses is told as `set.<option>`, and what was set before holds |
 | `ended`    | `said` (ids), `how`                                                                                                         | a turn ended; `said` are the items it answered                                                                                                                                                                                                          |
 | `closed`   | none                                                                                                                        | the session is over                                                                                                                                                                                                                                     |
 
@@ -122,7 +122,7 @@ that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck
 `stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands. `area.<name>` is a rule file, or a rule of the project by
 its path, that was told because its subject came up, with the `value` `"left out"` where this window goes without it;
 `untold.<path>`, right after `window`, names a rule that this window goes without. `handed` is what an earlier
-session left, told once a window, and `kept` what a turn left outside git. `goal` is what the person set with
+session left, told once a window, and `kept` what a turn left outside git. `finisher` is the tier that has taken a request over, or `false` once it was given back. `goal` is what the person set with
 `/goal` (`{"off":true}` once it is met, given up or cleared), `goal.round` a look at it that sent the model back to work, and
 `forked` the session that this one is a copy of. Of the list, `list` is the news that the model had not heard, `list.shown` how far it has seen each item, `hand` what the
 item that begins is held to, `late` that its time is over, `status` that nobody has said for a while how far it is, `question` the word about `ask` beside the first reply that only searched, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
@@ -491,9 +491,26 @@ Only a permission's hook waits, for a person; every other is answered as it come
 - Not on the deck: the dialogs at Claude Code's start, those whose first answer is no plain "Yes", and sessions of its
   agent teams.
 
+## How much Native tells a model
+
+What holds for every model stands in `rust/assets/prompt/system.md`: how the tools work, that the request's words decide, where new code and tests go,
+how to write. A session at T1 or T2 gets that alone. From T3 down it also gets `guided.md` (how to go about the work), the demand to list every point
+of a request, what is in hand with how such work is done well, the hint about `ask`, and a word when a status is old. A strong model does these by
+itself, and thinks longer when it is told to. What is in hand is told to it too where somebody else has given it or it was tried before. The checks,
+the gates, the rules of the project and "product goes first" are the same for all. A window keeps the text that it was opened with.
+
+## Another model finishes
+
+With `finish` set to a weaker tier, the model that the session is set to begins each request: it reads, decides and changes. After the
+first test that passes on what was changed, the weaker one goes on in the same conversation. The first one takes the work back when two tests in a row
+fail or when the turn would end short of something, and keeps it to the end of the request. The next message begins with the first model again.
+
+Nothing is set by default. The switch reads the whole conversation once at the other model's price for a new cache, so it pays only where much is left to
+do after the first passing test. A child has no `finish`: which model works on it is its lead's and the router's choice.
+
 ## `cdeck run`
 
-`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
+`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--finish T] [--within T] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
 events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
 and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it

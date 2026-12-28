@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use serde_json::json;
 
 use super::climb::Found;
+use super::handover::Hand;
 use super::news::Unread;
 use super::{Loop, Mind};
 use crate::native::cancel::Cancel;
@@ -57,6 +58,8 @@ impl Loop {
 
     fn take(&mut self, event: &Event) -> Result<(), LogError> {
         self.chosen.take(event);
+        self.hand
+            .take(&event.body, self.journal.opened().parent.as_ref());
         match &event.body {
             Body::Said { id, by, content } if by.leads(self.journal.opened().parent.as_ref()) => {
                 let unread = Unread {
@@ -85,6 +88,7 @@ impl Loop {
         let events = self.journal.history().await?;
         self.window = Window::new(self.journal.piles().clone());
         self.unread.clear();
+        self.hand = Hand::default();
         for event in live(&events) {
             self.take(event)?;
         }
@@ -103,9 +107,10 @@ impl Loop {
         } else {
             signs::left_out(&self.boot.taught, session.as_str(), upto)
         };
+        let guide = self.guide();
         self.journal.append(Body::Window {
-            system: piles.keep(self.boot.system(&left_out).to_string().as_bytes())?,
-            tools: piles.keep(tools::definitions().to_string().as_bytes())?,
+            system: piles.keep(self.boot.system(guide, &left_out).to_string().as_bytes())?,
+            tools: piles.keep(tools::definitions(guide).to_string().as_bytes())?,
             carried: match carried {
                 Some(carried) => Some(piles.keep(carried.as_bytes())?),
                 None => None,

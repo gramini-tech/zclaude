@@ -47,6 +47,7 @@ impl Loop {
         let (boot, cx) = (Arc::clone(&self.boot), self.cx.clone());
         let (served, ran) = (self.served.clone(), std::mem::take(&mut self.ran));
         let (used, within) = (self.used(), self.chosen.within);
+        let guide = self.guide();
         let told = self.window.told().clone();
         let of = Arc::clone(&boot);
         let now = cx.blocking(move |cx| reread(&of, cx)).await;
@@ -55,6 +56,7 @@ impl Loop {
             let here = Here {
                 boot: &boot,
                 cx: &cx,
+                guide,
                 served: served.as_ref(),
                 used,
                 within,
@@ -67,11 +69,16 @@ impl Loop {
             tracing::error!(%error, "what is new was not told");
             vec![]
         });
-        for body in news.into_iter().chain(given).chain(unheard) {
-            self.journal.append(body)?;
-        }
+        self.says_all(news.into_iter().chain(given).chain(unheard))?;
         self.begins_plan(&unread).await?;
         self.catch_up().await
+    }
+
+    fn says_all(&self, news: impl Iterator<Item = Body>) -> Result<(), LogError> {
+        for body in news {
+            self.journal.append(body)?;
+        }
+        Ok(())
     }
 
     fn take_unread(&mut self) -> Vec<Prompt> {

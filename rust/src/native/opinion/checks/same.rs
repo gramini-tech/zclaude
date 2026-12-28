@@ -15,6 +15,20 @@ const LOUD: [&str; 8] = ["-q", "-qq", "-v", "-vv", "-s", "-x", "-p", "--quiet"];
 /// Words in the flags of a linter that make it say less.
 const LESS: [&str; 5] = ["select", "ignore", "exclude", "exit-zero", "rule"];
 
+/// A script by its path: two of the same name in two folders are two checks. A tool is the same one
+/// wherever it is installed.
+fn script(part: &str, program: &str) -> String {
+    if !program.contains('.') {
+        return program.to_owned();
+    }
+    let mut all = part
+        .split_whitespace()
+        .map(|word| word.replace(['"', '\''], ""));
+    let path = all.find(|word| word.rsplit('/').next() == Some(program));
+    let path = path.as_deref().unwrap_or(program);
+    path.strip_prefix("./").unwrap_or(path).to_owned()
+}
+
 /// One check of a line.
 #[derive(Debug, Clone, PartialEq)]
 struct Check {
@@ -36,7 +50,7 @@ impl Check {
         }
         let mut all = words(part).into_iter().filter(|w| !w.contains(['>', '<']));
         let program = all.next()?;
-        let mut name = vec![program.clone()];
+        let mut name = vec![script(part, &program)];
         let mut rest: Vec<String> = all.collect();
         if program.starts_with("python") && rest.first().is_some_and(|w| w == "-m") {
             name = rest.drain(..2.min(rest.len())).skip(1).collect();
@@ -192,6 +206,8 @@ mod tests {
             ("ruff check src", "ruff format --check src", false),
             ("ruff check src", "ruff check --select E src", false),
             ("cd a && npm run lint", "cd b && npm run lint", false),
+            ("./a/test.sh", "a/test.sh", true),
+            ("a/test.sh", "b/test.sh", false),
             ("pytest", "pytest tests/a.py", false),
             ("pytest tests", "pytest tests -k one", false),
             ("cargo test", "cargo test --lib", false),

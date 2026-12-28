@@ -320,6 +320,7 @@ async fn a_session_of_its_own_keeps_its_window_and_is_told_to_doubt_its_reading(
         write("a.txt", "a\n"),
         Says::Words("Now it is."),
     ]);
+    rig.set(&[("tier", json!("T3"))]);
     rig.say("go").await;
     let requests = rig.requests();
     let last = &requests[3];

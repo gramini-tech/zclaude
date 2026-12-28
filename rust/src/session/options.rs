@@ -17,6 +17,8 @@ pub const EFFORT: &str = "effort";
 pub const MODE: &str = "mode";
 /// The minutes that the work asked for may take, from when it is set to the end of the turn.
 pub const WITHIN: &str = "within";
+/// The tier that finishes a request once a check has passed on what was changed.
+pub const FINISH: &str = "finish";
 /// Before the name of a setting: the request to a program, and what the log says of its refusal.
 pub const SET: &str = "set.";
 
@@ -105,6 +107,17 @@ pub fn within() -> Field {
     }
 }
 
+/// Who finishes, for a harness that can hand a request over.
+#[must_use]
+pub fn finish() -> Field {
+    let mut field = fields().swap_remove(0);
+    FINISH.clone_into(&mut field.key);
+    "Model that finishes".clone_into(&mut field.label);
+    "A weaker model than the one that begins. It takes over once a check has passed on what was changed, and gives the work back when a check fails twice in a row or the end falls short."
+        .clone_into(&mut field.help);
+    field
+}
+
 /// Whether `values` can be set where `offered` is all there is; the error says what is wrong. One
 /// that offers nothing beforehand is asked when it runs.
 pub fn check(offered: &[Field], values: &BTreeMap<String, Value>) -> Result<(), String> {
@@ -156,17 +169,19 @@ pub struct Chosen {
     pub tier: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
+    pub finish: Option<String>,
     pub within: Option<Limit>,
     /// What each was before it was set last: a harness that refuses goes on with that.
     before: BTreeMap<&'static str, Option<String>>,
 }
 
 impl Chosen {
-    fn all(&mut self) -> [(&'static str, &mut Option<String>); 3] {
+    fn all(&mut self) -> [(&'static str, &mut Option<String>); 4] {
         [
             (TIER, &mut self.tier),
             (EFFORT, &mut self.effort),
             (MODE, &mut self.mode),
+            (FINISH, &mut self.finish),
         ]
     }
 }
@@ -179,6 +194,7 @@ impl Chosen {
             (TIER, &self.tier),
             (EFFORT, &self.effort),
             (MODE, &self.mode),
+            (FINISH, &self.finish),
         ];
         for field in &mut fields {
             if let Some((_, Some(word))) = set.iter().find(|(key, _)| field.key == **key) {

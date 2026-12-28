@@ -12,6 +12,7 @@ use crate::harness::slug_of;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::native::gate::trust;
+use crate::native::guide::Guide;
 use crate::session::event::Fault;
 
 pub mod front;
@@ -187,8 +188,8 @@ impl Boot {
     /// The frozen system text: what cdeck says, with what the project taught, and then what the
     /// person and the project say.
     #[must_use]
-    pub fn system(&self, left_out: &BTreeSet<String>) -> Value {
-        let ours = self.taught.applied(super::SYSTEM, left_out);
+    pub fn system(&self, guide: Guide, left_out: &BTreeSet<String>) -> Value {
+        let ours = self.taught.applied(guide.system(), left_out);
         let theirs = self.theirs(Opens::ByTool);
         let block = |text: &str| json!({ "type": "text", "text": text.trim_end() });
         if theirs.is_empty() {
@@ -351,7 +352,7 @@ mod tests {
         assert_eq!(boot.settings.env(), [("A".into(), "1".into())]);
         assert!(
             !boot
-                .system(&BTreeSet::new())
+                .system(Guide::Full, &BTreeSet::new())
                 .to_string()
                 .contains("Taught.")
         );
@@ -364,7 +365,7 @@ mod tests {
             [("A".into(), "2".into()), ("B".into(), "true".into())]
         );
         assert!(
-            boot.system(&BTreeSet::new())
+            boot.system(Guide::Full, &BTreeSet::new())
                 .to_string()
                 .contains("Taught.")
         );
@@ -381,7 +382,7 @@ mod tests {
         let read = || {
             Boot::read(at.places.clone(), &Env::from_pairs([]))
                 .unwrap()
-                .system(&BTreeSet::new())
+                .system(Guide::Full, &BTreeSet::new())
                 .to_string()
         };
         let text = read();

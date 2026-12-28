@@ -13,6 +13,7 @@ use super::cancel::Cancel;
 use super::files::Files;
 use super::gate::Gate;
 use super::gate::act::Act;
+use super::guide::Guide;
 use super::opinion::Past;
 use super::team::Team;
 use super::undo::Undo;
@@ -41,6 +42,10 @@ pub trait Tool: Sync {
     fn name(&self) -> &'static str;
     /// For the model.
     fn about(&self) -> &'static str;
+    /// The same for a model that is guided like this, where that makes a difference.
+    fn about_for(&self, _: Guide) -> &'static str {
+        self.about()
+    }
     /// The JSON schema of its input.
     fn input(&self) -> Value;
     /// What this call may touch.
@@ -243,10 +248,10 @@ pub fn find(name: &str) -> Option<&'static dyn Tool> {
 
 /// The definitions as a request carries them, in fixed order.
 #[must_use]
-pub fn definitions() -> Value {
+pub fn definitions(guide: Guide) -> Value {
     all()
         .iter()
-        .map(|t| json!({ "name": t.name(), "description": t.about(), "input_schema": t.input() }))
+        .map(|t| json!({ "name": t.name(), "description": t.about_for(guide), "input_schema": t.input() }))
         .collect()
 }
 

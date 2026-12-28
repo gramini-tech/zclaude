@@ -55,7 +55,7 @@ impl Tool for Ask {
     }
 
     fn about(&self) -> &'static str {
-        "Ask the user what only they can decide, with what they need to know for it in `why` and your own choice, an option's label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it at once and hear of it if they choose otherwise. If not, name in `stops` the one item that has to wait, and work on the others until the answer comes. Leave `stops` out only when nothing at all can go on."
+        "Ask the user what only they can decide and neither the request's words nor today's callers do, with what they need to know for it in `why` and your own choice, an option's label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it at once and hear of it if they choose otherwise. If not, name in `stops` the one item that has to wait, and work on the others until the answer comes. Leave `stops` out only when nothing at all can go on."
     }
 
     fn input(&self) -> Value {

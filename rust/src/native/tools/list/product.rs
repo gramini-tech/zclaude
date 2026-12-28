@@ -9,6 +9,9 @@ use crate::session::event::Author;
 use crate::session::ids::ItemId;
 use crate::session::list::{Added, List};
 
+/// The same for a strong model.
+pub const RULE_LIGHT: &str = "Each new problem goes to product first. In the reply with your first change, `add` an item of kind product and say it `done` with `evidence` that has `Outcome:`, `Scope:`, `Success:`, `Stories:`, `Journeys:` and `Approach:`, a few words each. A question that changes nothing needs none.";
+
 /// How it is done, told once a window.
 pub const RULE: &str = "Each new problem goes to product first, however small. In the reply with your first step, `add` an item of kind product and say it `done` with `evidence` that has `Outcome:`, `Scope:` (what is in, what is out), `Success:` (how one sees from outside that it is solved), `Stories:` (who wants what, and why), `Journeys:` (each step they take, also where it goes wrong) and `Approach:`. A few words each are enough for one small story. All that is built waits for it. A question that changes nothing needs none.";
 

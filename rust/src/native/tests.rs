@@ -14,6 +14,7 @@ use super::*;
 use crate::harness::{Live, Models};
 use crate::model::paths::Home;
 use crate::model::testkit::{Answer, Requests, Seen, http_server};
+use crate::native::guide::Guide;
 use crate::native::tools::testkit::held;
 use crate::session::block::Block;
 use crate::session::event::{Author, Event, Listed, RunEnd, TurnEnd, Was};
@@ -23,6 +24,7 @@ use crate::session::list::{Added, How, ListChange};
 use crate::session::log::{self, Writer};
 
 mod commands;
+mod handover;
 mod held;
 mod later;
 mod list;
@@ -655,17 +657,13 @@ fn what_every_session_starts_with_stays_small() {
     let home = Home::at(dir.path().join("home"));
     let env = Env::from_pairs([("HOME", dir.path().to_str().unwrap())]);
     let boot = Boot::read(boot::Places::of(dir.path(), &home, &env), &env).unwrap();
-    let (system, tools) = (
-        boot.system(&std::collections::BTreeSet::new()).to_string(),
-        tools::definitions().to_string(),
-    );
-    let tokens = (system.len() + tools.len()) * 2 / 7;
-    assert!(
-        tokens <= 3600,
-        "{tokens}: {} and {}",
-        system.len(),
-        tools.len()
-    );
+    let size = |guide: Guide| {
+        let system = boot.system(guide, &std::collections::BTreeSet::new());
+        let all = [system, tools::definitions(guide)].map(|part| part.to_string().len());
+        (all.iter().sum::<usize>() * 2 / 7, all)
+    };
+    let ((full, parts), (light, _)) = (size(Guide::Full), size(Guide::Light));
+    assert!(full <= 3600 && light < full, "{full}, {light}: {parts:?}");
 }
 
 fn hook(command: &str) -> Value {

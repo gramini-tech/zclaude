@@ -54,7 +54,12 @@ impl Loop {
     /// nothing but search: after it the lines themselves would be read.
     fn may_ask(&self, only_searches: bool, mind: &mut Mind) -> Result<(), LogError> {
         let is_small = tools::look::is_as_small(&self.wish().tier);
-        if only_searches && !is_small && !self.cx.past.is_off() && mind.once.insert(QUESTION) {
+        if only_searches
+            && !is_small
+            && !self.guide().is_light()
+            && !self.cx.past.is_off()
+            && mind.once.insert(QUESTION)
+        {
             self.tell(
                 QUESTION,
                 "You are searching. Put the rest of it into one `ask` of `look`, before you read whole files: what you are about to change, and all that you have to see for it. A small model finds the places and you get their lines, for about half of what reading your way there costs. If you know the lines already, read them.",
@@ -65,7 +70,7 @@ impl Loop {
 
     /// Run calls that may run at the same time.
     async fn run_all(
-        &self,
+        &mut self,
         group: Vec<Call>,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
@@ -81,6 +86,7 @@ impl Loop {
             let ran = ran?;
             self.follow_up(&ran, &mut mind.track).await?;
             mind.track.has_changed |= ran.has_changed;
+            self.hands_over(&ran)?;
             if let Some(end) = self.count(ran.call, ran.said, mind)? {
                 return Ok(Some(end));
             }
