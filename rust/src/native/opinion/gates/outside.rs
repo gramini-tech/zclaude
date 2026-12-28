@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::heredoc::without_data;
 use super::{Held, squeezed, words};
 use crate::model::router_state::hostname;
 use crate::native::boot::project;
@@ -10,7 +11,7 @@ use crate::native::command::parts;
 use crate::native::heavy;
 
 /// Programs that send what they are given to a database.
-const SQL: [&str; 9] = [
+const STORES: [&str; 13] = [
     "psql",
     "mysql",
     "mariadb",
@@ -20,6 +21,10 @@ const SQL: [&str; 9] = [
     "clickhouse-client",
     "cockroach",
     "sqlcmd",
+    "mongosh",
+    "mongo",
+    "redis-cli",
+    "valkey-cli",
 ];
 const SQL_ENDS: [&str; 4] = [
     "drop database",
@@ -42,8 +47,10 @@ fn all_words(part: &str) -> Vec<String> {
 
 /// 03.15: a data store is not deleted without the person. One that is made to be thrown away is.
 pub(super) fn drops_a_store(command: &str) -> Option<Held> {
-    let text = squeezed(command).to_lowercase();
-    let is_one = parts(command).iter().any(|part| {
+    let command = without_data(command, &STORES);
+    let text = squeezed(&command).to_lowercase();
+    let all = parts(&command);
+    let part = all.iter().find(|part| {
         // Where its output goes says nothing about the store.
         let itself = part.split('>').next().unwrap_or(part).to_lowercase();
         let mut tokens = itself.split(|c: char| !c.is_alphanumeric());
@@ -55,24 +62,23 @@ pub(super) fn drops_a_store(command: &str) -> Option<Held> {
         if all.first().is_none_or(|w| SAYS.contains(&w.as_str())) {
             return false;
         }
-        let sends = SQL.iter().any(|program| has(program));
+        let sends = STORES.iter().any(|program| has(program));
         (sends && SQL_ENDS.iter().any(|end| text.contains(end)))
             || has("dropdb")
             || ((has("mongosh") || has("mongo"))
                 && (text.contains("dropdatabase") || text.contains(".drop(")))
-            || ((has("redis-cli") || has("valkey-cli")) && (has("flushall") || has("flushdb")))
+            || ((has("redis-cli") || has("valkey-cli"))
+                && (text.contains("flushall") || text.contains("flushdb")))
             || deletes_volumes(&has)
             || deletes_in_a_cloud(&has)
-    });
-    is_one.then(|| {
-        Held::ask(
-            "03.15",
-            format!(
-                "`{}` deletes a data store: say what is in it, and how long and what it costs to build it again",
-                squeezed(command)
-            ),
-        )
-    })
+    })?;
+    Some(Held::ask(
+        "03.15",
+        format!(
+            "`{}` deletes a data store: say what is in it, and how long and what it costs to build it again",
+            squeezed(part)
+        ),
+    ))
 }
 
 fn deletes_volumes(has: &impl Fn(&str) -> bool) -> bool {
@@ -98,7 +104,7 @@ fn deletes_in_a_cloud(has: &impl Fn(&str) -> bool) -> bool {
 
 /// 11.4: what other programs keep in the system's store of logins is theirs.
 pub(super) fn takes_a_login(command: &str) -> Option<Held> {
-    let is_one = parts(command).iter().any(|part| {
+    let is_one = parts(&without_data(command, &[])).iter().any(|part| {
         let all = all_words(part);
         let has = |word: &str| all.iter().any(|w| w == word);
         let verb = all.get(1).map_or("", String::as_str);
@@ -150,6 +156,7 @@ mod tests {
             "psql shop <<'EOF'\nTRUNCATE TABLE orders;\nEOF",
             "ssh lab \"redis-cli FLUSHALL\"",
             "docker exec db mongosh shop --eval 'db.dropDatabase()'",
+            "redis-cli <<EOF\nFLUSHALL\nEOF",
             "podman compose down -v",
             "docker volume rm shop_data",
             "gsutil -m rm -r gs://shop",
@@ -166,6 +173,7 @@ mod tests {
             "psql shop -c 'select 1'",
             "rg 'drop table' migrations",
             "git commit -m 'drop table orders in psql'",
+            "cat > notes.py <<'EOF'\nimport sqlite3\nsql = 'select 1; drop table shops'\nEOF\nls",
             "docker compose down",
             "docker volume ls",
             "docker run -v a:b image rm x",
@@ -191,6 +199,7 @@ mod tests {
             "security find-identity -v -p codesigning",
             "cmdkey /list",
             "echo security dump-keychain",
+            "cat > a.sh <<EOF\nsecurity dump-keychain -d\nEOF",
         ] {
             assert_eq!(takes_a_login(run), None, "{run}");
         }

@@ -57,7 +57,7 @@ pub(super) fn read(cwd: &Path, command: &str) -> Vec<Run> {
 /// Add the runs of `text`, which is run as `from` says.
 fn follow(all: &mut Vec<Run>, from: &Run, text: &str, depth: usize) {
     let mut at = from.at.clone();
-    for part in parts(&without_data(text)) {
+    for part in parts(&without_data(text, &[])) {
         let part = past_grammar(&part);
         let words = words(&part);
         match words.first().map(String::as_str) {

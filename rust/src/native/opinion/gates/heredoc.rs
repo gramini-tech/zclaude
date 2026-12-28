@@ -2,8 +2,8 @@
 
 use super::line::SHELLS;
 
-/// The text without the bodies of heredocs that no shell reads.
-pub(super) fn without_data(text: &str) -> String {
+/// The text without the bodies of heredocs that neither a shell nor one of `readers` is given.
+pub(super) fn without_data(text: &str, readers: &[&str]) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut kept = String::new();
     let mut next = 0;
@@ -11,7 +11,7 @@ pub(super) fn without_data(text: &str) -> String {
         kept.push_str(line);
         kept.push('\n');
         next += 1;
-        let Some(end) = data_until(line) else {
+        let Some(end) = data_until(line, readers) else {
             continue;
         };
         let body = lines.get(next..).unwrap_or_default();
@@ -23,10 +23,10 @@ pub(super) fn without_data(text: &str) -> String {
 }
 
 /// The word that ends the heredoc a line opens, where its body is data.
-fn data_until(line: &str) -> Option<&str> {
+fn data_until<'a>(line: &'a str, readers: &[&str]) -> Option<&'a str> {
     let (head, rest) = line.split_once("<<")?;
     let mut head_words = head.split(|c: char| c.is_whitespace() || "|&;(".contains(c));
-    let is_run = head_words.any(|w| w == "ssh" || SHELLS.contains(&w));
+    let is_run = head_words.any(|w| w == "ssh" || SHELLS.contains(&w) || readers.contains(&w));
     if is_run || rest.starts_with('<') {
         return None;
     }
