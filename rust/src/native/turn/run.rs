@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use super::{Loop, Mind, beside, halted};
-use crate::native::command::only_reads;
-use crate::native::opinion::command_of;
+use crate::native::command::{only_reads, parts};
+use crate::native::opinion::{command_of, is_check};
 use crate::native::tools::{self, Tool as _, Touch};
 use crate::session::event::{Call, Fault, TurnEnd};
 use crate::session::log::LogError;
@@ -45,7 +45,8 @@ impl Loop {
                 return Ok(Some(end));
             }
         }
-        self.may_ask(only_searches, mind)?;
+        let has_changed = mind.track.has_changed;
+        self.may_ask(only_searches && !has_changed, mind)?;
         Ok(None)
     }
 
@@ -115,19 +116,22 @@ impl Loop {
     }
 }
 
-/// Whether a call looks at the project itself, and asks nobody to.
+/// Whether a call looks at the project by itself: with a command that is no check, or with `look`.
 fn looks(call: &Call) -> bool {
     match command_of(&call.name, &call.input) {
-        Some(command) => only_reads(command),
+        Some(command) => !is_check(command),
         None => call.name == tools::look::Look.name() && !tools::look::asks(&call.input),
     }
 }
 
-/// Whether it does not know yet where to look.
+/// Whether it does not know yet where to look. Models put programs of every kind between those that
+/// search, so one that reads is enough.
 fn is_search(call: &Call) -> bool {
     let is_reading = |op: &Value| op.get("read").is_some();
-    call.name != tools::look::Look.name()
-        || !tools::look::operations(&call.input).iter().all(is_reading)
+    match command_of(&call.name, &call.input) {
+        Some(command) => parts(command).iter().any(|part| only_reads(part)),
+        None => !tools::look::operations(&call.input).iter().all(is_reading),
+    }
 }
 
 fn is_running(call: &Call) -> bool {

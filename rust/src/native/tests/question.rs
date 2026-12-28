@@ -122,8 +122,14 @@ async fn a_reply_that_only_searches_is_told_once_of_the_question() {
     for (script, tier, times) in [
         (vec![read(), find("a"), find("b")], "T2", 1),
         (vec![shell("grep -rn colour . | head"), find("b")], "T2", 1),
+        (
+            vec![shell("cd src && ls | xargs wc -l; awk '/3/' *.txt")],
+            "T2",
+            1,
+        ),
         // What is named is only read; what changes something is work; and a small model is as cheap.
-        (vec![read(), shell("echo b > b.txt")], "T2", 0),
+        (vec![read(), write("b.txt", "b\n")], "T2", 0),
+        (vec![shell("cat notes.txt; cargo check")], "T2", 0),
         (vec![ask()], "T2", 0),
         (vec![find("a"), find("b")], "T4", 0),
     ] {
