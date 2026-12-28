@@ -168,6 +168,13 @@ test("overview: switched off, with the moment, and nothing ranked yet", () => {
   assert.equal(rankFoot(data.ranking, NOW), "Ranked at 10:00.");
 });
 
+test("overview: a machine's clock is spoken of only where it is wrong or unchecked", () => {
+  const shown = (clock) => read(rendered(createOverviewPage(), { overview: { ...OVERVIEW, clock }, ranking: null }));
+  assert.match(shown({ is_well: false, says: "the machine's clock is 3 min behind" }), /Clock: .* 3 min behind\./u);
+  assert.doesNotMatch(shown({ is_well: true, says: "8 ms off" }), /Clock/u);
+  assert.doesNotMatch(shown(undefined), /Clock/u);
+});
+
 test("overview: an account with a card is not named again among the other profiles", () => {
   const overview = {
     ...OVERVIEW,

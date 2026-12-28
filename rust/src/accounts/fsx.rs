@@ -35,6 +35,29 @@ pub fn link(target: &Path, at: &Path) -> io::Result<()> {
     };
 }
 
+/// Windows knows a link to a folder from one to a file, and one that was made before its target was
+/// there is for a file: once a folder stands there, make it anew. Whether it was.
+///
+/// # Errors
+///
+/// When the system refuses.
+#[cfg_attr(not(windows), allow(clippy::unnecessary_wraps, unused_variables))]
+pub fn mend_link(at: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt as _;
+        let target = fs::read_link(at)?;
+        let is_for_a_file = fs::symlink_metadata(at)?.file_type().is_symlink_file();
+        if is_for_a_file && at.parent().unwrap_or(at).join(&target).is_dir() {
+            let new = at.with_extension(format!("{}.mend", std::process::id()));
+            link(&target, &new)?;
+            unlink(at)?;
+            return fs::rename(&new, at).map(|()| true);
+        }
+    }
+    Ok(false)
+}
+
 /// Take away a file or a link; Windows takes a link to a folder for a folder.
 ///
 /// # Errors
@@ -107,5 +130,25 @@ pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     {
         let _ = (path, mode);
         Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_that_was_there_before_its_folder_opens_once_that_has_come() {
+        let dir = tempfile::tempdir().unwrap();
+        let (to, at) = (dir.path().join("skill"), dir.path().join("linked"));
+        link(&to, &at).unwrap();
+        assert!(!mend_link(&at).unwrap());
+        fs::create_dir(&to).unwrap();
+        fs::write(to.join("SKILL.md"), "it").unwrap();
+        assert!(fs::read_dir(&at).is_err());
+        assert!(mend_link(&at).unwrap());
+        assert_eq!(fs::read_to_string(at.join("SKILL.md")).unwrap(), "it");
+        assert!(!mend_link(&at).unwrap());
     }
 }

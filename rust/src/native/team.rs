@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use self::asks::undecided;
 pub use self::asks::{is_for_a_session, questions};
 use self::brief::checked;
-pub use self::brief::{BRIEF, Brief, CHECKED, PLAIN, at_work, in_the_way, tries};
+pub use self::brief::{BRIEF, Brief, CHECKED, PLAIN, at_work, in_the_way, settled, tries};
 pub use self::way::Team;
 use super::gate::act::real;
 use super::opinion::{claims, is_scratch, steps};
@@ -414,12 +414,12 @@ mod tests {
         opened.cwd.clone_from(&log.cwd);
         opened.parent = Some("p".into());
         log.push(Body::Opened(opened.clone()));
-        log.push(brief.told(check));
         let item = Added {
             check: check.and_then(How::parse),
             kind: brief.kind,
             ..Added::new(brief.outcome.clone())
         };
+        log.push(brief.told(&item));
         log.push(Body::listed("i1", ListChange::Add(item)));
         log.said("Outcome: x");
         (opened, log)

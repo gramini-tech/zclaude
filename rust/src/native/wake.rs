@@ -25,20 +25,11 @@ const CHECKS_MS: u64 = 24 * 3600 * 1000;
 /// From here on a wake says that it is late.
 const LATE_MS: u64 = 2 * 60 * 1000;
 
+pub use crate::model::time::span;
+
 #[must_use]
 pub fn now_ms() -> u64 {
     crate::model::time::now_ms().unsigned_abs()
-}
-
-/// A stretch of time as it is said.
-#[must_use]
-pub fn span(ms: u64) -> String {
-    match ms / 1000 {
-        s if s < 120 => format!("{s} s"),
-        s if s < 2 * 3600 => format!("{} min", s / 60),
-        s if s < 2 * 86_400 => format!("{} h", s / 3600),
-        s => format!("{} days", s / 86_400),
-    }
 }
 
 pub struct Wakes {

@@ -59,7 +59,7 @@ fn wish(at: &At, events: &[Event]) -> Wish {
     let settings = Settings::read(&at.places()).unwrap_or_default();
     Wish {
         tier: chosen.tier.unwrap_or_else(|| turn::TIER.to_owned()),
-        effort: chosen.effort.or_else(|| settings.effort()),
+        effort: (chosen.effort).or_else(|| settings.effort().map(|effort| effort.to_string())),
     }
 }
 

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::model::view::{self, Row};
 use crate::service::api::{DAEMON_WAIT, api};
 use crate::service::models::{Catalogue, resolve_model};
+use crate::service::router_rows::machine_rows;
 use crate::service::routing::{self, TERMS_URL};
 
 const SUBCOMMANDS: [&str; 8] = [
@@ -330,41 +331,6 @@ fn moves_rows(status: &Value) -> Vec<Row> {
     )]
 }
 
-fn process_row(status: &Value) -> Row {
-    let Some(running) = status.get("running").filter(|r| !r.is_null()) else {
-        return Row::new(
-            "process",
-            grey("not running; `cdeck setup services` installs and starts it"),
-            None,
-        );
-    };
-    let port = running.get("port").and_then(Value::as_u64).unwrap_or(0);
-    if running.get("live") == Some(&Value::Bool(true)) {
-        let pid = running.get("pid").and_then(Value::as_u64).unwrap_or(0);
-        let served = running
-            .pointer("/health/served")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        return Row::new(
-            "process",
-            format!(
-                "http://127.0.0.1:{port} {}",
-                grey(&format!("· pid {pid} · {served} served"))
-            ),
-            None,
-        );
-    }
-    Row::new(
-        "process",
-        paint(
-            &format!("recorded at http://127.0.0.1:{port} but not answering"),
-            Style::Red,
-            Stream::Stdout,
-        ),
-        None,
-    )
-}
-
 fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
     let mut status = ask(home, env, "GET", "router", &[], &Value::Null)?;
     let ranking = live_ranking(home);
@@ -417,7 +383,7 @@ fn status(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
             None,
         ));
     }
-    rows.push(process_row(&status));
+    rows.extend(machine_rows(&status));
     let path = status
         .pointer("/config/path")
         .and_then(Value::as_str)

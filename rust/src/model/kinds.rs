@@ -8,24 +8,6 @@ use serde::{Deserialize, Serialize};
 use super::roles::Role;
 use super::tiers::Tier;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Research,
-    Exploration,
-    Planning,
-    Design,
-    Development,
-    Debugging,
-    Refactoring,
-    Testing,
-    Review,
-    Documentation,
-    Benchmarking,
-    Data,
-    Operations,
-}
-
 /// What is known of a kind: one row of the table in `docs/tasks.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Row {
@@ -55,125 +37,162 @@ const fn row(
     }
 }
 
-impl Kind {
-    pub const ALL: [Self; 13] = [
-        Self::Research,
-        Self::Exploration,
-        Self::Planning,
-        Self::Design,
-        Self::Development,
-        Self::Debugging,
-        Self::Refactoring,
-        Self::Testing,
-        Self::Review,
-        Self::Documentation,
-        Self::Benchmarking,
-        Self::Data,
-        Self::Operations,
-    ];
+const CODING: (Role, Tier) = (Role::Coding, Tier::T3);
+const READING: (Role, Tier) = (Role::Researcher, Tier::T3);
 
-    #[must_use]
-    pub const fn row(self) -> Row {
-        const CODING: (Role, Tier) = (Role::Coding, Tier::T3);
-        const READING: (Role, Tier) = (Role::Researcher, Tier::T3);
-        match self {
-            Self::Research => row(
-                "research",
-                "facts from outside: documentation, versions, issues, papers",
-                READING,
-                false,
-                "each fact with its address and date; look it up rather than remember it",
-            ),
-            Self::Exploration => row(
-                "exploration",
-                "how this project or machine is now",
-                READING,
-                false,
-                "file and line, or the command that shows it",
-            ),
-            Self::Planning => row(
-                "planning",
-                "what to do, and in which order",
-                (Role::Master, Tier::T2),
-                false,
-                "its steps are items on the list, each with its kind, its check and what it needs",
-            ),
-            Self::Design => row(
-                "design",
-                "how something looks and is used",
-                CODING,
-                true,
-                "a picture of it in the running app",
-            ),
-            Self::Development => row(
-                "development",
-                "something that was not there before",
-                CODING,
-                true,
-                "a command that compares it with something other than your own expectation, and tries a case that the request does not give",
-            ),
-            Self::Debugging => row(
-                "debugging",
-                "the cause of a fault, and its repair",
-                CODING,
-                true,
-                "the command that showed the fault, seen failing before the repair and passing after it",
-            ),
-            Self::Refactoring => row(
-                "refactoring",
-                "the same behaviour in a better shape",
-                CODING,
-                true,
-                "the tests from before pass, and none of them was changed",
-            ),
-            Self::Testing => row(
-                "testing",
-                "tests, and what they find",
-                CODING,
-                true,
-                "the test command, and each new test seen failing once",
-            ),
-            Self::Review => row(
-                "review",
-                "a judgement of what somebody made",
-                (Role::Coding, Tier::T2),
-                false,
-                "each finding with its place and a quote; never by whoever made it",
-            ),
-            Self::Documentation => row(
-                "documentation",
-                "text that people read",
-                (Role::Documentation, Tier::T4),
-                true,
-                "the commands and names in it exist, and it reads like a person wrote it",
-            ),
-            Self::Benchmarking => row(
-                "benchmarking",
-                "a number, to compare or decide",
-                CODING,
-                true,
-                "the command that measures, with the commit, the machine and how often it ran",
-            ),
-            Self::Data => row(
-                "data",
-                "moving, changing or reading out data",
-                CODING,
-                true,
-                "a count or a sum against the source, which stays until then",
-            ),
-            Self::Operations => row(
-                "operations",
-                "build, release, install, set up",
-                CODING,
-                true,
-                "a command on the target that only reads",
-            ),
+/// The kinds, each with its row: the enum, the list of all and what is known of one are made of this.
+macro_rules! kinds {
+    ($($kind:ident: $row:expr,)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Kind {
+            $($kind,)*
         }
-    }
 
+        impl Kind {
+            pub const ALL: [Self; [$(stringify!($kind)),*].len()] = [$(Self::$kind),*];
+
+            #[must_use]
+            pub const fn row(self) -> Row {
+                match self {
+                    $(Self::$kind => $row,)*
+                }
+            }
+        }
+    };
+}
+
+kinds! {
+    Research: row(
+        "research",
+        "facts from outside: documentation, versions, issues, papers",
+        READING,
+        false,
+        "each fact with its address and date; look it up rather than remember it",
+    ),
+    Exploration: row(
+        "exploration",
+        "how this project or machine is now",
+        READING,
+        false,
+        "file and line, or the command that shows it",
+    ),
+    Product: row(
+        "product",
+        "what a new problem is about, before anything is built",
+        (Role::Master, Tier::T2),
+        true,
+        "outcome, scope, success, stories, journeys and approach in its `evidence`, each from the request or from what was looked up",
+    ),
+    Planning: row(
+        "planning",
+        "what to do, and in which order",
+        (Role::Master, Tier::T2),
+        false,
+        "its steps are items on the list, each with its kind, its check and what it needs",
+    ),
+    Design: row(
+        "design",
+        "how the product itself looks and is used",
+        CODING,
+        true,
+        "a picture of it in the running app",
+    ),
+    Development: row(
+        "development",
+        "something that was not there before",
+        CODING,
+        true,
+        "a command that compares it with something other than your own expectation, and tries a case that the request does not give",
+    ),
+    Debugging: row(
+        "debugging",
+        "the cause of a fault, and its repair",
+        CODING,
+        true,
+        "the command that showed the fault, seen failing before the repair and passing after it",
+    ),
+    Refactoring: row(
+        "refactoring",
+        "the same behaviour in a better shape",
+        CODING,
+        true,
+        "the tests from before pass, and none of them was changed",
+    ),
+    Testing: row(
+        "testing",
+        "tests, and what they find",
+        CODING,
+        true,
+        "the test command, and each new test seen failing once",
+    ),
+    Review: row(
+        "review",
+        "a judgement of what somebody made",
+        (Role::Coding, Tier::T2),
+        false,
+        "each finding with its place and a quote; never by whoever made it",
+    ),
+    Documentation: row(
+        "documentation",
+        "how something works, for those who use or build it",
+        (Role::Documentation, Tier::T4),
+        true,
+        "the commands and names in it exist, and it reads like a person wrote it",
+    ),
+    Marketing: row(
+        "marketing",
+        "whatever customers read or get, in any language: copy, messages, emails, and how those look",
+        (Role::Documentation, Tier::T3),
+        true,
+        "each claim with what proves it, and the thing as its reader gets it, in each language, with no placeholder left open",
+    ),
+    Benchmarking: row(
+        "benchmarking",
+        "a number, to compare or decide",
+        CODING,
+        true,
+        "the command that measures, with the commit, the machine and how often it ran",
+    ),
+    Analysis: row(
+        "analysis",
+        "what measurements mean: product metrics, usage, profiles, speed, latency, quality",
+        (Role::Researcher, Tier::T2),
+        true,
+        "the query or sum behind each figure, what it counts and from when, and the main one reached by a second way",
+    ),
+    Data: row(
+        "data",
+        "moving or changing data",
+        CODING,
+        true,
+        "a count or a sum against the source, which stays until then",
+    ),
+    Operations: row(
+        "operations",
+        "build, release, install, set up",
+        CODING,
+        true,
+        "a command on the target that only reads",
+    ),
+}
+
+impl Kind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         self.row().word
+    }
+
+    /// How such work is done well, for whoever begins with it.
+    #[must_use]
+    pub fn told(self) -> &'static str {
+        const ALL: &str = include_str!("../../assets/prompt/kinds.md");
+        let mut parts = ALL.split("\n## ").skip(1);
+        let own = parts.find_map(|part| {
+            part.split_once('\n')
+                .filter(|(word, _)| *word == self.as_str())
+        });
+        own.map_or("", |(_, text)| text.trim())
     }
 
     #[must_use]
@@ -192,10 +211,28 @@ impl Kind {
     }
 
     /// Whether all of its work is in files of the project. A build, an installation or a measurement
-    /// may change none of them.
+    /// may change none of them, and what is found out or drafted may be an answer.
     #[must_use]
     pub const fn needs_paths(self) -> bool {
-        self.changes_files() && !matches!(self, Self::Benchmarking | Self::Operations)
+        self.changes_files()
+            && !matches!(
+                self,
+                Self::Product
+                    | Self::Marketing
+                    | Self::Benchmarking
+                    | Self::Analysis
+                    | Self::Operations
+            )
+    }
+
+    /// Whether product settles first what is wanted. What only finds something out may come before
+    /// that: product may need it.
+    #[must_use]
+    pub const fn waits_for_product(self) -> bool {
+        !matches!(
+            self,
+            Self::Product | Self::Research | Self::Exploration | Self::Analysis | Self::Review
+        )
     }
 
     /// Whether its check may simply be run again once files have changed: a measurement costs, and
@@ -215,7 +252,7 @@ impl Kind {
 
     /// Every word, for a schema or an error.
     #[must_use]
-    pub fn words() -> [&'static str; 13] {
+    pub fn words() -> [&'static str; Self::ALL.len()] {
         Self::ALL.map(Self::as_str)
     }
 }
@@ -240,13 +277,27 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_has_a_short_text_of_its_own() {
+        for kind in Kind::ALL {
+            let words = kind.told().split_whitespace().count();
+            assert!((20..=80).contains(&words), "{kind}: {words} words");
+        }
+    }
+
+    #[test]
     fn what_only_looks_and_what_is_not_run_again() {
         let free = Kind::ALL
             .into_iter()
             .filter(|kind| kind.changes_files() && !kind.needs_paths());
         assert_eq!(
             free.collect::<Vec<_>>(),
-            [Kind::Benchmarking, Kind::Operations]
+            [
+                Kind::Product,
+                Kind::Marketing,
+                Kind::Benchmarking,
+                Kind::Analysis,
+                Kind::Operations
+            ]
         );
         let looks = Kind::ALL.into_iter().filter(|kind| !kind.changes_files());
         assert_eq!(

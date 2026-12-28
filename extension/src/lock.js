@@ -7,6 +7,7 @@
 
 "use strict";
 
+const { rightNow } = require("./time.js");
 const { clock, countdown } = require("./usage.js");
 
 const HOUR = 3_600_000;
@@ -25,7 +26,7 @@ function untilText(until, now) {
  * the three cdeck sets itself say why in plain words.
  * @param {{source?: string, until?: number | null, why?: string | null} | null | undefined} locked
  */
-function lockText(locked, now = Date.now()) {
+function lockText(locked, now = rightNow()) {
   if (!locked) return "";
   const until = untilText(locked.until, now);
   switch (locked.source) {
@@ -46,7 +47,7 @@ function isManual(locked) {
 }
 
 /** Milliseconds from `now` to tomorrow morning, local time. */
-function untilTomorrow(now = Date.now()) {
+function untilTomorrow(now = rightNow()) {
   const next = new Date(now);
   next.setDate(next.getDate() + 1);
   next.setHours(TOMORROW_HOUR, 0, 0, 0);
@@ -54,7 +55,7 @@ function untilTomorrow(now = Date.now()) {
 }
 
 /** The durations offered when locking, as quick pick rows: a label and the `forMs` it sends (null: until unlocked). */
-function durations(now = Date.now()) {
+function durations(now = rightNow()) {
   return [
     { label: "Until I unlock it", forMs: null },
     { label: "1 hour", forMs: HOUR },
@@ -75,7 +76,7 @@ function unlockQuestion(name) {
 }
 
 /** One line after a lock was set, from the daemon's answer. */
-function lockedLine(name, answer, now = Date.now()) {
+function lockedLine(name, answer, now = rightNow()) {
   return answer?.until
     ? `${name} is locked until ${clock(answer.until, now)}.`
     : `${name} is locked until you unlock it.`;

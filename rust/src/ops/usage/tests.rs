@@ -336,7 +336,7 @@ fn a_zai_profile_without_a_key_is_unauthorized_and_one_that_is_down_is_offline()
 }
 #[test]
 fn a_retry_after_date_is_read_like_a_count_of_seconds() {
-    let at = std::time::SystemTime::now() + std::time::Duration::from_secs(120);
+    let at = crate::model::time::system() + std::time::Duration::from_secs(120);
     let url = serve(
         "429 Too Many Requests",
         &format!("Retry-After: {}\r\n", httpdate::fmt_http_date(at)),

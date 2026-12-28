@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::change::tests::each;
 use super::*;
+use crate::model::effort::Effort;
 use crate::model::kinds::Kind;
 use crate::session::block::Block;
 use crate::session::event::{Author, Body, Event, Level};
@@ -154,10 +155,7 @@ fn add(added: Added) -> ListChange {
 }
 
 fn done() -> ListChange {
-    ListChange::Done {
-        evidence: CallId("c".into()),
-        level: Level::Checked,
-    }
+    ListChange::done(CallId("c".into()), Level::Checked)
 }
 
 fn verified() -> ListChange {
@@ -725,6 +723,7 @@ fn the_page_about_the_list_says_what_the_code_does() {
             row.role.to_string(),
             row.starts_at.to_string(),
             yes(row.changes_files),
+            yes(kind.waits_for_product()),
             yes(kind.is_run_again()),
             row.shown_by.to_owned(),
         ]
@@ -744,7 +743,21 @@ fn the_page_about_the_list_says_what_the_code_does() {
     });
     assert_eq!(table("## Stages"), stages);
     let mut who: Vec<Vec<String>> = Vec::new();
-    let changes: BTreeMap<_, _> = each().into_iter().collect();
+    let mut changes: BTreeMap<_, _> = each().into_iter().collect();
+    let harder = |more: Option<&str>| {
+        ListChange::Set(Changed {
+            effort: Some(Effort::High),
+            more: more.map(str::to_owned),
+            ..Changed::default()
+        })
+    };
+    changes.insert("set effort", harder(None));
+    changes.insert("more", harder(Some("two grammars")));
+    let anew = Changed {
+        attempt: Some(2),
+        ..Changed::default()
+    };
+    changes.insert("begin anew", ListChange::Set(anew));
     let item = |words: Option<&str>, check: Option<How>, by: Option<Author>| {
         let mut story = Story::new(None);
         let added = Added {
@@ -770,6 +783,9 @@ fn the_page_about_the_list_says_what_the_code_does() {
             item(None, Some(How::Answer), None),
             "set",
         ),
+        ("set its effort", plain(), "set effort"),
+        ("ask for more, once", plain(), "more"),
+        ("begin it anew", plain(), "begin anew"),
         ("say its status", plain(), "set status"),
         ("done", plain(), "done"),
         ("verify ok", plain(), "verify ok"),
@@ -826,10 +842,57 @@ fn a_status_has_its_time_and_grows_old_with_the_work() {
         "{}",
         line(&story)
     );
-    let done = ListChange::Done {
-        evidence: CallId("c".into()),
-        level: Level::Checked,
-    };
+    let done = ListChange::done(CallId("c".into()), Level::Checked);
     story.say("i1", done);
     assert!(!line(&story).contains("half of it"), "{}", line(&story));
+}
+
+#[test]
+fn another_attempt_has_its_own_time_and_is_seen_in_every_line() {
+    let mut story = Story::new(Some("p"));
+    story.say_by(child("p"), "i1", add(ranked(5)));
+    story.say("i1", ListChange::Start);
+    let item = |story: &Story| story.see(|_, list| list.get(&"i1".into()).unwrap().clone());
+    let verdict = |ok| ListChange::Verify {
+        ok,
+        by: How::Look,
+        shown: "it is wrong".into(),
+    };
+    let done = || ListChange::done(CallId("c".into()), Level::Checked);
+    story.say("i1", done());
+    // That a later change broke it says nothing against what was made.
+    story.say_by(Author::Harness, "i1", verdict(false));
+    assert!(!item(&story).is_wanting);
+    story.say("i1", ListChange::Start);
+    story.say("i1", done());
+    story.say_by(child("p"), "i1", verdict(false));
+    assert!(item(&story).is_wanting);
+    let anew = |attempt| {
+        ListChange::Set(Changed {
+            attempt: Some(attempt),
+            effort: Some(Effort::High),
+            ..Changed::default()
+        })
+    };
+    story.now += 5 * MIN;
+    story.say_by(Author::Harness, "i1", anew(2));
+    assert_eq!((item(&story).attempt, item(&story).is_wanting), (2, false));
+    let line = story.see(|moment, list| moment.line(list.get(&"i1".into()).unwrap()));
+    assert!(line.contains(", attempt 2, high effort"), "{line}");
+    let more = |found: &str| {
+        ListChange::Set(Changed {
+            effort: Some(Effort::Xhigh),
+            more: Some(found.into()),
+            ..Changed::default()
+        })
+    };
+    let may = |story: &Story| story.see(|_, list| list.may(&"i1".into(), &more("x"), None).is_ok());
+    assert!(may(&story));
+    story.say("i1", more("two grammars"));
+    assert!(!may(&story), "once");
+    let why = Failure::Cannot("no".into());
+    story.say("i1", ListChange::Fail { why });
+    assert_eq!(item(&story).attempt, 2, "the record says how many it took");
+    story.say("i1", ListChange::Start);
+    assert_eq!(item(&story).attempt, 1);
 }

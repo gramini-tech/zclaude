@@ -52,8 +52,8 @@ impl Loop {
     }
 
     /// Whether the list or the plan sends the model back at the end of a turn.
-    pub(super) async fn leaves_open(&self, mind: &mut Mind) -> Result<bool, LogError> {
-        Ok(self.is_open_still(mind).await? || self.has_phase_open(mind).await?)
+    pub(super) async fn leaves_open(&self, words: &str, mind: &mut Mind) -> Result<bool, LogError> {
+        Ok(self.is_open_still(words, mind).await? || self.has_phase_open(mind).await?)
     }
 
     /// Whether the model is sent back to the plan: once for each phase that a turn gets to, and for

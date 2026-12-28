@@ -545,6 +545,7 @@ pub fn status(home: &Home) -> Value {
         "risk": { "sticky": passthrough_risk(), "balanced": balanced_risk() },
         "config": { "path": home.route_table().display().to_string(), "exists": loaded.exists, "warnings": loaded.warnings },
         "running": running,
+        "clock": crate::clock::status(home),
         "alternates": alternates(&registry),
         "serving": serving(&recent, now),
         "moves": cross_org_moves(&moved),

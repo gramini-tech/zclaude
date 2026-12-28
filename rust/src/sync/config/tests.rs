@@ -684,6 +684,24 @@ fn memory_index_adds_on_both_sides_remove_on_one_side_and_a_concurrently_edited_
 }
 
 #[test]
+fn an_edit_on_a_machine_whose_clock_is_behind_reaches_the_others() {
+    let drive = MemoryDrive::new();
+    with_keyring(&drive);
+    let (a, b) = (machine(), machine());
+    let at = |m: &crate::sync::testkit::Machine, ms: i64| {
+        run_locked_at(&drive, &m.home, &m.env, &KEY(), ms).unwrap()
+    };
+    let behind = now() - 3_600_000;
+    put(&a, "rules/git.md", "base\n");
+    at(&a, now());
+    at(&b, behind);
+    put(&b, "rules/git.md", "from b\n");
+    at(&b, behind + 1);
+    at(&a, now());
+    assert_eq!(read(&a, "rules/git.md"), "from b\n");
+}
+
+#[test]
 fn a_text_changed_on_both_sides_keeps_the_newer_and_the_other_beside_it_and_status_lists_it() {
     let drive = MemoryDrive::new();
     with_keyring(&drive);

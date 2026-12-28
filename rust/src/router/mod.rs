@@ -20,6 +20,7 @@ pub mod select;
 pub mod server;
 pub mod sessions;
 mod signed;
+pub mod snapshot;
 pub mod sse;
 pub mod terminate;
 pub mod translated;

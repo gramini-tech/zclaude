@@ -79,7 +79,7 @@ impl Loop {
             let ended = ended.inspect_err(|error| tracing::error!(%error, "a tool broke"));
             let Ok(ran) = ended else { continue };
             let ran = ran?;
-            self.follow_up(&ran).await?;
+            self.follow_up(&ran, &mut mind.track).await?;
             mind.track.has_changed |= ran.has_changed;
             if let Some(end) = self.count(ran.call, ran.said, mind)? {
                 return Ok(Some(end));

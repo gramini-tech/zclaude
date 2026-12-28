@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::model::effort::Effort;
 use crate::model::kinds::Kind;
 use crate::session::block::Unknown;
 use crate::session::event::{Fault, Level};
@@ -119,6 +120,9 @@ pub struct Added {
     /// About how long it may take.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within_min: Option<u32>,
+    /// How hard whoever works on it is to think; else as their session is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
     /// What has to be verified before it can be done.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<ItemId>,
@@ -131,6 +135,9 @@ pub struct Added {
     /// What it may change beside what its owner may already.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
+    /// What product settled of the problem that it is part of; of a product item, what that settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Box<str>>,
     /// How each attempt of others before it ended, a line each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tried: Vec<String>,
@@ -164,6 +171,7 @@ impl Added {
         self.rank = set.rank.unwrap_or(self.rank);
         self.kind = set.kind.or(self.kind);
         self.within_min = set.within_min.or(self.within_min);
+        self.effort = set.effort.or(self.effort);
         self.question &= set.check.is_none();
         self.check = set.check.clone().or_else(|| self.check.take());
         if let Some(needs) = &set.needs {
@@ -204,6 +212,15 @@ pub struct Changed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within_min: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    /// What was found in it that nobody knew of, where whoever works on it has asked for more time
+    /// and effort because of that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<String>,
+    /// It is begun anew, for the so-manieth time, because what was made was found wanting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<Vec<ItemId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<Hold>,
@@ -218,6 +235,9 @@ impl Changed {
         self.kind.is_none()
             && self.check.is_none()
             && self.within_min.is_none()
+            && self.effort.is_none()
+            && self.more.is_none()
+            && self.attempt.is_none()
             && self.needs.is_none()
             && self.hold.is_none()
             && self.status.is_none()
@@ -278,6 +298,9 @@ pub enum ListChange {
     Done {
         evidence: CallId,
         level: Level,
+        /// Of a product item: what it settles, under each of its words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<Box<str>>,
     },
     Verify {
         ok: bool,
@@ -308,6 +331,16 @@ pub enum ListChange {
 }
 
 impl ListChange {
+    /// Done, as `evidence` shows.
+    #[must_use]
+    pub const fn done(evidence: CallId, level: Level) -> Self {
+        Self::Done {
+            evidence,
+            level,
+            frame: None,
+        }
+    }
+
     /// The stage that it brings an item to, whatever that was in.
     #[must_use]
     pub const fn brings(&self) -> Option<Stage> {
@@ -320,6 +353,16 @@ impl ListChange {
             Self::Cancel { .. } => Some(Stage::Cancelled),
             Self::Give { .. } => Some(Stage::Given),
             Self::Add(_) | Self::Set(_) | Self::Noticed(_) | Self::Other(_) => None,
+        }
+    }
+
+    /// Whether an attempt begins with it, which has the whole time of the item for itself.
+    #[must_use]
+    pub const fn begins(&self) -> bool {
+        match self {
+            Self::Start => true,
+            Self::Set(set) => set.attempt.is_some(),
+            _ => false,
         }
     }
 

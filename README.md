@@ -909,7 +909,7 @@ command that shows it is done, a time and the items it needs. 0 stops everything
 is verified or cancelled, or says what is still open. The list is on the disk: a session whose process ended goes on from it.
 [How it works](docs/tasks.md).
 
-**Children start on the model that fits.** Every item has one of thirteen kinds of work, which choose the account and the
+**Children start on the model that fits.** Every item has one of sixteen kinds of work, which choose the account and the
 model. With a command that checks it, the router starts a child where such work has passed at the least cost, and hands
 it to a stronger model with a clean window when the check fails twice.
 
@@ -1374,6 +1374,7 @@ and the shims `~/.cdeck/bin`.
 | `CDECK_ALLOW_SETTINGS_OVERRIDE=1`                                                                                                                  | launch even when a settings `env` block overrides this session                                                                                          |
 | `CDECK_NO_UPDATE_CHECK=1`                                                                                                                          | skip the daily check for a newer version                                                                                                                |
 | `CDECK_LISTEN`                                                                                                                                     | `local` (or `loopback`) in `~/.cdeck/settings` keeps the daemon on `127.0.0.1`; unset, it listens on every interface, for the LAN and a VPN             |
+| `CDECK_TIME_SERVERS`                                                                                                                               | time servers in place of the usual four, comma-separated, or `off`; also in `~/.cdeck/settings`. cdeck asks them how far this machine's clock is off, corrects what it records, and never sets the clock |
 | `CDECK_LISTEN_NAMES`                                                                                                                               | comma-separated names a network peer may call this machine by (its host name and `<host>.local` are always allowed; add a Tailscale MagicDNS name, say) |
 | `CDECK_RELEASES_URL`                                                                                                                               | where `self update` looks for releases (a mirror or a test server; default the GitHub API)                                                              |
 | `CDECK_ROUTER`                                                                                                                                     | set on a routed session's child process, to the router's port; you never set this yourself                                                              |

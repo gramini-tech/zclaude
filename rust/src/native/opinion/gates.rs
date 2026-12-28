@@ -14,7 +14,7 @@ use crate::session::event::{Body, Was};
 use crate::session::ids::SessionId;
 
 mod ask;
-mod bans;
+pub mod bans;
 mod builds;
 mod children;
 mod confidential;

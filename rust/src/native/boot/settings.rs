@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::Places;
+use crate::model::effort::Effort;
 use crate::session::event::Fault;
-use crate::session::options::EFFORTS;
 
 /// Who wrote a settings file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -116,9 +116,8 @@ impl Settings {
 
     /// How hard the person wants models to think.
     #[must_use]
-    pub fn effort(&self) -> Option<String> {
-        let word = self.get("/effortLevel")?.as_str()?;
-        EFFORTS.contains(&word).then(|| word.to_owned())
+    pub fn effort(&self) -> Option<Effort> {
+        Effort::parse(self.get("/effortLevel")?.as_str()?)
     }
 
     /// How long a reply may be, when the person has said so.

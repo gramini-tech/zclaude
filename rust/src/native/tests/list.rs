@@ -44,7 +44,13 @@ fn told(rig: &Rig, key: &str) -> Vec<String> {
 }
 
 /// An order of whoever leads this session about an item of its list.
-fn from_the_lead(rig: &mut Rig, id: &str, item: &str, change: ListChange, heard: Option<u64>) {
+pub(super) fn from_the_lead(
+    rig: &mut Rig,
+    id: &str,
+    item: &str,
+    change: ListChange,
+    heard: Option<u64>,
+) {
     let order = Order {
         id: OrderId(id.into()),
         by: Author::Session {
@@ -52,7 +58,7 @@ fn from_the_lead(rig: &mut Rig, id: &str, item: &str, change: ListChange, heard:
         },
         what: What::List {
             item: Some(item.into()),
-            change,
+            change: Box::new(change),
             of: None,
             heard,
         },
@@ -232,7 +238,7 @@ async fn a_new_item_from_the_lead_wakes_a_child_that_has_answered() {
         },
         what: What::List {
             item: None,
-            change: ListChange::Add(second),
+            change: Box::new(ListChange::Add(second)),
             of: None,
             heard: None,
         },
@@ -265,7 +271,7 @@ async fn a_change_that_a_child_does_not_take_up_is_said_so_and_an_end_counts_onc
         by: Author::Session { session: child },
         what: What::List {
             item: Some("a/i1".into()),
-            change: ListChange::Add(added),
+            change: Box::new(ListChange::Add(added)),
             of: None,
             heard: Some(3),
         },
@@ -346,7 +352,7 @@ async fn what_a_child_leaves_is_put_before_the_lead_once() {
         },
         what: What::List {
             item: Some("a/i1".into()),
-            change,
+            change: Box::new(change),
             of: None,
             heard: Some(seq),
         },

@@ -621,7 +621,7 @@ pub(crate) fn after_refused_login(replaced: bool, sits_out_ms: u64) -> Verdict {
 
 /// `Math.random()` for the transient-retry jitter: the clock's nanoseconds are plenty.
 fn rand_unit() -> f64 {
-    let nanos = std::time::SystemTime::now()
+    let nanos = crate::model::time::system()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     f64::from(nanos % 1000) / 1000.0

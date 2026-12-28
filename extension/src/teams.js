@@ -7,6 +7,7 @@
 "use strict";
 
 const { escapeHtml, quiet } = require("./html.js");
+const { rightNow } = require("./time.js");
 
 /** The longest line a message of the editor shows, of which one part may be what a permission is for. */
 const LINE_CHARS = 160;
@@ -170,7 +171,7 @@ function doingOf(team, now) {
  * @param {{rows?: Array<any> | null, folder?: string | null, now?: number}} args
  * @returns {Array<{label: string, description?: string, detail?: string, id?: string, action?: string, kind?: number}>}
  */
-function pickRows({ rows, folder = null, now = Date.now() }) {
+function pickRows({ rows, folder = null, now = rightNow() }) {
   const tally = tallyOf(rows);
   /** @type {Array<[string, Array<any>]>} */
   const sections = [

@@ -15,6 +15,8 @@ const { readFileSync } = require("node:fs");
 const { hostname, homedir } = require("node:os");
 const { join } = require("node:path");
 
+const { hearTime } = require("./time.js");
+
 /** Where the API lives on the daemon. */
 const PREFIX = "/__cdeck/api/";
 
@@ -130,6 +132,7 @@ function send(daemon, method, path, body) {
       headers["Content-Length"] = Buffer.byteLength(payload);
     }
     const request = http.request({ host: HOST, port: daemon.port, agent: AGENT, method, path, headers }, (response) => {
+      hearTime(response.headers["x-cdeck-now"]);
       const chunks = [];
       response.on("data", (chunk) => {
         chunks.push(chunk);

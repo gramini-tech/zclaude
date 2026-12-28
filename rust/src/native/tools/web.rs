@@ -74,7 +74,7 @@ impl Tool for Web {
     }
 
     fn about(&self) -> &'static str {
-        "The web: `fetch` gives the page at an address as text, `search` gives results with their addresses. Where you are not sure, this comes before your memory. Never put anything private into either."
+        "The web: `fetch` gives the page at an address as text, `search` gives results with their addresses. Never put anything private into either."
     }
 
     fn input(&self) -> Value {

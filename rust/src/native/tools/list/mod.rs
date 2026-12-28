@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use self::input::{Input, Step, schema};
 use super::{Cx, Done, Tool, Touch};
+use crate::model::effort::Effort;
 use crate::model::kinds::Kind;
 use crate::native::facts::{self, list::SHOWN};
 use crate::native::gate::act::Act;
@@ -28,7 +29,9 @@ pub mod evidence;
 mod hold;
 mod input;
 mod meant;
+pub mod more;
 mod place;
+pub mod product;
 mod quote;
 pub mod ran;
 
@@ -51,7 +54,7 @@ impl Tool for List {
     }
 
     fn about(&self) -> &'static str {
-        "What is to be done, kept in order for you. Before you begin, `add` every point of a request with `words`, the user's own that it answers, and `check`: a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`. A check compares with something other than your own expectation and tries a case that the request does not give. `rank` goes from 0, which stops everything else, to 9; else 5. `needs` come first, `found` brought it up, `within` is its minutes. Your first change begins an item and its passing check verifies it: say neither. `done` is for the rest, with `evidence`: the command that showed it, or its output (#12). `start` picks another than the next. `set`, beside calls you make anyway, its `status`: a few words on what is done and what is next; what is in the way (`hold`); why you cannot do it (`fail`) or nobody needs it (`cancel`, in the user's words if it has any); or whose it is now (`to`): child `a`, or `lead`. A child's items are `a/i1`: `verify` them once you have looked. `{}` shows all."
+        "What is to be done, in order. Before you begin, `add` every point of a request with `words`, the user's own that it answers, and `check`: a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`. A check compares with something other than your own expectation and tries a case that the request does not give. `rank` is 0, which stops everything else, to 9; else 5. `needs` come first, `found` brought it up, `within` is its minutes, `effort` (low to xhigh) how hard a child thinks: low where there is one way, high where nobody would see a mistake. Your first change begins an item and its passing check verifies it: say neither. `done` is for the rest, with `evidence`: the command that showed it, or its output (#12). `start` picks another than the next. `set`, beside calls you make anyway, its `status`: what is done, what is next; what is in the way (`hold`); why you cannot (`fail`) or nobody needs it (`cancel`, in the user's words if it has any); whose it is now (`to`): `a`, or `lead`; once, that it holds more than anybody knew (`more`, naming the file or output that shows it, and what is left). `verify` a child's `a/i1` once you have looked. `{}` shows all."
     }
 
     fn input(&self) -> Value {
@@ -125,7 +128,7 @@ async fn changed(input: Input, cx: &Cx) -> Done {
 
 async fn taken(step: Step, cx: &Cx) -> Said {
     match step {
-        Step::Set(set) => change::set(set, cx).await,
+        Step::Set(set) => change::set(*set, cx).await,
         Step::Start(item) => change::start(&item, cx).await,
         Step::Verify(verdict) => change::verify(verdict, cx).await,
         Step::Done(claim) => done::done(claim, cx).await,
@@ -185,6 +188,15 @@ fn line_of(cx: &Cx, id: &ItemId) -> String {
 fn rank_of(number: Option<u64>) -> Result<Option<Rank>, String> {
     let rank = number.map(|number| Rank::of(number).ok_or("`rank` is 0 to 9."));
     rank.transpose().map_err(str::to_owned)
+}
+
+/// How hard to think, by the word that a model gives.
+pub fn effort_of(word: Option<&str>) -> Result<Option<Effort>, String> {
+    let one = |word| {
+        let words = Effort::ALL.map(Effort::as_str).join(", ");
+        Effort::parse(word).ok_or_else(|| format!("`effort` is one of {words}."))
+    };
+    word.map(one).transpose()
 }
 
 /// The kind of work that a word names.

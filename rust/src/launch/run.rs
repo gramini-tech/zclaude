@@ -53,7 +53,7 @@ pub struct RunOptions {
 fn session_id() -> String {
     let mut bytes = [0u8; 16];
     if getrandom::fill(&mut bytes).is_err() {
-        let now = std::time::SystemTime::now()
+        let now = crate::model::time::system()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         bytes.copy_from_slice(&now.to_le_bytes());

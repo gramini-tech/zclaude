@@ -22,6 +22,11 @@ fn next_of(list: &List, item: &Item, placed: Option<&str>) -> Added {
     let mut next = Added {
         from: Some(item.id.clone()),
         spent_ms: list.at(now_ms()).spent_ms(item),
+        frame: item
+            .add
+            .frame
+            .clone()
+            .or_else(|| list.frame().map(Into::into)),
         ..item.add.clone()
     };
     next.tried.extend(attempt(list, item, placed));

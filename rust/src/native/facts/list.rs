@@ -10,6 +10,7 @@ use crate::native::wake::now_ms;
 use crate::session::event::Body;
 use crate::session::list::{Item, List, Moment, Notice, Owner, Stage};
 
+mod first;
 mod hand;
 
 /// Up to which event the changes of others were told.
@@ -36,7 +37,8 @@ pub fn told(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
         let unsaid_min = hand.and_then(|item| moment.unsaid_min(item));
         (news(list, &moment, hand, told), hand.cloned(), unsaid_min)
     });
-    let mut all: Vec<Body> = news.into_iter().collect();
+    let first = first::told(told, here);
+    let mut all: Vec<Body> = first.into_iter().chain(news).collect();
     if let Some(item) = hand {
         all.extend(hand::told(&item, told, here));
         all.extend(late(&item, told));

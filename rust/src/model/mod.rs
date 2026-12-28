@@ -8,6 +8,7 @@ pub mod cli;
 pub mod collate;
 pub mod credentials;
 pub mod door;
+pub mod effort;
 pub mod env;
 pub mod hook_files;
 pub mod js;

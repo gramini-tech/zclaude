@@ -7,7 +7,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use super::{HARNESS, House, IDLE_MS, Mind, Rig, sources};
 use crate::harness::Place;
@@ -46,8 +46,7 @@ fn changed_ms(session: &Path) -> Option<u64> {
         .ok()?
         .modified()
         .ok()?;
-    let since = at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
-    u64::try_from(since.as_millis()).ok()
+    u64::try_from(crate::model::time::of_file(at)).ok()
 }
 
 /// The repositories whose sessions have all been quiet for a while, and said something since the
@@ -352,7 +351,7 @@ mod tests {
 
     fn touch(home: &Home, id: &str, minutes: u64) {
         let log = home.sessions().join(id).join("log.jsonl");
-        let at = SystemTime::UNIX_EPOCH + Duration::from_millis(NOW - minutes * 60_000);
+        let at = std::time::UNIX_EPOCH + Duration::from_millis(NOW - minutes * 60_000);
         let file = std::fs::OpenOptions::new().append(true).open(log).unwrap();
         file.set_modified(at).unwrap();
     }

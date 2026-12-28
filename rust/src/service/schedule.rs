@@ -6,7 +6,6 @@
 //! does not answer). Everything written is removable by name.
 
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use crate::service::defs::{RENEW, RENEW_ARGS, RENEW_INTERVAL_SECS, Schedule};
 use crate::service::manager::{Manager, Platform, said, write_file};
@@ -38,12 +37,9 @@ pub struct ScheduleStatus {
 
 fn written_at(path: &std::path::Path) -> Option<String> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    let ms = modified
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()?
-        .as_millis();
-    #[allow(clippy::cast_precision_loss)]
-    Some(crate::model::time::iso_js(ms as f64))
+    Some(crate::model::time::iso(crate::model::time::of_file(
+        modified,
+    )))
 }
 
 impl Manager<'_> {

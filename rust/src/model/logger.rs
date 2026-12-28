@@ -238,7 +238,7 @@ fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
 
 fn run_writer(mut writer: Writer, inbox: &Receiver<Message>, prune_dir: Option<(PathBuf, usize)>) {
     if let Some((dir, keep)) = prune_dir {
-        prune(&dir, keep, chrono::Local::now().timestamp_millis());
+        prune(&dir, keep, crate::model::time::now_ms());
     }
     while let Ok(first) = inbox.recv() {
         let mut batch = String::new();
@@ -328,7 +328,7 @@ impl RunLog {
         let mut entry = Map::new();
         entry.insert(
             "ts".into(),
-            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+            json!(crate::model::time::iso(crate::model::time::now_ms())),
         );
         entry.insert(
             "t".into(),
@@ -446,7 +446,7 @@ fn target_file(env: &Env, options: &Options) -> Option<(PathBuf, Option<(PathBuf
         return Some((path, None));
     }
     let dir = logs_dir(env)?;
-    let name = run_log_name(&chrono::Local::now(), std::process::id());
+    let name = run_log_name(&crate::model::time::now_local(), std::process::id());
     Some((dir.join(name), Some((dir, keep_count(env)))))
 }
 

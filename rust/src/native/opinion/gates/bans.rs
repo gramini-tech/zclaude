@@ -16,13 +16,24 @@ const GCLOUD_VALUED: [&str; 4] = ["--project", "--account", "--configuration", "
 
 pub(super) fn held(root: &Path, command: &str, runs: &[Run]) -> Option<Held> {
     let settings = settings(root, GUARD);
-    let off = project::table(&settings, None).unwrap_or_default();
-    let mut off = off.into_iter().filter(|(name, _)| name == "disable");
-    let is_off = off.any(|(_, value)| project::words(&value).iter().any(|id| id == CLOUD));
+    let is_off = is_named(&settings, CLOUD);
     runs.iter()
         .find_map(|run| (!is_off && is_cloud_build(run)).then(|| cloud_build(run)))
         .or_else(|| banned(&settings, runs))
         .or_else(|| writes_a_lift(command, runs))
+}
+
+/// Whether the project whose settings are in `folder` has the guard `id` switched off.
+#[must_use]
+pub fn is_disabled(folder: &Path, id: &str) -> bool {
+    let settings = std::fs::read_to_string(folder.join(GUARD)).unwrap_or_default();
+    is_named(&settings, id)
+}
+
+fn is_named(settings: &str, id: &str) -> bool {
+    let off = project::table(settings, None).unwrap_or_default();
+    let mut off = off.into_iter().filter(|(name, _)| name == "disable");
+    off.any(|(_, value)| project::words(&value).iter().any(|word| word == id))
 }
 
 fn is_cloud_build(run: &Run) -> bool {

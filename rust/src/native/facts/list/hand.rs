@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::super::{Here, tell};
 use crate::native::opinion::Work;
+use crate::native::team::settled;
 use crate::session::block::say_all;
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
@@ -25,13 +26,20 @@ pub(super) fn told(item: &Item, told: &BTreeMap<String, Value>, here: &Here<'_>)
 fn bodies(item: &Item, now: Value, told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
     let kind = item.add.kind.map(|kind| (format!("kind.{kind}"), kind));
     let kind = kind.filter(|(key, _)| !told.contains_key(key));
+    // A child has read in its first words how to go about what it was started for.
+    let how = kind
+        .as_ref()
+        .filter(|_| !is_given(item, here) || item.id != ItemId::from("i1"));
+    let how = how.map(|(_, kind)| format!("{kind}: {}", kind.told()));
     let shown = kind.as_ref().map(|(_, kind)| {
         let shown_by = kind.row().shown_by;
         let ends = item.add.check().and_then(How::command).map_or("", |_| RUNS);
         format!("What shows {kind}: {shown_by}.{ends}")
     });
-    let more: Vec<String> = shown
+    let more: Vec<String> = how
         .into_iter()
+        .chain(shown)
+        .chain(framed(item, here))
         .chain(asked(item, here))
         .chain(tried(item))
         .collect();
@@ -43,6 +51,13 @@ fn bodies(item: &Item, now: Value, told: &BTreeMap<String, Value>, here: &Here<'
 /// Whether a child was given it: its first words have what was asked.
 fn is_given(item: &Item, here: &Here<'_>) -> bool {
     here.cx.journal.opened().parent.is_some() && item.by.is_some()
+}
+
+/// A child has read it in its first words for what it was started for.
+fn framed(item: &Item, here: &Here<'_>) -> Option<String> {
+    let later = Some(item).filter(|item| is_given(item, here) && item.id != ItemId::from("i1"));
+    let settled = later.and_then(|item| settled(&item.add));
+    settled.map(|text| text.trim().to_owned())
 }
 
 fn asked(item: &Item, here: &Here<'_>) -> Vec<String> {

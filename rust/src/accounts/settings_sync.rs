@@ -539,8 +539,7 @@ pub fn write_inject_settings(
     let path = Path::new(profile_root_dir).join(&name);
     // Old files are litter, not state: a session reads this file when it starts,
     // and its own environment carries the same values. The week keeps the directory small.
-    #[allow(clippy::cast_sign_loss)]
-    let keep_after = u128::try_from(now_ms - 7 * 24 * 60 * 60 * 1000).unwrap_or(0);
+    let keep_after = now_ms - 7 * 24 * 60 * 60 * 1000;
     for entry in std::fs::read_dir(profile_root_dir)?.filter_map(Result::ok) {
         let entry_name = entry.file_name().to_string_lossy().into_owned();
         if entry_name == name || !entry_name.starts_with(INJECT_PREFIX) {
@@ -550,9 +549,7 @@ pub fn write_inject_settings(
         let modified = entry
             .metadata()
             .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(u128::MAX, |d| d.as_millis());
+            .map_or(i64::MAX, crate::model::time::of_file);
         if modified < keep_after {
             let _ = std::fs::remove_file(old);
         }

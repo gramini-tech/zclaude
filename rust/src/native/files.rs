@@ -489,7 +489,7 @@ mod tests {
         };
         assert_eq!(files.news(), vec![told(lines, false)]);
         assert_eq!(files.news(), vec![]);
-        let start = SystemTime::now();
+        let start = crate::model::time::system();
         std::fs::write(&path, "one\n2\nthree\n").unwrap();
         files.ran_since(start + Duration::from_secs(9));
         assert_eq!(files.news(), vec![told("4- four\n", false)]);

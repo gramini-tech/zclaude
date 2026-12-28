@@ -10,6 +10,7 @@
 
 "use strict";
 
+const { rightNow } = require("./time.js");
 const {
   AUTO,
   CLAUDE_CODE_EXTENSION,
@@ -85,7 +86,7 @@ function hoverPanel({
   busy = {},
   problem = null,
   detail = null,
-  now = Date.now(),
+  now = rightNow(),
   router = null,
   sync = null,
   roles = null,

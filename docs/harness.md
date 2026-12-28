@@ -45,10 +45,26 @@ synced to the disk before anything goes on; the rest is only out of the process.
 }
 ```
 
-`seq` counts from 1 without gaps, `at_ms` is milliseconds since 1970, `ms` (absent on most) is how long a finished
+`seq` counts from 1 without gaps, `at_ms` is milliseconds since 1970 in UTC, by the right time (see "The time" below), `ms` (absent on most) is how long a finished
 piece of work took, and `event` names the kind. Every other key belongs to the kind. A field marked `?` below is left
 out when it is empty. A reader keeps and passes on a kind or a field it does not know; new ones do not raise the
 format number.
+
+## The time
+
+`rust/src/clock.rs` keeps it. A machine's clock may be wrong, and it is the machine's: cdeck reads it, asks how far it is off, and never sets it.
+
+- The daemon asks when it starts, and a worker where the last answer is older than two hours. Both ask again after an hour, and within a minute of a sleep or of
+  a change of the clock. Neither waits for the answer. A worker leaves the asking to the daemon for five minutes, so one process asks for all of them, and takes
+  the answer from `<home>/clock.json`: `ahead`, `within` and `at`, in milliseconds.
+- Four servers are asked at the same time (`rust/assets/time.json`, or `CDECK_TIME_SERVERS`). A question carries a random number and nothing about who asks. An answer
+  counts when more than half of the answers, and at least two, can be true together; of these the surest is taken. An offset that is smaller than
+  its own uncertainty is no offset.
+- `time::now_ms` adds the offset. Every event, order, lease, stamp of a sync and deadline is that, in UTC. A file's time comes from the machine's clock and is
+  corrected as it is read (`time::of_file`). Clippy refuses `SystemTime::now` and its like anywhere else.
+- Each answer of the API has the right time in `x-cdeck-now`. A page or an editor whose own clock is more than two seconds off counts from that.
+  A time zone is applied only where a person reads the time.
+- Without an answer the machine's clock counts, and `cdeck router status`, the overview and `clock` in `GET overview` say that it was not checked.
 
 ## Kinds
 
@@ -132,6 +148,7 @@ is taken from what the person said, never from what the agent wrote. Claude Code
 | When | What is looked at | Where a project sets it |
 | --- | --- | --- |
 | before a command | force push, new branches, work or history thrown away, hosted builds, places a credential may not go | `.cdeck/guard.toml`: `disable`, `[[ban]]` |
+| before the first change to a program, and before a child that builds | whether product has [settled what is wanted](tasks.md#product-goes-first) | `.cdeck/guard.toml`: `disable = ["product"]` |
 | before a build | a second build folder, room on the disk | `.cdeck/space.toml`: `[[build]]`, `min_free_gib` |
 | before a test run | whether every test may run yet | `.cdeck/test_scope.toml`: `[[wide]]`, `[[allow]]` |
 | before a commit, at the end of a turn | the change itself, by the rules that `cdeck slop` shows | the request: what it names may be there |
@@ -391,7 +408,7 @@ parent, as a `said` with the id `<child>?<ask>`. The parent may answer it in wor
 child is told whose it was. A permission and anything secret are the user's alone: the parent is not told of them and
 its answer is refused. What a child does after such an answer reaches the parent too, even when the child had ended.
 
-A child works on the account of its kind of work. `kind` in its brief is one of the thirteen of [tasks.md](tasks.md#kinds-of-work), and each
+A child works on the account of its kind of work. `kind` in its brief is one of the sixteen of [tasks.md](tasks.md#kinds-of-work), and each
 belongs to a role that an account holds; `roles.json` may say another. `role` names a role that you wrote yourself. In
 balance mode its requests go to the accounts that hold the role, by the same order as a subagent of Claude Code, and
 stay with the one that has its cache. Where nobody holds the role, in failover mode and for `T1` work it uses its
@@ -415,9 +432,10 @@ When two or more children have changed files and no build or test has run since 
 sent back once before its turn ends: each check saw its own part only.
 
 What a child is given is the first item of its list, with its `check`: a command that has to succeed. The child's worker runs it when the child ends its turn and has done
-something since the last time, for at most 15 minutes. A child whose check fails is told its output and goes on, once on
-the model it has. When the check fails again a stronger model goes on, one tier up, in the same session with the same
-paths, up to `up_to`. It starts with a clean window: the item, its check with the last output and a line for each try, and nothing of the conversation. There it is sent back twice, and then the turn ends. The answer to the parent says how the check ended last, whatever the child says itself. The
+something since the last time, for at most 15 minutes. A child whose check fails is told its output and goes on. When that does not
+help, another attempt begins in the same session with the same paths: first on the model it has, which thinks harder, then a tier up, as far as
+`up_to`. Each attempt starts with a clean window that has the item, its check with the last output and a line for each attempt before, and nothing of
+the conversation ("Another attempt" in [tasks.md](tasks.md)). The answer to the parent says how the check ended last, whatever the child says itself. The
 parent's gate has judged the command, as it does for one that the parent runs. A child with `paths` is also told what
 the person said to its parent, the last 8,000 bytes of it.
 

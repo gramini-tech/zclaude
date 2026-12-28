@@ -6,7 +6,7 @@
 
 import { backoff, enc, followStream, readStretch, sendOrder, sessionHash, sessionNamed } from "../api.js";
 import { button, el, inOrder } from "../dom.js";
-import { agoText, lengthText } from "../format.js";
+import { agoText, lengthText, rightNow } from "../format.js";
 import { rowsOf } from "../state.js";
 import { createReading } from "../reading.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
@@ -286,7 +286,7 @@ function createTeam(called, actions, draft) {
     const down = (retryAt ?? 0) > 0;
     working.hidden = down || view.state !== "working";
     if (!last || working.hidden) return;
-    const time = Date.now() - last.at_ms;
+    const time = rightNow() - last.at_ms;
     const since = time < 1000 ? "" : ` · ${lengthText(time)}`;
     working.textContent = `⠸ ${reading.running().join(", ") || "thinking"}${since}`;
   }
@@ -463,7 +463,7 @@ function createTeam(called, actions, draft) {
       if (card.closedAt && Date.now() - card.closedAt > 8000) {
         card.node.remove();
         cards.delete(key);
-      } else card.tick(Date.now());
+      } else card.tick(rightNow());
     }
   }, 1000);
 

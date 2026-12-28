@@ -13,7 +13,7 @@ use crate::model::api::{ApiError, Reply};
 use crate::native::team::{self, Start};
 use crate::session::event::{Author, Body, Listed, Opened};
 use crate::session::ids::{AskId, SessionId};
-use crate::session::list::{How, ListChange};
+use crate::session::list::ListChange;
 use crate::session::log;
 use crate::session::order::What;
 use crate::session::reading::{Glance, live};
@@ -136,7 +136,7 @@ impl Sessions {
     pub(super) fn first_facts(open: &mut Open) -> Vec<Body> {
         let mut first: Vec<Body> = Vec::new();
         if let Some((parent, brief, item)) = &open.born {
-            first.push(brief.told(item.check().and_then(How::command)));
+            first.push(brief.told(item));
             first.push(Body::Listed(Listed {
                 item: "i1".into(),
                 change: ListChange::Add(item.clone()),

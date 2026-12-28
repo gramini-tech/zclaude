@@ -49,6 +49,11 @@ impl<'a> Moment<'a> {
                 check: item.add.check().cloned(),
                 from: None,
                 spent_ms: self.spent_ms(item),
+                frame: item
+                    .add
+                    .frame
+                    .clone()
+                    .or_else(|| self.list.frame().map(Into::into)),
                 ..item.add.clone()
             };
             added.needs.retain(goes);

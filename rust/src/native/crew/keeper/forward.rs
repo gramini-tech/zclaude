@@ -104,7 +104,7 @@ impl Keeper {
         let me = &self.cx.journal.opened().id;
         let orders = changes(one).map(|change| What::List {
             item: Some(item.clone()),
-            change,
+            change: Box::new(change),
             of: None,
             heard,
         });

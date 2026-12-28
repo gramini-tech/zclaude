@@ -17,6 +17,7 @@ pub use self::item::{Item, Owner};
 pub use self::may::{Refusal, Who, against};
 pub use self::names::{down, up};
 pub use self::order::Moment;
+pub use self::product::{PARTS, missing};
 pub use self::say::{Row, Step, history, said_of};
 pub use self::state::{State, Why};
 pub use self::status::{Status, short};
@@ -33,6 +34,7 @@ mod item;
 mod may;
 mod names;
 mod order;
+mod product;
 pub mod saved;
 mod say;
 mod state;
@@ -84,6 +86,8 @@ struct Marks {
     seq: u64,
     /// The end of the last turn.
     ended: u64,
+    /// The end of the last one that left nothing open: what is asked after it is another problem.
+    settled: u64,
 }
 
 /// Where to find the items by their names.

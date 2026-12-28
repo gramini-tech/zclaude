@@ -39,7 +39,7 @@ fn own_change(event: &Event, child: &SessionId) -> Option<(Author, Given)> {
         at: String::new(),
         what: What::List {
             item: Some(listed.item.clone()),
-            change: listed.change.clone(),
+            change: Box::new(listed.change.clone()),
             of: listed.by.clone(),
             heard: Some(event.seq),
         },

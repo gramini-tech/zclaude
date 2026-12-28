@@ -18,6 +18,7 @@ mod phone;
 pub(crate) mod renew;
 mod router_cmd;
 mod router_log;
+mod router_rows;
 mod routing;
 mod schedule;
 pub(crate) mod setup;

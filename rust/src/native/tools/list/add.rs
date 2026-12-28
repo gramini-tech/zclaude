@@ -6,6 +6,7 @@ use super::Said;
 use super::input::{Add, New};
 use super::meant::meant;
 use super::place::placed;
+use super::product;
 use crate::native::crew;
 use crate::native::tools::Cx;
 use crate::session::ids::ItemId;
@@ -40,7 +41,8 @@ impl Put {
 }
 
 pub(super) async fn all(new: Vec<Add>, cx: &Cx) -> Vec<Said> {
-    let put = stream::iter(new).then(|new| added(New::from(new), cx));
+    let new = product::in_order(new, cx);
+    let put = stream::iter(new).then(|new| added(new, cx));
     let put: Vec<Result<Put, String>> = put.collect().await;
     // One may need another that comes after it.
     let against = put.iter().flatten().filter_map(|one| one.against(cx));
@@ -64,7 +66,8 @@ async fn added(new: New, cx: &Cx) -> Result<Put, String> {
 
 async fn given(added: Added, to: &str, note: &str, cx: &Cx) -> Result<Put, String> {
     let child = crew::known(to, cx)?;
-    crew::give(cx, &child, added).await?;
+    product::is_settled_for(added.waits_for_product(), cx)?;
+    crew::give(cx, &child, product::with_frame(added, cx)).await?;
     Ok(Put::said(format!("Given to {to}.{note}")))
 }
 

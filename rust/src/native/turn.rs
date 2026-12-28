@@ -60,6 +60,7 @@ mod ask;
 mod beside;
 mod cases;
 mod climb;
+mod end;
 mod goal;
 mod list;
 mod news;
@@ -67,6 +68,7 @@ mod plan;
 mod points;
 mod rest;
 mod roll;
+mod room;
 mod run;
 mod short;
 mod still;
@@ -213,20 +215,6 @@ impl Loop {
         Ok(has_ended)
     }
 
-    /// Write the turn's end; a prompt that a hook refused leaves the conversation with it.
-    async fn closes(&mut self, how: TurnEnd) -> Result<bool, LogError> {
-        let seq = self.window.seq();
-        let Some(to) = self.refused.take() else {
-            // A turn that is done reads first what was said in the meantime.
-            let upto = (how == TurnEnd::Done).then_some(seq);
-            return self.journal.end(upto, how);
-        };
-        let journal = Arc::clone(&self.journal);
-        // What was open before it is read from the log again.
-        blocking(move || journal.refuse(to, seq, how)).await?;
-        Ok(true)
-    }
-
     /// Whether the model had finished when the worker before this one ended: it is not asked
     /// again for what it has said.
     async fn was_done(&self) -> Result<bool, LogError> {
@@ -324,7 +312,8 @@ impl Loop {
         let settings = &self.boot.settings;
         Wish {
             tier: self.chosen.tier.clone().unwrap_or_else(|| TIER.to_owned()),
-            effort: self.chosen.effort.clone().or_else(|| settings.effort()),
+            effort: (self.chosen.effort.clone())
+                .or_else(|| settings.effort().as_ref().map(ToString::to_string)),
         }
     }
 
@@ -398,7 +387,7 @@ impl Loop {
         if let Some(end) = self.is_held(cancel).await? {
             return Ok(Some(end));
         }
-        self.tell_facts().await?;
+        self.sets_out().await?;
         let (size, room) = (self.size(), self.room());
         if self.wished.swap(false, Ordering::SeqCst) || (!mind.has_rolled && self.is_full(size)) {
             mind.has_rolled = true;

@@ -5,7 +5,7 @@
 
 import { newId, sendOrder, sessionHash } from "../api.js";
 import { button, el, inOrder, input, labelled, select, statusLine, text } from "../dom.js";
-import { agoText, lengthText } from "../format.js";
+import { agoText, lengthText, rightNow } from "../format.js";
 import { rowsOf } from "../state.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
 import { countText } from "./list-panel.js";
@@ -323,7 +323,7 @@ export function createDeck(actions) {
         card.node.remove();
         cards.delete(key);
       }
-      if (last) paintAsks(teamsOf(rowsOf(last.machines)), Date.now());
+      if (last) paintAsks(teamsOf(rowsOf(last.machines)), rightNow());
     } catch {
       // Asked again with the next question; the daemon refuses what a harness cannot take.
       harnesses = null;
@@ -436,7 +436,7 @@ export function createDeck(actions) {
 
   return {
     node,
-    update(data, now = Date.now()) {
+    update(data, now = rightNow()) {
       last = data;
       const rows = rowsOf(data.machines);
       const all = data.machines?.machines ?? [];

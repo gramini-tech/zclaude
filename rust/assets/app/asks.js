@@ -5,7 +5,7 @@
 
 import { enc, followStream, newId, sendOrder } from "./api.js";
 import { button, el, input, labelled, statusLine, text } from "./dom.js";
-import { agoText, inText } from "./format.js";
+import { agoText, inText, rightNow } from "./format.js";
 import { blocksNodes, refNode, unknownText } from "./blocks.js";
 import { inline, markdown } from "./markdown.js";
 
@@ -387,7 +387,7 @@ export function waitText(ask, now) {
  * its own window; `beside` stands with the facts. `tick(now)` renews the age
  * without touching the form.
  */
-export function askCard(ask, { ctx, answer, from = "", elsewhere = false, beside = null, now = Date.now() }) {
+export function askCard(ask, { ctx, answer, from = "", elsewhere = false, beside = null, now = rightNow() }) {
   const { node: note, say } = statusLine();
   const line = { note, say };
   const aged = (waited) => (waited ? ` · ${waited}` : "");

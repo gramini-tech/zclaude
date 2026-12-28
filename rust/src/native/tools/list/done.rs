@@ -5,6 +5,7 @@ use super::input::Claim;
 use super::quote::said_after;
 use super::ran::last_run;
 use super::{LIMIT, Said, item_of, judged, line_of};
+use crate::model::kinds::Kind;
 use crate::native::crew;
 use crate::native::opinion::{Work, squeezed};
 use crate::native::tools::Cx;
@@ -47,9 +48,25 @@ fn may_be_done(item: &Item) -> Result<(), String> {
 }
 
 async fn proof_of(item: &Item, evidence: Option<String>, cx: &Cx) -> Result<Proof, String> {
+    if item.add.kind == Some(Kind::Product) {
+        return Ok(by_frame(item, evidence, cx));
+    }
     match item.add.check().and_then(How::command) {
         Some(command) => by_command(item, command, cx).await,
         None => by_evidence(item, evidence, cx).await,
+    }
+}
+
+/// What product settles is its own evidence; the list refuses it where a part is missing.
+fn by_frame(item: &Item, frame: Option<String>, cx: &Cx) -> Proof {
+    Proof {
+        done: ListChange::Done {
+            evidence: CallId("frame".to_owned()),
+            level: Level::Observed,
+            frame: frame.map(Into::into),
+        },
+        by: seen_by(item, cx.journal.opened().parent.is_some()),
+        shown: "settled".to_owned(),
     }
 }
 
@@ -77,7 +94,7 @@ async fn by_command(item: &Item, command: &str, cx: &Cx) -> Result<Proof, String
         (CallId("check".to_owned()), Level::Checked)
     };
     Ok(Proof {
-        done: ListChange::Done { evidence, level },
+        done: ListChange::done(evidence, level),
         by: Some(How::Run(command.to_owned())),
         shown: "its check passes".to_owned(),
     })
@@ -112,10 +129,7 @@ async fn by_evidence(item: &Item, evidence: Option<String>, cx: &Cx) -> Result<P
         format!("{}: {start}", word(level))
     };
     Ok(Proof {
-        done: ListChange::Done {
-            evidence: evidence_call,
-            level,
-        },
+        done: ListChange::done(evidence_call, level),
         by: seen_by(item, is_child),
         shown,
     })

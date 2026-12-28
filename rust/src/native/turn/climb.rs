@@ -1,92 +1,167 @@
-//! What follows when the check of an item fails: the same model tries once more, then a stronger one
-//! takes over, with what is known and without the conversation that led nowhere.
+//! What follows when what was made is found wanting: the item is begun anew. A child does that in a
+//! window of its own, with instructions that doubt how the request was read, and thinks harder; then a
+//! stronger model takes over. Whoever is led by nobody keeps its conversation and the effort it has.
 
 use serde_json::json;
 
 use super::Loop;
-use super::list::Track;
+use super::list::own_of;
+use crate::model::effort::Effort;
 use crate::model::tiers::Tier;
-use crate::native::tools::shell::Came;
+use crate::native::facts;
 use crate::session::event::Body;
-use crate::session::ids::ItemId;
-use crate::session::list::Item;
+use crate::session::list::{Changed, Failure, Item, Stage};
 use crate::session::log::LogError;
 use crate::session::options::TIER;
 
-/// How often one whose check fails is sent back with the strongest model that it may have, and how
-/// often with one below that before the next takes over.
-const MOST: u32 = 2;
-const BELOW: u32 = 1;
+/// So often an item is attempted where no stronger model may take over: most of what trying again
+/// mends is mended by then.
+const MOST: u32 = 3;
 
-/// What follows when a check has failed.
+/// Who goes on after an attempt that has failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Then {
+enum Then {
     /// Nobody is left to try.
     Rest,
     Again,
-    /// A stronger model goes on.
+    /// A stronger model.
     Up(Tier),
 }
 
-/// After so many failures with this model; `up` is the next stronger one, if there may be one.
-fn after(failed: u32, up: Option<Tier>) -> Then {
-    let most = up.map_or(MOST, |_| BELOW);
+/// After the so-manieth attempt; `up` is the next stronger model, if there may be one.
+const fn after(attempt: u32, up: Option<Tier>) -> Then {
     match up {
-        _ if failed <= most => Then::Again,
-        Some(tier) => Then::Up(tier),
-        None => Then::Rest,
+        Some(tier) if attempt > 1 => Then::Up(tier),
+        None if attempt >= MOST => Then::Rest,
+        _ => Then::Again,
     }
 }
 
-/// What the model is told of it.
-pub(super) fn told(check: &str, item: &ItemId, then: Then, came: Came) -> String {
-    match then {
-        Then::Rest => String::new(),
-        Then::Again | Then::Up(_) if came == Came::Unknown => {
-            let (words, advice) = came.words();
-            format!("The check of {item}, `{check}`, {words}. {advice}")
+/// What came of beginning anew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Next {
+    Begun,
+    /// Nobody is left to try.
+    Nobody,
+}
+
+/// What is wrong with what was made.
+pub(super) struct Found<'a> {
+    pub item: &'a Item,
+    /// In a sentence, after "and".
+    pub what: String,
+    /// What the check printed.
+    pub printed: &'a str,
+}
+
+impl<'a> Found<'a> {
+    /// What whoever looked at it wrote.
+    fn seen(item: &'a Item) -> Self {
+        let seen = item.seen.as_ref().map(|(_, shown)| shown.trim());
+        let seen = seen.unwrap_or_default().trim_end_matches('.');
+        Self {
+            item,
+            what: format!("whoever looked at it found: {seen}."),
+            printed: "",
         }
-        Then::Again => format!(
-            "The check of {item}, `{check}`, does not succeed, so it is not done. Find the cause and make it pass without changing what it checks, or `fail` it with what is in the way."
-        ),
-        Then::Up(_) => format!(
-            "The check of {item}, `{check}`, still does not succeed after more than one try with a weaker model. Read what it says and what was changed, find the cause, and make it pass without changing what it checks, or `fail` it with what is in the way."
-        ),
+    }
+
+    fn for_good(&self) -> Failure {
+        let attempts = self.item.attempt;
+        Failure::Cannot(format!("after {attempts} attempts, {}", self.what))
+    }
+
+    /// What whoever begins anew is told.
+    fn again(&self, attempt: u32) -> String {
+        include_str!("../../../assets/prompt/again.md")
+            .trim_end()
+            .replace("{attempt}", &attempt.to_string())
+            .replace("{item}", self.item.id.as_str())
+            .replace("{found}", &self.what)
     }
 }
 
 impl Loop {
-    pub(super) async fn then(&self, track: &mut Track, item: &Item) -> Result<Then, LogError> {
-        let up_to = self.up_to().await?;
-        let failed = track.failed.entry(item.id.clone()).or_default();
-        *failed += 1;
-        let then = after(*failed, self.next_up(up_to.as_deref()));
-        if matches!(then, Then::Up(_)) {
-            *failed = 0;
-        }
-        Ok(then)
-    }
-
     /// The next stronger tier that this child may go on at.
-    fn next_up(&self, up_to: Option<&str>) -> Option<Tier> {
-        let most = Tier::parse(up_to?)?;
-        let now = Tier::parse(self.chosen.tier.as_deref()?)?;
-        now.above().filter(|next| *next >= most)
+    async fn next_up(&self) -> Result<Option<Tier>, LogError> {
+        let up_to = self.up_to().await?;
+        let most = up_to.as_deref().and_then(Tier::parse);
+        let now = self.chosen.tier.as_deref().and_then(Tier::parse);
+        let next = now.and_then(Tier::above);
+        Ok(next.filter(|next| most.is_some_and(|most| *next >= most)))
     }
 
-    /// A stronger model goes on with `item` in a window of its own: with a whole conversation of
-    /// failed tries before it, it does worse.
-    pub(super) async fn go_up(
-        &mut self,
-        tier: Tier,
-        item: &Item,
-        check: &str,
-        printed: &str,
-    ) -> Result<(), LogError> {
-        tracing::info!(%tier, "its check fails; a stronger model goes on");
+    /// Begin the item anew.
+    pub(super) async fn begins_anew(&mut self, found: &Found<'_>) -> Result<Next, LogError> {
+        let now = self.effort_for(found.item);
+        match after(found.item.attempt, self.next_up().await?) {
+            Then::Rest => return Ok(Next::Nobody),
+            Then::Again => self.tries_anew(found, now.more()).await?,
+            Then::Up(tier) => {
+                self.goes_up(tier)?;
+                self.tries_anew(found, now).await?;
+            }
+        }
+        Ok(Next::Begun)
+    }
+
+    fn goes_up(&self, tier: Tier) -> Result<(), LogError> {
+        tracing::info!(%tier, "it was found wanting again; a stronger model goes on");
         let values = [(TIER.to_owned(), json!(tier.as_str()))].into();
-        self.journal.append(Body::Set { values })?;
-        self.starts_afresh(item, check, printed).await
+        self.journal.append(Body::Set { values }).map(|_| ())
+    }
+
+    /// The next attempt; a child thinks as hard as `effort` says there, and at least hard.
+    async fn tries_anew(&mut self, found: &Found<'_>, effort: Effort) -> Result<(), LogError> {
+        let attempt = found.item.attempt.saturating_add(1);
+        let effort = self.lead().map(|_| effort.max(Effort::High));
+        let set = Changed {
+            attempt: Some(attempt),
+            effort,
+            ..Changed::default()
+        };
+        self.sets(found.item, set)?;
+        let again = found.again(attempt);
+        match self.lead() {
+            Some(_) => self.starts_afresh(found, &again).await,
+            None => self.goes_over_it(found, again),
+        }
+    }
+
+    /// In the conversation as it is.
+    fn goes_over_it(&self, found: &Found<'_>, again: String) -> Result<(), LogError> {
+        let quoted = Some(found.printed.to_owned()).filter(|printed| !printed.is_empty());
+        let told = facts::tell("again", json!(found.item.id), again, quoted);
+        self.journal.append(told).map(|_| ())
+    }
+
+    /// Somebody has looked at what this session made and found it wanting: before anything else is
+    /// asked of the model, that begins anew.
+    pub(super) async fn takes_back(&mut self) -> Result<(), LogError> {
+        let wanting = self.journal.list(|list| {
+            let mut own = own_of(list);
+            own.find(|item| item.is_wanting && item.stage == Stage::New)
+                .cloned()
+        });
+        match wanting {
+            Some(item) => self.takes_up(&Found::seen(&item)).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn takes_up(&mut self, found: &Found<'_>) -> Result<(), LogError> {
+        match self.lead() {
+            Some(_) => self.is_tried_again(found).await,
+            // Whoever is led by nobody goes on for as long as the person says that it is wrong.
+            None => self.tries_anew(found, Effort::High).await,
+        }
+    }
+
+    async fn is_tried_again(&mut self, found: &Found<'_>) -> Result<(), LogError> {
+        match self.begins_anew(found).await? {
+            Next::Begun => Ok(()),
+            Next::Nobody => self.gives_up(found.item, found.for_good()),
+        }
     }
 }
 
@@ -95,7 +170,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_same_model_tries_once_more_and_the_strongest_twice() {
+    fn the_same_model_tries_once_more_and_the_strongest_three_times_in_all() {
         let up = Some(Tier::T2);
         assert_eq!(after(1, up), Then::Again);
         assert_eq!(after(2, up), Then::Up(Tier::T2));

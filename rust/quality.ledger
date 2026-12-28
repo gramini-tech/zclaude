@@ -140,7 +140,7 @@ src/accounts/roles.rs command: halstead.effort = 51059.2
 src/accounts/roles.rs command: nexits = 9.0
 src/accounts/roles.rs put: nexits = 6.0
 src/accounts/server.rs COUPLING_STRUCTURAL IET
-src/accounts/settings_sync.rs SRP_MODULE lines = 457.0
+src/accounts/settings_sync.rs SRP_MODULE lines = 454.0
 src/accounts/settings_sync.rs VIOLATION logic + calls  in apply_locked
 src/accounts/settings_sync.rs VIOLATION logic + calls  in apply_settings_changes
 src/accounts/settings_sync.rs VIOLATION logic + calls  in plan_settings
@@ -540,7 +540,7 @@ src/house/sort.rs Pile: nom = 21.0
 src/house/sort.rs Pile::outs: halstead.effort = 59246.8
 src/house/start.rs ARCHITECTURE layer house ↛ router via crate::router::ledger: layer import rule
 src/house/start.rs ARCHITECTURE layer house ↛ router via crate::router::sessions::Sessions: layer import rule
-src/house/start.rs SRP_MODULE lines = 285.0
+src/house/start.rs SRP_MODULE lines = 284.0
 src/house/start.rs VIOLATION logic + calls  in command
 src/house/start.rs VIOLATION logic + calls  in hear
 src/house/start.rs VIOLATION logic + calls  in rules
@@ -645,14 +645,14 @@ src/link/start.rs SRP_STRUCTURAL SLM  in Links::projects_here
 src/link/start.rs VIOLATION logic + calls  in Line::call
 src/link/tls.rs COUPLING_STRUCTURAL SIT
 src/link/tls.rs SRP_STRUCT Pinned: LCOM4=2
-src/main.rs SRP_MODULE lines = 410.0
+src/main.rs SRP_MODULE lines = 361.0
 src/main.rs TQ_UNTESTED process_of_ours  in process_of_ours
 src/main.rs TQ_UNTESTED run_command  in run_command
 src/main.rs VIOLATION logic + calls  in serve
-src/main.rs main: abc = 79.5
+src/main.rs main: abc = 71.1
 src/main.rs main: cognitive = 20.0
 src/main.rs main: cyclomatic = 21.0
-src/main.rs main: halstead.effort = 209452.4
+src/main.rs main: halstead.effort = 183471.5
 src/main.rs main: nexits = 10.0
 src/main.rs run: abc = 82.6
 src/main.rs run: halstead.effort = 186964.4
@@ -775,7 +775,6 @@ src/native/boot/mod.rs VIOLATION logic + calls  in Boot::read
 src/native/boot/servers.rs read: abc = 50.4
 src/native/boot/servers.rs read: cognitive = 26.0
 src/native/boot/servers.rs read: halstead.effort = 145387.2
-src/native/boot/settings.rs Settings: nom = 21.0
 src/native/boot/skills.rs plugins: nexits = 7.0
 src/native/command.rs only_answers: halstead.effort = 60743.1
 src/native/command.rs scan: abc = 60.2
@@ -964,8 +963,8 @@ src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
-src/native/turn.rs Loop: nom = 41.0
-src/native/turn.rs Loop: wmc = 96.0
+src/native/turn.rs Loop: nom = 39.0
+src/native/turn.rs Loop: wmc = 93.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
 src/native/turn.rs Loop::turn: nexits = 6.0
@@ -1269,7 +1268,7 @@ src/router/harness.rs VIOLATION logic + calls  in Refused::failed
 src/router/harness.rs answer: halstead.effort = 65827.8
 src/router/ledger.rs Row::to_value: abc = 78.7
 src/router/ledger.rs Row::to_value: halstead.effort = 98534.2
-src/router/machine.rs <file>: loc.ploc = 977.0
+src/router/machine.rs <file>: loc.ploc = 972.0
 src/router/machine.rs Machine: nom = 22.0
 src/router/machine.rs Machine: nom = 38.0
 src/router/machine.rs Machine: nom = 76.0
@@ -1474,9 +1473,9 @@ src/service/phone.rs VIOLATION logic + calls  in take_back
 src/service/phone.rs set_up: nexits = 6.0
 src/service/renew.rs TQ_UNTESTED renew_now  in renew_now
 src/service/renew.rs run: halstead.effort = 62438.3
-src/service/router_cmd.rs <file>: loc.ploc = 674.0
+src/service/router_cmd.rs <file>: loc.ploc = 641.0
 src/service/router_cmd.rs FRAGMENT stmts  in accept_risk = 3.0
-src/service/router_cmd.rs SRP_MODULE lines = 674.0
+src/service/router_cmd.rs SRP_MODULE lines = 641.0
 src/service/router_cmd.rs ask: nargs = 6.0
 src/service/router_cmd.rs ranking_lines: abc = 49.2
 src/service/router_cmd.rs ranking_lines: halstead.effort = 158627.1

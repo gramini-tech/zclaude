@@ -1,20 +1,21 @@
 //! What a child is started with: its brief, made whole, and whether there may be one.
 
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use super::Child;
 use crate::model::kinds::Kind;
 use crate::model::tiers::Tier;
 use crate::native::opinion::{claims, rules::Book};
 use crate::native::team::{self, Brief, MOST, Start};
-use crate::native::tools::list::named;
+use crate::native::tools::list::product::{is_settled_for, with_frame};
+use crate::native::tools::list::{effort_of, named};
 use crate::native::tools::{Cx, resolve};
 use crate::native::wake::now_ms;
 use crate::session::event::Event;
 use crate::session::handoff::{last_within, numbered, said_until};
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::list::{Added, How, List, Rank};
-use crate::session::options::MODE;
+use crate::session::options::{EFFORT, MODE};
 use crate::session::reading::live;
 
 /// How much of the person's words goes along with a child's brief, in bytes.
@@ -23,19 +24,18 @@ const ASKED: usize = 8_000;
 /// What a child is started with, and its first words; or what is in the way.
 /// `next` is the item that it takes over, as it is put on its own list.
 pub fn prepared(mut child: Child, next: Option<Added>, cx: &Cx) -> Result<(Start, String), String> {
-    let tier = child.may_start(cx);
-    let tier = tier.and_then(|tier| may_begin(next.as_ref(), cx).map(|()| tier))?;
+    let tier = child.may_start(cx)?;
     let kind = child.kind_with(next.as_ref())?;
-    child.with_role(kind, cx)?;
+    may_begin(next.as_ref(), kind, cx)?;
+    let item = child.with_role(kind, cx);
+    let item = with_frame(item.and_then(|()| child.item(kind, next))?, cx);
     let id = SessionId::fresh();
-    let events = cx.journal.events().map_err(|error| error.to_string())?;
-    let words = child.first_words(&id, &live(&events), cx)?;
+    let words = child.first_words(&id, cx)?;
     let start = Start {
         id,
         tier: tier.map(|tier| tier.to_string()),
-        // It may do what this session may, as it is now.
-        set: Map::from_iter([(MODE.to_owned(), json!(cx.gate.mode().word()))]),
-        item: child.item(kind, next),
+        set: set_to(&item, cx),
+        item,
         brief: Brief {
             outcome: child.outcome,
             evidence: child.evidence,
@@ -48,20 +48,30 @@ pub fn prepared(mut child: Child, next: Option<Added>, cx: &Cx) -> Result<(Start
     Ok((start, words))
 }
 
-/// Whether something else is so urgent that nothing is started.
-fn may_begin(next: Option<&Added>, cx: &Cx) -> Result<(), String> {
+/// It may do what this session may, as it is now, and thinks as hard as its item says.
+fn set_to(item: &Added, cx: &Cx) -> Map<String, Value> {
+    let mode = (MODE.to_owned(), json!(cx.gate.mode().word()));
+    let effort = item.effort.map(|effort| (EFFORT.to_owned(), json!(effort)));
+    [mode].into_iter().chain(effort).collect()
+}
+
+/// Whether something else is so urgent that nothing is started, or product is still to settle what is
+/// wanted.
+fn may_begin(next: Option<&Added>, kind: Kind, cx: &Cx) -> Result<(), String> {
     let is_urgent = next.is_some_and(|next| next.rank == Rank::URGENT);
     match emergency(cx).filter(|_| !is_urgent) {
         Some(urgent) => Err(format!(
             "{urgent} is urgent: nothing else is started until it is done."
         )),
-        None => Ok(()),
+        None => is_settled_for(kind.waits_for_product(), cx),
     }
 }
 
 impl Child {
     /// What it is told, unless another child is at work on the same files.
-    fn first_words(&self, id: &SessionId, events: &[&Event], cx: &Cx) -> Result<String, String> {
+    fn first_words(&self, id: &SessionId, cx: &Cx) -> Result<String, String> {
+        let events = cx.journal.events().map_err(|error| error.to_string())?;
+        let events = &live(&events);
         if let Some(why) = team::in_the_way(events, id, Some(&self.paths), &cx.cwd) {
             return Err(format!(
                 "It was not started: {why}. Give this one other paths, or start it when that one has answered."
@@ -90,16 +100,17 @@ impl Child {
     }
 
     /// Its work as the first item of its list.
-    fn item(&self, kind: Kind, next: Option<Added>) -> Added {
+    fn item(&self, kind: Kind, next: Option<Added>) -> Result<Added, String> {
         let next = next.unwrap_or_default();
         let check = self.check.as_deref().and_then(How::parse);
-        Added {
+        Ok(Added {
             text: self.outcome.trim().to_owned(),
             kind: Some(kind),
             check: check.or(next.check),
             within_min: self.within.filter(|within| *within > 0).or(next.within_min),
+            effort: effort_of(self.effort.as_deref())?.or(next.effort),
             ..next
-        }
+        })
     }
 
     /// Add what is written for its role to its brief.

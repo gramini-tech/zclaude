@@ -274,7 +274,9 @@ impl Fact for Date {
 
     fn read(&self, _: &Here<'_>) -> Option<Value> {
         Some(json!(
-            chrono::Local::now().format("%A, %-d %B %Y").to_string()
+            crate::model::time::now_local()
+                .format("%A, %-d %B %Y")
+                .to_string()
         ))
     }
 

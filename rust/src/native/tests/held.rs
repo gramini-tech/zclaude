@@ -95,7 +95,8 @@ async fn a_child_is_done_when_its_check_says_so() {
     assert_eq!(checked(&rig), [false, true]);
     let requests = rig.requests();
     assert!(requests[0].contains("`cat src/ok` is run"));
-    assert!(requests[1].contains("The check of i1, `cat src/ok`, does not succeed"));
+    assert!(requests[1].contains("This is attempt 2 at i1. The one before"));
+    assert!(requests[1].contains("its check, `cat src/ok`, does not succeed"));
     assert_eq!((requests.len(), rig.end()), (3, TurnEnd::Done));
     // One that does nothing about it is heard, and its parent learns how the check ended.
     let script = vec![Says::Words("All done."), Says::Words("It cannot be done.")];
@@ -137,7 +138,7 @@ async fn a_child_whose_check_goes_on_failing_gets_a_stronger_model_and_no_more_t
     given.up_to = Some("T3".into());
     let tries = |n: usize| (0..n).map(|n| write("src/a.txt", &format!("{n}\n")));
     // Each try changes something, or there would be nothing to check again.
-    let script = tries(5).flat_map(|edit| [edit, Says::Words("Done.")]);
+    let script = tries(3).flat_map(|edit| [edit, Says::Words("Done.")]);
     let mut rig = Rig::born_for(
         &[],
         script.collect(),
@@ -145,15 +146,27 @@ async fn a_child_whose_check_goes_on_failing_gets_a_stronger_model_and_no_more_t
     );
     rig.set(&[("tier", json!("T4"))]);
     rig.say("Outcome: a").await;
-    // Twice below, then three times with the strongest that it may have.
-    assert_eq!(checked(&rig), [false; 5]);
+    // Twice below, then once with the strongest that it may have.
+    assert_eq!(checked(&rig), [false; 3]);
     let requests = rig.requests();
     let at = |tier: &str| {
         let name = format!("\"model\":\"{tier}\"");
         requests.iter().filter(|r| r.contains(&name)).count()
     };
-    assert_eq!((at("T4"), at("T3"), at("T2")), (4, 6, 0));
-    assert!(requests[4].contains("A weaker model has worked on this until now"));
+    assert_eq!((at("T4"), at("T3"), at("T2")), (4, 2, 0));
+    let efforts = requests.iter().map(|r| r.contains(r#""effort":"high""#));
+    let efforts: Vec<bool> = efforts.collect();
+    assert_eq!(efforts, [false, false, true, true, true, true]);
+    for (at, attempt) in [(2, "attempt 2 at i1"), (4, "attempt 3 at i1")] {
+        assert!(requests[at].contains(attempt), "{attempt}");
+        // Of the attempt before it knows the files and nothing that was said.
+        assert!(!requests[at].contains(r#""role":"assistant""#), "{attempt}");
+        assert!(requests[at].contains("src/a.txt"), "{attempt}");
+    }
+    let item = rig
+        .journal
+        .list(|list| list.get(&"i1".into()).unwrap().clone());
+    assert_eq!((item.stage, item.attempt), (Stage::Errored, 3));
     let events = rig.journal.events().unwrap();
     let tries = crate::native::team::tries(&events.iter().collect::<Vec<_>>());
     assert_eq!(tries, [("T4".to_owned(), false), ("T3".to_owned(), false)]);
@@ -200,4 +213,118 @@ async fn what_a_child_is_changing_is_left_to_it_and_it_knows_the_persons_words()
         words.contains("At work, and not told of what the user says now: "),
         "{words}"
     );
+}
+
+/// A child whose check goes on failing while it works, which it runs itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_that_goes_on_failing_its_check_gets_room_once_without_asking() {
+    let given = Brief {
+        kind: Some(Kind::Development),
+        ..brief(&["src"], None)
+    };
+    let miss = |n: usize| {
+        let edit = write("src/a.txt", &format!("{n}\n"));
+        [edit, one(shell("cat src/ok"))]
+    };
+    let mut script: Vec<Says> = (0..4).flat_map(miss).collect();
+    script.extend([write("src/ok", "it is\n"), Says::Words("Now it is.")]);
+    let item = Added {
+        within_min: Some(20),
+        ..shown_by("cat src/ok")
+    };
+    let mut rig = Rig::born_for(&[], script, Some((&given, item)));
+    rig.say("Outcome: a").await;
+    let item = rig
+        .journal
+        .list(|list| list.get(&"i1".into()).unwrap().clone());
+    assert_eq!(
+        (item.stage, item.attempt, item.raises),
+        (Stage::Verified, 1, 1)
+    );
+    assert_eq!(item.add.within_min, Some(40));
+    let requests = rig.requests();
+    assert!(requests[0].contains("It was given about 20 min"));
+    assert!(requests[0].contains("development: Build what is asked"));
+    let first = requests
+        .iter()
+        .position(|r| r.contains(r#""effort":"high""#));
+    assert_eq!(first, Some(6), "after the third failure");
+    assert!(requests[6].contains("has failed 3 times"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_asks_for_more_once_and_names_what_it_found() {
+    let given = brief(&["src"], None);
+    let more = |found: &str| Says::Call("list", json!({ "set": { "item": "i1", "more": found } }));
+    let script = vec![
+        write("src/a.rs", "a\n"),
+        more("it is harder than it looks"),
+        more("src/a.rs holds two grammars"),
+        more("src/a.rs holds three"),
+        write("src/ok", "it is\n"),
+        Says::Words("Done."),
+    ];
+    let mut rig = Rig::born_for(&[], script, Some((&given, shown_by("cat src/ok"))));
+    rig.say("Outcome: a").await;
+    let results = rig.results();
+    assert!(
+        results[1].contains("Name in `more` the file"),
+        "{}",
+        results[1]
+    );
+    assert!(results[2].contains("high effort"), "{}", results[2]);
+    assert!(results[3].contains("had more once"), "{}", results[3]);
+    let hard = rig.requests();
+    let hard = hard.iter().filter(|r| r.contains(r#""effort":"high""#));
+    assert_eq!(hard.count(), 3);
+}
+
+/// Whoever leads looks at an answer and finds it wrong.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_lead_finds_wanting_begins_anew_in_a_window_of_its_own() {
+    let given = Brief {
+        kind: Some(Kind::Research),
+        ..brief(&[], None)
+    };
+    let script = vec![
+        Says::Words("Version 3 is the last one."),
+        Says::Words("It is version 4."),
+    ];
+    let mut rig = Rig::born(&[], script, Some(&given));
+    rig.say("Outcome: a").await;
+    let wrong = ListChange::Verify {
+        ok: false,
+        by: How::Look,
+        shown: "their own page says 4".into(),
+    };
+    super::list::from_the_lead(&mut rig, "p#9", "i1", wrong, None);
+    rig.until(|rig| rig.requests().len() == 2).await;
+    let request = rig.requests()[1].clone();
+    assert!(request.contains("whoever looked at it found: their own page says 4."));
+    assert!(request.contains(r#""effort":"high""#));
+    assert!(!request.contains("Version 3 is the last one"));
+    let item = rig
+        .journal
+        .list(|list| list.get(&"i1".into()).unwrap().clone());
+    assert_eq!((item.attempt, item.is_wanting), (2, false));
+}
+
+/// Its conversation holds what the person said, so whoever leads keeps it, and the effort too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_of_its_own_keeps_its_window_and_is_told_to_doubt_its_reading() {
+    let add = json!({"add": [{"text": "one", "kind": "development", "check": "test -e a.txt"}]});
+    let mut rig = Rig::new(vec![
+        Says::Call("list", add),
+        write("b.txt", "b\n"),
+        Says::Words("Done."),
+        write("a.txt", "a\n"),
+        Says::Words("Now it is."),
+    ]);
+    rig.say("go").await;
+    let requests = rig.requests();
+    let last = &requests[3];
+    assert!(last.contains("This is attempt 2 at i1"));
+    assert!(last.contains(r#""role":"assistant""#) && !last.contains("output_config"));
+    assert!(requests[2].contains("development: Build what is asked"));
+    assert_eq!((requests.len(), rig.end()), (5, TurnEnd::Done));
 }

@@ -302,6 +302,9 @@ fn reply(status: StatusCode, kind: &str, body: Bytes) -> Response<Body> {
     response
 }
 
+/// The right time as the page is to have it, in milliseconds since the epoch.
+const NOW: &str = "x-cdeck-now";
+
 /// An answer of the API is data: a browser neither keeps it nor runs what is in it.
 pub fn never_a_page(headers: &mut HeaderMap) {
     for (name, value) in [
@@ -312,6 +315,8 @@ pub fn never_a_page(headers: &mut HeaderMap) {
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
+    // The device that shows the page may go by another time.
+    headers.insert(NOW, HeaderValue::from(crate::model::time::now_ms()));
 }
 
 fn error(status: StatusCode, message: &str) -> Response<Body> {

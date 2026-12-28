@@ -2,6 +2,20 @@
 // test can ask about a fixed moment.
 
 const MINUTE = 60_000;
+/** Below this it is the way there and back, and no wrong clock. */
+const OFF_MS = 2000;
+let ahead = 0;
+
+/** The daemon says the right time (ms since the epoch) with every answer: this device's clock may be wrong. */
+export function hearTime(ms) {
+  const off = Number(ms) - Date.now();
+  if (Number(ms) > 0) ahead = Math.abs(off) < OFF_MS ? 0 : off;
+}
+
+/** The right time, ms since the epoch: what a moment that the daemon names is compared with. */
+export function rightNow() {
+  return Date.now() + ahead;
+}
 
 /** A moment as a local clock time, HH:MM. */
 export function clock(ms) {
@@ -54,7 +68,7 @@ export function count(value) {
 }
 
 /** "in 12m", "in 3h 5m", "in 2d", or "now" when it has passed. */
-export function inText(ms, now = Date.now()) {
+export function inText(ms, now = rightNow()) {
   if (!ms) return "";
   const left = ms - now;
   if (left <= 0) return "now";
@@ -77,7 +91,7 @@ export function lengthText(ms) {
 }
 
 /** How long ago a moment was, in one unit: "now", "40 s ago", "12 m ago", "3 h ago", "2 d ago"; "" without a moment. */
-export function agoText(ms, now = Date.now()) {
+export function agoText(ms, now = rightNow()) {
   if (!ms) return "";
   const gone = Math.max(0, now - ms);
   if (gone < 5000) return "now";
@@ -89,7 +103,7 @@ export function agoText(ms, now = Date.now()) {
 }
 
 /** "resets in 12m" for a usage window; "resetting" once its reset time passed. */
-export function resetsText(ms, now = Date.now()) {
+export function resetsText(ms, now = rightNow()) {
   if (!ms) return "";
   const left = inText(ms, now);
   return left === "now" ? "resetting" : `resets ${left}`;

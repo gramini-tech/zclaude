@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
+use super::climb::Found;
 use super::news::Unread;
 use super::{Loop, Mind};
 use crate::native::cancel::Cancel;
@@ -16,7 +17,6 @@ use crate::native::opinion::signs;
 use crate::native::window::Window;
 use crate::native::{prompt, tools};
 use crate::session::event::{Author, Body, Event, Fault, TurnEnd};
-use crate::session::list::Item;
 use crate::session::log::{LogError, Tail};
 use crate::session::reading::{Reading as _, live};
 
@@ -160,17 +160,16 @@ impl Loop {
         self.begin("compact").await
     }
 
-    /// Whoever takes over from here has the request, `item` with what its check says, and the
-    /// files, in a window of its own.
+    /// Whoever goes on from here has the request, the item with what is wrong, and the files, in a window
+    /// of its own.
     pub(super) async fn starts_afresh(
         &mut self,
-        item: &Item,
-        check: &str,
-        printed: &str,
+        found: &Found<'_>,
+        again: &str,
     ) -> Result<(), LogError> {
         self.catch_up().await?;
         let events = self.journal.history().await?;
-        let carried = compact::afresh(&live(&events), item, check, printed);
+        let carried = compact::afresh(&live(&events), found.item, again, found.printed);
         self.goes_on_in(carried).await
     }
 

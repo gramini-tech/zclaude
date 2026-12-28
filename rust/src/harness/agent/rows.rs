@@ -3,7 +3,7 @@
 //! Adding an agent is adding a row.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -166,14 +166,8 @@ impl Row {
         if !ran.ok {
             return Err(format!("{program} usage failed: {}", ran.text()));
         }
-        parse_usage(&ran.stdout, now_ms())
+        parse_usage(&ran.stdout, crate::model::time::now_js())
     }
-}
-
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 
 /// The windows in a usage command's JSON. The shape is read leniently, because it is unverified:

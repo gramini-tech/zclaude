@@ -2,6 +2,8 @@
 // `followEvents` for the change feed behind api/events, and `followStream` for
 // a session's own events, read from a cursor and read on after every cut.
 
+import { hearTime } from "./format.js";
+
 export const API = "/__cdeck/api";
 const CSRF_COOKIE = "cdeck_router_csrf";
 const FIRST_WAIT_MS = 1000;
@@ -64,6 +66,7 @@ export function createApi({ fetchFn = fetch, csrf = csrfFrom(), base = API } = {
     } catch {
       throw new ApiError(0, "The cdeck daemon is not answering.");
     }
+    hearTime(response.headers?.get?.("x-cdeck-now"));
     const raw = await response.text();
     const value = raw ? parsed(raw) : null;
     if (!response.ok) {

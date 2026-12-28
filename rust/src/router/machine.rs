@@ -24,7 +24,7 @@ use crate::providers::limits::{Limits as Declared, Plan};
 use crate::providers::{
     self, Access, Billing, Credential, Limits, ModelEntry, ProviderId, Window, WindowStatus, driver,
 };
-use crate::router::locks::Hold;
+use crate::router::locks::{self, Facts, Hold};
 use serde_json::Value;
 
 use crate::router::attempt::Logins;
@@ -100,14 +100,8 @@ impl crate::router::control::App for Machine {
     fn overview(&self) -> Value {
         let off = crate::model::kill_switch::off_record(&self.home);
         let now = crate::model::time::now_js();
-        let locked = |p: &Profile| {
-            crate::router::locks::view(
-                crate::router::locks::Hold::of(p, now).as_ref(),
-                crate::router::locks::Facts::default(),
-                None,
-                now,
-            )
-        };
+        let locked =
+            |p: &Profile| locks::view(Hold::of(p, now).as_ref(), Facts::default(), None, now);
         let others: Vec<Value> = self
             .registry()
             .profiles
@@ -127,6 +121,7 @@ impl crate::router::control::App for Machine {
             "permissionModes": crate::model::settings::PERMISSION_MODES,
             "off": off.is_some(),
             "offSince": off.map(|o| o.at),
+            "clock": crate::clock::status(&self.home),
             "profiles": others,
         })
     }

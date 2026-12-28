@@ -38,6 +38,7 @@ pub struct New {
     pub rank: Option<u64>,
     pub check: Option<String>,
     pub within: Option<u32>,
+    pub effort: Option<String>,
     #[serde(default, deserialize_with = "one_or_many")]
     pub needs: Vec<String>,
     pub found: Option<String>,
@@ -62,7 +63,7 @@ impl From<Add> for New {
 
 /// One change of the list, in the order in which they are made.
 pub enum Step {
-    Set(Set),
+    Set(Box<Set>),
     Start(String),
     Verify(Verdict),
     Done(Claim),
@@ -73,7 +74,7 @@ pub enum Step {
 impl Input {
     /// What it says beside the items to add.
     pub fn steps(self) -> (Vec<Add>, Vec<Step>) {
-        let steps = (self.set.into_iter().map(Step::Set))
+        let steps = (self.set.into_iter().map(Box::new).map(Step::Set))
             .chain(self.start.map(Step::Start))
             .chain(self.verify.into_iter().map(Step::Verify))
             .chain(self.done.into_iter().map(Step::Done))
@@ -90,6 +91,9 @@ pub struct Set {
     pub rank: Option<u64>,
     pub check: Option<String>,
     pub within: Option<u32>,
+    pub effort: Option<String>,
+    /// What shows that there is more in it than anybody knew, and what is left.
+    pub more: Option<String>,
     pub needs: Option<Vec<String>>,
     /// What is in the way; empty when it is gone.
     pub hold: Option<String>,
@@ -156,11 +160,12 @@ pub fn schema() -> Value {
         "properties": {
             "add": each(json!(["text", "kind"]), json!({
                 "text": text, "kind": kinds, "words": text, "rank": number, "check": text,
-                "within": number, "needs": texts, "found": text, "to": text, "paths": texts
+                "within": number, "effort": text, "needs": texts, "found": text, "to": text,
+                "paths": texts
             })),
             "set": each(json!(["item"]), json!({
                 "item": text, "kind": text, "rank": number, "check": text, "within": number,
-                "needs": texts, "status": text, "hold": text, "fail": text, "cancel": text, "to": text
+                "effort": text, "more": text, "needs": texts, "status": text, "hold": text, "fail": text, "cancel": text, "to": text
             })),
             "start": text,
             "done": each(json!(["item"]), json!({ "item": text, "evidence": text })),

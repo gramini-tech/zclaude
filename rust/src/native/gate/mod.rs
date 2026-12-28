@@ -14,10 +14,11 @@ use super::boot::{Boot, Places};
 use super::drive::Asker;
 use super::facts;
 use super::fence::Fence;
-use super::opinion::signs::Signs;
+use super::opinion::{gates, signs::Signs, tally::PRODUCT};
 use super::tools::input::as_meant;
 use super::tools::shell::ShellEnv;
 use super::tools::{Cleared, Cx, Done, Tool, Touch};
+use crate::model::effort::Effort;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::block::Block;
@@ -80,6 +81,10 @@ pub struct Laws {
     pub fence: Fence,
     /// The project's rules whose breach can be seen.
     pub signs: Signs,
+    /// How hard the person wants models to think.
+    pub effort: Option<Effort>,
+    /// Product settles what is wanted before anything is built, unless the project has it off.
+    pub is_product_first: bool,
 }
 
 pub struct Gate {
@@ -175,6 +180,8 @@ impl Gate {
                 rules: Rules::default(),
                 hooks: Hooks::default(),
                 fence: Fence::none(),
+                effort: None,
+                is_product_first: false,
                 signs: Signs::default(),
             })),
             mode: Mutex::new(Mode::Bypass),
@@ -387,6 +394,8 @@ fn laws(
         ),
         fence,
         signs: Signs::of(&boot.taught),
+        effort: boot.settings.effort(),
+        is_product_first: !gates::bans::is_disabled(&boot.places.own(), PRODUCT),
     }
 }
 

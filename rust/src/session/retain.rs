@@ -117,7 +117,7 @@ mod tests {
     }
 
     fn aged(path: &Path, days: u32) {
-        let at = SystemTime::now() - DAY * days;
+        let at = crate::model::time::system() - DAY * days;
         let file = fs::File::options().append(true).open(path).unwrap();
         file.set_modified(at).unwrap();
     }
@@ -139,7 +139,7 @@ mod tests {
         aged(&busy.dir().join(log::LOG), 400);
         // The record of a running program lies beside the folders.
         fs::write(home.sessions().join("77.json"), "{}").unwrap();
-        let gone = prune(&home, SystemTime::now());
+        let gone = prune(&home, crate::model::time::system());
         assert_eq!((gone.sessions, gone.outputs), (1, 0));
         let mut left: Vec<String> = fs::read_dir(home.sessions())
             .unwrap()
@@ -167,12 +167,12 @@ mod tests {
             let lock = fs::metadata(writer.dir().join("writer.pid")).unwrap().len();
             log + lock + 15 + 3 * 7
         });
-        assert_eq!(prune(&home, SystemTime::now()).outputs, 2);
+        assert_eq!(prune(&home, crate::model::time::system()).outputs, 2);
         assert!(piles.read(&"1".into(), 0, 9).is_err());
         assert_eq!(piles.read(&"2".into(), 0, 9).unwrap(), b"printed");
         assert_eq!(piles.read(&version, 0, 99).unwrap(), b"what a file was");
         // What the log calls #3 is gone, and must never be something else.
         assert_eq!(piles.grow().unwrap().0.as_str(), "4");
-        assert_eq!(prune(&home, SystemTime::now()).outputs, 0);
+        assert_eq!(prune(&home, crate::model::time::system()).outputs, 0);
     }
 }

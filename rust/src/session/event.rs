@@ -495,10 +495,7 @@ mod tests {
     }
 
     fn of_items() -> [Body; 2] {
-        let done = ListChange::Done {
-            evidence: "c".into(),
-            level: Level::Ran,
-        };
+        let done = ListChange::done("c".into(), Level::Ran);
         let heard = Listed {
             item: "a/i2".into(),
             change: ListChange::Add(Added::new("x")),

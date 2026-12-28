@@ -1,10 +1,10 @@
-//! What follows when a check fails: whoever works on the item tries again, goes on with a stronger
-//! model or gives it up, and what was done before is called undone.
+//! What follows when a check fails: the item is begun anew or given up, and what was done before is
+//! called undone.
 
 use serde_json::json;
 
 use super::super::Loop;
-use super::super::climb::{Then, told};
+use super::super::climb::{Found, Next};
 use super::checks::Due;
 use super::{Track, written};
 use crate::native::facts;
@@ -13,6 +13,9 @@ use crate::native::tools::shell::Came;
 use crate::session::event::Author;
 use crate::session::list::{Failure, Item, ListChange, Stage};
 use crate::session::log::LogError;
+
+/// So often whoever works on an item is told that its check takes too long.
+const LONG: u32 = 2;
 
 /// The end of what a command printed, for whoever decides what follows.
 fn tail(printed: &str) -> String {
@@ -94,25 +97,43 @@ impl Loop {
         check: &str,
         (came, printed): (Came, String),
     ) -> Result<bool, LogError> {
-        let then = self.then(track, item).await?;
-        let quoted = Some(printed.clone()).filter(|p| !p.is_empty() && then != Then::Rest);
-        self.checked(
-            item,
-            check,
-            false,
-            told(check, &item.id, then, came),
-            quoted,
-        )?;
-        match then {
-            Then::Again => {}
-            Then::Up(tier) => self.go_up(tier, item, check, &printed).await?,
-            Then::Rest => self.gives_up(item, Failure::Check(tail(&printed)))?,
+        let long = track.failed.entry(item.id.clone()).or_default();
+        if came == Came::Unknown {
+            *long += 1;
+            return self.took_too_long(item, check, *long);
         }
-        Ok(then != Then::Rest)
+        self.checked(item, check, false, String::new(), None)?;
+        let found = Found {
+            item,
+            what: format!("its check, `{check}`, does not succeed."),
+            printed: &printed,
+        };
+        let goes_on = self.begins_anew(&found).await? == Next::Begun;
+        if !goes_on {
+            self.gives_up(item, Failure::Check(tail(&printed)))?;
+        }
+        Ok(goes_on)
+    }
+
+    /// Nobody knows whether the check passes, which says nothing against what was made.
+    fn took_too_long(&self, item: &Item, check: &str, times: u32) -> Result<bool, LogError> {
+        let (words, advice) = Came::Unknown.words();
+        let goes_on = times <= LONG;
+        let text = format!("The check of {}, `{check}`, {words}. {advice}", item.id);
+        let text = if goes_on { text } else { String::new() };
+        self.checked(item, check, false, text, None)?;
+        if !goes_on {
+            self.gives_up(item, Failure::Check(words.to_owned()))?;
+        }
+        Ok(goes_on)
     }
 
     /// `item` ends without a result, whether anybody has said that it was begun or not.
-    fn gives_up(&self, item: &Item, why: Failure) -> Result<(), LogError> {
+    pub(in crate::native::turn) fn gives_up(
+        &self,
+        item: &Item,
+        why: Failure,
+    ) -> Result<(), LogError> {
         let by = Some(Author::Harness);
         written(self.journal.say_of(&item.id, ListChange::Fail { why }, by))
     }

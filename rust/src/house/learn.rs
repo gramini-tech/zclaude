@@ -765,13 +765,7 @@ pub(super) mod tests {
     }
 
     pub fn proof() -> Body {
-        Body::listed(
-            "i1",
-            ListChange::Done {
-                evidence: "c1".into(),
-                level: Level::Ran,
-            },
-        )
+        Body::listed("i1", ListChange::done("c1".into(), Level::Ran))
     }
 
     /// A command that failed and the change after it, in a session that ends proven.

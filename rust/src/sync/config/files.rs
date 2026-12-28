@@ -3,7 +3,6 @@
 //! stripped from settings); a symlink is its target, never followed.
 
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use serde_json::{Map, Value};
 
@@ -47,9 +46,7 @@ impl Snapshot {
 fn mtime_ms(path: &Path) -> i64 {
     std::fs::symlink_metadata(path)
         .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .map_or(0, crate::model::time::of_file)
 }
 
 /// The synced set under `~/.claude` (or `$CLAUDE_CONFIG_DIR`), by entry name.
@@ -132,6 +129,9 @@ fn take_file(root: &Path, path: &Path, relative: &str, home: &str, out: &mut Sna
         return;
     };
     if meta.file_type().is_symlink() {
+        if let Err(error) = crate::accounts::fsx::mend_link(path) {
+            tracing::warn!(%error, path = %path.display(), "a link to a folder stays as it is");
+        }
         match std::fs::read_link(path) {
             Ok(target) => {
                 let target = target.display().to_string();

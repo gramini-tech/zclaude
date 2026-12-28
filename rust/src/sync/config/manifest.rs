@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::sync::crypto::{CryptoError, Key, Sealed, open, seal};
-use crate::sync::journal::Stamp;
+use crate::sync::journal::{Clock, Stamp};
 
 pub const MANIFEST_PREFIX: &str = "config-";
 pub const BLOB_PREFIX: &str = "blob-";
@@ -77,6 +77,16 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// What `clock` stamps from now on comes after all that is in here, also where that machine's
+    /// clock is ahead of this one's.
+    #[must_use]
+    pub fn seen_by(self, clock: &mut Clock) -> Self {
+        for (_, entry) in &self.entries {
+            clock.observe(&entry.h);
+        }
+        self
+    }
+
     #[must_use]
     pub fn empty(machine: &str) -> Self {
         Self {

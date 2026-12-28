@@ -2,7 +2,7 @@
 // accounts with their usage windows, who sits out, and when the next re-rank is.
 
 import { el } from "../dom.js";
-import { clock, dateTime, inText, level, resetsText } from "../format.js";
+import { clock, dateTime, inText, level, resetsText, rightNow } from "../format.js";
 import { tiersOf } from "../state.js";
 import { head, notice, pill, section } from "../ui.js";
 import { createLockUi, PADLOCK } from "./lock.js";
@@ -28,8 +28,14 @@ export function offNotice(overview) {
   return notice(text, "error");
 }
 
+/** Said only where the machine's clock is wrong, or nobody could check it. */
+export function clockNotice(overview) {
+  const clock = overview?.clock;
+  return clock && !clock.is_well ? notice(`Clock: ${clock.says}.`, "warn") : null;
+}
+
 /** One usage window: its name, how full, when it resets, and the bar. */
-export function windowRow(win, now = Date.now()) {
+export function windowRow(win, now = rightNow()) {
   const pct = Math.max(0, Math.min(100, Number(win.pct) || 0));
   const fill = el("div", { class: level(pct, win.critical) });
   // CSSOM writes are allowed by the page's style-src 'self' policy; inline style attributes are not.
@@ -42,7 +48,7 @@ export function windowRow(win, now = Date.now()) {
 }
 
 /** `lock` is the page's lock toggle (lock.js); without one the card only shows the padlock. */
-export function accountCard(account, now = Date.now(), lock = null) {
+export function accountCard(account, now = rightNow(), lock = null) {
   const flags = [
     account.locked && `${PADLOCK} locked`,
     account.signedOut && "signed out",
@@ -67,7 +73,7 @@ export function accountCard(account, now = Date.now(), lock = null) {
 }
 
 /** "spend by HH:MM" for an account with a deadline; "no deadline" for one without. */
-export function deadlineText(deadline, now = Date.now()) {
+export function deadlineText(deadline, now = rightNow()) {
   if (!deadline) return "no deadline";
   if (deadline <= now) return `spending since ${clock(deadline)}`;
   return `spend by ${clock(deadline)} (${inText(deadline, now)})`;
@@ -79,7 +85,7 @@ function orderRow(row, now) {
 }
 
 /** One tier's order: who goes next on top, the rest below, each with its deadline. */
-export function orderCard(tier, rows, now = Date.now()) {
+export function orderCard(tier, rows, now = rightNow()) {
   const [next, ...rest] = rows ?? [];
   const body = [];
   if (!next) body.push(el("p", { class: "empty", text: `No account can take ${tier} work right now.` }));
@@ -92,7 +98,7 @@ export function orderCard(tier, rows, now = Date.now()) {
   return el("article", { class: "card order-card" }, el("h3", { text: tier }), ...body);
 }
 
-export function sittingOutList(list, now = Date.now()) {
+export function sittingOutList(list, now = rightNow()) {
   if (!list || list.length === 0) return el("p", { class: "empty", text: "Nobody is sitting out." });
   const rows = list.map((row) => {
     const until = ` ${row.tier ?? "every tier"}, until ${clock(row.until)} (${inText(row.until, now)})`;
@@ -108,7 +114,7 @@ export function sittingOutList(list, now = Date.now()) {
 }
 
 /** When the ranking was made and when the next re-rank is due. */
-export function rankFoot(ranking, now = Date.now()) {
+export function rankFoot(ranking, now = rightNow()) {
   if (!ranking) return "";
   const next = ranking.nextEvent
     ? ` Next re-rank ${clock(ranking.nextEvent)} (${inText(ranking.nextEvent, now)}).`
@@ -117,7 +123,7 @@ export function rankFoot(ranking, now = Date.now()) {
 }
 
 /** Who goes next, per tier, in the page's fixed tier order. */
-export function orderSection(ranking, now = Date.now()) {
+export function orderSection(ranking, now = rightNow()) {
   const tiers = ranking?.tiers ?? {};
   const cards = tiersOf(ranking).map((tier) => orderCard(tier, tiers[tier], now));
   return section("Who goes next", el("div", { class: "cards" }, ...cards));
@@ -138,7 +144,7 @@ export function otherProfiles(profiles, accounts = []) {
 export function createOverviewPage(actions = null) {
   const lock = actions ? createLockUi(actions) : null;
   return {
-    render(data, { now = Date.now() } = {}) {
+    render(data, { now = rightNow() } = {}) {
       const { overview, ranking } = data;
       const accounts = overview?.accounts ?? [];
       const cards = accounts.map((account) => accountCard(account, now, lock));
@@ -150,6 +156,7 @@ export function createOverviewPage(actions = null) {
         title,
         signInBanner(accounts, actions),
         offNotice(overview),
+        clockNotice(overview),
         orderSection(ranking, now),
         section("Sitting out", sittingOutList(ranking?.sittingOut, now), rank),
         section(

@@ -4,7 +4,7 @@
 // and the kill switch. The tables are drawn by router-tables.js.
 
 import { button, el, labelled, select, table } from "../dom.js";
-import { clock, parseTokens } from "../format.js";
+import { clock, parseTokens, rightNow } from "../format.js";
 import { buttonRow, head, notice, pill, section } from "../ui.js";
 import { accountsBlock, modelsBlock, requestsBlock, routesBlock, targetsBlock, TYPE_IT } from "./router-tables.js";
 
@@ -241,7 +241,7 @@ export function createRouterPage(actions) {
   }
 
   return {
-    render(data, { now = Date.now() } = {}) {
+    render(data, { now = rightNow() } = {}) {
       const { router } = data;
       if (!router) {
         return el("section", {}, head("Router"), el("p", { class: "empty", text: "Reading the router..." }));

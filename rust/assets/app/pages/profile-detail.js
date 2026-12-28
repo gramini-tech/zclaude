@@ -2,7 +2,7 @@
 // signs in; with a check, a rename and a removal.
 
 import { button, el, facts, input, labelled, select, shown } from "../dom.js";
-import { dateTime } from "../format.js";
+import { dateTime, rightNow } from "../format.js";
 import { buttonRow, head, link, notice, section } from "../ui.js";
 import { createLockUi } from "./lock.js";
 import { loginPanel, newLoginView } from "./login-panel.js";
@@ -170,7 +170,7 @@ export function createProfileDetailPage(actions) {
   }
 
   return {
-    render(data, { now = Date.now() } = {}) {
+    render(data, { now = rightNow() } = {}) {
       const { profile } = data;
       const profiles = data.profiles ?? [];
       if (!profile) return el("section", {}, head("Profile"), el("p", { class: "empty", text: "No profile is open." }));

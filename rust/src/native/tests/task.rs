@@ -133,6 +133,26 @@ async fn a_turn_is_over_when_its_child_has_answered() {
     assert_eq!(ends.count(), 1, "one turn for both");
 }
 
+/// The turn that waits looks at the log for its own reasons, and may read what was said in passing.
+/// The delay moves from round to round, so that some words come while it looks.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_said_while_a_waiting_turn_looks_at_its_log_is_answered() {
+    let mut rig = Rig::new(vec![start(&["src"], &json!({})), Says::Words("I wait.")]);
+    rig.tell("make it fast");
+    rig.waiting(2).await;
+    for round in 0..60 {
+        let grown = facts::tell("test", json!(round), String::new(), None);
+        rig.journal.append(grown).unwrap();
+        let until = std::time::Instant::now() + Duration::from_micros(round * 10);
+        while std::time::Instant::now() < until {
+            std::hint::spin_loop();
+        }
+        rig.tell("and keep it small");
+        let requests = 3 + usize::try_from(round).unwrap();
+        rig.waiting(requests).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_that_ends_while_it_waits_goes_on_waiting() {
     let mut rig = Rig::new(vec![start(&[], &json!({})), Says::Words("I wait.")]);
@@ -145,6 +165,25 @@ async fn a_worker_that_ends_while_it_waits_goes_on_waiting() {
     rig.answered(&child, "9", "Found it.");
     rig.quiet(0).await;
     assert!(rig.last_words().contains("Found it."));
+}
+
+/// The log grows at moving moments before the stop, so that some stops come while the turn looks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_a_waiting_turn_looks_at_its_log_is_a_stop() {
+    for round in 0..40 {
+        let mut rig = Rig::new(vec![start(&[], &json!({})), Says::Words("I wait.")]);
+        rig.tell("go");
+        rig.waiting(2).await;
+        let grown = facts::tell("test", json!(round), String::new(), None);
+        rig.journal.append(grown).unwrap();
+        let until = std::time::Instant::now() + Duration::from_micros(round * 10);
+        while std::time::Instant::now() < until {
+            std::hint::spin_loop();
+        }
+        rig.order(What::Stop).unwrap();
+        rig.quiet(0).await;
+        assert_eq!(rig.end(), TurnEnd::Stopped, "round {round}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

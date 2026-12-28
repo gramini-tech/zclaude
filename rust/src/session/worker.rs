@@ -25,6 +25,7 @@ use super::list::List;
 use super::log::{self, LogError};
 use super::options;
 use super::order::{Order, Refused, What};
+use crate::clock::{self, Keeper};
 use crate::harness::{self, Delta, Live, Models, Place, Running, Start};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -176,6 +177,7 @@ fn start(id: &str, inside: bool, env: &Env) -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let ended = run.block_on(async {
+        clock::begin(&Home::from_env(env)?, env, Keeper::Worker);
         if inside {
             in_container(id.into(), env).await
         } else {

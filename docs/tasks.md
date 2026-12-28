@@ -16,9 +16,11 @@ The tables on this page are compared with the code by a test (`rust/src/session/
 | `rank`    | 0 to 9, 5 where nobody says; 0 stops everything else                                                       |
 | `check`   | a command that succeeds when it is done, or `answer`, `look`, `reader`, `user`                             |
 | `within`  | about how many minutes it may take; else the time in which 9 of 10 of its kind were done here, else 30     |
+| `effort`  | how hard whoever works on it thinks: `low`, `medium`, `high`, `xhigh`, or `max` where you name it         |
 | `needs`   | items that have to be verified before it                                                                   |
 | `found`   | the item whose work brought it up                                                                          |
 | `from`    | the item of somebody else that it goes on with                                                             |
+| `frame`   | what product settled of the problem that it is a part of                                                   |
 | `status`  | how far it is, in at most 120 letters by whoever works on it: what is done and what is next                |
 
 At home an item is `i3`. The lead calls the one of its child a `a/i3`, and a child calls the lead's own `lead/i3`.
@@ -29,27 +31,62 @@ An item has one kind: what the work is for, whichever file it touches. Work with
 the account role, the model it starts on, what counts as proof and the usual time. The Roles page of the console, or `roles.json`,
 sets another role or starting model for each kind.
 
-| Kind            | What it is for                                              | Account       | Starts at | Changes files | Checked again | What shows that it is done                                                                                                 |
-| --------------- | ----------------------------------------------------------- | ------------- | --------- | ------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `research`      | facts from outside: documentation, versions, issues, papers | researcher    | T3        | no            | yes           | each fact with its address and date; look it up rather than remember it                                                    |
-| `exploration`   | how this project or machine is now                          | researcher    | T3        | no            | yes           | file and line, or the command that shows it                                                                                |
-| `planning`      | what to do, and in which order                              | master        | T2        | no            | yes           | its steps are items on the list, each with its kind, its check and what it needs                                           |
-| `design`        | how something looks and is used                             | coding        | T3        | yes           | yes           | a picture of it in the running app                                                                                         |
-| `development`   | something that was not there before                         | coding        | T3        | yes           | yes           | a command that compares it with something other than your own expectation, and tries a case that the request does not give |
-| `debugging`     | the cause of a fault, and its repair                        | coding        | T3        | yes           | yes           | the command that showed the fault, seen failing before the repair and passing after it                                     |
-| `refactoring`   | the same behaviour in a better shape                        | coding        | T3        | yes           | yes           | the tests from before pass, and none of them was changed                                                                   |
-| `testing`       | tests, and what they find                                   | coding        | T3        | yes           | yes           | the test command, and each new test seen failing once                                                                      |
-| `review`        | a judgement of what somebody made                           | coding        | T2        | no            | yes           | each finding with its place and a quote; never by whoever made it                                                          |
-| `documentation` | text that people read                                       | documentation | T4        | yes           | yes           | the commands and names in it exist, and it reads like a person wrote it                                                    |
-| `benchmarking`  | a number, to compare or decide                              | coding        | T3        | yes           | no            | the command that measures, with the commit, the machine and how often it ran                                               |
-| `data`          | moving, changing or reading out data                        | coding        | T3        | yes           | yes           | a count or a sum against the source, which stays until then                                                                |
-| `operations`    | build, release, install, set up                             | coding        | T3        | yes           | no            | a command on the target that only reads                                                                                    |
+| Kind            | What it is for                                                                              | Account       | Starts at | Changes files | After product | Checked again | What shows that it is done                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------- | ------------- | --------- | ------------- | ------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `research`      | facts from outside: documentation, versions, issues, papers                                 | researcher    | T3        | no            | no            | yes           | each fact with its address and date; look it up rather than remember it                                                     |
+| `exploration`   | how this project or machine is now                                                          | researcher    | T3        | no            | no            | yes           | file and line, or the command that shows it                                                                                 |
+| `product`       | what a new problem is about, before anything is built                                       | master        | T2        | yes           | no            | yes           | outcome, scope, success, stories, journeys and approach in its `evidence`, each from the request or from what was looked up |
+| `planning`      | what to do, and in which order                                                              | master        | T2        | no            | yes           | yes           | its steps are items on the list, each with its kind, its check and what it needs                                            |
+| `design`        | how the product itself looks and is used                                                    | coding        | T3        | yes           | yes           | yes           | a picture of it in the running app                                                                                          |
+| `development`   | something that was not there before                                                         | coding        | T3        | yes           | yes           | yes           | a command that compares it with something other than your own expectation, and tries a case that the request does not give  |
+| `debugging`     | the cause of a fault, and its repair                                                        | coding        | T3        | yes           | yes           | yes           | the command that showed the fault, seen failing before the repair and passing after it                                      |
+| `refactoring`   | the same behaviour in a better shape                                                        | coding        | T3        | yes           | yes           | yes           | the tests from before pass, and none of them was changed                                                                    |
+| `testing`       | tests, and what they find                                                                   | coding        | T3        | yes           | yes           | yes           | the test command, and each new test seen failing once                                                                       |
+| `review`        | a judgement of what somebody made                                                           | coding        | T2        | no            | no            | yes           | each finding with its place and a quote; never by whoever made it                                                           |
+| `documentation` | how something works, for those who use or build it                                          | documentation | T4        | yes           | yes           | yes           | the commands and names in it exist, and it reads like a person wrote it                                                     |
+| `marketing`     | whatever customers read or get, in any language: copy, messages, emails, and how those look | documentation | T3        | yes           | yes           | yes           | each claim with what proves it, and the thing as its reader gets it, in each language, with no placeholder left open        |
+| `benchmarking`  | a number, to compare or decide                                                              | coding        | T3        | yes           | yes           | no            | the command that measures, with the commit, the machine and how often it ran                                                |
+| `analysis`      | what measurements mean: product metrics, usage, profiles, speed, latency, quality           | researcher    | T2        | yes           | no            | yes           | the query or sum behind each figure, what it counts and from when, and the main one reached by a second way                 |
+| `data`          | moving or changing data                                                                     | coding        | T3        | yes           | yes           | yes           | a count or a sum against the source, which stays until then                                                                 |
+| `operations`    | build, release, install, set up                                                             | coding        | T3        | yes           | yes           | no            | a command on the target that only reads                                                                                     |
 
 "Checked again" says whether its command is run again when files beside its own have changed since. A measurement and an
 installation cost something or change something, so they are named as out of date and left to the agent.
 
+"After product" says whether product settles first what is wanted. What only finds something out may come before that, as product may need it.
+
 The starting model holds until enough checks of that kind are on record; then the router takes the tier with the lowest expected
 cost to a passed check. No child starts above its lead.
+
+Whoever begins an item of a kind is told in a few sentences how such work is done well, once for each kind and window: a child in its first
+words, a lead with its next request. The texts are in `rust/assets/prompt/kinds.md`. They stand beside the work, so what is stored of the
+system text stays the same for every session.
+
+## Product goes first
+
+Each new problem goes to product before anything is built, however small it is: one user story gets one too. Product settles six things, each under its
+own word: `Outcome:`, `Scope:`, `Success:`, `Stories:`, `Journeys:` and `Approach:`. A few words each are enough where the problem is small.
+
+There is no state of its own for this. Product is an item, and what is built needs it, so the table below holds for both:
+
+| What happens                                                                    | By the list                                                                                          |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| something to be built is put on the list, or its `needs` are changed            | cdeck adds product to what it needs; it is blocked                                                   |
+| nobody has put product there                                                    | cdeck does, at the first item to be built, the first changed file or the first child                 |
+| `start` or `done` of something that waits for product                           | refused, with the id of what it waits for                                                            |
+| `done` of product without words under one of the six                            | refused; the answer names what is missing                                                            |
+| `done` of product with all six                                                  | complete, and verified; with `check: user` you say whether it is right, with `check: reader` a child |
+| product is found wrong, by you, the lead, or because you want something else    | new again; what needs it and has not begun is blocked again, and no code is changed until it is done |
+| `cancel` of product                                                             | what needs it stays blocked, and the next change puts another there                                  |
+
+Until product is verified, a lead can change no file that a program is made of and start no child that builds. It can read, search, measure and write
+prose, also what product settles. A command that writes files by itself is not recognised.
+
+A problem is new when the last turn ended with nothing open on the list. What you say while something is open belongs to the problem at hand; when it
+changes what is wanted, product is opened again. A question that changes nothing needs no product. In plan mode the plan settles all of this instead.
+
+Most of the time this costs no request: product, its `done` and the first change stand in one reply. What product settled goes along to every child that
+works on a part of it, stays when the window is folded up, and stands in `/list i1`.
 
 ## Stages
 
@@ -74,8 +111,8 @@ What causes each, and what follows:
 3. **`verify ok`**: cdeck where a command says so, the lead for a child's item after looking at it, or you. What needs it is free,
    and its kind, model and time go on record.
 4. **`verify not ok`**: a verdict against it, or its check fails after a later change. It is new again and keeps its age and time.
-5. **`fail`**: its worker ended four times, its turn failed for good, its check fails with the strongest model it may have, or its
-   owner says what is in the way.
+5. **`fail`**: its worker ended four times, its turn failed for good, the last of its attempts was found wanting, or its owner says what
+   is in the way.
 6. **`give`**: somebody else goes on with it. A new item names the old one and takes over its words, check, needs and time, with
    a line for each attempt. Whatever needed the old one needs the new one.
 7. **`cancel`**: nobody needs it any more. What needs it stays blocked and is told to whoever leads.
@@ -90,6 +127,9 @@ A log from before this list reads the same way: `close` as verified, `drop` as c
 | set rank, needs, within, hold      | yes                 | yes                  | yes                    | yes | yes   |
 | set a check where there is none    | yes                 | yes                  | yes                    | yes | no    |
 | set another check                  | no                  | yes                  | yes                    | yes | no    |
+| set its effort                     | no                  | yes                  | yes                    | yes | yes   |
+| ask for more, once                 | yes                 | yes                  | yes                    | yes | yes   |
+| begin it anew                      | no                  | no                   | no                     | no  | yes   |
 | say its status                     | yes                 | yes                  | no                     | no  | yes   |
 | done                               | yes                 | yes                  | no                     | no  | yes   |
 | verify ok                          | no                  | no                   | yes                    | yes | yes   |
@@ -139,6 +179,41 @@ It is part of every handoff:
 | somebody else goes on with it              | the last status goes along, with how the attempt ended: another child, a stronger model, the lead, `cdeck move` |
 
 A status is what an agent says of itself, so it moves no item to another stage. Only a check or a verdict does.
+
+## How much time and thought
+
+A lead says with an item, or as it starts a child, how hard that is to think (`effort`) and about how long it may take (`within`). The child is
+told both. Neither is a limit, and running past it never makes an item done. Without a word the child thinks as your settings say, or as its model
+does by itself.
+
+Effort belongs to a conversation: when it changes, the provider may have to store the whole window anew. So a child never thinks less hard than
+before in the same window, and a session that nobody leads keeps the effort that you set.
+
+When there is more in an item than its brief says:
+
+| Which                                                                     | Who decides                                    | What happens                                       |
+| ------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------- |
+| a child's first `more`, with a file or an output that shows what it found | code, at once                                  | one level more and twice the time; the lead reads it |
+| its check has failed three times while it works                           | code, at once                                  | the same, and counts as the first                  |
+| the second                                                                | the lead, whom the child asks                  | more, a cut in two, somebody else, or no           |
+| `more` names nothing that is there                                        | code                                           | refused                                            |
+
+## Another attempt
+
+What was said to be done and is found wanting is begun anew. That is so when its check fails as the turn would end, and when the lead, a reader or
+you judge it wrong. A check that fails on the way changes nothing, and neither does one that took too long or that a later change broke.
+
+| Attempt | Model                                                                    | Effort of a child       |
+| ------- | ------------------------------------------------------------------------ | ----------------------- |
+| 1       | that of its kind                                                         | that of the item        |
+| 2       | the same                                                                 | one more, at least high |
+| 3       | one tier stronger, where the child may go up; else the same              | as before; else one more |
+| 4       | the next tier, where there is one                                        | as before               |
+| after   | errored; the lead cuts it in two, mends the check, asks you or cancels it |                         |
+
+A child begins it in a clean window. It gets instructions of their own (`rust/assets/prompt/again.md`), which put how the request was read in doubt
+first; the request word for word, the item, what the check printed and which files were changed. The conversation of the attempt before stays
+out. Whoever is led by nobody gets the same instructions, and keeps its window, which holds what you said, and its effort.
 
 ## Which item is next
 
@@ -228,7 +303,7 @@ An item that waits for another begins by itself, so a `hold` on top of its `need
 | a worker ended                                       | it is started again from its log, up to three times                   |                                                                          |
 | it ended again and again, or its turn failed for good | errored, with the reason                                             | the same child on another model, another child, itself, or `cancel`      |
 | an account says "again at 14:00"                     | blocked until then                                                    |                                                                          |
-| its check fails                                      | the same model once more, then a stronger one with a clean window     | once that is over: cut it in two, mend the check if that is wrong, ask   |
+| its check fails as the turn would end                | another attempt: see above                                            | once that is over: cut it in two, mend the check if that is wrong, ask   |
 | its time is over                                     | it goes on                                                            | more time, a hint, somebody else, or stop it                             |
 | 10 minutes without a sign of life                    | the daemon starts a dead worker again                                 | say something to it, stop it, or give the item away                      |
 | a child has waited 10 minutes for what nobody works at | idle, with what it waits for; it costs nothing but holds its paths and its place | see to what it waits for, give it something else, or stop it |
@@ -254,7 +329,7 @@ An item that waits for another begins by itself, so a `hold` on top of its `need
 | independent, with paths of its own and a command as check                            | a child, at the account and model of its kind    |
 
 When the kind of an item turns out to be another, the lead is told both places and the time that went into it, and decides. Refused by
-code are work that changes files for a child that may change none (operations and benchmarking may do without), a review by whoever made the change, and a third change of hands.
+code are work that changes files for a child that may change none (product, marketing, benchmarking, analysis and operations may do without), a review by whoever made the change, and a third change of hands.
 What goes along is the item, its check with the last output, the files as they are and a line for each attempt with its last
 status. The conversation stays behind.
 

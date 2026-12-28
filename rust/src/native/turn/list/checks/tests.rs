@@ -20,10 +20,7 @@ fn checked(check: &str, kind: Kind) -> Added {
 }
 
 fn verify(log: &mut Log, id: &str) {
-    let done = ListChange::Done {
-        evidence: "c".into(),
-        level: Level::Checked,
-    };
+    let done = ListChange::done("c".into(), Level::Checked);
     let verified = ListChange::Verify {
         ok: true,
         by: How::Look,

@@ -218,7 +218,7 @@ impl Grants {
 }
 
 fn now() -> u64 {
-    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default()
+    crate::model::time::now_ms().unsigned_abs()
 }
 
 #[cfg(test)]

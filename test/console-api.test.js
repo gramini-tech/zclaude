@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ApiError, createApi, csrfFrom, followEvents } from "../rust/assets/app/api.js";
+import { hearTime, rightNow } from "../rust/assets/app/format.js";
 
 /** A fetch that records each call and answers from a table by path. */
 function fakeFetch(answers, { refuse = false } = {}) {
@@ -33,6 +34,22 @@ test("a read sends cookies and nothing a write needs", async () => {
   assert.equal(calls[0].cache, "no-store");
   assert.deepEqual(calls[0].headers, {});
   assert.equal(calls[0].body, undefined);
+});
+
+test("the page goes by the daemon's time where this device's clock is wrong", async () => {
+  const hour = 3_600_000;
+  const off = () => Math.round((rightNow() - Date.now()) / 1000);
+  const says = async (ms) => {
+    const headers = new Map([["x-cdeck-now", String(ms)]]);
+    const fetchFn = async () => ({ ok: true, status: 200, headers, text: async () => "{}" });
+    await createApi({ fetchFn, csrf: "s" }).get("/overview");
+  };
+  await says(Date.now() + hour);
+  assert.equal(off(), 3600);
+  hearTime(undefined);
+  assert.equal(off(), 3600, "an answer without the time changes nothing");
+  await says(Date.now() + 300);
+  assert.equal(off(), 0, "a moment on the way is no wrong clock");
 });
 
 test("every write carries the JSON content type and the CSRF header control.rs admits", async () => {

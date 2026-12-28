@@ -1,7 +1,6 @@
 //! What the logs say of the sessions that worked in a time.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, SystemTime};
 
 use super::{Waited, Waits};
 use crate::model::paths::Home;
@@ -95,7 +94,7 @@ impl Worked {
 
 /// The sessions whose logs were written to since then.
 fn written_since(home: &Home, since_ms: u64) -> Vec<SessionId> {
-    let since = SystemTime::UNIX_EPOCH + Duration::from_millis(since_ms);
+    let since = crate::model::time::in_files(i64::try_from(since_ms).unwrap_or(i64::MAX));
     let dirs = std::fs::read_dir(home.sessions());
     let ids = dirs.into_iter().flatten().flatten().filter_map(|dir| {
         let at = std::fs::metadata(dir.path().join(log::LOG)).ok()?;

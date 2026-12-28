@@ -1,7 +1,7 @@
 //! Removing sessions: the old ones by themselves, and one that a person names.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 
@@ -33,7 +33,7 @@ impl Sessions {
         let home = self.home.clone();
         beside(move || {
             let began = Instant::now();
-            let gone = retain::prune(&home, SystemTime::now());
+            let gone = retain::prune(&home, crate::model::time::system());
             tracing::info!(
                 sessions = gone.sessions,
                 outputs = gone.outputs,

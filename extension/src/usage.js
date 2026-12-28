@@ -8,6 +8,7 @@
 "use strict";
 
 const { STATES } = require("./accounts.js");
+const { rightNow } = require("./time.js");
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -17,7 +18,7 @@ const DAY = 24 * HOUR;
  * How long until a window resets: "2h 8m", "45m", "6d 4h".
  * @param {number | null} at epoch milliseconds, as cdeck's JSON carries it
  */
-function countdown(at, now = Date.now()) {
+function countdown(at, now = rightNow()) {
   if (typeof at !== "number" || !Number.isFinite(at)) return "";
   const left = at - now;
   if (left < 0) return "";
@@ -38,7 +39,7 @@ function countdown(at, now = Date.now()) {
 }
 
 /** The reset as a local wall-clock time, in this machine's zone and locale. */
-function localTime(at, now = Date.now()) {
+function localTime(at, now = rightNow()) {
   if (typeof at !== "number" || !Number.isFinite(at)) return "";
   const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);
   const day = new Intl.DateTimeFormat("en-CA", { dateStyle: "short" });
@@ -52,7 +53,7 @@ function localTime(at, now = Date.now()) {
  * "14:20" within a day, "Sat 14:20" beyond it. In this machine's zone and locale.
  * @param {number | null} at epoch milliseconds
  */
-function clock(at, now = Date.now()) {
+function clock(at, now = rightNow()) {
   if (typeof at !== "number" || !Number.isFinite(at)) return "";
   const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(at);
   if (at - now < DAY) return time;
@@ -80,7 +81,7 @@ function windowText(label, window, now) {
 }
 
 /** "5h 12% (1h 2m) · wk 61% (3d)", a model's own week once it has been used, or why there are no numbers. */
-function usageText(usage, now = Date.now()) {
+function usageText(usage, now = rightNow()) {
   if (!usage) return "";
   if (Object.hasOwn(STATES, usage.state)) return STATES[usage.state];
   return [
@@ -106,7 +107,7 @@ function modelWindows(entries) {
 }
 
 /** How long ago, short: "now", "4 min ago", "3 h ago"; "" for no time. */
-function ago(iso, now = Date.now()) {
+function ago(iso, now = rightNow()) {
   const at = Date.parse(iso ?? "");
   if (!Number.isFinite(at)) return "";
   const minutes = Math.max(0, Math.round((now - at) / MINUTE));

@@ -80,6 +80,14 @@ enum Next {
     Wait,
 }
 
+fn how(cancel: &Cancel) -> TurnEnd {
+    if cancel.is_cancelled() {
+        TurnEnd::Stopped
+    } else {
+        TurnEnd::Done
+    }
+}
+
 impl Loop {
     /// Tell what only this session can decide, each once for as long as it stands so; whether there
     /// was anything.
@@ -151,11 +159,7 @@ impl Loop {
     /// The person may have wished for a new window meanwhile.
     async fn rolls(&mut self, cancel: &Cancel) -> Result<Next, LogError> {
         if !self.wished.swap(false, Ordering::SeqCst) {
-            return Ok(if self.waits() {
-                Next::Wait
-            } else {
-                Next::End(TurnEnd::Done)
-            });
+            return Ok(self.settles(cancel));
         }
         let is_rolled = self.roll(cancel, "manual").await?;
         Ok(if is_rolled {
@@ -163,6 +167,16 @@ impl Loop {
         } else {
             Next::End(TurnEnd::Stopped)
         })
+    }
+
+    /// Nothing is to be done now. A stop also takes away what the turn waited for, so it is asked for
+    /// after that.
+    fn settles(&self, cancel: &Cancel) -> Next {
+        if self.waits() {
+            Next::Wait
+        } else {
+            Next::End(how(cancel))
+        }
     }
 
     /// Whether something is still to come for this turn.
@@ -176,8 +190,13 @@ impl Loop {
         if cancel.is_cancelled() {
             return Ok(Some(TurnEnd::Stopped));
         }
-        let is_called = self.journal.said_after(self.window.seq()) || self.wakes_in() == Some(0);
+        let is_called = self.is_spoken_to() || self.wakes_in() == Some(0);
         Ok((is_called || self.hear_of_jobs()?).then_some(TurnEnd::Done))
+    }
+
+    /// Whether something was said that no request has read. The window may have it already.
+    fn is_spoken_to(&self) -> bool {
+        !self.unread.is_empty() || self.journal.said_after(self.window.seq())
     }
 
     /// The milliseconds until the first wake that is to come.

@@ -11,6 +11,8 @@ One row a log, then all of them together:
   calls         calls of `list`, and how many of them were refused, also in part (at most 5%)
   items         items that were listed at home, with how many quote the person's words and how many name a command as check
   verified      of these, verified; `by itself` are those that cdeck closed without a call
+  raised        times that more time and effort was given because more was found in an item than anybody knew
+  anew          attempts that were begun because what was made was found wanting
   kind changed  items whose kind was set again after their start: the first word was wrong
 
 A log without an item is counted as such. Nothing is asked of a model, and only the files that are named are read.
@@ -21,7 +23,7 @@ import sys
 from pathlib import Path
 
 LIST_ONLY, REFUSED = 0.01, 0.05
-COLUMNS = ("replies", "list_only", "calls", "refused", "items", "words", "commands", "verified", "by_itself", "kind_changed")
+COLUMNS = ("replies", "list_only", "calls", "refused", "items", "words", "commands", "verified", "by_itself", "kind_changed", "raised", "anew")
 
 
 def events_of(path: Path):
@@ -65,6 +67,8 @@ def listed(event: dict, counts: dict, started: set, closed: dict) -> None:
     elif does == "start":
         started.add(item)
     elif does == "set":
+        counts["raised"] += change.get("more") is not None
+        counts["anew"] += change.get("attempt") is not None
         counts["kind_changed"] += item in started and change.get("kind") is not None
     elif does == "close" or (does == "verify" and change["ok"]):
         closed[item] = (event.get("by") or {}).get("is") == "harness"
@@ -111,13 +115,15 @@ def self_test() -> int:
         change("i1", "set", kind="testing"),
         change("i1", "start", by="harness"),
         change("i1", "set", kind="debugging"),
+        change("i1", "set", effort="high", more="two grammars"),
+        change("i1", "set", by="harness", effort="high", attempt=2),
         replied("list", "edit"),
         change("i1", "verify", by="harness", ok=True),
         change("i2", "verify", ok=True),
         change("i2", "verify", ok=False),
         replied(),
     ]
-    wanted = dict(zip(COLUMNS, (3, 1, 2, 1, 2, 1, 1, 1, 1, 1), strict=True))
+    wanted = dict(zip(COLUMNS, (3, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1), strict=True))
     got = count(log)
     assert got == wanted, got
     assert "OVER" in verdict(got, 0, 1)[0]

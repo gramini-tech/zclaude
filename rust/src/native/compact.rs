@@ -15,7 +15,7 @@ use super::window::{Message, Role, Window, carried_out, fact, weight, words};
 use crate::native::team::Brief;
 use crate::session::event::{Body, Event, calls};
 use crate::session::handoff::{numbered, said_until};
-use crate::session::list::Item;
+use crate::session::list::{How, Item};
 use crate::session::reading::Glance;
 
 mod course;
@@ -87,36 +87,26 @@ pub fn carried(events: &[&Event], messages: &[Message], summary: Option<&str>) -
     carried_out(&all)
 }
 
-/// What a stronger model starts from when it takes over `item`: the request, the item with what its
-/// check printed last, and which files were changed. The conversation of those before it stays out,
-/// since a model that has it repeats what it says.
+/// What the next attempt at `item` starts from: `again`, which says what is wrong and how to go about
+/// it, the request, the item with what its check printed last, and which files were changed. The
+/// conversation of the attempt before stays out, since a model that has it repeats what it says.
 #[must_use]
-pub fn afresh(events: &[&Event], item: &Item, check: &str, printed: &str) -> String {
-    let mut blocks = vec![fact(
-        "A weaker model has worked on this until now, and its check fails. You take over from the files as they are; its conversation is in the session's log and not here.",
-    )];
+pub fn afresh(events: &[&Event], item: &Item, again: &str, printed: &str) -> String {
+    let mut blocks = vec![
+        fact(again),
+        fact("The conversation of the attempt before is in the session's log and not here."),
+    ];
     let said = numbered(&said_until(events, u64::MAX));
     if !said.is_empty() {
         blocks.push(fact("What you were asked, word for word:"));
         blocks.push(words(&said));
     }
     if let Some(Body::Told { text, .. }) =
-        Brief::of(events.iter().copied()).map(|b| b.told(Some(check)))
+        Brief::of(events.iter().copied()).map(|brief| brief.told(&item.add))
     {
         blocks.push(fact(&text));
     }
-    let said = item
-        .status
-        .iter()
-        .map(|status| format!(" The last that was said of how far it is: {}.", status.text));
-    let tried = item.add.tried.iter();
-    let tried = tried.map(|tried| format!(" Tried before that: {tried}."));
-    let known: String = said.chain(tried).collect();
-    blocks.push(fact(&format!(
-        "What is to be done: {} {}. Its check is `{check}`. Read what that says and what was changed, find the cause, and make it pass without changing what it checks.{known}",
-        item.id,
-        item.text()
-    )));
+    blocks.push(fact(&known(item)));
     if !printed.trim().is_empty() {
         blocks.push(fact("What the check printed last:"));
         blocks.push(words(printed.trim()));
@@ -131,6 +121,21 @@ pub fn afresh(events: &[&Event], item: &Item, check: &str, printed: &str) -> Str
         upto: 0,
         kept: None,
     }])
+}
+
+/// What is to be done, how that is found out, and what was said of it so far.
+fn known(item: &Item) -> String {
+    let check = item.add.check().and_then(How::command);
+    let check = check.map(|check| format!(" Its check is `{check}`."));
+    let said = item
+        .status
+        .iter()
+        .map(|status| format!(" The last that was said of how far it is: {}.", status.text));
+    let tried = item.add.tried.iter();
+    let tried = tried.map(|tried| format!(" Tried before that: {tried}."));
+    let all = check.into_iter().chain(said).chain(tried);
+    let all: String = all.collect();
+    format!("What is to be done: {} {}.{all}", item.id, item.text())
 }
 
 /// The last messages that fit, from a reply on, so that every call in them has its result.
@@ -175,48 +180,72 @@ fn used<'a>(events: &[&'a Event]) -> (Vec<&'a str>, BTreeSet<&'a str>) {
 
 /// What is open, changed and in use, from the events.
 fn standing(events: &[&Event]) -> String {
-    let mut out = Vec::new();
     let glance = Glance::of(events.iter().copied());
+    let (files, skills) = used(events);
+    let parts = [
+        open(&glance, events),
+        settled(&glance, events),
+        at_work(&glance),
+        wakes(&glance),
+        changed(files),
+        opened(&skills.into_iter().collect::<Vec<_>>()),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    parts.join("\n\n")
+}
+
+/// `title` over `lines`; nothing where there are none.
+fn under(title: &str, lines: &[String]) -> Option<String> {
+    (!lines.is_empty()).then(|| format!("{title}:\n{}", lines.join("\n")))
+}
+
+fn open(glance: &Glance, events: &[&Event]) -> Option<String> {
     let now_ms = events.last().map_or(0, |event| event.at_ms);
-    let open = glance.list().at(now_ms).open_lines();
-    if !open.is_empty() {
-        out.push(format!(
-            "Open on the session's list, by urgency:\n{}",
-            open.join("\n")
-        ));
-    }
+    let lines = glance.list().at(now_ms).open_lines();
+    under("Open on the session's list, by urgency", &lines)
+}
+
+/// A child reads it in its brief.
+fn settled(glance: &Glance, events: &[&Event]) -> Option<String> {
+    let frame = glance.list().frame();
+    let frame = frame.filter(|_| Brief::of(events.iter().copied()).is_none())?;
+    Some(format!(
+        "What product settled for what you work on:\n{frame}"
+    ))
+}
+
+fn at_work(glance: &Glance) -> Option<String> {
     let children = glance.children().iter();
     let at_work: Vec<String> = children
         .filter(|(_, child)| child.at_work)
         .map(|(id, child)| format!("- {} ({id}): {}", child.name, child.outcome))
         .collect();
-    if !at_work.is_empty() {
-        out.push(format!("Children at work:\n{}", at_work.join("\n")));
-    }
-    let wakes: Vec<String> = glance
-        .laters()
-        .values()
+    under("Children at work", &at_work)
+}
+
+fn wakes(glance: &Glance) -> Option<String> {
+    let laters = glance.laters().values();
+    let wakes: Vec<String> = laters
         .map(|later| format!("- {}: {}", later.id, later.prompt))
         .collect();
-    if !wakes.is_empty() {
-        out.push(format!("Wakes that you have set:\n{}", wakes.join("\n")));
-    }
-    let (mut files, skills) = used(events);
-    if !files.is_empty() {
-        let last = files.split_off(files.len().saturating_sub(FILES));
-        out.push(format!(
-            "Files changed in this session, the last ones last: {}. What you knew of their content is gone: read a file again before you change it.",
-            last.join(", ")
-        ));
-    }
-    if !skills.is_empty() {
-        let names: Vec<&str> = skills.into_iter().collect();
-        out.push(format!(
+    under("Wakes that you have set", &wakes)
+}
+
+fn changed(mut files: Vec<&str>) -> Option<String> {
+    let last = files.split_off(files.len().saturating_sub(FILES));
+    (!last.is_empty()).then(|| format!(
+        "Files changed in this session, the last ones last: {}. What you knew of their content is gone: read a file again before you change it.",
+        last.join(", ")
+    ))
+}
+
+fn opened(skills: &[&str]) -> Option<String> {
+    (!skills.is_empty()).then(|| {
+        format!(
             "Skills in use: {}. Open each again with `more` before you go on with what it is for.",
-            names.join(", ")
-        ));
-    }
-    out.join("\n\n")
+            skills.join(", ")
+        )
+    })
 }
 
 /// Ask for a summary, once more when nothing came. None when the model has none to give; a break

@@ -10,7 +10,7 @@ The program, its folder, its variables, its services and its extension are calle
 - Plans are files in the project's `plans/` and part of the repository, unless it ignores that folder. Each has a record of what you said and what it
   changed; code compares it with the log. Native commits a plan when you agree to it, and no agent deletes one without your yes.
 - Native keeps one list for each session, and the lead's holds those of its children too. An item has a priority from 0 to 9, one
-  of thirteen kinds of work, the words of yours that it answers, a check, a time and the items it needs. It is new, in progress, blocked, idle, timed
+  of sixteen kinds of work, the words of yours that it answers, a check, a time and the items it needs. It is new, in progress, blocked, idle, timed
   out, errored, orphaned, complete, verified, cancelled or reassigned; code allows only the changes in the table of `docs/tasks.md`, and each is
   in the log with its time, author and reason. 0 stops everything else, also at the children, without a request. What
   waits rises with time, unless it is blocked.
@@ -48,7 +48,28 @@ The program, its folder, its variables, its services and its extension are calle
 - A child's changes reach its lead by themselves, and the lead gives it items, takes them back and hands them to another. The kind chooses account and
   model; the Roles page and `roles.json` set both for each kind. `task` takes `kind`, `item` and `within`; `coding`, `researcher`, `documentation` and `reader` are
   no longer names for a `role` there.
-- A child whose check keeps failing goes on at a stronger model with a clean window instead of the whole conversation.
+- What was said to be done and is found wanting is begun anew. A child does that in a clean window, thinks harder, and is told to doubt first how it
+  read the request; the next attempt goes to a stronger model where it may have one. After the third, or the last model, the lead decides.
+- A lead can say how hard a child is to think about an item (`effort`), beside its time. A child that finds more in it than its brief says gets
+  one level more and twice the time by itself, once (`more` in `set`), if it names the file or the output that shows it; so does one whose check has failed three times.
+- Each of the sixteen kinds of work has a short text on how it is done well, told in front of the work: a debugger sees the fault first and
+  changes nothing where it finds none, a reviewer reports only what has an input that shows it.
+- Three kinds are for work around the code. `product` settles what is wanted, `analysis` reads figures of use, quality and speed for a decision, and
+  `marketing` has everything that customers read, in any language, with how it looks. `data` is moving or changing it.
+- Stopping a session whose lead waits for its children is recorded as a stop also where the stop comes while it reads its log. It could be
+  recorded as done.
+- Product goes first. Before Native changes code for a new request, its first item settles the outcome, the scope, what counts as success, the user stories, the
+  journeys and the approach; for a small request that is one short text in the same reply. What builds waits for it by the same rules as for any other
+  item, children are told what was settled, and a verdict against it holds the rest again. A question that changes nothing needs none of it.
+  `disable = ["product"]` in `.cdeck/guard.toml` turns it off for a project.
+- cdeck records the right time also where the machine's clock is wrong. When the daemon or a session starts, every hour, and after a sleep or a change of
+  the clock, it asks public time servers how far the clock is off, and adds that to whatever it records, sends or compares. It never sets the clock. Two servers
+  have to agree. Everything is kept in UTC; your own time zone is only for what you see. `cdeck router status` and the overview say how the clock
+  stands; `CDECK_TIME_SERVERS` names other servers, or `off`.
+- An edit of a synced file on a machine whose clock is behind reaches the others. It had been taken for older than what it changed, and was dropped.
+- What you say to a session that waits for its children is answered at once. When it came in the moment in which the session looked at its log, it stayed there until
+  a child answered, and could be put down as answered by the end of the turn.
+- On Windows a synced link to a folder that came after the link opens now. It had been made as a link to a file.
 - An item has a latest status: a few words by whoever works on it, shown with its age on the deck, in the panel and to its lead. No child
   gives an item back without one, a turn that ends with work in hand leaves one, and whoever goes on with the item starts from it.
 - The list lies on the disk beside the log. Every 5 minutes the daemon looks round once, asks no model, and starts a lead again whose process ended in the middle of

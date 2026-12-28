@@ -20,6 +20,7 @@ use crate::session::log::LogError;
 mod begun;
 mod checks;
 mod failed;
+mod given;
 pub(super) mod left;
 mod spoken;
 
@@ -30,8 +31,11 @@ pub(super) struct Track {
     pub is_open: bool,
     /// The calls of the last reply have changed files.
     pub has_changed: bool,
-    /// How often the check of each item has failed with this model.
+    /// The items whose check has failed when the turn would have ended, each with how often it took too
+    /// long.
     pub failed: BTreeMap<ItemId, u32>,
+    /// How often the check of each has failed while it was worked on.
+    misses: BTreeMap<ItemId, u32>,
     /// How often it was sent back, and the list's last event then.
     sent: (u32, u64),
     /// What was ready when it wanted to end last.
@@ -46,6 +50,7 @@ impl Default for Track {
             is_open: true,
             has_changed: false,
             failed: BTreeMap::new(),
+            misses: BTreeMap::new(),
             sent: (0, 0),
             ready: BTreeSet::new(),
             answered: BTreeSet::new(),
@@ -62,7 +67,7 @@ pub(super) fn written(said: Result<(), Unlisted>) -> Result<(), LogError> {
 }
 
 /// What is on the list for this session itself.
-fn own_of(list: &List) -> impl Iterator<Item = &Item> {
+pub(super) fn own_of(list: &List) -> impl Iterator<Item = &Item> {
     let items = list.items().iter();
     items.filter(|item| item.owner == Owner::Here)
 }
@@ -73,7 +78,7 @@ fn check_of(item: &Item) -> Option<String> {
 
 impl Loop {
     /// Say what a call that has ended means for the list.
-    pub(super) async fn follow_up(&self, ran: &Ran) -> Result<(), LogError> {
+    pub(super) async fn follow_up(&self, ran: &Ran, track: &mut Track) -> Result<(), LogError> {
         if self.cx.past.is_off() || self.journal.list(|list| list.items().is_empty()) {
             return Ok(());
         }
@@ -97,8 +102,19 @@ impl Loop {
         if is_ok {
             self.is_shown(shown, &ran.call.id, key).await
         } else {
+            self.has_missed(&shown, track)?;
             self.is_undone(&shown, "its check fails after later changes")
         }
+    }
+
+    /// The check of what is in hand has failed on the way.
+    fn has_missed(&self, items: &[Item], track: &mut Track) -> Result<(), LogError> {
+        for item in items.iter().filter(|item| item.stage == Stage::Going) {
+            let misses = track.misses.entry(item.id.clone()).or_default();
+            *misses += 1;
+            self.gives_room(item, *misses)?;
+        }
+        Ok(())
     }
 
     /// The strongest tier that this child may go on at.

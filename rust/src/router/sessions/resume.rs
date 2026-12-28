@@ -18,7 +18,9 @@ const GOES_ON: Duration = Duration::from_hours(7 * 24);
 pub(super) fn changed(dir: &Path) -> Option<SystemTime> {
     let log = std::fs::metadata(dir.join(log::LOG)).ok()?;
     let at = log.modified().ok()?;
-    let age = at.elapsed().unwrap_or_default();
+    let age = crate::model::time::system()
+        .duration_since(at)
+        .unwrap_or_default();
     (age < GOES_ON).then_some(at)
 }
 

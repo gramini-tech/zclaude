@@ -35,32 +35,34 @@ fn main() -> std::process::ExitCode {
         return cdeck::native::z::main(&std::env::args_os().skip(1).collect::<Vec<_>>());
     }
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    let daemon = matches!(argv.first().map(String::as_str), Some("router"))
+    let verb = argv.first().map(String::as_str);
+    let daemon = matches!(verb, Some("router"))
         && matches!(argv.get(1).map(String::as_str), Some("serve" | "snapshot"));
-    if argv.first().map(String::as_str) == Some("host") {
+    if verb == Some("host") {
         return cdeck::host::main(argv.get(1..).unwrap_or_default());
     }
     // What Claude Code runs at each event of a session that is on the deck.
-    if argv.first().map(String::as_str) == Some("hook") {
+    if verb == Some("hook") {
         return cdeck::harness::seat::hook();
     }
-    if argv.first().map(String::as_str) == Some("keep") {
+    if verb == Some("keep") {
         return cdeck::native::keep::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
     }
     #[cfg(unix)]
-    if argv.first().map(String::as_str) == Some(cdeck::session::container::roots::VERB) {
+    if verb == Some(cdeck::session::container::roots::VERB) {
         let rest: Vec<_> = std::env::args_os().skip(2).collect();
         return cdeck::session::container::roots::main(&rest);
     }
-    if argv.first().map(String::as_str) == Some("fence") {
+    if verb == Some("fence") {
         return cdeck::native::fence::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
     }
     let env = Env::process();
+    cdeck::clock::take_up(&env);
     if let Some(code) = process_of_ours(&argv, &env) {
         return code;
     }
     // The MCP server owns stdout for protocol: no banner, no run log on it.
-    if argv.first().map(String::as_str) == Some("mcp") && argv.len() == 1 {
+    if verb == Some("mcp") && argv.len() == 1 {
         return cdeck::mcp::serve_stdio(&env);
     }
     if daemon {
@@ -78,7 +80,7 @@ fn main() -> std::process::ExitCode {
         let ran = if argv.get(1).map(String::as_str) == Some("serve") {
             serve(&rest)
         } else {
-            snapshot()
+            cdeck::router::snapshot::show()
         };
         return match ran {
             Ok(()) => std::process::ExitCode::SUCCESS,
@@ -196,61 +198,6 @@ impl cdeck::router::control::App for Daemon {
 
 // `cdeck open` (the console's one-time link) lives with the host: host/console.rs.
 
-/// What the router's machine layer sees, read only: accounts with the tiers each can take,
-/// the ranking per tier, Z.ai profiles and local servers. Nothing is written.
-fn snapshot() -> Result<()> {
-    let env = Env::process();
-    let home = Home::from_env(&env)?;
-    let machine = Machine::new(home, env, std::env::current_dir().unwrap_or_default());
-    let snap = machine.snapshot();
-    for account in &snap.accounts {
-        cli::out(&format!(
-            "account  {:<14} can take: {}",
-            account.name,
-            if account.eligible.is_empty() {
-                "nothing".into()
-            } else {
-                account
-                    .eligible
-                    .iter()
-                    .map(|t| t.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            }
-        ));
-    }
-    for tier in cdeck::model::tiers::Tier::ALL {
-        cli::out(&format!(
-            "rank     {tier:<7} {}",
-            snap.ranked
-                .get(&tier)
-                .map_or_else(String::new, |r| r.join(" > "))
-        ));
-    }
-    cli::out(&format!("zai      {}", snap.zai.join(", ")));
-    for profile in &snap.models {
-        cli::out(&format!(
-            "models   {} ({}), models: {}",
-            profile.name,
-            profile.identity,
-            profile
-                .models
-                .iter()
-                .map(|(id, tier)| tier.map_or_else(|| id.clone(), |t| format!("{id} {t}")))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    cli::out(&format!("harness  {}", snap.harness.join(", ")));
-    for server in &snap.local {
-        cli::out(&format!(
-            "local    {} {} as {} (tools: {})",
-            server.name, server.model, server.serves, server.tools
-        ));
-    }
-    Ok(())
-}
-
 fn serve(rest: &[&str]) -> Result<()> {
     let env = Env::process();
     let home = Home::from_env(&env)?;
@@ -326,6 +273,7 @@ fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>>
         Box::new(move |event| feed.events.emit(event)),
     ));
     let (home, for_house) = (home.clone(), Arc::clone(&sessions));
+    cdeck::clock::begin(&home, &Env::process(), cdeck::clock::Keeper::Daemon);
     tokio::spawn(cdeck::house::start::keep(home, daemon, program, for_house));
     Ok(sessions)
 }

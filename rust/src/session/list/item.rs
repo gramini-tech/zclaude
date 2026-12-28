@@ -74,6 +74,12 @@ pub struct Item {
     pub end: Option<String>,
     /// How often work on it was begun.
     pub tries: u32,
+    /// Which attempt this is: another one follows when what was made is found wanting.
+    pub attempt: u32,
+    /// How often whoever works on it was given more time and effort.
+    pub raises: u32,
+    /// Somebody has looked at what was made and found it wanting, and nobody has begun anew.
+    pub is_wanting: bool,
     pub notice: Option<Notice>,
     /// Being urgent, it stops everybody and not only its owner.
     pub(super) is_for_all: bool,
@@ -146,6 +152,9 @@ impl Item {
             failure: None,
             end: None,
             tries: 0,
+            attempt: 1,
+            raises: 0,
+            is_wanting: false,
             notice: None,
             added: event.seq,
             moved: event.seq,
@@ -170,7 +179,15 @@ impl Item {
     pub(super) fn apply(&mut self, change: &ListChange, is_from_above: bool) {
         match change {
             ListChange::Set(set) => self.set(set, is_from_above),
-            ListChange::Done { evidence, level } | ListChange::Close { evidence, level } => {
+            ListChange::Done {
+                evidence,
+                level,
+                frame,
+            } => {
+                self.evidence = Some((evidence.clone(), *level));
+                self.add.frame = frame.clone().or_else(|| self.add.frame.take());
+            }
+            ListChange::Close { evidence, level } => {
                 self.evidence = Some((evidence.clone(), *level));
             }
             ListChange::Verify { by, shown, .. } => self.seen = Some((by.clone(), shown.clone())),
@@ -185,8 +202,18 @@ impl Item {
         }
     }
 
+    /// That a check fails after later changes says nothing against what was made; a verdict does.
+    pub(super) fn judge(&mut self, listed: &Listed) {
+        if let ListChange::Verify { ok, .. } = &listed.change {
+            self.is_wanting = !ok && listed.by != Some(Author::Harness);
+        }
+    }
+
     fn set(&mut self, set: &Changed, is_from_above: bool) {
         self.add.set(set);
+        self.raises += u32::from(set.more.is_some());
+        self.attempt = set.attempt.unwrap_or(self.attempt);
+        self.is_wanting &= set.attempt.is_none();
         let hold = set.hold.clone();
         self.hold = hold.map_or_else(
             || self.hold.take(),

@@ -114,6 +114,7 @@ impl Inner {
     ) -> Result<(ItemId, u64), Unlisted> {
         let list = self.glance.list();
         let item = item.cloned().unwrap_or_else(|| list.next_id());
+        let change = list.behind_product(&item, change);
         list.may(&item, &change, by.as_ref())?;
         let listed = Listed {
             item: item.clone(),

@@ -1,7 +1,9 @@
 //! What can be said of an item, and by whom. It is asked under the log's lock, before a change is
 //! written, so no caller can write one that is not allowed.
 
+use super::product::unsettled;
 use super::{Added, Changed, How, Item, List, ListChange, Owner};
+use crate::model::kinds::Kind;
 use crate::session::event::Author;
 use crate::session::ids::ItemId;
 
@@ -84,11 +86,21 @@ pub fn against(item: &Item, change: &ListChange, who: Who) -> Option<String> {
     why.map(str::to_owned)
 }
 
+/// How hard whoever works on it thinks is the lead's to say; what was found raises it once.
+const fn thinks_as_it_likes(item: &Item, set: &Changed) -> bool {
+    set.effort.is_some() && (set.more.is_none() || item.raises > 0)
+}
+
 fn against_set(item: &Item, set: &Changed, who: Who) -> Option<&'static str> {
     match who {
+        Who::Holder if thinks_as_it_likes(item, set) => Some(
+            "keeps its effort: once `more` raises it, and after that whoever leads you decides",
+        ),
         Who::Harness if set.kind.is_some() || set.check.is_some() => {
             Some("keeps its kind and check: both are decided, not found")
         }
+        Who::Harness => None,
+        _ if set.attempt.is_some() => Some("is begun anew when its check or a verdict says so"),
         Who::Lead | Who::Person if set.status.is_some() => {
             Some("has the status that whoever works on it says: ask for it with `tell`")
         }
@@ -166,9 +178,30 @@ impl List {
             let item = id.clone();
             Err(Refusal::NotYours { item, why })
         })?;
+        if let Some(why) = self.against_product(item, change) {
+            let item = id.clone();
+            return Err(Refusal::NotYours { item, why });
+        }
         match change {
             ListChange::Set(set) => self.may_need(id, set.needs.as_deref().unwrap_or_default()),
             _ => Ok(()),
+        }
+    }
+
+    /// Product is done only with all that it settles, and what it goes before begins after it.
+    fn against_product(&self, item: &Item, change: &ListChange) -> Option<String> {
+        match change {
+            ListChange::Done { frame, .. } if item.add.kind == Some(Kind::Product) => {
+                unsettled(frame.as_deref())
+            }
+            ListChange::Start | ListChange::Done { .. } => {
+                let first = self.waits_for_product(item)?;
+                Some(format!(
+                    "waits for {}: product settles first what is wanted",
+                    first.id
+                ))
+            }
+            _ => None,
         }
     }
 

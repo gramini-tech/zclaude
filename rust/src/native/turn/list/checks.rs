@@ -158,7 +158,7 @@ impl Loop {
 
     fn proves(&self, item: &Item, evidence: CallId, level: Level) -> Result<(), LogError> {
         let proof = Proof {
-            done: ListChange::Done { evidence, level },
+            done: ListChange::done(evidence, level),
             by: item.add.check().cloned(),
             shown: "its check passes".to_owned(),
         };

@@ -80,7 +80,7 @@ async fn order(
     let name = letter(child, cx);
     let what = What::List {
         item: item.map(|item| down(&name, item)),
-        change: change.renamed(|item| down(&name, item)),
+        change: Box::new(change.renamed(|item| down(&name, item))),
         of,
         heard: None,
     };

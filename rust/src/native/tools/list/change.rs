@@ -5,8 +5,9 @@ use serde_json::json;
 
 use super::hold::without_a_second_hold;
 use super::input::{End, Note, Set, Verdict};
+use super::more::granted;
 use super::quote::speaker_of;
-use super::{Said, item_of, judged, line_of, named, rank_of};
+use super::{Said, effort_of, item_of, judged, line_of, named, rank_of};
 use crate::native::crew;
 use crate::native::opinion::Work;
 use crate::native::tools::Cx;
@@ -16,7 +17,7 @@ use crate::session::list::{Added, Changed, Failure, Hold, How, Item, ListChange,
 use crate::session::options::WITHIN;
 
 /// Say `change` of an item, here or, where it is a child's, to that child.
-async fn tell(cx: &Cx, name: &str, change: ListChange, by: Option<Author>) -> Said {
+pub(super) async fn tell(cx: &Cx, name: &str, change: ListChange, by: Option<Author>) -> Said {
     let item = item_of(cx, name)?;
     let more = crew::say_of(cx, &item, change, by).await?;
     Ok(line_of(cx, &item.id) + &more.unwrap_or_default())
@@ -28,7 +29,9 @@ pub(super) async fn start(item: &str, cx: &Cx) -> Said {
 
 pub(super) async fn set(set: Set, cx: &Cx) -> Said {
     let name = set.item.clone();
-    let (changed, end) = meant(set)?;
+    let more = set.more.as_deref().map(|found| granted(&name, found, cx));
+    let more = OptionFuture::from(more).await.transpose()?;
+    let (changed, end) = meant(set, more.unwrap_or_default())?;
     let altered = changed.map(|changed| altered(&name, changed, cx));
     let altered = OptionFuture::from(altered).await.transpose()?;
     // Whoever goes on with it is told what was just said of it.
@@ -38,9 +41,9 @@ pub(super) async fn set(set: Set, cx: &Cx) -> Said {
 }
 
 /// What is otherwise with an item, and what takes it out of the hands of whoever has it.
-fn meant(mut set: Set) -> Result<(Option<Changed>, Option<End>), String> {
+fn meant(mut set: Set, more: Changed) -> Result<(Option<Changed>, Option<End>), String> {
     let (item, end) = (set.item.clone(), set.end());
-    let changed = Some(changed(set)?).filter(|changed| *changed != Changed::default());
+    let changed = Some(changed(set, more)?).filter(|changed| *changed != Changed::default());
     if changed.is_none() && end.is_none() {
         return Err(format!("Say what is otherwise with {item}."));
     }
@@ -75,7 +78,8 @@ async fn weighed(item: &Item, changed: Changed, cx: &Cx) -> Said {
     Ok(said + &hint.unwrap_or_default())
 }
 
-fn changed(set: Set) -> Result<Changed, String> {
+/// What `set` says, over what the item was given for its `more`.
+fn changed(set: Set, more: Changed) -> Result<Changed, String> {
     let ids = |all: Vec<String>| all.iter().map(|id| id.trim().into()).collect();
     let hold = |why: String| Hold {
         why: why.trim().to_owned(),
@@ -85,10 +89,12 @@ fn changed(set: Set) -> Result<Changed, String> {
         rank: rank_of(set.rank)?,
         kind: set.kind.as_deref().map(named).transpose()?,
         check: set.check.as_deref().and_then(How::parse),
-        within_min: set.within.filter(|within| *within > 0),
+        within_min: set.within.filter(|within| *within > 0).or(more.within_min),
+        effort: more.effort.or(effort_of(set.effort.as_deref())?),
         needs: set.needs.map(ids),
         hold: set.hold.map(hold),
         status: set.status.as_deref().map(short),
+        ..more
     })
 }
 

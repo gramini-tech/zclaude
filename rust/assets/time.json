@@ -1,0 +1,4 @@
+{
+  "servers": ["time.cloudflare.com", "time.nist.gov", "time.apple.com", "time.windows.com"],
+  "rule": "Servers that keep leap seconds, of operators that offer them to everybody. Not pool.ntp.org: a program that is given to others needs a zone of its own there. Not time.google.com: it smears leap seconds, and is not to be mixed with others."
+}

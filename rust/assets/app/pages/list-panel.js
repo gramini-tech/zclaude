@@ -4,7 +4,7 @@
 
 import { enc } from "../api.js";
 import { el, table } from "../dom.js";
-import { agoText, clock, lengthText } from "../format.js";
+import { agoText, clock, lengthText, rightNow } from "../format.js";
 import { fold } from "../blocks.js";
 
 /** The states that somebody has to look at. */
@@ -14,6 +14,10 @@ const SETTLE_MS = 250;
 /** `6 min of 15 min`; an item nobody has begun has taken nothing. */
 export const timeText = (row) =>
   row.spent_ms > 0 ? `${lengthText(row.spent_ms)} of ${lengthText(row.within_ms)}` : `${lengthText(row.within_ms)} given`;
+
+/** `attempt 2, high effort`, where that is not the usual. */
+export const roomText = (row) =>
+  [row.attempt > 1 ? `attempt ${row.attempt}` : "", row.effort ? `${row.effort} effort` : ""].filter(Boolean).join(", ");
 
 /** How far a list is: `4/6 verified`, then what needs somebody. */
 export function countText(now) {
@@ -35,6 +39,7 @@ export function rowCells(row, now) {
   const why = row.why ? el("span", { class: "muted small", text: ` ${row.why}` }) : null;
   const said = row.status ? el("div", { class: "small", text: `${row.status} (${agoText(row.status_ms, now)})` }) : null;
   const words = row.words ? el("span", { class: "muted small", text: ` “${row.words}”` }) : null;
+  const room = roomText(row) ? el("div", { class: "muted small", text: roomText(row) }) : null;
   return [
     String(row.rank),
     row.id,
@@ -42,7 +47,7 @@ export function rowCells(row, now) {
     row.kind ?? "",
     el("span", {}, state, why, said),
     agoText(row.since_ms, now),
-    el("span", { class: "nowrap", text: timeText(row) }),
+    el("span", {}, el("span", { class: "nowrap", text: timeText(row) }), room),
     row.owner ?? "lead",
     row.check ?? "",
   ];
@@ -92,7 +97,7 @@ export function createListPanel({ api, id }) {
       const { rows } = await api.get(path);
       // A later question was answered first.
       if (mine !== asked) return;
-      const now = Date.now();
+      const now = rightNow();
       body.replaceChildren(
         table(
           COLUMNS,

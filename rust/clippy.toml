@@ -9,4 +9,9 @@ doc-valid-idents = ["ChatGPT", "DPoP", "OpenAI", "OpenCode", "SigV4", "SuperGrok
 disallowed-methods = [
   { path = "std::path::Path::canonicalize", reason = "use model::spelling::real" },
   { path = "std::fs::canonicalize", reason = "use model::spelling::real" },
+  # The machine's clock may be wrong: the right time has one home, and a file's age another.
+  { path = "std::time::SystemTime::now", reason = "use model::time::now_ms, or time::system for a file's age" },
+  { path = "std::time::SystemTime::elapsed", reason = "use model::time::system().duration_since" },
+  { path = "chrono::Utc::now", reason = "use model::time::now_ms" },
+  { path = "chrono::Local::now", reason = "use model::time::now_local" },
 ]

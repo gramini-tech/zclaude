@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::model::effort::Effort;
 use crate::model::kinds::Kind;
 use crate::model::paths::Home;
 use crate::model::roles::{self, Role};
@@ -57,6 +58,12 @@ pub struct Outcome {
     /// The working time that went into it; 0 where that is not known.
     #[serde(default)]
     pub ms: u64,
+    /// How hard it was thought about in the end, where that was said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    /// Which attempt it was that ended it; 0 in an older record.
+    #[serde(default)]
+    pub attempt: u32,
     /// Each tier it was tried at, and whether its check passed there in the end. Empty where no
     /// command says so.
     pub tries: Vec<(String, bool)>,
@@ -219,6 +226,8 @@ pub fn ended(home: &Home, id: &SessionId, events: &[&Event], since: u64) -> Vec<
             role: settings.role_of_agent(kind.as_str()).to_string(),
             kind: Some(kind),
             ms: moment.spent_ms(item),
+            effort: item.add.effort,
+            attempt: item.attempt,
             tries,
         })
     });
@@ -252,6 +261,19 @@ pub fn usual_min(kind: Kind, outcomes: &[Outcome]) -> Option<u32> {
     took.sort_unstable();
     let ninth = *took.get(took.len() * 9 / 10)?;
     u32::try_from(ninth.div_ceil(60_000)).ok()
+}
+
+/// Of the last items of a kind that somebody or something verified or gave up, how many were done with
+/// the first attempt; `None` where no record says so.
+#[must_use]
+pub fn at_once(kind: Kind, outcomes: &[Outcome]) -> Option<(usize, usize)> {
+    let known = outcomes.iter().rev();
+    let known =
+        known.filter(|one| one.kind == Some(kind) && one.attempt > 0 && !one.tries.is_empty());
+    let known: Vec<&Outcome> = known.take(RECENT).collect();
+    let is_done = |one: &&&Outcome| one.attempt == 1 && one.tries.last().is_some_and(|(_, ok)| *ok);
+    let good = known.iter().filter(is_done).count();
+    (!known.is_empty()).then_some((good, known.len()))
 }
 
 /// How many of the last tries at each tier passed, and how many there were.
@@ -451,6 +473,8 @@ mod tests {
             role: "coding".into(),
             kind: None,
             ms: 0,
+            effort: None,
+            attempt: 1,
             tries: vec![(tier.into(), at < passed)],
         };
         (0..passed + failed).map(one).collect()

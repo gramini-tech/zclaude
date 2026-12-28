@@ -4,7 +4,7 @@
 // the lock; this module words it and offers the toggle.
 
 import { button, el, input, labelled, select } from "../dom.js";
-import { clock, inText } from "../format.js";
+import { clock, inText, rightNow } from "../format.js";
 import { buttonRow } from "../ui.js";
 
 export const PADLOCK = "\u{1F512}";
@@ -14,7 +14,7 @@ const HOUR = 3_600_000;
 const TOMORROW_HOUR = 6;
 
 /** Milliseconds from `now` to tomorrow morning, local time. */
-export function untilTomorrow(now = Date.now()) {
+export function untilTomorrow(now = rightNow()) {
   const next = new Date(now);
   next.setDate(next.getDate() + 1);
   next.setHours(TOMORROW_HOUR, 0, 0, 0);
@@ -22,7 +22,7 @@ export function untilTomorrow(now = Date.now()) {
 }
 
 /** The durations the lock form offers, as `[value, label]`; `forMs` turns a value into the request's `forMs` (null: until unlocked). */
-export function durations(now = Date.now()) {
+export function durations(now = rightNow()) {
   const morning = clock(now + untilTomorrow(now));
   return [
     ["forever", "Until I unlock it"],
@@ -32,7 +32,7 @@ export function durations(now = Date.now()) {
   ];
 }
 
-export function forMs(choice, now = Date.now()) {
+export function forMs(choice, now = rightNow()) {
   if (choice === "1h") return HOUR;
   if (choice === "4h") return 4 * HOUR;
   if (choice === "tomorrow") return untilTomorrow(now);
@@ -48,7 +48,7 @@ function when(until, now) {
  * login expired or was refused), `penalty` (errors made the router set it
  * aside) or `quarantine` (the renewal found the login unusable).
  */
-export function lockText(locked, now = Date.now()) {
+export function lockText(locked, now = rightNow()) {
   if (!locked) return "";
   const note = locked.why ? ` (${locked.why})` : "";
   const until = when(locked.until, now);
@@ -70,7 +70,7 @@ export function unlockQuestion(name) {
 }
 
 /** The note a lock was given, as the request sends it (nothing when blank). */
-export function lockBody(choice, why, now = Date.now()) {
+export function lockBody(choice, why, now = rightNow()) {
   const body = {};
   const ms = forMs(choice, now);
   if (ms !== null) body.forMs = ms;
@@ -98,7 +98,7 @@ export function createLockUi(actions) {
     });
     const submit = (event) => {
       event.preventDefault();
-      const body = lockBody(view.choice, view.why, Date.now());
+      const body = lockBody(view.choice, view.why, rightNow());
       view.open = "";
       view.why = "";
       actions.lock(name, body);
@@ -118,7 +118,7 @@ export function createLockUi(actions) {
     );
   }
 
-  function controls(account, now = Date.now()) {
+  function controls(account, now = rightNow()) {
     const { name, locked } = account;
     const parts = locked
       ? [el("p", { class: `lock ${locked.source ?? "manual"}`, text: `${PADLOCK} ${lockText(locked, now)}` })]

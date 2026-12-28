@@ -245,7 +245,7 @@ impl Work<'_> {
             match opened {
                 Ok(manifest) => {
                     self.labels.insert(machine.clone(), manifest.label.clone());
-                    out.push(manifest);
+                    out.push(manifest.seen_by(&mut self.clock));
                 }
                 Err(error) => {
                     self.skipped_manifests += 1;

@@ -128,11 +128,11 @@ impl Drop for Lock {
 
 fn age(dir: &Path) -> Option<Duration> {
     let modified = fs::metadata(dir).ok()?.modified().ok()?;
-    SystemTime::now().duration_since(modified).ok()
+    crate::model::time::system().duration_since(modified).ok()
 }
 
 fn touch(dir: &Path) {
-    let _ = changed_at(dir, SystemTime::now());
+    let _ = changed_at(dir, crate::model::time::system());
 }
 
 /// Say when a folder last changed.
@@ -185,7 +185,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let lock = dir.path().join("credentials.lock");
         fs::create_dir(&lock).unwrap();
-        let old = SystemTime::now() - Duration::from_secs(120);
+        let old = crate::model::time::system() - Duration::from_secs(120);
         changed_at(&lock, old).unwrap();
         assert!(
             Lock::acquire(&lock, QUICK).is_ok(),
@@ -198,7 +198,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let lock = dir.path().join("l");
         let _held = Lock::acquire(&lock, QUICK).unwrap();
-        let old = SystemTime::now() - Duration::from_secs(30);
+        let old = crate::model::time::system() - Duration::from_secs(30);
         changed_at(&lock, old).unwrap();
         thread::sleep(TOUCH + Duration::from_millis(400));
         assert!(

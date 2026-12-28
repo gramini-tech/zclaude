@@ -13,6 +13,7 @@ use crate::native::opinion::is_scratch;
 use crate::native::tools::{resolve, shown_path};
 use crate::session::event::{Body, Event};
 use crate::session::ids::SessionId;
+use crate::session::list::{Added, How};
 use crate::session::options::Chosen;
 use crate::session::reading::{CHILD, Glance, Reading as _};
 
@@ -79,9 +80,9 @@ impl Brief {
         self.role.as_deref().unwrap_or(plain)
     }
 
-    /// The first thing its model is told.
+    /// The first thing its model is told, with `item`, the one that it was started for.
     #[must_use]
-    pub fn told(&self, check: Option<&str>) -> Body {
+    pub fn told(&self, item: &Added) -> Body {
         let paths = if self.paths.is_empty() {
             "You change no file. With what you found outside the project give its address, and the version or date that it holds for.".to_owned()
         } else {
@@ -90,6 +91,7 @@ impl Brief {
                 self.paths.join(", ")
             )
         };
+        let check = item.check().and_then(How::command);
         let check = check.map_or_else(String::new, |check| {
             format!(" When you say that you are done, `{check}` is run, and its end goes to whoever started you.")
         });
@@ -97,11 +99,46 @@ impl Brief {
             key: BRIEF.to_owned(),
             value: json!(self),
             text: format!(
-                "Another session has started you for one piece of its work and speaks to you as the user does. {paths} Git is its own to write: you commit nothing. You start no children. Keep the `status` of your item on the `list` current, beside calls that you make anyway: a few words on what is done and what is next. Whoever started you reads it at any time, and whoever takes the item over starts from it. What you cannot decide yourself you ask with `ask`: the session that started you is told, and so is the user. Your last message is your answer to it, and it sees nothing else of what you did: say what you found or changed, what you ran and how that ended, and what you did not verify.{check}"
+                "Another session has started you for one piece of its work and speaks to you as the user does. {paths} Git is its own to write: you commit nothing. You start no children. Keep the `status` of your item on the `list` current, beside calls that you make anyway: a few words on what is done and what is next. Whoever started you reads it at any time, and whoever takes the item over starts from it. What you cannot decide yourself you ask with `ask`: the session that started you is told, and so is the user. Your last message is your answer to it, and it sees nothing else of what you did: say what you found or changed, what you ran and how that ended, and what you did not verify.{check}{}{}{}",
+                room(item),
+                self.kind.map(how).unwrap_or_default(),
+                settled(item).unwrap_or_default()
             ),
             quoted: None,
         }
     }
+}
+
+/// What product settled before anybody began.
+#[must_use]
+pub fn settled(item: &Added) -> Option<String> {
+    let frame = item.frame.as_ref()?;
+    Some(format!(
+        "\n\nWhat product settled of the problem that this is a part of; what is out of its scope stays out:\n{frame}"
+    ))
+}
+
+/// How much time and thought a child has for its item, and how it gets more.
+fn room(item: &Added) -> String {
+    let time = item.within_min.map(|min| format!("about {min} min"));
+    let effort = item.effort.map(|effort| format!("{effort} effort"));
+    let all: Vec<String> = time.into_iter().chain(effort).collect();
+    let has = if all.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " It was given {}: no limit, and running past it never makes the work done.",
+            all.join(" and ")
+        )
+    };
+    format!(
+        "{has} If there is more in it than your brief says, `set` its `more` in the `list`: once, that gives you twice the time and more thought."
+    )
+}
+
+/// How work of this kind is done well.
+fn how(kind: Kind) -> String {
+    format!("\n\n{kind}: {}", kind.told())
 }
 
 /// What each child was started to change, from its parent's log.

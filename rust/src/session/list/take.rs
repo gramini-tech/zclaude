@@ -23,6 +23,14 @@ fn letters(mut n: usize) -> String {
 }
 
 impl List {
+    /// A turn has ended; with nothing left open, the next thing that is asked is a new problem.
+    fn ends(&mut self, seq: u64) {
+        self.marks.ended = seq;
+        if !self.items.iter().any(Item::is_open) {
+            self.marks.settled = seq;
+        }
+    }
+
     /// Read one event; `is_open`: whether a turn is open after it.
     pub fn take(&mut self, event: &Event, is_open: bool) {
         self.clock.take(event);
@@ -57,7 +65,7 @@ impl List {
                     return;
                 }
             }
-            Body::Ended { .. } => self.marks.ended = event.seq,
+            Body::Ended { .. } => self.ends(event.seq),
             Body::Said { .. } => {}
             _ => return,
         }
@@ -105,15 +113,19 @@ impl List {
             && let Some(stage) = item.after(listed)
         {
             if stage != item.stage {
+                if item.stage == Stage::Errored {
+                    item.attempt = 1;
+                }
                 item.stage = stage;
                 item.notice = None;
                 item.moved = event.seq;
             }
-            if listed.change == ListChange::Start {
-                item.tries += 1;
+            item.tries += u32::from(listed.change == ListChange::Start);
+            if listed.change.begins() {
                 item.before_ms = item.spent.at(total_ms);
                 item.begun = event.seq;
             }
+            item.judge(listed);
             item.news = item.news.max(news_of(event, listed));
             item.apply(&listed.change, is_from_above);
             item.take_status(event, listed, total_ms);

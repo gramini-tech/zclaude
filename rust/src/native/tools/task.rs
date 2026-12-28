@@ -46,6 +46,7 @@ struct Child {
     item: Option<String>,
     /// The minutes that it may take.
     within: Option<u32>,
+    effort: Option<String>,
 }
 
 impl Child {
@@ -66,7 +67,7 @@ impl Tool for Task {
     }
 
     fn about(&self) -> &'static str {
-        "Give independent work to a child: a session of its own in this folder, called a, b, c. `start` it with the `outcome` that is to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), its `kind`, which chooses account and model, and the `paths` it may change, none for one that only looks. `item` hands over one of the list. Name a `check` wherever a command can tell: a child that fails it is sent back, then given a stronger model. A `review` judges what this session has changed. `tier` (T4 grunt work to T2 hard work) and `role` are for when the user named one or you know better. Its answer comes by itself: go on with your own work, and end your turn when there is none. No two at work share a path; leave theirs alone. What one asks comes to you: `answer` it if you can. `tell` says something to one, `stop` ends its work."
+        "Give independent work to a child: a session of its own in this folder, called a, b, c. `start` it with the `outcome` that is to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), its `kind`, which chooses account and model, and the `paths` it may change, none if it only looks. `item` hands over one of the list. Name a `check` wherever a command can tell: a child that fails it tries again, then a stronger model does. A `review` judges what this session has changed. `tier` (T4 grunt work to T2 hard work) and `role` only where the user named one or you know better. Its answer comes by itself: go on with your own work, or end your turn. No two at work share a path; leave theirs alone. What one asks comes to you: `answer` it if you can."
     }
 
     fn input(&self) -> Value {
@@ -81,7 +82,7 @@ impl Tool for Task {
                         "tier": text,
                         "paths": { "type": "array", "items": text },
                         "kind": text, "role": text, "check": text, "item": text,
-                        "within": { "type": "integer" }
+                        "within": { "type": "integer" }, "effort": text
                     },
                     "required": ["outcome", "evidence", "brief", "paths", "kind"]
                 },

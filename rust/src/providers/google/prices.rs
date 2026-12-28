@@ -85,7 +85,7 @@ mod tests {
     /// fails from then on, so the table is updated rather than quietly understating spend.
     #[test]
     fn the_flash_rows_are_updated_by_the_first_of_january() {
-        let now = std::time::SystemTime::now()
+        let now = crate::model::time::system()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let january_first_2027 = 1_798_761_600;

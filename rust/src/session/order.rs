@@ -35,7 +35,7 @@ pub enum What {
         /// As the sender calls it; nobody has named one that is new.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         item: Option<ItemId>,
-        change: ListChange,
+        change: Box<ListChange>,
         /// Who decided it, where that was not the sender.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<Author>,
@@ -94,7 +94,7 @@ mod tests {
             },
             What::List {
                 item: Some("i2".into()),
-                change: ListChange::Start,
+                change: Box::new(ListChange::Start),
                 of: Some(Author::Harness),
                 heard: Some(4),
             },

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::ask::{Choice, Field, FieldKind, check_form};
 use super::event::{Body, Event};
 use super::reading::Reading;
+use crate::model::effort::Effort;
 use crate::model::tiers::Tier;
 
 pub const TIER: &str = "tier";
@@ -18,9 +19,6 @@ pub const MODE: &str = "mode";
 pub const WITHIN: &str = "within";
 /// Before the name of a setting: the request to a program, and what the log says of its refusal.
 pub const SET: &str = "set.";
-
-/// How hard a model thinks, least first, in the words that models and their programs take.
-pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 const MODES: [(&str, &str); 5] = [
     ("plan", "Reads, and changes nothing but its plan"),
@@ -73,9 +71,9 @@ pub fn fields() -> Vec<Field> {
             EFFORT,
             "Effort",
             "How hard it thinks. In the middle of a session the next request reads the conversation anew.",
-            EFFORTS
+            Effort::ALL
                 .iter()
-                .map(|word| choice(word, String::new()))
+                .map(|effort| choice(effort.as_str(), String::new()))
                 .collect(),
         ),
         one(

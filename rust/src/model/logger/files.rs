@@ -98,10 +98,7 @@ pub fn list_logs(env: &Env) -> Vec<PathBuf> {
 fn written_at(path: &Path) -> i64 {
     fs::metadata(path)
         .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|since| i64::try_from(since.as_millis()).ok())
-        .unwrap_or(0)
+        .map_or(0, crate::model::time::of_file)
 }
 
 /// Delete the run logs past the `keep` last written that nothing has written to for

@@ -61,7 +61,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. `from` gives it a kept output (#12) as input. A command that still runs after `seconds` (120 unless given) goes on in the background, as does one started with `background`: you are told when it ends, so do not poll. `job`, its number, with `wait` waits up to that many seconds for it, with `stop` ends it. All end with this session: one that is to stay up needs a session of its own (`setsid`, or a service) and a file for its output. One that must write outside the folders you were told of says why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. `from` gives it a kept output (#12). A command that still runs after `seconds` (120 unless given) goes on in the background, as does one started with `background`: you are told when it ends, so do not poll. `job`, its number, with `wait` waits up to that many seconds for it, with `stop` ends it. All end with this session; what is to stay up needs `setsid` or a service, and a file for its output. To write outside the folders you were told of, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
     }
 
     fn input(&self) -> Value {
@@ -164,7 +164,7 @@ async fn started(run: &str, input: &Input, cx: &Cx) -> Result<Done, String> {
     } else {
         cx.blocking(|cx| cx.undo.state(&cx.cwd, &cx.piles)).await
     };
-    let start = std::time::SystemTime::now();
+    let start = crate::model::time::system();
     let job = cx.jobs.start(run, from, input.outside.is_none(), true, cx);
     let job = job
         .await

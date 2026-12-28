@@ -6,6 +6,7 @@ pub mod accounts;
 pub mod acp;
 pub mod admin;
 mod carried;
+pub mod clock;
 pub mod deck;
 pub mod former;
 pub mod harness;

@@ -29,6 +29,7 @@ mod list;
 mod opinion;
 mod plan;
 mod planning;
+mod product;
 mod question;
 mod seen;
 mod stall;
@@ -143,7 +144,7 @@ fn logged(home: &Home, work: &Path, brief: Option<(&Brief, Added)>) {
     let Some((brief, item)) = brief else {
         return;
     };
-    let told = brief.told(item.check().and_then(How::command));
+    let told = brief.told(&item);
     log.append(told).unwrap();
     let given = Body::Listed(Listed {
         item: "i1".into(),
@@ -212,6 +213,11 @@ impl Rig {
         let real = crate::model::spelling::real(dir.path()).unwrap();
         let work = real.join("work");
         std::fs::create_dir_all(&work).unwrap();
+        // Most tests are about something else than how a problem begins. A project with settings
+        // of its own has product go first.
+        let kept = boot::Places::of(&work, &home, &Env::default()).kept();
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("guard.toml"), "disable = [\"product\"]\n").unwrap();
         logged(&home, &work, brief);
         let script = Mutex::new(VecDeque::from(script));
         let checks: Arc<Mutex<VecDeque<Says>>> = Arc::default();

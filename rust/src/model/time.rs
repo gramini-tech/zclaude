@@ -1,16 +1,69 @@
-//! The one clock: epoch milliseconds, and ISO-8601 with milliseconds and a `Z`
+//! The one clock, always in UTC: epoch milliseconds, and ISO-8601 with milliseconds and a `Z`
 //! (JavaScript's `Date.now()` and `toISOString()`). Code that follows JavaScript's
 //! number semantics (usage windows, the router's pacing) reads the same instant as
 //! an `f64` through [`now_js`] and [`iso_js`].
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Milliseconds since the epoch.
+/// How far the right time is ahead of this machine's clock, by the time servers (`crate::clock`).
+static AHEAD_MS: AtomicI64 = AtomicI64::new(0);
+
+/// From now on the right time is so far ahead of this machine's clock.
+pub fn correct(ahead_ms: i64) {
+    AHEAD_MS.store(ahead_ms, Ordering::Relaxed);
+}
+
+/// The right time: milliseconds since the epoch. What is recorded, sent or compared with another
+/// machine's time is this.
 #[must_use]
 pub fn now_ms() -> i64 {
+    system_ms().saturating_add(AHEAD_MS.load(Ordering::Relaxed))
+}
+
+/// The same moment on the wall of whoever sits at this machine: only to be shown.
+#[must_use]
+pub fn now_local() -> chrono::DateTime<chrono::Local> {
+    let at = chrono::DateTime::from_timestamp_millis(now_ms()).unwrap_or_default();
+    at.with_timezone(&chrono::Local)
+}
+
+/// This machine's own clock, right or wrong: only for how old a file is, as its time comes from
+/// the same clock.
+#[must_use]
+#[allow(clippy::disallowed_methods)] // the one place
+pub fn system() -> SystemTime {
     SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The machine's clock in milliseconds since the epoch.
+#[must_use]
+pub fn system_ms() -> i64 {
+    system_us() / 1000
+}
+
+/// The machine's clock in microseconds since the epoch.
+#[must_use]
+pub fn system_us() -> i64 {
+    since_epoch(system(), |d| d.as_micros())
+}
+
+/// When a file was written, by the right time.
+#[must_use]
+pub fn of_file(at: SystemTime) -> i64 {
+    since_epoch(at, |d| d.as_millis()).saturating_add(AHEAD_MS.load(Ordering::Relaxed))
+}
+
+/// What a file has as its time that was written at `ms`, by the right time.
+#[must_use]
+pub fn in_files(ms: i64) -> SystemTime {
+    let ms = ms.saturating_sub(AHEAD_MS.load(Ordering::Relaxed));
+    UNIX_EPOCH + std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+}
+
+fn since_epoch(at: SystemTime, unit: impl Fn(std::time::Duration) -> u128) -> i64 {
+    at.duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(unit(d)).unwrap_or(i64::MAX))
 }
 
 /// The same instant as a JavaScript number.
@@ -52,6 +105,17 @@ pub fn local_clock(at_ms: u64, now_ms: u64) -> String {
         "%a %H:%M"
     };
     at.with_timezone(&chrono::Local).format(format).to_string()
+}
+
+/// A stretch of time as it is said.
+#[must_use]
+pub fn span(ms: u64) -> String {
+    match ms / 1000 {
+        s if s < 120 => format!("{s} s"),
+        s if s < 2 * 3600 => format!("{} min", s / 60),
+        s if s < 2 * 86_400 => format!("{} h", s / 3600),
+        s => format!("{} days", s / 86_400),
+    }
 }
 
 /// `new Date(ms).toISOString()` for a JavaScript number, the fraction of a millisecond dropped.

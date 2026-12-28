@@ -2,7 +2,7 @@
 // the model list, the accounts as the router sees them, and the recent requests.
 
 import { button, el, input, select, table } from "../dom.js";
-import { clock, count, inText, stamp, tokensText } from "../format.js";
+import { clock, count, inText, rightNow, stamp, tokensText } from "../format.js";
 import { notice, section } from "../ui.js";
 import { tiersOf } from "../state.js";
 
@@ -181,7 +181,7 @@ export function accountsTable(ranking) {
   return table(["Account", "Plan", "State", "5-hour", "Weekly"], rows);
 }
 
-export function sittingOutText(list, now = Date.now()) {
+export function sittingOutText(list, now = rightNow()) {
   if (!list || list.length === 0) return "Nobody is sitting out.";
   const names = list.map(
     (one) =>
@@ -256,7 +256,7 @@ export function modelsBlock(models, view, handlers) {
 }
 
 /** The accounts as the router ranks them, and who sits out. */
-export function accountsBlock(ranking, now = Date.now()) {
+export function accountsBlock(ranking, now = rightNow()) {
   return section(
     "Accounts",
     accountsTable(ranking),

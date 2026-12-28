@@ -53,6 +53,7 @@ impl Rig {
             .ok()
             .unwrap();
         laws.fence.only_named();
+        laws.is_product_first = false;
         cx.gate = Arc::new(Gate {
             laws: RwLock::new(Arc::new(laws)),
             ..gate

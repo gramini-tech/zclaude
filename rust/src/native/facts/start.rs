@@ -2,7 +2,7 @@
 //! was over its ceiling when its disk use was measured last.
 
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -49,7 +49,7 @@ fn handover(root: &Path) -> Option<(String, String)> {
     const FILE: &str = "tmp/HANDOVER.md";
     let path = root.join(FILE);
     let written = path.metadata().and_then(|m| m.modified()).ok()?;
-    let age = SystemTime::now()
+    let age = crate::model::time::system()
         .duration_since(written)
         .unwrap_or_default();
     let mut text = std::fs::read_to_string(path).ok()?;

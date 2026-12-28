@@ -868,13 +868,7 @@ mod tests {
             text: String::new(),
             quoted: None,
         };
-        let done = Body::listed(
-            "i1",
-            ListChange::Done {
-                evidence: "c".into(),
-                level: Level::Ran,
-            },
-        );
+        let done = Body::listed("i1", ListChange::done("c".into(), Level::Ran));
         let refused = Body::Ran {
             call: "c".into(),
             how: RunEnd::Denied("see /w/.cdeck/rules/emulator.md".to_owned()),
@@ -908,7 +902,7 @@ mod tests {
     fn only_work_with_evidence_is_proven() {
         let close = |level: Level| {
             let evidence = "c".into();
-            Body::listed("i1", ListChange::Done { evidence, level })
+            Body::listed("i1", ListChange::done(evidence, level))
         };
         let with = Source {
             is_theirs: false,

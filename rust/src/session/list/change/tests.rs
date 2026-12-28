@@ -14,7 +14,7 @@ pub(in crate::session::list) fn each() -> Vec<(&'static str, ListChange)> {
     let old = done();
     vec![
         ("start", ListChange::Start),
-        ("done", ListChange::Done { evidence, level }),
+        ("done", ListChange::done(evidence, level)),
         ("verify ok", verify(true)),
         ("verify not ok", verify(false)),
         (

@@ -75,7 +75,7 @@ impl DiskSignatures {
             let mut pruned = self.pruned.lock().unwrap_or_else(PoisonError::into_inner);
             if !*pruned {
                 *pruned = true;
-                let _ = prune(&self.dir, SystemTime::now(), KEEP);
+                let _ = prune(&self.dir, crate::model::time::system(), KEEP);
             }
         }
         let first = self
@@ -200,9 +200,9 @@ mod tests {
             .write(true)
             .open(dir.path().join("old.json"))
             .unwrap();
-        let eight_days_ago = SystemTime::now() - Duration::from_hours(8 * 24);
+        let eight_days_ago = crate::model::time::system() - Duration::from_hours(8 * 24);
         old.set_modified(eight_days_ago).unwrap();
-        assert_eq!(prune(dir.path(), SystemTime::now(), KEEP), 1);
+        assert_eq!(prune(dir.path(), crate::model::time::system(), KEEP), 1);
         assert!(!dir.path().join("old.json").exists());
         assert!(dir.path().join("new.json").exists());
     }

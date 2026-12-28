@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use serde::Serialize;
 
 use super::{Changed, Item, List, ListChange, Moment, Notice, Owner, Stage, State, Why};
+use crate::model::effort::Effort;
 use crate::model::kinds::Kind;
 use crate::session::event::{Author, Body, Event};
 use crate::session::ids::ItemId;
@@ -31,6 +32,8 @@ pub struct Row {
     pub words: Option<String>,
     pub needs: Vec<ItemId>,
     pub tries: u32,
+    pub effort: Option<Effort>,
+    pub attempt: u32,
 }
 
 /// Minutes, begun ones counted.
@@ -62,6 +65,8 @@ impl Moment<'_> {
             words: item.add.words.clone(),
             needs: item.add.needs.clone(),
             tries: item.tries,
+            effort: item.add.effort,
+            attempt: item.attempt,
         }
     }
 
@@ -81,6 +86,7 @@ impl Moment<'_> {
             let of = minutes(row.within_ms);
             let _ = write!(line, ", {} of {of} min", minutes(self.tried_ms(item)));
         }
+        line += &room(item);
         if let Some(why) = row.why {
             let _ = write!(line, " ({why})");
         }
@@ -97,6 +103,15 @@ impl Moment<'_> {
         let open = all.filter(|(item, state)| item.is_open() || *state == State::Orphaned);
         open.map(|(item, _)| self.line(item)).collect()
     }
+}
+
+/// Which attempt at an item that is not over this is, and how hard it is thought about, where that is
+/// not the usual.
+fn room(item: &Item) -> String {
+    let attempt = (item.attempt > 1).then(|| format!(", attempt {}", item.attempt));
+    let effort = item.add.effort.map(|effort| format!(", {effort} effort"));
+    let all = attempt.into_iter().chain(effort);
+    all.filter(|_| item.is_open()).collect()
 }
 
 fn why(item: &Item, state: &State) -> Option<String> {
@@ -129,7 +144,10 @@ pub fn said_of(item: &Item, change: &ListChange) -> Option<String> {
         }
         ListChange::Start => of("begun"),
         ListChange::Set(set) => format!("{} {}", item.id, said_of_set(set)),
-        ListChange::Done { .. } => of("complete"),
+        ListChange::Done { frame, .. } => {
+            let frame = frame.iter().map(|frame| format!("\n{frame}"));
+            of("complete") + &frame.collect::<String>()
+        }
         ListChange::Close { .. } => of("verified"),
         ListChange::Verify { ok, shown, .. } => {
             let word = if *ok { "verified" } else { "not done" };
@@ -156,7 +174,13 @@ fn said_of_set(set: &Changed) -> String {
     let mut out = Vec::new();
     out.extend(set.rank.map(|rank| format!("now has priority {rank}")));
     out.extend(set.kind.map(|kind| format!("is {kind}")));
+    out.extend(
+        set.attempt
+            .map(|attempt| format!("is begun anew, attempt {attempt}")),
+    );
     out.extend(set.within_min.map(|within| format!("has {within} min")));
+    out.extend(set.effort.map(|effort| format!("has {effort} effort")));
+    out.extend(set.more.as_ref().map(|found| format!("because {found}")));
     out.extend(
         set.check
             .as_ref()
