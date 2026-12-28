@@ -9,11 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use super::ids::{AskId, ItemId, SessionId};
 
-pub use self::asked::points;
 pub use self::change::{Added, Changed, Failure, Hold, How, ListChange, Notice, Rank, Stage};
 pub use self::clock::{AWAY, Clock};
-pub use self::cover::{limits, uncovered, words};
 pub use self::item::{Item, Owner};
+pub use self::limits::{limits, words};
 pub use self::may::{Refusal, Who, against};
 pub use self::names::{down, up};
 pub use self::order::Moment;
@@ -28,9 +27,9 @@ mod calls;
 mod change;
 mod circle;
 mod clock;
-mod cover;
 mod idle;
 mod item;
+mod limits;
 mod may;
 mod names;
 mod order;

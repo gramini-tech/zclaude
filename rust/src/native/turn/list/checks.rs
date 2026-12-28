@@ -96,7 +96,7 @@ fn due(work: &Work<'_>, items: Vec<(Item, bool)>) -> Vec<Due> {
         };
         let is_due = match item.stage {
             Stage::New | Stage::Going => {
-                let is_tried = has_worked(work, &item) || has_run(work, &item, &command);
+                let is_tried = has_worked(work, &item) || has_run(work, &item, command);
                 is_ready && (item.by.is_some() || is_tried)
             }
             Stage::Verified => {
@@ -111,8 +111,8 @@ fn due(work: &Work<'_>, items: Vec<(Item, bool)>) -> Vec<Due> {
             one.items.push(item);
         } else {
             all.push(Due {
-                known: last_run(work, &command).map(|(_, is_ok)| is_ok),
-                command,
+                known: last_run(work, command).map(|(_, is_ok)| is_ok),
+                command: command.to_owned(),
                 items: vec![item],
             });
         }

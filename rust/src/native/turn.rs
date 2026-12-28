@@ -58,14 +58,12 @@ pub(super) fn reply_limit(room: u64, size: u64, model: Option<u64>, person: Opti
 
 mod ask;
 mod beside;
-mod cases;
 mod climb;
 mod end;
 mod goal;
 mod list;
 mod news;
 mod plan;
-mod points;
 mod rest;
 mod roll;
 mod room;
@@ -136,7 +134,7 @@ struct Mind {
     went_on: u32,
     /// The last reply was none: empty, or its calls were written as text.
     was_none: bool,
-    /// The notes that a turn gets once: `promise`, `short`, `kept`, `points`, `question`.
+    /// The notes that a turn gets once: `promise`, `short`, `kept`, `question`.
     once: BTreeSet<&'static str>,
     /// How often a hook did not let the turn end.
     sent_back: u32,

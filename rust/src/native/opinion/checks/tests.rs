@@ -10,7 +10,7 @@ use super::*;
 use crate::session::event::Touched;
 use crate::session::ids::ItemId;
 use crate::session::ids::{CallId, PileId};
-use crate::session::list::ListChange;
+use crate::session::list::{Added, How, ListChange};
 
 /// A call as the loop sees it: judged with the log that does not have its result yet, then
 /// written down.
@@ -238,12 +238,11 @@ fn a_script_given_on_the_line_is_not_told_again() {
     let mut log = Log::new();
     let script = format!("cargo test one <<'E'\n{}\nE", "secret line\n".repeat(40));
     log.shell(&script, 1, "");
-    let (item, told) = red_behind(&log.work()).unwrap();
-    let said = format!("{item:?}{told:?}");
-    assert!(said.len() < 1_600, "{said}");
-    log.push(Body::listed("i1", ListChange::Add(item)));
-    log.push(told);
-    assert_eq!(red_behind(&log.work()), None, "it is on the list now");
+    let [name] = left_failing(&log.work()).try_into().unwrap();
+    assert!(
+        name.len() < 400 && name.contains("cargo test one"),
+        "{name}"
+    );
 }
 
 #[test]
@@ -415,14 +414,18 @@ fn a_check_left_failing_is_named_unless_it_is_on_the_list_or_passed_since() {
         red::left_red(&log.work()),
         ["cargo build", "cargo test a --release"]
     );
-    let (item, told) = red_behind(&log.work()).unwrap();
-    assert!(
-        item.text.contains("cargo build") && item.text.contains("cargo test a --release"),
-        "one item for both: {item:?}"
+    let both = ["cargo build", "cargo test a --release"];
+    assert_eq!(left_failing(&log.work()), both);
+    let mend = Added {
+        check: Some(How::Run("cargo test a --release".into())),
+        ..Added::new("mend a")
+    };
+    log.push(Body::listed("i1", ListChange::Add(mend)));
+    assert_eq!(
+        left_failing(&log.work()),
+        ["cargo build"],
+        "a is on the list"
     );
-    log.push(Body::listed("i1", ListChange::Add(item)));
-    log.push(told);
-    assert_eq!(red_behind(&log.work()), None, "they are on the list now");
 }
 
 #[test]

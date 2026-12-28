@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-pub use self::red::red_behind;
+pub use self::red::left_failing;
 pub use self::whole::{failed_names, has_whole, is_whole};
 use super::gates::{places, references};
 use super::{Shows, Step, Wants, Work, fired, is_scratch, prose, shows, shows_line, words};

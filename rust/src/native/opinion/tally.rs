@@ -16,9 +16,9 @@ use crate::session::reading::Reading;
 const UNUSED_MS: u64 = 60 * 24 * 3600 * 1000;
 
 /// The rules that a gate or a check holds: each can fire, so each can be unused.
-pub const HELD: [&str; 19] = [
-    "00.1", "01.20", "01.27", "02.4", "02.19", "02.21", "03.9", "04.1", "04.5", "04.7", "04.11",
-    "06.10", "08.21", "09.1", "09.2", "09.4", "09.5", "14.2", PRODUCT,
+pub const HELD: [&str; 18] = [
+    "01.20", "01.27", "02.4", "02.19", "02.21", "03.9", "04.1", "04.5", "04.7", "04.11", "06.10",
+    "08.21", "09.1", "09.2", "09.4", "09.5", "14.2", PRODUCT,
 ];
 /// That product goes first has no number of the person's.
 pub const PRODUCT: &str = "product";

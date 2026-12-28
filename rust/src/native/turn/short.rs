@@ -9,14 +9,20 @@ use crate::native::opinion::checks::Note;
 use crate::native::opinion::{Work, checks, claims, clean, kept};
 use crate::native::team;
 use crate::session::account;
-use crate::session::event::{Author, Body};
+use crate::session::event::Author;
 use crate::session::ids::SessionId;
 use crate::session::list::{Added, Changed, Hold, List, ListChange};
 use crate::session::log::LogError;
 
-/// What a rule told, what is to be answered, and the message with the commands for whoever compares
-/// them.
-type Seen = (Option<(Added, Body)>, Vec<Note>, Option<serde_json::Value>);
+/// What the end of a turn shows.
+struct Seen {
+    /// What is to be answered.
+    open: Vec<Note>,
+    /// The checks whose last run failed.
+    red: Vec<String>,
+    /// The message with the commands, for whoever compares them.
+    request: Option<serde_json::Value>,
+}
 
 fn looked_at(work: &Work<'_>, message: &str, home: &Home) -> Seen {
     let has_changed = |child: &SessionId| team::has_changed(home, child);
@@ -24,8 +30,12 @@ fn looked_at(work: &Work<'_>, message: &str, home: &Home) -> Seen {
         checks::unsaid(work, message, has_changed),
         clean::at_the_end(work),
     ];
-    let request = claims::request(work, message);
-    (checks::red_behind(work), open.concat(), request)
+    let red = checks::left_failing(work);
+    Seen {
+        open: open.concat(),
+        request: claims::request(work, message, &red),
+        red,
+    }
 }
 
 impl Loop {
@@ -52,16 +62,14 @@ impl Loop {
         mind: &mut Mind,
         cancel: &Cancel,
     ) -> Result<bool, LogError> {
-        Ok(self.asks_for_cases(mind).await?
-            || (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
-            // A check that is still red is on the list by now.
-            || self.has_more(&mut mind.track).await?
-            || self.is_short_of_goal(cancel).await?
-            || (mind.once.insert("kept") && self.is_outside_git().await?))
+        Ok(
+            (mind.once.insert("short") && self.is_short_of(words, cancel).await?)
+                || self.is_short_of_goal(cancel).await?
+                || (mind.once.insert("kept") && self.is_outside_git().await?),
+        )
     }
 
-    /// What the list says at the end of a turn: points of the request that it leaves out, what is
-    /// ready, and what only this session can decide.
+    /// What the list says at the end of a turn: what is ready, and what only this session can decide.
     pub(super) async fn is_open_still(
         &self,
         words: &str,
@@ -69,7 +77,7 @@ impl Loop {
     ) -> Result<bool, LogError> {
         self.answers().await?;
         self.speaks_for(words, &mut mind.track);
-        if self.names_points(mind).await? || self.has_more(&mut mind.track).await? {
+        if self.has_more(&mut mind.track).await? {
             return Ok(true);
         }
         self.is_answered(words, &mind.track)?;
@@ -82,19 +90,18 @@ impl Loop {
         let (said, home) = (message.to_owned(), self.journal.home().clone());
         let look = move |work: &Work<'_>| looked_at(work, &said, &home);
         let looked = self.cx.blocking(|cx| cx.past.judge(cx, look)).await;
-        let Some((red, open, request)) = looked else {
+        let Some(Seen { open, red, request }) = looked else {
             return Ok(false);
         };
-        if let Some((added, told)) = red {
-            written(self.journal.put(added, Some(Author::Harness)).map(|_| ()))?;
-            self.journal.append(told)?;
-        }
         let mut notes = open;
         // Where commands have shown all of it, no model is asked, and the turn ends at once.
-        let request = request.filter(|_| !self.journal.list(List::is_proven));
-        if let Some(request) = request {
+        let is_shown = red.is_empty() && self.journal.list(List::is_proven);
+        if let Some(request) = request.filter(|_| !is_shown) {
             let asker = self.drive.asker();
-            notes.extend(claims::check(asker, &request, claims::LIMIT, cancel).await);
+            let found = claims::check(asker, &request, claims::LIMIT, cancel).await;
+            notes.extend(claims::note(
+                &found.unwrap_or_else(|| claims::left_out(&red)),
+            ));
         }
         for note in &notes {
             self.journal.append(note.told())?;

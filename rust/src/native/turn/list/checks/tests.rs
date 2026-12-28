@@ -46,7 +46,7 @@ fn a_check_is_due_once_something_was_done_for_its_item_and_each_is_run_once() {
         "nothing was done yet"
     );
     log.edit("src/a.rs", Some("a"), "b");
-    let second = item(&mut log, "i2", checked("make  a", Kind::Development));
+    let second = item(&mut log, "i2", checked("make a", Kind::Development));
     log.edit("src/b.rs", Some("a"), "b");
     let both = vec![(first.clone(), true), (second, true)];
     assert_eq!(commands(&log, both), [("make a".to_owned(), None)]);

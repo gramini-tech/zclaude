@@ -125,8 +125,7 @@ its path, that was told because its subject came up, with the `value` `"left out
 session left, told once a window, and `kept` what a turn left outside git. `goal` is what the person set with
 `/goal` (`{"off":true}` once it is met, given up or cleared), `goal.round` a look at it that sent the model back to work, and
 `forked` the session that this one is a copy of. Of the list, `list` is the news that the model had not heard, `list.shown` how far it has seen each item, `hand` what the
-item that begins is held to, `late` that its time is over, `status` that nobody has said for a while how far it is, `points` the points of the request that no item
-quotes, `question` the word about `ask` beside the first reply that only searched, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
+item that begins is held to, `late` that its time is over, `status` that nobody has said for a while how far it is, `question` the word about `ask` beside the first reply that only searched, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
 
 A session of a stock Claude Code has `taught`, the project's rules and the list of its facts as they were handed to it at
 the start, and the same `area.<path>` for a rule whose subject came up later.

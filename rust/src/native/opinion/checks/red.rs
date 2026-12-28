@@ -1,15 +1,13 @@
 //! What was red: a test that never was proves nothing yet (04.11), and a check that still is when
-//! the turn ends goes on the list (00.1).
+//! the turn ends has to be said (14.2).
 
 use serde_json::Value;
 
 use super::same::Red;
 use super::{Note, is_failed, named};
-use crate::model::kinds::Kind;
 use crate::native::clean::is_test;
-use crate::native::opinion::{Shows, Step, Wants, Work, fired, is_check, shows_line};
-use crate::session::event::Body;
-use crate::session::list::Added;
+use crate::native::opinion::{Shows, Step, Wants, Work, is_check, shows_line};
+use crate::session::list::{How, Item};
 use crate::session::reading::Glance;
 
 /// A test written in this session closes an item, and no run of it ever failed.
@@ -70,26 +68,20 @@ pub(super) fn left_red(work: &Work<'_>) -> Vec<String> {
     last.into_iter().map(|(_, key)| key).collect()
 }
 
-/// The one item that is put on the list for the checks that a turn leaves failing, and what the model
-/// is told of it (00.1). Asked before the turn's end is written.
+/// The checks that a turn leaves failing, as a line names them, without those that an open item of
+/// the list is about.
 #[must_use]
-pub fn red_behind(work: &Work<'_>) -> Option<(Added, Body)> {
+pub fn left_failing(work: &Work<'_>) -> Vec<String> {
     let glance = Glance::of(work.events.iter().copied());
     let is_listed = |check: &String| {
         let mut items = glance.list().items().iter();
-        items.any(|item| item.is_open() && item.text().contains(check))
+        let is_about = |item: &Item| {
+            let command = item.add.check().and_then(How::command);
+            item.text().contains(check) || command.is_some_and(|own| own.contains(check))
+        };
+        items.any(|item| item.is_open() && is_about(item))
     };
     let left = left_red(work);
     let left = left.iter().map(|check| named(check));
-    let left: Vec<String> = left.filter(|check| !is_listed(check)).collect();
-    if left.is_empty() {
-        return None;
-    }
-    let each: Vec<String> = left.iter().map(|check| format!("`{check}`")).collect();
-    let each = each.join(", ");
-    let said = format!(
-        "failed, and no later run that covers as much has passed: {each}. It is on the list: run what is left of it, or say why it stays."
-    );
-    let add = Added::new(format!("Make pass: {each}")).of(Kind::Debugging);
-    Some((add, fired("00.1", Wants::Change, &left, &said)))
+    left.filter(|check| !is_listed(check)).collect()
 }

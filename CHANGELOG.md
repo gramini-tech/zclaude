@@ -26,10 +26,12 @@ The program, its folder, its variables, its services and its extension are calle
 - The check of a final message's claims is asked of a model only where something in the turn was not shown by a command.
 - A child whose worker hangs is idle after 10 minutes also where it had not begun yet, or hangs with a command open; its worker says every
   20 seconds that a command runs, so a long build is not taken for that. One that waits for what nobody works at is idle too, and its lead is told once.
-- Every sentence of a request counts among its points, also beside a list. "It must work for whatever file is there" stood before six numbered
-  points and was never named as unanswered.
-- Before a request of three points or more is done, Native is asked once which cases it allows that no check has tried, and to run them. Its own
-  checks had tried the example alone: all passed, and what was built broke on the next input.
+- A turn of Native ends sooner. Two questions at its end are gone: which points of the request no item quotes, and which cases no check has
+  tried. In twelve benchmark runs, graded as their code stood at the first "done" and again at the end, neither turned a failure into a pass.
+- A check that still fails when the turn would end is no longer put on the list. A small model looks whether the last message says that it fails,
+  and Native is sent back only where it does not. The item was mostly about a command that could not pass on that machine.
+- The check of an item is run again as it was written. Runs of spaces in it were squeezed into one, so a check with a pattern in it failed at the
+  end of a turn, and finished items were called undone.
 - A check that Native ran into `| tail` or `| grep` and that passed is not run again before the turn ends. One that takes 18 minutes had been.
 - A check that is stopped at its 15 minutes is no longer called failed: Native is told that nobody knows whether it passes, and to make it faster.
 - `check; echo done` no longer shows that an item is done, and neither does a search as the check that finds nothing.

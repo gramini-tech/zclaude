@@ -1,7 +1,7 @@
 //! What a text asks for, point by point: the entries of its lists and the sentences beside them.
 
 use super::blocks::blocks;
-use super::cover::words;
+use super::limits::words;
 
 /// What a request asks for, in order: each entry of its lists, and each sentence beside them.
 #[must_use]

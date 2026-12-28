@@ -4,6 +4,7 @@
 use super::task::{brief, start};
 use super::*;
 use crate::model::kinds::Kind;
+use crate::native::team::CHECKED;
 use crate::session::list::{Changed, Rank, Stage};
 
 fn shell(run: &str) -> Says {
@@ -112,34 +113,18 @@ async fn a_turn_goes_on_while_something_is_ready_and_not_for_ever() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_points_of_a_longer_request_are_named_when_the_turn_would_end() {
+async fn a_longer_request_is_over_with_its_answer_when_its_checks_pass() {
     let request = "1. read the dates as UTC\n2. keep the old flag\n3. warn when both are given";
     let add = json!({"add": {"text": "UTC", "kind": "development", "words": "the dates as UTC", "check": "test -e a.txt"}});
     let mut rig = Rig::new(vec![
         list(add),
         write("a.txt", "a\n"),
         Says::Words("All of it is done."),
-        Says::Words("The others ask for nothing."),
-        shell("test -s a.txt"),
-        Says::Words("An empty file was the case that nothing had tried."),
     ]);
     rig.say(request).await;
-    let points = told(&rig, "points");
-    assert_eq!(points.len(), 1, "{points:?}");
-    assert!(
-        points[0].contains("- keep the old flag\n- warn when both are given"),
-        "{points:?}"
-    );
-    assert!(!points[0].contains("UTC"));
     assert_eq!(
         (stage(&rig, "i1"), rig.requests().len()),
-        (Stage::Verified, 6)
-    );
-    let cases = told(&rig, "cases");
-    assert_eq!(cases.len(), 1, "once a request: {cases:?}");
-    assert!(
-        cases[0].starts_with("The checks of i1 pass, and you chose them."),
-        "{cases:?}"
+        (Stage::Verified, 3)
     );
 }
 
@@ -163,6 +148,24 @@ async fn what_a_later_change_breaks_is_found_before_the_end() {
         "{undone:?}"
     );
     assert_eq!(stage(&rig, "i1"), Stage::Verified);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_is_run_again_as_it_was_written() {
+    let check = "grep -q '^    yes' src/a.sh &&\n  test -s src/a.sh";
+    let add = json!({"add": {"text": "a says yes", "kind": "development", "check": check}});
+    let mut rig = Rig::new(vec![
+        list(add),
+        write("src/a.sh", "    yes\n"),
+        shell(check),
+        write("src/b.sh", "echo b\n"),
+        Says::Words("All done."),
+    ]);
+    rig.say("make a").await;
+    assert_eq!(told(&rig, "undone"), Vec::<String>::new());
+    assert_eq!(stage(&rig, "i1"), Stage::Verified);
+    let is_again = |body: &Body| matches!(body, Body::Told { key, value, .. } if key == CHECKED && value["ok"] == true);
+    assert!(rig.bodies().iter().any(is_again), "{:#?}", rig.bodies());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -533,23 +536,6 @@ async fn an_answer_that_waits_for_other_work_is_not_given_by_an_earlier_reply() 
     });
     let ended: Vec<ItemId> = ended.collect();
     assert_eq!(ended, ["i1".into(), "i2".into()]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn points_that_were_weighed_at_the_end_are_not_named_again() {
-    let request = "1. read the dates as UTC\n2. keep the old flag\n3. work in small steps";
-    let mut rig = Rig::new(vec![
-        write("a.txt", "a\n"),
-        Says::Words("Both hold now."),
-        write("a.txt", "b\n"),
-        Says::Words("Done."),
-    ]);
-    rig.say(request).await;
-    assert_eq!(told(&rig, "points").len(), 1);
-    // A plan of it changes nothing, and is over with its answer.
-    let mut rig = Rig::new(vec![Says::Words("I would do it so.")]);
-    rig.say(request).await;
-    assert_eq!((told(&rig, "points").len(), rig.requests().len()), (0, 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]

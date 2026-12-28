@@ -72,8 +72,9 @@ pub(super) fn own_of(list: &List) -> impl Iterator<Item = &Item> {
     items.filter(|item| item.owner == Owner::Here)
 }
 
-fn check_of(item: &Item) -> Option<String> {
-    item.add.check()?.command().map(squeezed)
+/// The command that shows it, as it was written: its spaces may count.
+fn check_of(item: &Item) -> Option<&str> {
+    item.add.check()?.command()
 }
 
 impl Loop {
@@ -90,7 +91,7 @@ impl Loop {
         };
         let is_ok = ran.how == RunEnd::Ok;
         let key = squeezed(line);
-        let tells = |check: String| runs(&key, &check) || (is_ok && passes(line, &check));
+        let tells = |check: &str| runs(&key, check) || (is_ok && passes(line, check));
         let shown: Vec<Item> = self.journal.list(|list| {
             let own = own_of(list);
             let own = own.filter(|item| check_of(item).is_some_and(tells));

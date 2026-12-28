@@ -7,7 +7,7 @@ use super::ran::last_run;
 use super::{LIMIT, Said, item_of, judged, line_of};
 use crate::model::kinds::Kind;
 use crate::native::crew;
-use crate::native::opinion::{Work, squeezed};
+use crate::native::opinion::Work;
 use crate::native::tools::Cx;
 use crate::native::tools::shell::{Came, quietly};
 use crate::session::event::Level;
@@ -72,7 +72,7 @@ fn by_frame(item: &Item, frame: Option<String>, cx: &Cx) -> Proof {
 
 /// The last run of a check, where it passed and nothing has changed since.
 fn passed(work: &Work<'_>, command: &str) -> Option<(CallId, Level)> {
-    let (step, _) = last_run(work, &squeezed(command)).filter(|(_, is_ok)| *is_ok)?;
+    let (step, _) = last_run(work, command).filter(|(_, is_ok)| *is_ok)?;
     shown_by(work, step.id.as_str()).ok()
 }
 

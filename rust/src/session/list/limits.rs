@@ -1,12 +1,6 @@
-//! What a request asks for that no item of the list answers. An item quotes the words that it
-//! answers, so this is a comparison of words, and nobody's opinion.
+//! The limits that a request sets on how something is done, by its words.
 
 use super::asked::points;
-
-/// A request of fewer points needs no list.
-const POINTS: usize = 3;
-/// So many words in a row are a quote; the whole of a shorter point or quote.
-const RUN: usize = 4;
 
 /// The words of a text, without their signs.
 #[must_use]
@@ -16,28 +10,6 @@ pub fn words(text: &str) -> Vec<String> {
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .collect()
-}
-
-/// The points of `request` that are in none of `quotes`, in order.
-#[must_use]
-pub fn uncovered<'a>(request: &'a str, quotes: &[&str]) -> Vec<&'a str> {
-    let points = points(request);
-    if points.len() < POINTS {
-        return Vec::new();
-    }
-    let quotes: Vec<Vec<String>> = quotes.iter().map(|quote| words(quote)).collect();
-    let is_left = |point: &&str| {
-        let point = words(point);
-        !quotes.iter().any(|quote| is_quoted(&point, quote))
-    };
-    points.into_iter().filter(is_left).collect()
-}
-
-/// Whether both have a run of words in common: `RUN` of them, or all of the shorter one.
-fn is_quoted(point: &[String], quote: &[String]) -> bool {
-    let run = RUN.min(point.len()).min(quote.len());
-    let is_in_quote = |words: &[String]| quote.windows(run).any(|own| own == words);
-    run > 0 && point.windows(run).any(is_in_quote)
 }
 
 /// Words that make a sentence a limit on how something is done.
@@ -69,18 +41,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_point_that_nobody_quotes_is_found() {
-        let request = "Please do this:\n1. read the dates as UTC\n2) keep the old flag\n- and \
-                       warn when both are given\n```\n4. not this one\n```";
-        assert_eq!(
-            uncovered(request, &["dates as UTC", "keep the old flag"]),
-            ["and warn when both are given"]
-        );
-        assert_eq!(uncovered(request, &[request]), Vec::<&str>::new());
-        assert_eq!(uncovered(request, &[]).len(), 3);
-    }
-
-    #[test]
     fn what_stands_beside_a_list_is_asked_for_too() {
         let request = "# The export\nIt must work for whatever file is there\nwhen it runs. Keep \
                        these:\n1. the old flag\n2. the order of the rows,\n   also of empty \
@@ -102,8 +62,12 @@ mod tests {
         let request = "Hello there. The export drops rows without a name. Keep them, and write \
                        \"unknown\". Version 2.5 must read the file too.";
         assert_eq!(
-            uncovered(request, &["the export drops rows", "write unknown"]),
-            ["Version 2.5 must read the file too."]
+            points(request),
+            [
+                "The export drops rows without a name.",
+                "Keep them, and write \"unknown\".",
+                "Version 2.5 must read the file too."
+            ]
         );
     }
 
@@ -112,7 +76,7 @@ mod tests {
         let request = "Mend `sum`, check `import a; assert a.sum(2) == 5`; then say so. Write a \
                        `note. Add a page. Send it.";
         assert_eq!(
-            uncovered(request, &[]),
+            points(request),
             [
                 "Mend `sum`, check `import a; assert a.sum(2) == 5`;",
                 "then say so.",
@@ -120,15 +84,6 @@ mod tests {
                 "Add a page."
             ]
         );
-    }
-
-    #[test]
-    fn a_small_request_needs_no_list() {
-        assert_eq!(
-            uncovered("Fix the export. Then run the tests.", &[]),
-            [] as [&str; 0]
-        );
-        assert_eq!(uncovered("", &[]), [] as [&str; 0]);
     }
 
     #[test]
@@ -141,16 +96,6 @@ mod tests {
                 "Never touch the lock file.",
                 "Use only the standard library."
             ]
-        );
-    }
-
-    #[test]
-    fn it_reads_other_languages() {
-        let request = "Lies die Daten als UTC. Behalte die alte Option bei. Warne, wenn beide \
-                       da sind.";
-        assert_eq!(
-            uncovered(request, &["Daten als UTC", "alte Option"]),
-            ["Warne, wenn beide da sind."]
         );
     }
 }

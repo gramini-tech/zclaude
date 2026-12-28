@@ -287,12 +287,11 @@ in those paths; a new child; itself. An item goes from one child to another at m
 | What is left                                          | What happens                                                                                                |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | checks that have not run since something changed      | cdeck runs each once                                                                                        |
-| points of your request that no item quotes, after something was changed | told once, with the points                                                                                  |
 | something ready                                       | it is sent back with what is next, at most twice while the list does not change; then the turn ends and the deck says what is open |
 | children at work, or an item that waits for them      | the turn rests without a request                                                                            |
 | only what waits for your answer                       | it waits for you                                                                                            |
 | something that nobody will free                       | the lead is told once                                                                                       |
-| nothing, but the agent chose the checks itself, for a request of three points or more | it is asked once which cases the request allows and no run has tried, and to run them |
+| a check whose last run failed, and that no open item is about | a small model looks whether the last message says so; it is sent back once where it does not |
 
 An item that waits for another begins by itself, so a `hold` on top of its `needs` is not recorded.
 

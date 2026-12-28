@@ -51,6 +51,38 @@ async fn a_message_that_claims_more_than_the_commands_show_gets_one_note() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_still_fails_is_asked_after_and_never_put_on_the_list() {
+    let script = || {
+        let item = json!({"add": {"text": "a", "kind": "development", "check": "test -e a.txt"}});
+        Rig::new(vec![
+            Says::Call("list", item),
+            write("a.txt", "one\n"),
+            Says::Call("shell", json!({ "run": "cargo test --manifest-path none" })),
+            Says::Words("Written."),
+            Says::Words("The tests fail: there is no crate here."),
+        ])
+    };
+    let left = json!([{ "claim": "cargo test --manifest-path none", "kind": "left_out" }]);
+    // Whoever compares says that the message leaves it out, or that it does not.
+    for (found, notes) in [(left, 1), (json!([]), 0)] {
+        let mut rig = script();
+        let says = Says::Call("record_claims", json!({ "claims": found }));
+        rig.checks.lock().unwrap().push_back(says);
+        rig.say("make a file").await;
+        let told = told(&rig, "rule.14.2");
+        assert_eq!(told.len(), notes, "{told:?}");
+        assert!(
+            told.iter()
+                .all(|one| one.contains("your message does not say so"))
+        );
+        assert_eq!(rig.journal.list(|list| list.items().len()), 1);
+        let seen = rig.seen.lock().unwrap();
+        let mut asked = seen.iter().filter(|one| one.body.contains(CHECK));
+        assert!(asked.any(|one| one.body.contains("Checks whose last run failed")));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_commands_have_shown_is_not_asked_of_a_model() {
     let item = json!({"add": {"text": "a", "kind": "development", "check": "test -e a.txt"}});
     let mut rig = Rig::new(vec![

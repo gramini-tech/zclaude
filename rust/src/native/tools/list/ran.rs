@@ -6,7 +6,8 @@ use crate::session::event::RunEnd;
 
 /// Whether running `key` runs `check`, whose end is then that of the whole line.
 pub fn runs(key: &str, check: &str) -> bool {
-    let before = key.strip_suffix(check);
+    let check = squeezed(check);
+    let before = key.strip_suffix(check.as_str());
     before.is_some_and(is_ahead)
 }
 
@@ -19,7 +20,7 @@ fn is_ahead(before: &str) -> bool {
 /// cuts what it prints. A pipe fails with any part of it.
 #[must_use]
 pub fn passes(line: &str, check: &str) -> bool {
-    let key = squeezed(line);
+    let (key, check) = (squeezed(line), &squeezed(check));
     let is_piped = |at: usize| {
         let (before, rest) = key.split_at(at);
         let rest = rest.get(check.len()..).unwrap_or_default().trim_start();
@@ -27,7 +28,11 @@ pub fn passes(line: &str, check: &str) -> bool {
         is_ahead(before) && rest.starts_with("| ") && !rest.contains([';', '&', '`', '('])
     };
     let is_one_line = !line.trim().contains('\n');
-    runs(&key, check) || (is_one_line && key.match_indices(check).any(|(at, _)| is_piped(at)))
+    runs(&key, check)
+        || (is_one_line
+            && key
+                .match_indices(check.as_str())
+                .any(|(at, _)| is_piped(at)))
 }
 
 /// The files of the program that were changed, each with when that was seen.
