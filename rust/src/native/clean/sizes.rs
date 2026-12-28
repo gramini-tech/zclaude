@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{Case, File, Found, Sort, is_made, product};
+use super::{Case, File, Found, Sort, product};
 use crate::native::boot::{matches, project};
 
 const LARGE: Sort = Sort::doubtful("05.11", "large file");
@@ -104,7 +104,7 @@ pub fn outgrown(case: &Case<'_>) -> Vec<Found> {
 fn is_too_long(file: &File<'_>, limits: &Limits) -> bool {
     let most = limits.lines_of(file.path);
     let has_grown = file.lines.len() > most && file.was.len() <= most;
-    has_grown && !is_made(file.path) && !is_among(&limits.may_be_long, file.path)
+    has_grown && !is_among(&limits.may_be_long, file.path)
 }
 
 #[cfg(test)]

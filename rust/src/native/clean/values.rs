@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::source::{Line, names};
-use super::{Case, File, Found, Sort, cut, is_made, pattern, product};
+use super::{Case, File, Found, Sort, cut, pattern, product};
 
 const PLACE: Sort = Sort::firm("02.7", "a machine's place");
 const AGAIN: Sort = Sort::doubtful("02.7", "a value again");
@@ -26,7 +26,7 @@ const NOBODY: [&str; 5] = [
 ];
 
 pub fn places(case: &Case<'_>) -> Vec<Found> {
-    let all = product(case).filter(|file| !is_made(file.path)).flat_map(|file| {
+    let all = product(case).flat_map(|file| {
         let lines = file.added().flat_map(|(n, line)| line.values.iter().map(move |v| (n, v)));
         let personal = lines.filter(|(_, value)| {
             HOME.is_match(value) && !NOBODY.iter().any(|start| value.starts_with(start))
@@ -95,7 +95,7 @@ fn numbers(code: &str) -> impl Iterator<Item = &str> {
 
 /// A long text or a number that new code writes again and again.
 pub fn twice(case: &Case<'_>) -> Vec<Found> {
-    let files = product(case).filter(|file| !is_made(file.path));
+    let files = product(case);
     let all = files.flat_map(|file| {
         let again = written(file)
             .into_iter()

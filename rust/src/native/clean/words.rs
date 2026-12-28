@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Case, Found, is_made, is_prose, pattern};
+use super::{Case, Found, is_prose, pattern};
 
 /// How a mark counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,7 +175,7 @@ fn found(path: &str, lines: &[(usize, String)], what_it_is: &str) -> Vec<Found> 
 
 /// What a change adds to its documents, or says in its comments.
 pub(super) fn of_a_change(case: &Case<'_>) -> Vec<Found> {
-    let files = case.files.iter().filter(|file| !is_made(file.path));
+    let files = case.files.iter();
     let all = files.flat_map(|file| {
         if is_prose(file.path) {
             return found(file.path, &told(file.written()), "this text");

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use super::source::{Line, is_rust, names};
-use super::{Case, File, Found, Sort, cut, is_made, pattern, product};
+use super::{Case, File, Found, Sort, cut, pattern, product};
 use regex::Regex;
 
 const DROPPED: Sort = Sort::firm("02.22", "error dropped");
@@ -128,7 +128,7 @@ fn named<'a>(file: &'a File<'_>) -> impl Iterator<Item = (usize, &'a str)> {
 /// A name that this change brings and that stands nowhere but where it is given. Rust's own
 /// compiler tells of them.
 pub fn unused(case: &Case<'_>) -> Vec<Found> {
-    let files = product(case).filter(|f| !is_made(f.path) && !is_rust(f.path));
+    let files = product(case).filter(|f| !is_rust(f.path));
     let given: Vec<(&File<'_>, usize, &str)> = files
         .flat_map(|file| named(file).map(move |(n, name)| (file, n, name)))
         .collect();
@@ -200,7 +200,7 @@ fn pair(places: &[Place]) -> Option<(Place, Place)> {
 
 /// New code that stands in the changed files a second time; the first block of each file.
 pub fn copied(case: &Case<'_>) -> Vec<Found> {
-    let files: Vec<&File<'_>> = product(case).filter(|f| !is_made(f.path)).collect();
+    let files: Vec<&File<'_>> = product(case).collect();
     let mut first: BTreeMap<usize, (Place, Place)> = BTreeMap::new();
     for (new, other) in blocks(&files).values().filter_map(|places| pair(places)) {
         let known = first.entry(new.file).or_insert((new, other));

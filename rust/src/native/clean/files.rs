@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Case, File, Found, Sort, is_prose, pattern};
+use super::{Case, File, Found, Sort, every, is_prose, pattern};
 
 const UNASKED: Sort = Sort::doubtful("02.35", "document unasked");
 const LEFTOVER: Sort = Sort::firm("05.11", "leftover");
@@ -21,10 +21,7 @@ static REPORT: LazyLock<Regex> = LazyLock::new(|| {
 const LEFTOVERS: [&str; 7] = [".bak", ".orig", ".rej", ".swp", "~", ".DS_Store", ".log"];
 
 pub fn unasked(case: &Case<'_>) -> Vec<Found> {
-    let new = case
-        .files
-        .iter()
-        .filter(|file| file.is_created && REPORT.is_match(file.path));
+    let new = every(case).filter(|file| file.is_created && REPORT.is_match(file.path));
     let unasked = new.filter(|file| {
         let name = file.path.rsplit('/').next().unwrap_or_default();
         let stem = name.split('.').next().unwrap_or_default();
@@ -49,7 +46,7 @@ static CONFLICT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:<{7} |={7}$|>{
 /// What a file is or holds that never goes in.
 pub fn never(case: &Case<'_>) -> Vec<Found> {
     let mut all = vec![];
-    for file in &case.files {
+    for file in every(case) {
         if file.is_created && LEFTOVERS.iter().any(|end| file.path.ends_with(end)) {
             let what = "a program left this file behind: take it out";
             all.push(LEFTOVER.at(file.path, 1, what));

@@ -10,6 +10,8 @@ use regex::Regex;
 pub use self::sizes::Limits;
 use self::source::Line;
 use self::tree::Gone;
+use self::which::is_made;
+pub use self::which::{is_prose, is_test};
 use super::files::differs;
 
 mod comments;
@@ -20,6 +22,7 @@ mod sizes;
 pub mod source;
 pub mod tree;
 mod values;
+mod which;
 pub mod words;
 
 /// One file of a change.
@@ -207,7 +210,10 @@ impl Sort {
 
 /// Everything that a rule may look at.
 struct Case<'a> {
+    /// What the change wrote.
     files: Vec<File<'a>>,
+    /// What a program wrote, or somebody else: no rule on how one writes is for these.
+    made: Vec<File<'a>>,
     /// The request, small.
     asked: String,
     limits: &'a Limits,
@@ -229,6 +235,11 @@ impl Case<'_> {
     fn is_asked_for(&self, name: &str) -> bool {
         self.asked.contains(&name.to_lowercase())
     }
+}
+
+/// Every file of the change, whoever wrote it.
+fn every<'a, 'c>(case: &'c Case<'a>) -> impl Iterator<Item = &'c File<'a>> {
+    case.files.iter().chain(&case.made)
 }
 
 /// The files of the product, without its tests.
@@ -261,8 +272,10 @@ const RULES: [Rule; 17] = [
 /// What stands against `changes`. Blocking: it may read the tree.
 #[must_use]
 pub fn judge(changes: &[Change], by: &By<'_>) -> Vec<Found> {
+    let (made, files) = files_of(changes).into_iter().partition(is_made);
     let case = Case {
-        files: files_of(changes),
+        files,
+        made,
         asked: by.asked.to_lowercase(),
         limits: by.limits,
         uses: by.uses,
@@ -272,72 +285,12 @@ pub fn judge(changes: &[Change], by: &By<'_>) -> Vec<Found> {
     found
 }
 
-/// Whether a file holds tests, or what they need.
-#[must_use]
-pub fn is_test(path: &str) -> bool {
-    const FOLDERS: [&str; 10] = [
-        "/tests/",
-        "/test/",
-        "/testdata/",
-        "/__tests__/",
-        "/spec/",
-        "/_test/",
-        "/fixtures/",
-        "/testkit/",
-        "/benches/",
-        "/examples/",
-    ];
-    const NAMES: [&str; 6] = [
-        "_test.",
-        "_tests.",
-        ".test.",
-        ".spec.",
-        "testkit.",
-        "conftest.",
-    ];
-    let path = format!("/{}", path.to_lowercase());
-    let name = path.rsplit('/').next().unwrap_or_default();
-    FOLDERS.iter().any(|folder| path.contains(folder))
-        || NAMES.iter().any(|part| name.contains(part))
-        || name.starts_with("test_")
-        || name.starts_with("tests.")
-        || name.starts_with("test.")
-}
-
-/// Whether a file is a text for people.
-#[must_use]
-pub fn is_prose(path: &str) -> bool {
-    let end = path
-        .rsplit('/')
-        .next()
-        .and_then(|name| name.rsplit_once('.'));
-    end.is_some_and(|(_, end)| ["md", "txt", "rst", "adoc"].contains(&end.to_lowercase().as_str()))
-}
-
 fn pattern(text: &str) -> Regex {
     #[expect(
         clippy::expect_used,
         reason = "written in this folder, and each is run by a test"
     )]
     Regex::new(text).expect("a pattern")
-}
-
-/// Written by a program, or somebody else's.
-fn is_made(path: &str) -> bool {
-    const PARTS: [&str; 10] = [
-        ".generated.",
-        "_generated.",
-        "_pb2.",
-        ".pb.",
-        "/generated/",
-        "/vendor/",
-        "/node_modules/",
-        "/dist/",
-        ".min.",
-        "/third_party/",
-    ];
-    let path = format!("/{path}");
-    PARTS.iter().any(|part| path.contains(part))
 }
 
 fn cut(text: &str) -> String {

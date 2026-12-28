@@ -56,6 +56,8 @@ The program, its folder, its variables, its services and its extension are calle
   changes nothing where it finds none, a reviewer reports only what has an input that shows it.
 - Three kinds are for work around the code. `product` settles what is wanted, `analysis` reads figures of use, quality and speed for a decision, and
   `marketing` has everything that customers read, in any language, with how it looks. `data` is moving or changing it.
+- A file that a program writes is known by its own first lines too (`Code generated … DO NOT EDIT`, `@generated`), and no rule on writing holds it
+  up. In a benchmark a commit had waited for a person because a parser generator repeats its numbers.
 - Stopping a session whose lead waits for its children is recorded as a stop also where the stop comes while it reads its log. It could be
   recorded as done.
 - Product goes first. Before Native changes code for a new request, its first item settles the outcome, the scope, what counts as success, the user stories, the
