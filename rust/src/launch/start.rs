@@ -17,7 +17,7 @@ use crate::model::settings::permission_mode;
 use crate::harness::Harness;
 use crate::launch::claude_bin::{find_claude, require_claude};
 use crate::launch::conflicts::{self, Found};
-use crate::launch::envs::{Vars, overriding_auth_vars, process_vars};
+use crate::launch::envs::{Vars, overriding_auth_vars, process_vars, with_the_newest_models};
 use crate::launch::layered::{self, Layered, ModelFlags};
 use crate::launch::modes::with_permission_mode;
 use crate::launch::on::{self, On};
@@ -525,11 +525,7 @@ fn launch_anthropic(
         }),
     );
     if prepared.is_some() {
-        let outranked: &[&str] = if routing.is_some() {
-            &Routing::OUTRANKED
-        } else {
-            &[]
-        };
+        let outranked = routing.as_ref().map_or(&[][..], |_| &Routing::OUTRANKED);
         resolve_settings_conflict(ctx, &child, request.lenient, outranked)?;
     }
     report_inherited_auth(&child, &request.profile.id, routing.as_ref());
@@ -540,6 +536,7 @@ fn launch_anthropic(
         relay: request.relay,
         host: request.host,
     };
+    let child = with_the_newest_models(child, ctx.home);
     run_claude(ctx.home, &request.bin, &args, &child, options, on_spawn)
 }
 

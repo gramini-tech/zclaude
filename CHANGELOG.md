@@ -31,6 +31,9 @@ The program, its folder, its variables, its services and its extension are calle
   written 91,000 characters a run where a plain loop wrote 41,000: three times the tests, a list of what it did, and more prose.
 - The text for a strong model is cut to about 260 words, a little over half of what it was. Four versions of it, run on six benchmark tasks up to the first change,
   cost 11,200 tokens of thinking a run with two lines, 12,300 and 12,900 with either half of the earlier text, and 16,800 with all of it.
+- `opus`, `sonnet`, `haiku` and `fable` mean the newest model of that name in cdeck's catalogue, in every session on a Claude plan. Claude Code
+  takes the word for the newest one that its own version knows, so a machine with an older program worked with an older model and nobody was told.
+  A model that you name in `ANTHROPIC_DEFAULT_OPUS_MODEL` or its like stays.
 - `--finish-effort E` sets how hard the model that finishes thinks. It had thought as hard as the first one is set to, which is little for a weaker model.
 - The tag behind a field of a Go struct is no longer called a value that wants a name. The language allows none there, and a benchmark run that did as
   it was told moved the field into a type of its own, which broke whoever builds the struct.

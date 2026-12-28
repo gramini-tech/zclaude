@@ -18,6 +18,7 @@
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
+use crate::model::tiers::Tier;
 use crate::providers::catalog::{context_key, is_fast};
 use crate::providers::{Access, Credential, Limits, ModelEntry, ProviderId, driver};
 use serde_json::{Map, Value, json};
@@ -134,6 +135,26 @@ pub fn known_context_windows(home: &Home) -> std::collections::BTreeMap<String, 
     }
     known.extend(context_overrides(home));
     known
+}
+
+/// The newest Claude model of each family, as the last catalogue has them: `opus` and its id.
+#[must_use]
+pub fn newest_claude(home: &Home) -> Vec<(&'static str, String)> {
+    let Read::Json(value) = store::read_json(&home.root().join("models.json")) else {
+        return Vec::new();
+    };
+    let Some(catalogue) = value.pointer("/providers/anthropic") else {
+        return Vec::new();
+    };
+    // Newest first, as it was filed.
+    let models = Catalogue::from_value("anthropic", catalogue).models;
+    let families = Tier::ALL.into_iter().filter_map(Tier::claude_family);
+    families
+        .filter_map(|family| {
+            let newest = models.iter().find(|model| model.id.contains(family))?;
+            Some((family, newest.id.clone()))
+        })
+        .collect()
 }
 
 /// What the catalogues say of one model; a window set by hand wins.

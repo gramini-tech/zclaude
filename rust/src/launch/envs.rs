@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 
 use crate::model::env::Env;
+use crate::model::paths::Home;
+use crate::service::models::newest_claude;
 
 /// A process environment as a plain map.
 pub type Vars = BTreeMap<String, String>;
@@ -45,6 +47,18 @@ pub fn vars_of(env: &Env) -> Vars {
 #[must_use]
 pub fn env_of(vars: &Vars) -> Env {
     Env::from_pairs(vars.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+}
+
+/// Claude Code takes `opus` for the newest one that its own version knows, which an older program
+/// has wrong. The catalogue knows better. A model that the person has named stays, so this comes
+/// after the check for conflicts with their settings.
+#[must_use]
+pub fn with_the_newest_models(mut child: Vars, home: &Home) -> Vars {
+    for (family, id) in newest_claude(home) {
+        let key = format!("ANTHROPIC_DEFAULT_{}_MODEL", family.to_ascii_uppercase());
+        child.entry(key).or_insert(id);
+    }
+    child
 }
 
 /// Which overriding variables are set (non-blank) in an environment.

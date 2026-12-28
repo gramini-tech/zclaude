@@ -54,6 +54,29 @@ fn the_default_login_gets_the_environment_as_it_is_and_no_config_dir() {
 }
 
 #[test]
+fn a_family_means_its_newest_model_in_the_catalogue_unless_the_person_names_one() {
+    let mut w = world();
+    let row = |id: &str| json!({ "id": id, "label": id });
+    let rows = [
+        row("claude-sonnet-9-1"),
+        row("claude-opus-9-1"),
+        row("claude-opus-9"),
+    ];
+    let listed = json!({ "models": rows, "source": "live", "fetchedAt": 1 });
+    let file = json!({ "version": 1, "providers": { "anthropic": listed } });
+    std::fs::create_dir_all(w.home.root()).unwrap();
+    std::fs::write(w.home.root().join("models.json"), file.to_string()).unwrap();
+    let own = "ANTHROPIC_DEFAULT_SONNET_MODEL";
+    w.vars.insert(own.to_owned(), "claude-sonnet-9".to_owned());
+    launch(&w, "claude", &[], RoutingPlan::Given(None), false).unwrap();
+    let s = seen(&w);
+    let of = |family: &str| s.env.get(&format!("ANTHROPIC_DEFAULT_{family}_MODEL"));
+    assert_eq!(of("OPUS").map(String::as_str), Some("claude-opus-9-1"));
+    assert_eq!(of("SONNET").map(String::as_str), Some("claude-sonnet-9"));
+    assert_eq!(of("HAIKU"), None, "nothing is known of it");
+}
+
+#[test]
 fn a_named_profile_gets_its_directory_and_loses_the_hijack_keys() {
     let w = world();
     registry(&w, &[login(&w, "work", "anthropic")]);

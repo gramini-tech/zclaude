@@ -590,8 +590,8 @@ src/launch/shims/windows.rs VIOLATION logic + calls  in plain_command
 src/launch/shims/windows.rs VIOLATION logic + calls  in refresh
 src/launch/signals_unix.rs SignalGuard::new: halstead.effort = 53368.5
 src/launch/signals_unix.rs VIOLATION logic + calls  in pass
-src/launch/start.rs <file>: loc.ploc = 693.0
-src/launch/start.rs SRP_MODULE lines = 693.0
+src/launch/start.rs <file>: loc.ploc = 690.0
+src/launch/start.rs SRP_MODULE lines = 690.0
 src/launch/start.rs VIOLATION logic + calls  in cmd_launch
 src/launch/start.rs VIOLATION logic + calls  in launch_profile
 src/launch/start.rs cmd_launch: abc = 49.1
