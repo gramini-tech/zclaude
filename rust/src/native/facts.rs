@@ -17,6 +17,7 @@ use super::boot::taught::Taught;
 use super::boot::{Boot, Places};
 use super::gate::mark;
 use super::gate::mode::Mode;
+use super::gate::word::PLANS;
 use super::model::Served;
 use super::opinion::gates;
 use super::tools::{Cx, shown_path};
@@ -441,17 +442,25 @@ impl Fact for Leave {
         if words(was, "mode") == words(now, "mode") {
             return self.first(now, here);
         }
+        if words(was, "mode") == Mode::Plan.word() && here.cx.journal.opened().parent.is_none() {
+            return format!("{AGREED} {}", self.mode(now, here));
+        }
         self.mode(now, here)
     }
 }
+
+/// What is due when the person ends plan mode.
+const AGREED: &str = "The user has left plan mode. Where that is their yes to a plan, write it into the plan's Record with the date and their words, set its status, and commit the plan by itself before the first change: it is the project's record of what people asked for and decided. Where they want something else, the Record says so.";
 
 impl Leave {
     #[allow(clippy::unused_self)] // it belongs to the fact
     fn mode(&self, now: &Value, here: &Here<'_>) -> String {
         match Mode::of(&words(now, "mode")) {
+            Some(Mode::Plan) if here.cx.journal.opened().parent.is_some() => {
+                "Whoever started you is planning: change nothing, read what you need and answer.".to_owned()
+            }
             Some(Mode::Plan) => format!(
-                "The session is in plan mode: change nothing. Read what you need, then write the plan into a file in {} and end your turn with where it is and what it decides. The user leaves plan mode when they agree.",
-                here.boot.places.config.join("plans").display()
+                "The session is in plan mode: change nothing but the plan, a file of its own in the project's `{PLANS}/`. The skill `plan` leads it, one phase after the other. The user leaves plan mode when they agree."
             ),
             Some(Mode::Ask) => {
                 "The user is asked before a file is changed or something leaves these folders.".to_owned()

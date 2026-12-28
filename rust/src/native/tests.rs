@@ -28,6 +28,7 @@ mod later;
 mod list;
 mod opinion;
 mod plan;
+mod planning;
 mod seen;
 mod stall;
 mod task;

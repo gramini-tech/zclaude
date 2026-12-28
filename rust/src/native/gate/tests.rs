@@ -199,9 +199,14 @@ async fn plan_mode_reads_and_writes_only_its_plan() {
     );
     assert!(why(&rig.call("shell", json!({ "run": "touch a" })).await).contains("plan mode"));
     assert!(why(&rig.call("edit", create("a")).await).contains("plan mode"));
-    let plan = rig.at.places.config.join("plans/p.md");
-    let done = rig.call("edit", create(plan.to_str().unwrap())).await;
-    assert_eq!((done.how, plan.exists()), (RunEnd::Ok, true));
+    let done = rig.call("edit", create("plans/0001-dates.md")).await;
+    assert_eq!(
+        (done.how, rig.has("plans/0001-dates.md")),
+        (RunEnd::Ok, true)
+    );
+    for other in ["plans/run.sh", "docs/plans/a.md", "plans.md"] {
+        assert!(why(&rig.call("edit", create(other)).await).contains("plan mode"));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

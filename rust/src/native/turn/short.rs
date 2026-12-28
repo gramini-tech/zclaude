@@ -37,7 +37,7 @@ impl Loop {
         cancel: &Cancel,
     ) -> Result<bool, LogError> {
         let is_back = self.is_not_done(&mut mind.track).await?
-            || (!self.cx.past.is_off() && self.is_open_still(mind).await?)
+            || (!self.cx.past.is_off() && self.leaves_open(mind).await?)
             || self.falls_short(words, mind, cancel).await?;
         if !is_back {
             self.says_how_far(words)?;
@@ -62,7 +62,7 @@ impl Loop {
 
     /// What the list says at the end of a turn: points of the request that it leaves out, what is
     /// ready, and what only this session can decide.
-    async fn is_open_still(&self, mind: &mut Mind) -> Result<bool, LogError> {
+    pub(super) async fn is_open_still(&self, mind: &mut Mind) -> Result<bool, LogError> {
         self.answers().await?;
         self.speaks_for(&mut mind.track);
         if self.names_points(mind, true).await? || self.has_more(&mut mind.track).await? {

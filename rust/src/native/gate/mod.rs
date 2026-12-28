@@ -34,7 +34,7 @@ pub mod mode;
 mod person;
 mod rules;
 pub mod trust;
-mod word;
+pub mod word;
 
 use act::{Act, Kind, numbered};
 use grants::Grants;

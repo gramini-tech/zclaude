@@ -177,6 +177,13 @@ fn a_file_that_others_name_or_that_is_marked_is_not_deleted_unasked() {
         std::fs::write(log.cwd.join("lint.md"), format!("Uses `{file}`.\n")).unwrap();
         assert_eq!(ask(&log, file).is_some(), is_asked, "{file}");
     }
+    // A plan is the record of what people decided, also one that this session wrote.
+    std::fs::create_dir(log.cwd.join("plans")).unwrap();
+    std::fs::write(log.cwd.join("plans/0001-dates.md"), "# Dates\n").unwrap();
+    log.edit("plans/0001-dates.md", None, "# Dates\n");
+    for gone in ["plans/0001-dates.md", "plans"] {
+        assert!(ask(&log, gone).unwrap().contains("stays"), "{gone}");
+    }
     let by_command = Act::run("cd . && rm -f ingest.py", None);
     let held = gate(&log.work(), &log.cwd, &by_command);
     assert_eq!(rule(held), Some(("02.4", true)));

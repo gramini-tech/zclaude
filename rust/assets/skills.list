@@ -1,4 +1,4 @@
-# pack 3b88e7766e59837e, 306 files; made by rust/bench/skills.py, not edited by hand
+# pack a564359258434c08, 306 files; made by rust/bench/skills.py, not edited by hand
 ai-rules/gates/open_counts.py	3081	d09b2df0cc26f0f1
 ai-rules/gates/pre-commit	1158	9b5e9f37ee92bd9e
 ai-rules/gates/size_budget.py	6119	d58deb3aa62706a1
@@ -34,7 +34,7 @@ ai-rules/templates/config/staged_check.toml	1094	7e4daa08e07429e0
 ai-rules/templates/config/test_scope.toml	514	8095b9d7ccd0a567
 ai-rules/templates/memory-note.md	556	68f1552e21b269f9
 ai-rules/templates/open.md	834	6086c5a4a5914a91
-ai-rules/templates/plan.md	1940	30d609b0f6521c9c
+ai-rules/templates/plan.md	2369	a53c527d6c2c700e
 ai-rules/templates/post-mortem.md	1131	c4507e3d86a2b7f8
 ai-rules/templates/project-CLAUDE.md	1475	b89a90b8e8d9a2ff
 ai-rules/templates/retro.md	806	5c11c86919c90cd3
@@ -300,8 +300,8 @@ patent-builder/bin/harvest.py	5979	d208db70c2601e7c
 patent-builder/hooks/confidential_guard.py	13336	d4c4d83388245914
 patent-builder/references/domains.md	7612	78d711e1b87908c5
 patent-builder/references/record-template.md	3778	b3df83635899ac7b
-plan/SKILL.md	25830	803d4668517e2d0e
+plan/SKILL.md	30026	3f34055251ea9853
 plan/considerations.md	7306	32364eb9329f5a3e
 plan/overlay-template.md	2776	812ae0c92b778622
-plan/playbook.json	2533	846887c54b83cde1
-plan/template.md	11641	4a3b9e3d3b7ad6b2
+plan/playbook.json	3034	79883ea55662842e
+plan/template.md	12571	a7542d32f81a4861

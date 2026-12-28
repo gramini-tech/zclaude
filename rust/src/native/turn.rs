@@ -63,6 +63,7 @@ mod climb;
 mod goal;
 mod list;
 mod news;
+mod plan;
 mod points;
 mod rest;
 mod roll;
@@ -144,6 +145,8 @@ struct Mind {
     has_called: bool,
     /// How far its list is.
     track: list::Track,
+    /// What it was last sent back to a plan for.
+    phase: Option<String>,
 }
 
 impl Loop {

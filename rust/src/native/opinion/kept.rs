@@ -8,6 +8,7 @@ use super::clean::{is_commit, own};
 use super::{Work, is_scratch};
 use crate::native::boot::project;
 use crate::native::command::parts;
+use crate::native::gate::word::PLANS;
 use crate::native::undo::{git, top};
 
 /// Under what it is told.
@@ -58,7 +59,7 @@ impl Left {
         let top = has_changed.then(|| top(work.cwd)).flatten()?;
         Some(Self {
             due: Due::of(&top)?,
-            uncommitted: uncommitted(work, &top),
+            uncommitted: uncommitted(work, &top, |_| true),
             unpushed: unpushed(work, &top),
         })
     }
@@ -74,7 +75,7 @@ fn commits(command: Option<&str>) -> bool {
     command.is_some_and(|command| parts(command).iter().any(|part| is_commit(part)))
 }
 
-fn uncommitted(work: &Work<'_>, top: &Path) -> Option<String> {
+fn uncommitted(work: &Work<'_>, top: &Path, is_meant: fn(&str) -> bool) -> Option<String> {
     let args = [
         "status",
         "--porcelain",
@@ -87,7 +88,7 @@ fn uncommitted(work: &Work<'_>, top: &Path) -> Option<String> {
     let own = own(work, top);
     let left = listed.split('\0').filter_map(|line| line.get(3..));
     let left: Vec<&str> = left
-        .filter(|path| own.contains(*path) && !is_scratch(path))
+        .filter(|path| own.contains(*path) && !is_scratch(path) && is_meant(path))
         .collect();
     let named = left.get(..NAMED).unwrap_or(&left).join(", ");
     match left.len() {
@@ -117,9 +118,25 @@ fn unpushed(work: &Work<'_>, top: &Path) -> Option<String> {
     }
 }
 
+/// The plans that this session wrote and git neither has nor ignores.
+fn plans(work: &Work<'_>) -> Option<String> {
+    let is_plan = |path: &str| Path::new(path).starts_with(PLANS);
+    let mut now = work.now().flat_map(|step| step.touched);
+    let has_changed = now.any(|t| !is_scratch(&t.path));
+    let top = has_changed.then(|| top(work.cwd)).flatten()?;
+    let what = uncommitted(work, &top, is_plan)?;
+    Some(format!(
+        "{what}. A plan belongs to the repository, with what the user asked for and decided: commit it by itself, or say in your answer why it stays out."
+    ))
+}
+
 /// What sends the model back.
 #[must_use]
 pub fn missing(work: &Work<'_>) -> Option<String> {
+    due(work).or_else(|| plans(work))
+}
+
+fn due(work: &Work<'_>) -> Option<String> {
     let left = Left::of(work)?;
     let (what, then) = match left.due {
         Due::Report => return None,
@@ -177,6 +194,22 @@ mod tests {
             assert_eq!(missing.is_some(), sends_back, "{due}: {missing:?}");
             assert_eq!(left(&log.work()).is_some(), is_told, "{due}");
         }
+    }
+
+    #[test]
+    fn a_plan_goes_into_the_repository_unless_the_project_ignores_it() {
+        let mut log = session("nothing");
+        assert_eq!(missing(&log.work()), None);
+        std::fs::create_dir(log.cwd.join("plans")).unwrap();
+        std::fs::write(log.cwd.join("plans/0001-dates.md"), "# Dates\n").unwrap();
+        log.edit("plans/0001-dates.md", None, "# Dates\n");
+        let why = missing(&log.work()).unwrap();
+        assert!(
+            why.starts_with("plans/0001-dates.md is not committed"),
+            "{why}"
+        );
+        std::fs::write(log.cwd.join(".gitignore"), "/plans/\n").unwrap();
+        assert_eq!(missing(&log.work()), None);
     }
 
     #[test]

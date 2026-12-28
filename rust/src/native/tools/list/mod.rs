@@ -32,6 +32,8 @@ mod place;
 mod quote;
 pub mod ran;
 
+pub use quote::said_after;
+
 /// What came of one change: a line for the answer, or why it was refused.
 type Said = Result<String, String>;
 

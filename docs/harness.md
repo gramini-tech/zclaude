@@ -136,6 +136,8 @@ is taken from what the person said, never from what the agent wrote. Claude Code
 | before a test run | whether every test may run yet | `.cdeck/test_scope.toml`: `[[wide]]`, `[[allow]]` |
 | before a commit, at the end of a turn | the change itself, by the rules that `cdeck slop` shows | the request: what it names may be there |
 | at the end of a turn | what the session changed and git, or its remote, does not have | `.cdeck/project.toml`: `at_turn_end` below `[git]` |
+| before a file is deleted | whether it is a plan: anything under `plans/` goes only with the person's yes | nowhere |
+| at the end of a turn | a plan of this session that is not committed, in any project | `.gitignore`: a project that ignores `plans/` is not asked |
 | when a session starts | the handover of the last one, and what is over its ceiling on the disk | `tmp/HANDOVER.md`; `.cdeck/space.toml` |
 | before a commit | a file that the change makes too large or too long | `.cdeck/staged_check.toml`: `max_file_kib`, `big_file_allow`, `[file_lines]`, `exclude` |
 
@@ -147,6 +149,34 @@ language, run beside it. One named `session_handover.py` or `push_reminder.py` s
 
 A finding has a rule's number, a file and a line. One that is certain holds the commit back until it is gone. One that may be
 meant holds it back once; what is still there at the end of the turn goes on the session's list.
+
+### Plan mode
+
+Plan mode is led by the skill `plan`: it begins with the first request after the mode is set, whether or not anybody
+names it. Nothing may be changed but files in the project's `plans/`, one for each plan (`plans/0007-<name>.md`). They
+belong to the repository, since they are what shows which person asked for what, and who decided it. When the person agrees,
+the plan is committed by itself before the first change. A child of a session that plans reads and answers, and follows no
+phases.
+
+### The phases of a skill
+
+A skill with a `playbook.json` beside its `SKILL.md` goes by phases. The text of the next one is handed over when the exits of
+the one before are met, and code looks at each exit:
+
+| Exit | Met when |
+| --- | --- |
+| `read` | the named files were read |
+| `list-was-read` | every file that the section names was read |
+| `file` | the file is there, with its `headings` |
+| `table` | the section has a table with a row, and no cell of it is empty |
+| `asks` | the section's table has a row for each item on the list |
+| `run` | the command ended well |
+| `reader` | a fresh reader has answered |
+| `verdict` | the line `Verdict: …` of the last fresh reader stands word for word in the section. One that begins with `falls` ends the work, unless a line `Ordered: "…"` quotes the person's own order to go on |
+| `record` | the section quotes, with four words in a row, each message of four words or more that the person has sent since the skill began |
+
+In the skill `plan` a verdict judges the plan as a whole: whether what it promises can come true at all, given what was
+measured. A plan that falls is handed back with at least two other ways to the same goal.
 
 ### A rule of the project
 

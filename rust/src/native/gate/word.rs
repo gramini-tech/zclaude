@@ -15,7 +15,9 @@ use super::rules::Says;
 use crate::native::command::only_reads;
 
 /// Why nothing but reading is done in plan mode.
-const PLANNING: &str = "the session is in plan mode: only read and look into things, and write the plan. The user leaves plan mode when they agree with it";
+const PLANNING: &str = "the session is in plan mode: only read and look into things, and write the draft of the plan. The user leaves plan mode when they agree with it";
+/// Where a project keeps its plans, from its root, from the first draft on.
+pub const PLANS: &str = "plans";
 
 /// What is to become of an act.
 #[derive(Debug, Clone, PartialEq)]
@@ -154,6 +156,12 @@ fn to_run(
     }
 }
 
+/// Whether a file is one of the project's plans, or belongs to them.
+fn is_a_plan(laws: &Laws, path: &Path) -> bool {
+    path.starts_with(act::real(&laws.places.root.join(PLANS)))
+        && path.extension().is_some_and(|end| end == "md")
+}
+
 /// Why leave is needed to write a file, if it is; an error is a no.
 fn to_write(
     laws: &Laws,
@@ -161,9 +169,8 @@ fn to_write(
     mode: Mode,
     allowed: bool,
 ) -> Result<Option<String>, &'static str> {
-    let plans = act::real(&laws.places.config.join("plans"));
     let why = match mode {
-        _ if path.starts_with(plans) => return Ok(None),
+        Mode::Plan if is_a_plan(laws, path) => return Ok(None),
         Mode::Plan => return Err(PLANNING),
         _ if allowed => return Ok(None),
         _ if is_guard(path) => "it decides what may be done here",

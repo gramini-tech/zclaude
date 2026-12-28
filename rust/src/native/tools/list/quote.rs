@@ -27,7 +27,8 @@ pub(super) fn speaker_of(cx: &Cx, quote: &str) -> Result<Option<Author>, String>
 }
 
 /// Who wrote these words after event `since`, if whoever leads this session did.
-pub(super) fn said_after(
+#[must_use]
+pub fn said_after(
     work: &Work<'_>,
     parent: Option<&SessionId>,
     quote: &str,

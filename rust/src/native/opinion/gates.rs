@@ -8,6 +8,7 @@ use super::{Wants, Work, clean, fired, is_check, is_scratch, squeezed, words};
 use crate::native::boot::{Places, project};
 use crate::native::command::parts;
 use crate::native::gate::act::{Act, Kind};
+use crate::native::gate::word::PLANS;
 use crate::session::ask::{Ask, Choice, Field, FieldKind, Stops, Want};
 use crate::session::event::{Body, Was};
 use crate::session::ids::SessionId;
@@ -206,37 +207,46 @@ const REBUILT: [&str; 5] = [
 /// 02.4: a file that is marked critical, or that others use, is not deleted without the person.
 fn deletion(work: &Work<'_>, root: &Path, path: &Path) -> Option<Held> {
     let inside = crate::model::spelling::worded(path.strip_prefix(root).ok()?);
-    if is_scratch(&inside) || is_own(work, path) {
+    if is_scratch(&inside) {
         return None;
     }
-    let marked = files_in(path).find(|e| {
-        let text = std::fs::read_to_string(e.path());
-        text.is_ok_and(|text| text.to_lowercase().contains(MARK))
-    });
-    if let Some(marked) = marked {
-        let marked = marked.path().strip_prefix(root).unwrap_or(path);
+    if Path::new(&inside).starts_with(PLANS) && path.exists() {
         return Some(Held::ask(
             "02.4",
             format!(
-                "{} is marked {MARK}",
-                crate::model::spelling::worded(marked)
+                "{inside} belongs to the project's plans, the record of what people asked for and decided: one that no longer holds is marked superseded and stays"
             ),
         ));
     }
-    if !path.is_file() || REBUILT.iter().any(|end| inside.ends_with(end)) {
+    if is_own(work, path) {
         return None;
     }
-    let found = references(root, &inside, &[]);
-    (found.count > 0).then(|| {
-        Held::ask(
-            "02.4",
-            format!(
-                "{inside} would be deleted and is used in {} ({}): say what it does and what takes its place",
-                places(found.count),
-                found.first.join(", ")
-            ),
-        )
-    })
+    marked(root, path).or_else(|| in_use(root, path, &inside))
+}
+
+/// A file there that says of itself that it is not to be deleted.
+fn marked(root: &Path, path: &Path) -> Option<Held> {
+    let marked = files_in(path).find(|e| {
+        let text = std::fs::read_to_string(e.path());
+        text.is_ok_and(|text| text.to_lowercase().contains(MARK))
+    })?;
+    let marked = marked.path().strip_prefix(root).unwrap_or(path);
+    let name = crate::model::spelling::worded(marked);
+    Some(Held::ask("02.4", format!("{name} is marked {MARK}")))
+}
+
+/// A file that others name.
+fn in_use(root: &Path, path: &Path, inside: &str) -> Option<Held> {
+    let is_kept = path.is_file() && !REBUILT.iter().any(|end| inside.ends_with(end));
+    let found = is_kept.then(|| references(root, inside, &[]));
+    let found = found.filter(|found| found.count > 0)?;
+    let (at, named) = (places(found.count), found.first.join(", "));
+    Some(Held::ask(
+        "02.4",
+        format!(
+            "{inside} would be deleted and is used in {at} ({named}): say what it does and what takes its place"
+        ),
+    ))
 }
 
 /// The files that git would see there and that are no larger than what is searched.

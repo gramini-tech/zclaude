@@ -4,6 +4,11 @@
 
 The program, its folder, its variables, its services and its extension are called cdeck. The repository's address stays.
 
+- Plan mode in Native is the plan skill: it begins by itself and holds the agent to its phases. Each plan needs a thesis on why it
+  works, with the most that it can bring worked out from real figures, and a fresh reader who tries to bring the whole plan down. One that falls is
+  not built; it comes back with other ways to the same goal.
+- Plans are files in the project's `plans/` and part of the repository, unless it ignores that folder. Each has a record of what you said and what it
+  changed; code compares it with the log. Native commits a plan when you agree to it, and no agent deletes one without your yes.
 - Native keeps one list for each session, and the lead's holds those of its children too. An item has a priority from 0 to 9, one
   of thirteen kinds of work, the words of yours that it answers, a check, a time and the items it needs. It is new, in progress, blocked, idle, timed
   out, errored, orphaned, complete, verified, cancelled or reassigned; code allows only the changes in the table of `docs/tasks.md`, and each is

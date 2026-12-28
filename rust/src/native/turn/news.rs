@@ -17,7 +17,7 @@ use crate::session::ids::ItemId;
 use crate::session::log::LogError;
 use crate::session::reading::live;
 
-type Prompt = (ItemId, Vec<Block>);
+pub(super) type Prompt = (ItemId, Vec<Block>);
 
 /// Something that was said and that no request has read yet.
 #[derive(Clone)]
@@ -70,6 +70,7 @@ impl Loop {
         for body in news.into_iter().chain(given).chain(unheard) {
             self.journal.append(body)?;
         }
+        self.begins_plan(&unread).await?;
         self.catch_up().await
     }
 

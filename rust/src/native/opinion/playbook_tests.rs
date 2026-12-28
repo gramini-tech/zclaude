@@ -1,7 +1,11 @@
+use serde_json::Value;
+
+use super::text::paths_in;
 use super::*;
 use crate::native::opinion::builtin;
 use crate::native::tools::testkit::cx;
-use crate::session::event::{Call, Part, Stop};
+use crate::session::block::Block;
+use crate::session::event::{Author, Call, Part, RunEnd, Stop};
 use crate::session::ids::ItemId;
 use crate::session::list::{Added, ListChange};
 
@@ -98,6 +102,16 @@ impl Rig {
             json!({ "ops": [{ "read": read }] }),
             vec![shown],
         );
+    }
+}
+
+fn answered(child: &str, seq: u64, text: &str) -> Body {
+    Body::Said {
+        id: crate::session::ids::ItemId(format!("{child}#{seq}")),
+        by: Author::Session {
+            session: child.into(),
+        },
+        content: vec![Block::text(text)],
     }
 }
 
@@ -249,6 +263,119 @@ fn a_section_names_its_files() {
         ),
         ["docs/a.md", "docs/c.md", "lib.rs"]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verdict_stands_as_the_reader_said_it_and_one_that_falls_ends_the_work() {
+    let rig = Rig::new();
+    rig.put(
+        "skills/do/playbook.json",
+        r#"{"document":"tmp/out-*.md","phases":[
+            {"id":"thesis","section":"Phase 0","exit":[{"verdict":{"section":"Thesis","reader":"Make the case"}}]},
+            {"id":"write","section":"Phase 1","exit":[]}]}"#,
+    );
+    rig.go_on().await.unwrap();
+    let at = || open_phase(&rig.skill, &rig.cx);
+    let thesis =
+        |lines: &str| rig.put("tmp/out-1.md", &format!("# Thesis\n\nIt works.\n{lines}\n"));
+    thesis("");
+    assert!(rig.held_by().await.contains("no child has judged it"));
+    assert_eq!(at().as_deref(), Some("Phase 0"));
+
+    let brief = json!({ "start": { "brief": "Make the case that it fails." } });
+    rig.ran("t1", "task", brief, vec![Block::text("Started s-77.")]);
+    let says = |seq, text: &str| rig.cx.journal.append(answered("s-77", seq, text)).unwrap();
+    says(3, "It is weak.");
+    assert!(
+        rig.held_by()
+            .await
+            .contains("no line that begins with `Verdict:`")
+    );
+    says(
+        4,
+        "Weak.\n\n**Verdict: falls, because no case gave the signal.**",
+    );
+    thesis("Verdict: stands");
+    let why = rig.held_by().await;
+    assert!(
+        why.contains("word for word: Verdict: falls, because no case gave the signal.")
+            && why.contains("at least two other ways"),
+        "{why}"
+    );
+    assert_eq!(at(), None, "the turn may end with the news");
+
+    // The person may order it all the same, in words that they wrote.
+    let falls = "Verdict: falls, because no case gave the signal.";
+    thesis(&format!("{falls}\nOrdered: \"build it anyway\""));
+    assert!(rig.held_by().await.contains("ends here"));
+    let said = Body::Said {
+        id: ItemId::fresh(),
+        by: Author::Owner {
+            at: "terminal".into(),
+        },
+        content: vec![Block::text("I know. Build it anyway!")],
+    };
+    rig.cx.journal.append(said).unwrap();
+    assert_eq!(at().as_deref(), Some("Phase 0"));
+
+    // The last reader counts.
+    thesis("Verdict: stands if the first run is green");
+    assert!(rig.held_by().await.contains("word for word"));
+    says(5, "Verdict: stands if the first run is green");
+    assert!(rig.go_on().await.unwrap().starts_with("## Phase 1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_record_quotes_what_the_person_said_since_the_skill_began() {
+    let rig = Rig::new();
+    rig.put(
+        "skills/do/playbook.json",
+        r#"{"document":"plans/[0-9]*.md","phases":[
+            {"id":"a","section":"Phase 0","exit":[{"record":"Record"}]},{"id":"b","section":"Phase 1","exit":[]}]}"#,
+    );
+    let says = |text: &str| {
+        let said = Body::Said {
+            id: ItemId::fresh(),
+            by: Author::Owner {
+                at: "terminal".into(),
+            },
+            content: vec![Block::text(text)],
+        };
+        rig.cx.journal.append(said).unwrap();
+    };
+    let ended = |how| {
+        let end = Body::Ended {
+            said: Vec::new(),
+            how,
+        };
+        rig.cx.journal.append(end).unwrap();
+    };
+    says("What was said long before the plan began");
+    ended(crate::session::event::TurnEnd::Done);
+    says("Plan the export, and keep the old flag.");
+    rig.go_on().await.unwrap();
+    says("go on");
+    says("No, the dates have to stay as they are!");
+    rig.put("plans/README.md", "# Plans\n");
+    rig.put(
+        "plans/0001-export.md",
+        "# Record\n\n| 2 May | \"plan the export and keep the old flag\" |\n",
+    );
+    let why = rig.held_by().await;
+    assert!(
+        why.contains("1 of their messages: \"No, the dates have to stay as they are!\""),
+        "{why}"
+    );
+    assert_eq!(
+        unrecorded(&rig.skill, &rig.cx).map(|w| why.contains(&w)),
+        Some(true)
+    );
+    rig.put(
+        "plans/0001-export.md",
+        "# Record\n\n| \"Plan the export, and keep the old flag.\" |\n| \"the dates have to stay\" |\n",
+    );
+    assert_eq!(unrecorded(&rig.skill, &rig.cx), None);
+    assert!(rig.go_on().await.unwrap().starts_with("## Phase 1"));
 }
 
 #[tokio::test]

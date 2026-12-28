@@ -86,7 +86,9 @@ impl Mode {
     }
 }
 
-fn set_by(event: &Event) -> Option<Mode> {
+/// The mode that this event sets.
+#[must_use]
+pub fn set_by(event: &Event) -> Option<Mode> {
     match &event.body {
         Body::Set { values } => Mode::of(values.get(MODE).and_then(Value::as_str)?),
         _ => None,

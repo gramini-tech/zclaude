@@ -31,6 +31,13 @@ pub async fn attached_to_all(all: &[(ItemId, Vec<Block>)], skills: &[Skill], cx:
     given
 }
 
+/// A skill's text as it begins: its first phase, or all of one that has none.
+pub async fn begun(skill: &Skill, arguments: &str, cx: &Cx) -> Result<String, String> {
+    let whole = || skill.text(arguments).map_err(|error| error.to_string());
+    let opened = playbook::open(skill, Some(arguments), cx).await;
+    opened.unwrap_or_else(whole)
+}
+
 /// What `said` brings along.
 async fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> Vec<Body> {
     let text = say_all(said);
@@ -41,9 +48,7 @@ async fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> V
             .split_once(char::is_whitespace)
             .unwrap_or((command, ""));
         if let Some(skill) = skills.iter().find(|s| s.name == name) {
-            let whole = || skill.text(arguments).map_err(|error| error.to_string());
-            let opened = playbook::open(skill, Some(arguments), cx).await;
-            let told = match opened.unwrap_or_else(whole) {
+            let told = match begun(skill, arguments, cx).await {
                 Ok(text) => format!("The user has asked for this skill; follow it.\n\n{text}"),
                 Err(why) => format!("The skill {name} cannot be used: {why}"),
             };

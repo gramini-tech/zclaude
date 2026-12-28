@@ -2,26 +2,26 @@
 //! phases, each a section of the skill that is told while it runs, and what must hold to leave
 //! it. The exits are judged from the session's log and the files, never from what the model says.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
+mod exits;
+mod record;
+mod seen;
+mod standing;
 mod text;
+mod verdict;
 
-use text::{has_ending, paths_in, section, span, table};
+pub use standing::{open_phase, unrecorded};
+use text::{section, span};
 
-use super::{Step, Work};
+use super::Work;
 use crate::native::boot::skills::Skill;
-use crate::native::command::parts;
-use crate::native::tools::shell::{Shell, WHOLE};
 use crate::native::tools::{Cx, resolve};
-use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, RunEnd};
-use crate::session::list::Item;
+use crate::session::event::Body;
 
-/// What `look` writes when it shows a part of a file.
-const CUT: [&str; 2] = ["[lines ", "more lines:"];
 /// Before the name of a skill: the phases of it that are done.
 const STAGE: &str = "stage.";
 
@@ -64,6 +64,11 @@ enum Exit {
     Run(String),
     /// A child that was given these words has answered.
     Reader(String),
+    /// The verdict of a child that was given these words stands in this section as it was said, and
+    /// lets the work go on.
+    Verdict { section: String, reader: String },
+    /// What the person has said since the skill began is quoted in this section.
+    Record(String),
 }
 
 /// Something that keeps a phase from being left.
@@ -114,7 +119,7 @@ fn next(
     let text = text.map_err(|error| format!("{}: {error}", skill.path.display()))?;
     let book = Playbook::read(raw, dir, &text)
         .map_err(|what| format!("{}/playbook.json: {what}", dir.display()))?;
-    let key = format!("{STAGE}{}", skill.name);
+    let key = stage_of(&skill.name);
     let done = match arguments {
         Some(_) => None,
         None => cx.past.judge(cx, |work| done_of(work, &key)).flatten(),
@@ -163,7 +168,7 @@ impl Leaving {
         for hold in self.holds {
             let why = match hold {
                 Hold::Unmet(why) => Some(why),
-                Hold::Run(command) => failing(&command, cx).await,
+                Hold::Run(command) => exits::failing(&command, cx).await,
             };
             if let Some(why) = why {
                 unmet.push_str("\n- ");
@@ -186,27 +191,18 @@ impl Leaving {
     }
 }
 
+/// The key under which a skill's phases that are done are told.
+#[must_use]
+pub fn stage_of(skill: &str) -> String {
+    format!("{STAGE}{skill}")
+}
+
 /// The phases that are done of a skill that was begun.
 fn done_of(work: &Work<'_>, stage: &str) -> Option<Vec<String>> {
     work.events.iter().rev().find_map(|e| match &e.body {
         Body::Told { key, value, .. } if key == stage => serde_json::from_value(value.clone()).ok(),
         _ => None,
     })
-}
-
-/// One name for a file however it is written.
-fn plain(cwd: &Path, path: &str) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in resolve(cwd, path).components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 impl Playbook {
@@ -269,182 +265,6 @@ impl Playbook {
         let (at, text) = self.document(root)?;
         section(&text, name).ok_or_else(|| format!("`{at}` has no section {name:?}"))
     }
-
-    /// What there is of an exit that may hold the phase.
-    fn holds(&self, exit: &Exit, skill: &str, cx: &Cx) -> Vec<Hold> {
-        let root = &cx.gate.laws().places.root;
-        let judged = |look: &dyn Fn(&Work<'_>) -> Vec<String>| {
-            Ok(cx.past.judge(cx, |work| look(work)).unwrap_or_default())
-        };
-        let told = match exit {
-            Exit::Read(path) => judged(&|work| {
-                let left = unread(work, path, &plain(root, path));
-                left.into_iter().collect()
-            }),
-            Exit::ListWasRead(name) => self
-                .part(root, name)
-                .or_else(|why| section(skill, name).ok_or(why))
-                .and_then(|part| judged(&|work| list_unread(work, root, name, &part))),
-            Exit::File { path, headings } => self
-                .file(root, path.as_deref())
-                .map(|(name, text)| missing(name, &text, headings)),
-            Exit::Table(name) => self.part(root, name).map(|part| empty_cells(name, &part)),
-            Exit::Asks(name) => self.part(root, name).map(|part| unlisted(name, &part, cx)),
-            Exit::Run(command) => return vec![Hold::Run(command.clone())],
-            Exit::Reader(words) => judged(&|work| unjudged(work, words)),
-        };
-        let told = told.unwrap_or_else(|why| vec![why]);
-        told.into_iter().map(Hold::Unmet).collect()
-    }
-}
-
-fn missing(name: &str, text: &str, headings: &[String]) -> Vec<String> {
-    let gone = headings.iter().filter(|h| span(text, h).is_none());
-    gone.map(|h| format!("`{name}` has no heading {h:?}"))
-        .collect()
-}
-
-/// The items of the list that have no row in this part's table.
-fn unlisted(name: &str, part: &str, cx: &Cx) -> Vec<String> {
-    let rows = table(part).concat().join("\n");
-    let row = |item: &Item| format!("{name:?} has no row for {}: {}", item.id, item.text());
-    let is_left = |item: &&Item| !rows.contains(&item.id.0);
-    cx.journal
-        .list(|list| list.items().iter().filter(is_left).map(row).collect())
-}
-
-fn unjudged(work: &Work<'_>, words: &str) -> Vec<String> {
-    let is_read = work.steps().iter().any(|step| was_read(work, step, words));
-    let line = format!(
-        "no child has judged it: start one (`task`) with `kind: \"review\"` and the words {words:?} in its brief, and wait for it"
-    );
-    (!is_read).then_some(line).into_iter().collect()
-}
-
-fn empty_cells(name: &str, part: &str) -> Vec<String> {
-    let mut rows = table(part).into_iter();
-    let columns = rows.next().unwrap_or_default();
-    let rows: Vec<Vec<String>> = rows.collect();
-    if rows.is_empty() {
-        return vec![format!("{name:?} has no table with a row")];
-    }
-    let is_empty = |cell: &String| {
-        cell.is_empty() || cell == "?" || (cell.starts_with('<') && cell.ends_with('>'))
-    };
-    let mut empty = Vec::new();
-    for (n, row) in rows.iter().enumerate() {
-        for (at, column) in columns.iter().enumerate() {
-            if row.get(at).is_none_or(is_empty) {
-                empty.push(format!("{name:?}, row {}: {column:?} is empty", n + 1));
-            }
-        }
-    }
-    empty
-}
-
-/// The command goes through the gate and the fence like one of the model's own.
-async fn failing(command: &str, cx: &Cx) -> Option<String> {
-    let cx = Cx {
-        cwd: cx.gate.laws().places.root.clone(),
-        ..cx.clone()
-    };
-    let run = json!({ "run": command });
-    let done = cx.gate.perform(&Shell, None, &run, &cx).await;
-    let why = match &done.how {
-        RunEnd::Ok => return None,
-        RunEnd::Denied(why) => why.clone(),
-        _ => say_all(&done.shown),
-    };
-    Some(format!("`{command}` does not succeed: {}", why.trim()))
-}
-
-/// Whether a child that was given these words has answered.
-fn was_read(work: &Work<'_>, step: &Step<'_>, words: &str) -> bool {
-    let brief = step.input.pointer("/start/brief").and_then(Value::as_str);
-    let is_it = step.name == "task" && brief.is_some_and(|b| b.contains(words));
-    is_it && {
-        let said = step.said();
-        work.events.iter().any(|e| {
-            matches!(&e.body, Body::Said { id, by: Author::Session { session }, .. }
-                if said.contains(session.as_str()) && id.question_of(session).is_none())
-        })
-    }
-}
-
-fn list_unread(work: &Work<'_>, root: &Path, name: &str, part: &str) -> Vec<String> {
-    let named = paths_in(part);
-    let files = named
-        .iter()
-        .filter(|p| has_ending(p) || root.join(p).is_file());
-    let files: Vec<&String> = files.collect();
-    if files.is_empty() {
-        return vec![format!("{name:?} names no file")];
-    }
-    let said = files.into_iter().filter_map(|path| {
-        let at = plain(root, path);
-        if at.exists() {
-            unread(work, path, &at)
-        } else {
-            Some(format!("{name:?} names `{path}`, which is not there"))
-        }
-    });
-    said.collect()
-}
-
-/// Whether a file was not opened whole in this session, in words.
-fn unread(work: &Work<'_>, name: &str, at: &Path) -> Option<String> {
-    let bytes = std::fs::read(at).ok()?;
-    let lines = bytes.split_inclusive(|b| *b == b'\n').count() as u64;
-    let steps = work.steps().iter().filter(|s| *s.how == RunEnd::Ok);
-    let mut parts: Vec<(u64, u64)> = steps.flat_map(|s| reads(work.cwd, s, at)).collect();
-    if parts.is_empty() {
-        return Some(format!("`{name}` was not opened in this session"));
-    }
-    parts.sort_unstable();
-    let covered = parts.iter().fold(0, |covered, (from, to)| {
-        if *from <= covered + 1 {
-            covered.max(*to)
-        } else {
-            covered
-        }
-    });
-    (covered < lines).then(|| format!("only a part of `{name}` was opened: open the rest"))
-}
-
-/// The lines of the file `at` that a call showed.
-fn reads(cwd: &Path, step: &Step<'_>, at: &Path) -> Vec<(u64, u64)> {
-    if let Some(command) = step.command() {
-        let is_cat = |part: &String| {
-            let words = super::words(part);
-            words.first().is_some_and(|w| w == "cat") && words.iter().any(|w| plain(cwd, w) == at)
-        };
-        let is_whole = |b: &Block| matches!(b, Block::Output { len, .. } if *len <= WHOLE);
-        let is_it = step.shown.iter().any(is_whole) && parts(command).iter().any(is_cat);
-        return is_it.then_some((1, u64::MAX)).into_iter().collect();
-    }
-    if step.name != "look" {
-        return vec![];
-    }
-    let ops = crate::native::tools::look::operations(step.input);
-    // Each has its block in its place; an error there is no `Code`.
-    let shown = ops.into_iter().zip(step.shown).filter_map(|(op, shown)| {
-        let read = op.get("read")?;
-        let Block::Code { text, .. } = shown else {
-            return None;
-        };
-        let is_it = plain(cwd, read.get("path")?.as_str()?) == at;
-        let line = |key: &str| read.get(key).and_then(Value::as_u64);
-        let from = line("from").unwrap_or(1).max(1);
-        let last = text.lines().next_back().unwrap_or_default();
-        let is_cut = last.starts_with('[') && CUT.iter().any(|mark| last.contains(mark));
-        let to = if is_cut {
-            (from + text.lines().count() as u64).saturating_sub(2)
-        } else {
-            line("to").unwrap_or(u64::MAX)
-        };
-        is_it.then_some((from, to))
-    });
-    shown.collect()
 }
 
 #[cfg(test)]
