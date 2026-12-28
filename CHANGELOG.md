@@ -27,8 +27,8 @@ The program, its folder, its variables, its services and its extension are calle
 - A child whose worker hangs is idle after 10 minutes also where it had not begun yet, or hangs with a command open; its worker says every
   20 seconds that a command runs, so a long build is not taken for that. One that waits for what nobody works at is idle too, and its lead is told once.
 - Native tells a strong model less. A session at T1 or T2 gets the tools, the user's rules and what to do where a request can be read in two ways; how to
-  go about the work, the demand to list every point and the reminders are for T3 and below. In 56 benchmark runs with one strong model, Native had
-  thought in 47% of its replies and twice as long as a plain loop with the same model, which thought in 32%.
+  go about the work, the demand to list every point and the reminders are for T3 and below. On six benchmark tasks with one strong model, Native had
+  written 91,000 characters a run where a plain loop wrote 41,000: three times the tests, a list of what it did, and more prose.
 - `--finish T` lets a weaker model finish a request, after the first test that passes on what was changed. It gives the work back when two tests in a row
   fail or the turn would end short. Nothing is set by default: nobody has measured yet what it saves.
 - Native puts new behaviour where today's callers already call it, and its tests into the project's test file for that code. Two benchmark runs had failed

@@ -84,8 +84,10 @@ def made_up(into: Path, model: str) -> None:
 
 
 class Native(BaseInstalledAgent):
-    def __init__(self, *args, effort: str = "high", **more):
+    def __init__(self, *args, effort: str = "high", finish: str | None = None, **more):
         self._effort = effort
+        # The tier that takes over after the first test that passes.
+        self._finish = f"--finish {finish} " if finish else ""
         super().__init__(*args, **more)
 
     @staticmethod
@@ -107,7 +109,7 @@ class Native(BaseInstalledAgent):
 
     def command(self, prompt: str) -> str:
         tier = TIERS[family(self.model)]
-        return f"cdeck run --json --on native --profile plan --tier {tier} --effort {self._effort} --mode bypass -- {prompt}"
+        return f"cdeck run --json --on native --profile plan --tier {tier} --effort {self._effort} {self._finish}--mode bypass -- {prompt}"
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         run = self.command(shlex.quote(self.render_instruction(instruction)))
