@@ -17,7 +17,7 @@ pub const EFFORT: &str = "effort";
 pub const MODE: &str = "mode";
 /// The minutes that the work asked for may take, from when it is set to the end of the turn.
 pub const WITHIN: &str = "within";
-/// The tier that finishes a request once a check has passed on what was changed.
+/// The tier that finishes a request once a test has run on what was changed.
 pub const FINISH: &str = "finish";
 /// Before the name of a setting: the request to a program, and what the log says of its refusal.
 pub const SET: &str = "set.";
@@ -113,7 +113,7 @@ pub fn finish() -> Field {
     let mut field = fields().swap_remove(0);
     FINISH.clone_into(&mut field.key);
     "Model that finishes".clone_into(&mut field.label);
-    "A weaker model than the one that begins. It takes over once a check has passed on what was changed, and gives the work back when a check fails twice in a row or the end falls short."
+    "A weaker model than the one that begins. It takes over once a test has run on what was changed, and gives the work back when a test still fails after three repairs or the end falls short."
         .clone_into(&mut field.help);
     field
 }

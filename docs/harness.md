@@ -504,11 +504,11 @@ text that it was opened with.
 ## Another model finishes
 
 With `finish` set to a weaker tier, the model that the session is set to begins each request: it reads, decides and changes. After the
-first test that passes on what was changed, the weaker one goes on in the same conversation. The first one takes the work back when two tests in a row
-fail or when the turn would end short of something, and keeps it to the end of the request. The next message begins with the first model again.
+first test that runs on what was changed, passed or not, the weaker one goes on in the same conversation. The first one takes the work back when a test
+still fails after three repairs or when the turn would end short of something, and keeps it to the end of the request. The next message begins with the first model again.
 
 Nothing is set by default. The switch reads the whole conversation once at the other model's price for a new cache, so it pays only where much is left to
-do after the first passing test. A child has no `finish`: which model works on it is its lead's and the router's choice.
+do after the first test: in 60 recorded benchmark runs that was 60% of the money, and half of the code. A child has no `finish`: which model works on it is its lead's and the router's choice.
 
 ## `cdeck run`
 

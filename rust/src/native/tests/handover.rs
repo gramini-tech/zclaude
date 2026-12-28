@@ -42,8 +42,12 @@ async fn a_weaker_model_finishes_and_each_message_begins_with_the_first() {
     let script = vec![
         check("good"),
         edit("one\n"),
-        check("good"),
         check("bad"),
+        edit("two\n"),
+        check("bad"),
+        edit("three\n"),
+        check("bad"),
+        edit("four\n"),
         check("bad"),
         check("good"),
         Says::Words("Done."),
@@ -51,8 +55,9 @@ async fn a_weaker_model_finishes_and_each_message_begins_with_the_first() {
     ];
     let mut rig = rig(script, "T3");
     rig.say("change it").await;
-    assert_eq!(tiers(&rig)[..5], ["T2", "T2", "T2", "T3", "T3"]);
-    assert_eq!(tiers(&rig)[5..], ["T2", "T2"], "given back");
+    assert_eq!(tiers(&rig)[..3], ["T2"; 3]);
+    assert_eq!(tiers(&rig)[3..9], ["T3"; 6]);
+    assert_eq!(tiers(&rig)[9..], ["T2"; 2], "given back");
     let before = tiers(&rig).len();
     rig.say("is it changed?").await;
     assert_eq!(tiers(&rig)[before..], ["T2"]);
