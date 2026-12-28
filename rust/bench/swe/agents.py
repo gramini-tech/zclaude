@@ -103,30 +103,30 @@ class Native(BaseInstalledAgent):
         return (self.model_name or "").split("/")[-1]
 
     @property
-    def exact(self) -> list[str]:
+    def _exact(self) -> list[str]:
         return [model for model in (self.model, self._finish) if model]
 
-    def options(self) -> str:
-        told = {"effort": self._effort, "finish-effort": self._finish_effort}
-        told["finish"] = self._finish and TIERS[family(self._finish)]
-        return " ".join(f"--{name} {value}" for name, value in told.items() if value)
+    def _told(self) -> str:
+        settings = {"effort": self._effort, "finish-effort": self._finish_effort}
+        settings["finish"] = self._finish and TIERS[family(self._finish)]
+        return " ".join(f"--{name} {value}" for name, value in settings.items() if value)
 
     def get_version_command(self) -> str | None:
         return f"{BENCH}/bin/cdeck --version"
 
     async def install(self, environment: BaseEnvironment) -> None:
         with tempfile.TemporaryDirectory(prefix="swe-") as temp:
-            made_up(Path(temp), self.exact)
+            made_up(Path(temp), self._exact)
             await self.exec_as_root(environment, f"mkdir -p {STATE}")
             await environment.upload_dir(Path(temp), STATE)
 
     def command(self, prompt: str) -> str:
         tier = TIERS[family(self.model)]
-        return f"cdeck run --json --on native --profile plan --tier {tier} {self.options()} --mode bypass -- {prompt}"
+        return f"cdeck run --json --on native --profile plan --tier {tier} {self._told()} --mode bypass -- {prompt}"
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         run = self.command(shlex.quote(self.render_instruction(instruction)))
-        enter = f"BENCH={BENCH} STATE={STATE} MODELS={shlex.quote(" ".join(self.exact))} bash {BENCH}/enter.sh {run} > {LOGS}/out.jsonl 2> {LOGS}/err.txt < /dev/null"
+        enter = f"BENCH={BENCH} STATE={STATE} MODELS={shlex.quote(" ".join(self._exact))} bash {BENCH}/enter.sh {run} > {LOGS}/out.jsonl 2> {LOGS}/err.txt < /dev/null"
         try:
             await self.exec_as_agent(environment, enter)
         finally:
