@@ -1,7 +1,7 @@
 #!/bin/bash
 # Inside a task's container: starts the relay and a cdeck router of its own, then the command. The login in here is made
 # up; the way outside puts the real one's place in. $BENCH holds the programs (read only), $STATE this run's folders, and
-# $MODEL is the exact model that the family's word stands for.
+# $MODELS are the exact models that their families' words stand for.
 set -e
 image="$HOME"
 export HOME="$STATE/home" CDECK_HOME="$STATE/cdeck" CLAUDE_CONFIG_DIR="$STATE/claude" PATH="$BENCH/bin:$PATH"
@@ -15,8 +15,10 @@ for entry in "$image"/* "$image"/.[!.]*; do
   [ -e "$entry" ] && [ ! -e "$HOME/$name" ] && ln -s "$entry" "$HOME/$name"
 done
 [ -e "$HOME/.claude" ] || ln -s "$STATE/person" "$HOME/.claude"
-family=$(echo "$MODEL" | cut -d- -f2 | tr a-z A-Z)
-echo "export ANTHROPIC_DEFAULT_${family}_MODEL=$MODEL" >>"$HOME/.profile"
+for model in $MODELS; do
+  family=$(echo "$model" | cut -d- -f2 | tr a-z A-Z)
+  echo "export ANTHROPIC_DEFAULT_${family}_MODEL=$model" >>"$HOME/.profile"
+done
 if command -v git >/dev/null; then
   git config --global --get user.email >/dev/null 2>&1 || {
     git config --global user.email agent@example.com

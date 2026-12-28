@@ -29,16 +29,17 @@ def family(model: str) -> str:
     return next(word for word in TIERS if word in model)
 
 
-def only(models: dict, model: str) -> dict:
-    """The catalogue with `model` as the one member of its family, so that the family's tier can mean nothing else."""
-    word = family(model)
-    kept = [row for row in models["models"] if word not in row["id"] or row["id"] == model]
-    if not any(row["id"] == model for row in kept):
-        raise SystemExit(f"{model} is not in the catalogue that SWE_MODELS names")
-    return {**models, "models": kept}
+def only(models: dict, exact: list[str]) -> dict:
+    """The catalogue with each of `exact` as the one member of its family, so that the family's tier can mean nothing else."""
+    rows = models["models"]
+    for model in exact:
+        rows = [row for row in rows if family(model) not in row["id"] or row["id"] == model]
+        if not any(row["id"] == model for row in rows):
+            raise SystemExit(f"{model} is not in the catalogue that SWE_MODELS names")
+    return {**models, "models": rows}
 
 
-def made_up(into: Path, model: str) -> None:
+def made_up(into: Path, exact: list[str]) -> None:
     """The folders of a machine that is signed in to one Claude plan, with a login that opens nothing."""
     now = int(time.time() * 1000)
     for name in ("cdeck", "claude", "person", "home"):
@@ -75,7 +76,7 @@ def made_up(into: Path, model: str) -> None:
     # What a signed-in machine knows of the models: names and windows.
     known = Path(os.environ["SWE_MODELS"])
     kept = json.loads(known.read_text())
-    models = {**only(kept["providers"]["anthropic"], model), "fetchedAt": now}
+    models = {**only(kept["providers"]["anthropic"], exact), "fetchedAt": now}
     files["cdeck/models.json"] = {"version": kept.get("version", 1), "providers": {"anthropic": models}}
     for name, value in files.items():
         (into / name).write_text(json.dumps(value))
@@ -84,10 +85,13 @@ def made_up(into: Path, model: str) -> None:
 
 
 class Native(BaseInstalledAgent):
-    def __init__(self, *args, effort: str = "high", finish: str | None = None, **more):
+    def __init__(
+        self, *args, effort: str = "high", finish: str | None = None, finish_effort: str | None = None, **more
+    ):
         self._effort = effort
-        # The tier that takes over after the first test that passes.
-        self._finish = f"--finish {finish} " if finish else ""
+        # The exact weaker model that the work is handed over to, and how hard it thinks.
+        self._finish = finish
+        self._finish_effort = finish_effort
         super().__init__(*args, **more)
 
     @staticmethod
@@ -98,22 +102,31 @@ class Native(BaseInstalledAgent):
     def model(self) -> str:
         return (self.model_name or "").split("/")[-1]
 
+    @property
+    def exact(self) -> list[str]:
+        return [model for model in (self.model, self._finish) if model]
+
+    def options(self) -> str:
+        told = {"effort": self._effort, "finish-effort": self._finish_effort}
+        told["finish"] = self._finish and TIERS[family(self._finish)]
+        return " ".join(f"--{name} {value}" for name, value in told.items() if value)
+
     def get_version_command(self) -> str | None:
         return f"{BENCH}/bin/cdeck --version"
 
     async def install(self, environment: BaseEnvironment) -> None:
         with tempfile.TemporaryDirectory(prefix="swe-") as temp:
-            made_up(Path(temp), self.model)
+            made_up(Path(temp), self.exact)
             await self.exec_as_root(environment, f"mkdir -p {STATE}")
             await environment.upload_dir(Path(temp), STATE)
 
     def command(self, prompt: str) -> str:
         tier = TIERS[family(self.model)]
-        return f"cdeck run --json --on native --profile plan --tier {tier} --effort {self._effort} {self._finish}--mode bypass -- {prompt}"
+        return f"cdeck run --json --on native --profile plan --tier {tier} {self.options()} --mode bypass -- {prompt}"
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         run = self.command(shlex.quote(self.render_instruction(instruction)))
-        enter = f"BENCH={BENCH} STATE={STATE} MODEL={self.model} bash {BENCH}/enter.sh {run} > {LOGS}/out.jsonl 2> {LOGS}/err.txt < /dev/null"
+        enter = f"BENCH={BENCH} STATE={STATE} MODELS={shlex.quote(" ".join(self.exact))} bash {BENCH}/enter.sh {run} > {LOGS}/out.jsonl 2> {LOGS}/err.txt < /dev/null"
         try:
             await self.exec_as_agent(environment, enter)
         finally:
