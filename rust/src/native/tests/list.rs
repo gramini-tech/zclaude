@@ -329,6 +329,49 @@ async fn a_change_that_a_child_does_not_take_up_is_said_so_and_an_end_counts_onc
     assert!(last.contains("cancelled (it does not move)"), "{last}");
 }
 
+/// What the log holds of a worker that ended inside a command: its reply, and no end of the call.
+fn cut_inside_a_command(at: usize) -> Body {
+    let call = crate::session::event::Call {
+        id: format!("cut{at}").as_str().into(),
+        name: "shell".into(),
+        input: json!({"run": "./ends-its-worker"}),
+    };
+    Body::Replied {
+        id: format!("r{at}").as_str().into(),
+        upto: 0,
+        parts: vec![crate::session::event::Part::Call(call)],
+        stop: crate::session::event::Stop::Calls,
+        request: None,
+        kept: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_whose_command_ends_its_worker_each_time_is_errored_and_the_turn_is_given_up() {
+    let mut rig = Rig::new(vec![]);
+    rig.running = None;
+    let said = Body::Said {
+        id: "o".into(),
+        by: Author::Owner { at: "test".into() },
+        content: vec![Block::text("go")],
+    };
+    rig.journal.append(said).unwrap();
+    let added = Added::new("run it").of(Kind::Operations);
+    let item = rig.journal.put(added, None).unwrap();
+    rig.journal.say_of(&item, ListChange::Start, None).unwrap();
+    for at in 1..=3 {
+        assert_eq!(stage(&rig, "i1"), Stage::Going, "after {} ends", at - 1);
+        rig.journal.append(cut_inside_a_command(at)).unwrap();
+        crate::native::recover::take_up(&rig.journal).unwrap();
+    }
+    assert_eq!(stage(&rig, "i1"), Stage::Errored);
+    let TurnEnd::Failed(fault) = rig.end() else {
+        panic!("{:?}", rig.end());
+    };
+    assert!(fault.what.contains("three times"), "{fault:?}");
+    assert_eq!(rig.requests().len(), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_child_leaves_is_put_before_the_lead_once() {
     let mut rig = Rig::new(vec![
