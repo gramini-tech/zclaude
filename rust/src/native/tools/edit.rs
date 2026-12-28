@@ -15,6 +15,9 @@ use crate::native::gate::act::{self, Act, real};
 use crate::session::block::{Block, Ref};
 use crate::session::event::{Touched, Was};
 
+mod given;
+use given::{is_again, listed, refused};
+
 pub struct Edit;
 
 #[derive(Debug, Deserialize)]
@@ -43,7 +46,7 @@ impl Tool for Edit {
     }
 
     fn about(&self) -> &'static str {
-        "Change files. All changes of a call are made, in order, or none. A change has a `path` and one of: `old` and `new` (replaces the text `old`, which must be in the file exactly once, or everywhere with `all`), `create` (the whole content of a new file, or of one you have read), `delete`, or `move_to`. `then` is a command to run after them, such as the check for what you changed, for up to `seconds` (120 unless given); its result comes with this one."
+        "Change files. All changes of a call are made, in order, or none. A change has a `path` and one of: `old` and `new` (replaces the text `old`, which must be in the file exactly once, or everywhere with `all`), `create` (the whole content of a new file, or of one you have read), `delete`, or `move_to`. `then` is a command to run after them, such as a check, for up to `seconds` (else 120); its result comes with this one."
     }
 
     fn input(&self) -> Value {
@@ -64,9 +67,9 @@ impl Tool for Edit {
                     }
                 } },
                 "then": { "type": "string" },
-                "seconds": { "type": "number" }
-            },
-            "required": ["changes"]
+                "seconds": { "type": "number" },
+                "again": { "type": "boolean" }
+            }
         })
     }
 
@@ -82,7 +85,8 @@ impl Tool for Edit {
     /// the project: a command may have shown it. One that holds nothing at all is left out, and so
     /// is one that changes nothing where another does.
     fn whole(&self, input: &Value, cx: &Cx) -> Value {
-        let mut input = listed(input);
+        let refused = is_again(input).then(|| refused(cx)).flatten();
+        let mut input = listed(refused.as_ref().unwrap_or(input));
         let mut changes = input.get_mut("changes").and_then(Value::as_array_mut);
         if let Some(changes) = &mut changes {
             let is_blank = |v: &Value| v.as_str().is_some_and(|text| text.trim().is_empty());
@@ -145,6 +149,9 @@ fn changed(input: &Value, cx: &Cx) -> Result<(Done, Option<Value>), String> {
 
 /// The files as the call would leave them, and the command that is to run then.
 fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<Value>), String> {
+    if is_again(input) {
+        return Err("Nothing was changed: your last change was not refused.".to_owned());
+    }
     let input: Input = serde_json::from_value(listed(input))
         .map_err(|error| format!("Nothing was changed: {error}"))?;
     let mut draft = Draft::default();
@@ -177,30 +184,6 @@ fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<Value>), Stri
         return Err("The file already is as you want it.\nNothing was changed.".to_owned());
     }
     Ok((changed, check))
-}
-
-/// The input with its changes in a list, also when the model sent just one, and each with its path:
-/// one without it is in the file of the change before it.
-fn listed(input: &Value) -> Value {
-    let mut input = input.clone();
-    if input.get("changes").is_none() && input.get("path").is_some() {
-        let of_call = |key: &str| input.get(key).cloned().unwrap_or_default();
-        return json!({ "then": of_call("then"), "seconds": of_call("seconds"), "changes": [input] });
-    }
-    match input.get_mut("changes") {
-        Some(changes) if changes.is_object() => *changes = json!([changes.take()]),
-        _ => {}
-    }
-    let mut last: Option<Value> = None;
-    let changes = input.get_mut("changes").and_then(Value::as_array_mut);
-    for change in changes.into_iter().flatten() {
-        if let Some(path) = change.get("path") {
-            last = Some(path.clone());
-        } else if let (Some(path), Some(change)) = (&last, change.as_object_mut()) {
-            change.insert("path".to_owned(), path.clone());
-        }
-    }
-    input
 }
 
 /// A file as this call will leave it.

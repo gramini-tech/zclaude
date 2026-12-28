@@ -7,6 +7,7 @@ use super::input::{Add, New};
 use super::meant::meant;
 use super::place::placed;
 use super::product;
+use crate::model::kinds::Kind;
 use crate::native::crew;
 use crate::native::tools::Cx;
 use crate::session::ids::ItemId;
@@ -92,9 +93,11 @@ fn put(added: Added, note: &str, cx: &Cx) -> Result<Put, String> {
 }
 
 fn on_list(mut added: Added, cx: &Cx) -> Result<Put, String> {
+    let is_product = added.kind == Some(Kind::Product);
     let (twin, has_all) = cx.journal.list(|list| {
         let mut open = list.items().iter().filter(|item| item.is_open());
         let twin = open.find(|item| item.text() == added.text);
+        let twin = twin.or_else(|| list.product().filter(|one| is_product && one.is_open()));
         let has_all = added.needs.iter().all(|need| list.get(need).is_some());
         (twin.map(|item| item.id.clone()), has_all)
     });

@@ -75,7 +75,7 @@ There is no state of its own for this. Product is an item, and what is built nee
 | nobody has put product there                                                    | cdeck does, at the first item to be built, the first changed file or the first child                 |
 | `start` or `done` of something that waits for product                           | refused, with the id of what it waits for                                                            |
 | `done` of product without words under one of the six                            | refused; the answer names what is missing                                                            |
-| `done` of product with all six                                                  | complete, and verified; with `check: user` you say whether it is right, with `check: reader` a child |
+| `done` of product, or `add` with `evidence`, with all six                       | complete, and verified; with `check: user` you say whether it is right, with `check: reader` a child |
 | product is found wrong, by you, the lead, or because you want something else    | new again; what needs it and has not begun is blocked again, and no code is changed until it is done |
 | `cancel` of product                                                             | what needs it stays blocked, and the next change puts another there                                  |
 
@@ -85,7 +85,8 @@ prose, also what product settles. A command that writes files by itself is not r
 A problem is new when the last turn ended with nothing open on the list. What you say while something is open belongs to the problem at hand; when it
 changes what is wanted, product is opened again. A question that changes nothing needs no product. In plan mode the plan settles all of this instead.
 
-Most of the time this costs no request: product, its `done` and the first change stand in one reply. What product settled goes along to every child that
+Most of the time this costs no request: product, with what it settles as `evidence`, and the first change stand in one reply, and product counts first
+wherever it stands in it. A change that came too early is kept, and `edit` with only `again: true` makes it. What product settled goes along to every child that
 works on a part of it, stays when the window is folded up, and stands in `/list i1`.
 
 ## Stages

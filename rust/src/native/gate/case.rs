@@ -140,11 +140,7 @@ impl Case<'_> {
         let (no, rest): (Vec<Judged>, Vec<Judged>) =
             judged.drain(..).partition(|one| one.refused().is_some());
         *judged = rest;
-        let line = |one: &Judged| {
-            let why = one.refused()?;
-            Some(format!("{}: {why}", said_of(&one.act, &self.cx.cwd)))
-        };
-        let lines: Vec<String> = no.iter().filter_map(line).collect();
+        let lines = by_reason(&no, &self.cx.cwd);
         if no.is_empty() {
             return Ok((input, lines));
         }
@@ -196,6 +192,21 @@ impl Case<'_> {
             self.gate.pass_on(&heard, self.cx);
         }
     }
+}
+
+/// A line for each reason, with all the acts that it refuses.
+fn by_reason(refused: &[Judged], cwd: &Path) -> Vec<String> {
+    let mut lines: Vec<(&str, Vec<String>)> = Vec::new();
+    for one in refused {
+        let why = one.refused().map_or("", String::as_str);
+        let said = said_of(&one.act, cwd);
+        match lines.iter_mut().find(|(reason, _)| *reason == why) {
+            Some((_, all)) => all.push(said),
+            None => lines.push((why, vec![said])),
+        }
+    }
+    let line = |(why, all): (&str, Vec<String>)| format!("{}: {why}", all.join("; "));
+    lines.into_iter().map(line).collect()
 }
 
 /// What a hook is told that a call which went well has answered.

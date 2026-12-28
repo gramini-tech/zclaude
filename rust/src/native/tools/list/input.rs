@@ -47,6 +47,21 @@ pub struct New {
     pub paths: Vec<String>,
     /// The child whose it is to be, or `lead`.
     pub to: Option<String>,
+    /// What shows it, where it is done already.
+    pub evidence: Option<String>,
+}
+
+impl Add {
+    /// That it is done, where it says so.
+    fn claim(&self) -> Option<Claim> {
+        let Self::Whole(new) = self else {
+            return None;
+        };
+        Some(Claim::Shown {
+            item: new.text.clone(),
+            evidence: Some(new.evidence.clone()?),
+        })
+    }
 }
 
 impl From<Add> for New {
@@ -74,10 +89,12 @@ pub enum Step {
 impl Input {
     /// What it says beside the items to add.
     pub fn steps(self) -> (Vec<Add>, Vec<Step>) {
+        let shown = self.add.iter().filter_map(Add::claim);
+        let shown: Vec<Claim> = shown.collect();
         let steps = (self.set.into_iter().map(Box::new).map(Step::Set))
             .chain(self.start.map(Step::Start))
             .chain(self.verify.into_iter().map(Step::Verify))
-            .chain(self.done.into_iter().map(Step::Done))
+            .chain(shown.into_iter().chain(self.done).map(Step::Done))
             .chain(self.limit.map(Step::Limit))
             .chain(self.note.map(Step::Note));
         (self.add, steps.collect())
@@ -132,6 +149,26 @@ pub enum Claim {
     },
 }
 
+impl Claim {
+    pub fn item(&self) -> &str {
+        match self {
+            Self::Item(item) | Self::Shown { item, .. } => item,
+        }
+    }
+
+    /// The same of the item `id`.
+    pub fn of(self, id: &str) -> Self {
+        let evidence = match self {
+            Self::Item(_) => None,
+            Self::Shown { evidence, .. } => evidence,
+        };
+        Self::Shown {
+            item: id.to_owned(),
+            evidence,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct Verdict {
     pub item: String,
@@ -161,7 +198,7 @@ pub fn schema() -> Value {
             "add": each(json!(["text", "kind"]), json!({
                 "text": text, "kind": kinds, "words": text, "rank": number, "check": text,
                 "within": number, "effort": text, "needs": texts, "found": text, "to": text,
-                "paths": texts
+                "paths": texts, "evidence": text
             })),
             "set": each(json!(["item"]), json!({
                 "item": text, "kind": text, "rank": number, "check": text, "within": number,

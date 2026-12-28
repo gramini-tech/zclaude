@@ -928,7 +928,7 @@ src/native/tools/edit.rs Draft::make: cognitive = 17.0
 src/native/tools/edit.rs Draft::make: cyclomatic = 17.0
 src/native/tools/edit.rs Draft::make: halstead.effort = 142083.2
 src/native/tools/edit.rs Draft::make: nexits = 12.0
-src/native/tools/edit.rs SRP_MODULE lines = 529.0
+src/native/tools/edit.rs SRP_MODULE lines = 514.0
 src/native/tools/edit.rs VIOLATION logic + calls  in drafted
 src/native/tools/edit.rs nearest: halstead.effort = 55127.0
 src/native/tools/edit.rs replace: abc = 41.8

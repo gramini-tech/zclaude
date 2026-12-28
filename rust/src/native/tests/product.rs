@@ -23,6 +23,16 @@ fn settled() -> Says {
     list(json!({ "done": [{ "item": "i1", "evidence": FRAME }] }))
 }
 
+/// Product that is put on the list and settled in one step.
+fn at_once() -> Value {
+    json!({ "add": { "text": "what", "kind": "product", "evidence": FRAME } })
+}
+
+fn created(names: &[&str]) -> Value {
+    let one = |name: &&str| json!({ "path": name, "create": "a\n" });
+    json!({ "changes": names.iter().map(one).collect::<Vec<_>>() })
+}
+
 fn item(rig: &Rig, id: &str) -> Item {
     rig.journal
         .list(|list| list.get(&id.into()).unwrap().clone())
@@ -91,6 +101,46 @@ async fn nothing_is_built_before_product_and_what_it_settles_is_whole() {
     );
     assert_eq!(item(&rig, "i1").by, Some(Author::Harness));
     assert_eq!(item(&rig, "i1").stage, Stage::Verified);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_counts_before_the_change_that_stands_beside_it() {
+    let both = vec![("edit", created(&["src/a.rs"])), ("list", at_once())];
+    let mut rig = rig(vec![Says::Calls(both), Says::Words("Done.")]);
+    rig.say("sort the list").await;
+    let results = rig.results().join("\n");
+    assert!(!results.contains("product goes first"), "{results}");
+    assert!(rig.work.join("src/a.rs").exists());
+    assert_eq!(rig.requests().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_came_too_early_is_kept_and_not_written_again() {
+    let again = || Says::Call("edit", json!({ "again": true }));
+    let change = Says::Call("edit", created(&["src/a.rs", "src/b.rs"]));
+    let last = Says::Words("Done.");
+    let script = vec![change, again(), list(at_once()), again(), again(), last];
+    let mut rig = rig(script);
+    rig.say("sort the list").await;
+    let results = rig.results();
+    let both = "Change src/a.rs; Change src/b.rs: product goes first, and i1 is open";
+    for early in &results[..2] {
+        assert!(
+            early.contains(both) && early.contains("`again: true`"),
+            "{early}"
+        );
+    }
+    let items = rig.journal.list(|list| list.items().len());
+    assert_eq!(items, 1, "it is said of the item that is open already");
+    assert_eq!(item(&rig, "i1").stage, Stage::Verified);
+    assert!(
+        ["src/a.rs", "src/b.rs"]
+            .iter()
+            .all(|name| rig.work.join(name).exists())
+    );
+    let twice = "your last change was not refused";
+    assert!(!results[3].contains(twice), "{}", results[3]);
+    assert!(results[4].contains(twice), "{}", results[4]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

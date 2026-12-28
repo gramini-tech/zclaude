@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::{Loop, Mind, beside, halted};
 use crate::native::command::{only_reads, parts};
 use crate::native::opinion::{command_of, is_check};
+use crate::native::tools::list::product::{is_due, is_settled_by};
 use crate::native::tools::{self, Tool as _, Touch};
 use crate::session::event::{Call, Fault, TurnEnd};
 use crate::session::log::LogError;
@@ -32,7 +33,10 @@ impl Loop {
         called: Vec<Call>,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
-        let called = self.ready_for(called).await?;
+        let mut called = self.ready_for(called).await?;
+        if is_due(&self.cx) {
+            called.sort_by_key(|call| !is_settled_by(call));
+        }
         let only_searches = called.iter().all(looks) && called.iter().any(is_search);
         mind.track.is_open = true;
         mind.track.has_changed = false;

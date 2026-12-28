@@ -37,6 +37,9 @@ fn before_product(act: &Act, root: &Path, cx: &Cx) -> Option<Held> {
     };
     let shown = crate::model::spelling::worded(path.strip_prefix(root).ok()?);
     let why = is_code(&shown).then(|| comes_first(cx))??;
+    let why = format!(
+        "{why}. This change is kept: `edit` with only `again: true` makes it, after that in the same reply"
+    );
     Some(Held {
         rule: PRODUCT,
         why,

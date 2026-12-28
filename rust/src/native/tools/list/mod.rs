@@ -129,7 +129,7 @@ fn all(cx: &Cx) -> Done {
 async fn changed(input: Input, cx: &Cx) -> Done {
     // What stands in this answer is no news before the next request.
     let before = cx.journal.list(Items::seq);
-    let (new, steps) = input.steps();
+    let (new, steps) = product::of_open(input, cx).steps();
     let mut said = add::all(new, cx).await;
     let steps = stream::iter(steps).then(|step| taken(step, cx));
     said.extend(steps.collect::<Vec<Said>>().await);
@@ -248,7 +248,7 @@ pub fn item_of(cx: &Cx, name: &str) -> Result<Item, String> {
             let first = has();
             first.filter(|_| has().is_none())
         };
-        let by_text = || list.items().iter().find(|item| item.text() == name);
+        let by_text = || list.items().iter().rev().find(|item| item.text() == name);
         let found = list.get(&name.into()).or_else(by_text);
         found.or_else(part).cloned().ok_or_else(|| {
             let open = list.at(now_ms()).open_lines();

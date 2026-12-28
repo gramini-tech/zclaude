@@ -74,6 +74,9 @@ The program, its folder, its variables, its services and its extension are calle
   journeys and the approach; for a small request that is one short text in the same reply. What builds waits for it by the same rules as for any other
   item, children are told what was settled, and a verdict against it holds the rest again. A question that changes nothing needs none of it.
   `disable = ["product"]` in `.cdeck/guard.toml` turns it off for a project.
+- A change of files that was refused is not written a second time: `edit` with only `again: true` makes it as it stood. Up to the first change,
+  Native had written between a fifth and two fifths of its text twice or three times, each time because product came after the change.
+  Product can now be put on the list and settled in one step, and counts first in its reply.
 - cdeck records the right time also where the machine's clock is wrong. When the daemon or a session starts, every hour, and after a sleep or a change of
   the clock, it asks public time servers how far the clock is off, and adds that to whatever it records, sends or compares. It never sets the clock. Two servers
   have to agree. Everything is kept in UTC; your own time zone is only for what you see. `cdeck router status` and the overview say how the clock
