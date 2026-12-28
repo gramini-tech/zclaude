@@ -40,20 +40,6 @@ fn commands(log: &Log, items: Vec<(Item, bool)>) -> Vec<(String, Option<bool>)> 
 }
 
 #[test]
-fn a_line_runs_a_check_where_its_end_is_that_of_the_check() {
-    assert!(runs("cargo test a", "cargo test a"));
-    assert!(runs("cd rust && cargo test a", "cargo test a"));
-    for other in [
-        "cargo test ab",
-        "cargo test a | tail",
-        "xcargo test a",
-        "cargo test a; true",
-    ] {
-        assert!(!runs(other, "cargo test a"), "{other}");
-    }
-}
-
-#[test]
 fn a_check_is_due_once_something_was_done_for_its_item_and_each_is_run_once() {
     let mut log = Log::new();
     let first = item(&mut log, "i1", checked("make a", Kind::Development));

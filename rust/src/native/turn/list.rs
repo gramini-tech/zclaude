@@ -6,11 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use self::begun::is_work;
-use self::checks::runs;
 use super::Loop;
 use super::beside::Ran;
 use crate::native::opinion::{command_of, squeezed};
 use crate::native::team::Brief;
+use crate::native::tools::list::ran::{passes, runs};
 use crate::session::event::{Author, Fault, RunEnd, TurnEnd};
 use crate::session::ids::ItemId;
 use crate::session::journal::Unlisted;
@@ -78,20 +78,23 @@ impl Loop {
             return Ok(());
         }
         self.begin_next(|next| ran.has_changed || is_work(next, &ran.call))?;
-        let command = command_of(&ran.call.name, &ran.call.input).map(squeezed);
-        let Some(key) = command.filter(|_| matches!(ran.how, RunEnd::Ok | RunEnd::Failed { .. }))
+        let line = command_of(&ran.call.name, &ran.call.input);
+        let Some(line) = line.filter(|_| matches!(ran.how, RunEnd::Ok | RunEnd::Failed { .. }))
         else {
             return Ok(());
         };
+        let is_ok = ran.how == RunEnd::Ok;
+        let key = squeezed(line);
+        let tells = |check: String| runs(&key, &check) || (is_ok && passes(line, &check));
         let shown: Vec<Item> = self.journal.list(|list| {
             let own = own_of(list);
-            let own = own.filter(|item| check_of(item).is_some_and(|check| runs(&key, &check)));
+            let own = own.filter(|item| check_of(item).is_some_and(tells));
             own.cloned().collect()
         });
         if shown.is_empty() {
             return Ok(());
         }
-        if ran.how == RunEnd::Ok {
+        if is_ok {
             self.is_shown(shown, &ran.call.id, key).await
         } else {
             self.is_undone(&shown, "its check fails after later changes")

@@ -3,10 +3,12 @@
 use super::evidence::{answered, read_after, shown_by, word};
 use super::input::Claim;
 use super::quote::said_after;
+use super::ran::last_run;
 use super::{LIMIT, Said, item_of, judged, line_of};
 use crate::native::crew;
+use crate::native::opinion::{Work, squeezed};
 use crate::native::tools::Cx;
-use crate::native::tools::shell::quietly;
+use crate::native::tools::shell::{Came, quietly};
 use crate::session::event::Level;
 use crate::session::ids::CallId;
 use crate::session::journal::{Proof, Unlisted};
@@ -51,17 +53,24 @@ async fn proof_of(item: &Item, evidence: Option<String>, cx: &Cx) -> Result<Proo
     }
 }
 
+/// The last run of a check, where it passed and nothing has changed since.
+fn passed(work: &Work<'_>, command: &str) -> Option<(CallId, Level)> {
+    let (step, _) = last_run(work, &squeezed(command)).filter(|(_, is_ok)| *is_ok)?;
+    shown_by(work, step.id.as_str()).ok()
+}
+
 /// The check of an item: its last run counts where nothing has changed since.
 async fn by_command(item: &Item, command: &str, cx: &Cx) -> Result<Proof, String> {
     let run = command.to_owned();
-    let seen = cx.blocking(move |cx| judged(cx, |work| shown_by(work, &run)));
-    let (evidence, level) = if let Ok(shown) = seen.await {
+    let seen = cx.blocking(move |cx| cx.past.with(cx, |work| passed(work, &run)));
+    let (evidence, level) = if let Ok(Some(shown)) = seen.await {
         shown
     } else {
-        let (is_ok, output) = quietly(command, LIMIT, cx).await;
-        if !is_ok {
+        let (came, output) = quietly(command, LIMIT, cx).await;
+        if came != Came::Passed {
+            let (words, advice) = came.words();
             return Err(format!(
-                "{} is not done: `{command}` does not succeed.\n{output}",
+                "{} is not done: `{command}` {words}. {advice}\n{output}",
                 item.id
             ));
         }

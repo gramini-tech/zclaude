@@ -9,6 +9,7 @@ use super::checks::Due;
 use super::{Track, written};
 use crate::native::facts;
 use crate::native::team::CHECKED;
+use crate::native::tools::shell::Came;
 use crate::session::event::Author;
 use crate::session::list::{Failure, Item, ListChange, Stage};
 use crate::session::log::LogError;
@@ -43,31 +44,39 @@ impl Loop {
         &mut self,
         track: &mut Track,
         one: &Due,
-        printed: String,
+        (came, printed): (Came, String),
     ) -> Result<bool, LogError> {
-        let is_broken = self.is_broken(one, &printed)?;
+        let is_broken = self.is_broken(one, came, &printed)?;
         // Whoever was started for one thing is judged by it, whether it has begun or not.
         let mut going = one.items.iter();
         let going =
             going.find(|item| item.stage == Stage::Going || (item.is_open() && item.by.is_some()));
         let goes_on = match going {
-            Some(item) => self.goes_on(track, item, &one.command, printed).await?,
+            Some(item) => {
+                self.goes_on(track, item, &one.command, (came, printed))
+                    .await?
+            }
             None => false,
         };
         Ok(is_broken || goes_on)
     }
 
     /// Whether what was verified is not done any more; the model is told.
-    fn is_broken(&self, one: &Due, printed: &str) -> Result<bool, LogError> {
+    fn is_broken(&self, one: &Due, came: Came, printed: &str) -> Result<bool, LogError> {
         let verified = one.items.iter();
         let verified = verified.filter(|item| item.stage == Stage::Verified);
         let undone: Vec<&str> = verified.map(|item| item.id.as_str()).collect();
         if undone.is_empty() {
             return Ok(false);
         }
-        self.is_undone(&one.items, "its check fails after later changes")?;
+        let why = match came {
+            Came::Unknown => "its check took too long after later changes",
+            _ => "its check fails after later changes",
+        };
+        self.is_undone(&one.items, why)?;
+        let (words, advice) = came.words();
         let text = format!(
-            "{} was done and is not any more: `{}` does not succeed since a later change. Find what broke it.",
+            "{} was done, and something has changed since: `{}` {words}. {advice}",
             undone.join(", "),
             one.command
         );
@@ -83,11 +92,17 @@ impl Loop {
         track: &mut Track,
         item: &Item,
         check: &str,
-        printed: String,
+        (came, printed): (Came, String),
     ) -> Result<bool, LogError> {
         let then = self.then(track, item).await?;
         let quoted = Some(printed.clone()).filter(|p| !p.is_empty() && then != Then::Rest);
-        self.checked(item, check, false, told(check, &item.id, then), quoted)?;
+        self.checked(
+            item,
+            check,
+            false,
+            told(check, &item.id, then, came),
+            quoted,
+        )?;
         match then {
             Then::Again => {}
             Then::Up(tier) => self.go_up(tier, item, check, &printed).await?,

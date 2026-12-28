@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::SetOnce;
 
-pub use self::quiet::quietly;
+pub use self::quiet::{Came, quietly};
 pub use self::shown::WHOLE;
 use self::shown::excerpt;
 use super::{Cx, Done, Tool, Touch};
@@ -581,6 +581,15 @@ mod tests {
         assert!(!text.contains("alone"), "{text}");
         let (_, text) = held(quietly("echo all", Duration::from_secs(5), &cx));
         assert!(!text.contains("alone"), "{text}");
+    }
+
+    #[test]
+    fn whether_a_command_that_was_stopped_for_its_time_passes_is_not_known() {
+        let (_dir, cx) = cx();
+        let came = |run: &str, ms: u64| held(quietly(run, Duration::from_millis(ms), &cx)).0;
+        assert_eq!(came("true", 5000), Came::Passed);
+        assert_eq!(came("exit 3", 5000), Came::Failed);
+        assert_eq!(came("sleep 20", 200), Came::Unknown);
     }
 
     #[test]

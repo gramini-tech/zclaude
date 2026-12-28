@@ -3,6 +3,7 @@
 use super::task::{brief, start};
 use super::*;
 use crate::model::kinds::Kind;
+use crate::session::list::Stage;
 
 fn shell(run: &str) -> (&'static str, Value) {
     ("shell", json!({ "run": run }))
@@ -101,6 +102,33 @@ async fn a_child_is_done_when_its_check_says_so() {
     let mut rig = Rig::born_for(&[], script, Some((&given, shown_by("cat src/ok"))));
     rig.say("Outcome: a").await;
     assert_eq!((checked(&rig), rig.requests().len()), (vec![false], 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_that_ran_into_a_pipe_is_not_run_again_and_a_search_that_found_nothing_did_not_pass()
+ {
+    let after = |run: &str| {
+        let ran = one(shell(run));
+        vec![write("src/a.txt", "a\n"), ran, Says::Words("Done.")]
+    };
+    let given = brief(&["src"], None);
+    let check = Some((&given, shown_by("./check.sh")));
+    let mut rig = Rig::born_for(&[], after("./check.sh | tail -3"), check);
+    script(&rig, "check.sh", "echo ran >> tmp/runs");
+    rig.say("Outcome: a").await;
+    let runs = std::fs::read_to_string(rig.work.join("tmp/runs")).unwrap();
+    assert_eq!((runs.lines().count(), rig.end()), (1, TurnEnd::Done));
+    let stage = |rig: &Rig| {
+        rig.journal
+            .list(|list| list.get(&"i1".into()).unwrap().stage)
+    };
+    assert_eq!(stage(&rig), Stage::Verified);
+    let search = "grep -c wanted src/a.txt";
+    let check = Some((&given, shown_by(search)));
+    let mut rig = Rig::born_for(&[], after(search), check);
+    rig.say("Outcome: a").await;
+    assert_eq!(checked(&rig), [false]);
+    assert_ne!(stage(&rig), Stage::Verified);
 }
 
 #[tokio::test(flavor = "multi_thread")]

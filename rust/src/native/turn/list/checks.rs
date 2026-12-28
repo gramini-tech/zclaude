@@ -11,10 +11,11 @@ use crate::native::opinion::{Shows, Work, is_scratch};
 use crate::native::team::CHECKED;
 use crate::native::tools::Cx;
 use crate::native::tools::list::LIMIT;
-use crate::native::tools::list::evidence::{changes_code, is_code, shown_by};
-use crate::native::tools::shell::quietly;
+use crate::native::tools::list::evidence::shown_by;
+use crate::native::tools::list::ran::{changed, last_run, passes};
+use crate::native::tools::shell::{Came, quietly};
 use crate::native::wake::now_ms;
-use crate::session::event::{Author, Body, Level, RunEnd};
+use crate::session::event::{Author, Body, Level};
 use crate::session::ids::CallId;
 use crate::session::journal::Proof;
 use crate::session::list::{How, Item, ListChange, Stage};
@@ -26,12 +27,6 @@ pub(super) struct Due {
     pub items: Vec<Item>,
     /// What came of it already, where nothing has changed since.
     known: Option<bool>,
-}
-
-/// Whether running `key` runs `check`, whose end is then that of the whole line.
-pub(super) fn runs(key: &str, check: &str) -> bool {
-    let before = key.strip_suffix(check);
-    before.is_some_and(|before| before.is_empty() || before.ends_with("&& "))
 }
 
 /// Whether something was changed for `item` since it was put on the list: a check that passed before
@@ -51,7 +46,7 @@ fn has_worked(work: &Work<'_>, item: &Item) -> bool {
 fn has_run(work: &Work<'_>, item: &Item, check: &str) -> bool {
     let mut steps = work.steps().iter().filter(|step| step.seq > item.added);
     steps.any(|step| {
-        let is_check = step.key().is_some_and(|key| runs(&key, check));
+        let is_check = step.command().is_some_and(|line| passes(line, check));
         !is_check && step.shows().is_some_and(acts)
     })
 }
@@ -63,15 +58,6 @@ pub(super) const fn acts(shows: Shows) -> bool {
 
 fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
-}
-
-/// The files of the program that were changed, each with when that was seen.
-fn changed<'a>(work: &'a Work<'_>) -> impl Iterator<Item = (u64, &'a str)> {
-    let edited = work.steps().iter();
-    let edited =
-        edited.flat_map(|step| changes_code(step).into_iter().map(|path| (step.seq, path)));
-    let rewritten = work.rewritten().filter(|(_, path)| is_code(path));
-    edited.chain(rewritten)
 }
 
 /// The last event that says that `item` is done: its check may have passed again since.
@@ -101,23 +87,6 @@ fn is_outdated(work: &Work<'_>, item: &Item) -> bool {
     between(shown, u64::MAX).any(|later| own.is_empty() || own.contains(later))
 }
 
-/// How `command` ended last, where nothing that a program is made of has changed since.
-fn known(work: &Work<'_>, command: &str) -> Option<bool> {
-    let steps = work.steps();
-    let at = steps
-        .iter()
-        .rposition(|step| step.key().is_some_and(|key| runs(&key, command)))?;
-    let step = steps.get(at)?;
-    if work.still_runs(step).is_some() || changed(work).any(|(seq, _)| seq > step.seq) {
-        return None;
-    }
-    match step.how {
-        RunEnd::Ok => Some(true),
-        RunEnd::Failed { .. } => Some(false),
-        _ => None,
-    }
-}
-
 /// The checks that are due among `items`, each once.
 fn due(work: &Work<'_>, items: Vec<(Item, bool)>) -> Vec<Due> {
     let mut all: Vec<Due> = Vec::new();
@@ -142,7 +111,7 @@ fn due(work: &Work<'_>, items: Vec<(Item, bool)>) -> Vec<Due> {
             one.items.push(item);
         } else {
             all.push(Due {
-                known: known(work, &command),
+                known: last_run(work, &command).map(|(_, is_ok)| is_ok),
                 command,
                 items: vec![item],
             });
@@ -170,7 +139,7 @@ impl Loop {
     ) -> Result<(), LogError> {
         let look = move |work: &Work<'_>| {
             let step = work.find(&key).and_then(|at| work.steps().get(at))?;
-            if work.still_runs(step).is_some() {
+            if work.still_runs(step).is_some() || !step.has_passed() {
                 return None;
             }
             let level = shown_by(work, &key).map_or(Level::Checked, |(_, level)| level);
@@ -236,14 +205,15 @@ impl Loop {
         let look = move |cx: &Cx| cx.past.with(cx, |work| due(work, items));
         let mut is_back = false;
         for one in self.cx.blocking(look).await? {
-            let (is_ok, printed) = match one.known {
-                Some(is_ok) => (is_ok, String::new()),
+            let (came, printed) = match one.known {
+                Some(true) => (Came::Passed, String::new()),
+                Some(false) => (Came::Failed, String::new()),
                 None => quietly(&one.command, LIMIT, &self.cx).await,
             };
             if self.cx.cancel.is_cancelled() {
                 return Ok(false);
             }
-            is_back |= self.is_judged(track, &one, is_ok, printed).await?;
+            is_back |= self.is_judged(track, &one, came, printed).await?;
         }
         Ok(is_back)
     }
@@ -253,11 +223,11 @@ impl Loop {
         &mut self,
         track: &mut Track,
         one: &Due,
-        is_ok: bool,
+        came: Came,
         printed: String,
     ) -> Result<bool, LogError> {
-        if !is_ok {
-            return self.has_failed(track, one, printed).await;
+        if came != Came::Passed {
+            return self.has_failed(track, one, (came, printed)).await;
         }
         for item in &one.items {
             self.checked(item, &one.command, true, String::new(), None)?;

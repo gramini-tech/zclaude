@@ -6,7 +6,7 @@ use super::Loop;
 use crate::native::cancel::Cancel;
 use crate::native::facts;
 use crate::native::goal::{self, Goal, KEY, LIMIT, Look, ROUND, ROUNDS};
-use crate::native::tools::shell::quietly;
+use crate::native::tools::shell::{Came, quietly};
 use crate::session::block::Block;
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
@@ -131,8 +131,11 @@ impl Loop {
             return Ok(goal::judge(self.drive.asker(), &request, cancel).await);
         }
         Ok(match quietly(&goal.until, LIMIT, &self.cx).await {
-            (true, _) => Look::Met,
-            (false, output) => Look::Missing(output),
+            (Came::Passed, _) => Look::Met,
+            (Came::Failed, output) => Look::Missing(output),
+            (Came::Unknown, _) => {
+                Look::Unknown(format!("`{}` {}", goal.until, Came::Unknown.words().0))
+            }
         })
     }
 }

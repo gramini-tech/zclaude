@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::cancel::Cancel;
 use super::facts;
 use super::tools::Cx;
-use super::tools::shell::quietly;
+use super::tools::shell::{Came, quietly};
 use crate::session::block::Block;
 use crate::session::event::{Author, Body, Later, TurnEnd, WakeResult};
 use crate::session::ids::ItemId;
@@ -163,7 +163,7 @@ impl Wakes {
         let spoken_to =
             async { while cx.journal.unanswered().is_empty() && grew.changed().await.is_ok() {} };
         tokio::select! {
-            done = quietly(command, CHECK, &cx) => done,
+            (came, printed) = quietly(command, CHECK, &cx) => (came == Came::Passed, printed),
             () = spoken_to => (false, String::new()),
         }
     }

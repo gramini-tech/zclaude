@@ -200,6 +200,17 @@ impl<'a> Step<'a> {
         self.command().map(squeezed)
     }
 
+    /// Whether its command ended with 0. A search that finds nothing does not fail as a call, and
+    /// what it was to show it did not.
+    #[must_use]
+    pub fn has_passed(&self) -> bool {
+        let exit = self.shown.iter().rev().find_map(|block| match block {
+            Block::Output { exit, .. } => *exit,
+            _ => None,
+        });
+        *self.how == RunEnd::Ok && exit.is_none_or(|exit| exit == 0)
+    }
+
     /// What its command is for.
     #[must_use]
     pub fn shows(&self) -> Option<Shows> {

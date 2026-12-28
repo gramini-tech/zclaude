@@ -6,6 +6,7 @@ use serde_json::json;
 use super::Loop;
 use super::list::Track;
 use crate::model::tiers::Tier;
+use crate::native::tools::shell::Came;
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
 use crate::session::list::Item;
@@ -38,9 +39,13 @@ fn after(failed: u32, up: Option<Tier>) -> Then {
 }
 
 /// What the model is told of it.
-pub(super) fn told(check: &str, item: &ItemId, then: Then) -> String {
+pub(super) fn told(check: &str, item: &ItemId, then: Then, came: Came) -> String {
     match then {
         Then::Rest => String::new(),
+        Then::Again | Then::Up(_) if came == Came::Unknown => {
+            let (words, advice) = came.words();
+            format!("The check of {item}, `{check}`, {words}. {advice}")
+        }
         Then::Again => format!(
             "The check of {item}, `{check}`, does not succeed, so it is not done. Find the cause and make it pass without changing what it checks, or `fail` it with what is in the way."
         ),

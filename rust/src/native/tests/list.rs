@@ -196,7 +196,7 @@ async fn what_a_later_change_breaks_is_found_before_the_end() {
     let undone = told(&rig, "undone");
     assert_eq!(undone.len(), 1, "{:#?}", rig.bodies());
     assert!(
-        undone[0].contains("i1 was done and is not any more"),
+        undone[0].contains("i1 was done, and something has changed since"),
         "{undone:?}"
     );
     assert_eq!(stage(&rig, "i1"), Stage::Verified);

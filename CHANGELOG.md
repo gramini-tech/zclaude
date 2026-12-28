@@ -24,6 +24,9 @@ The program, its folder, its variables, its services and its extension are calle
   points and was never named as unanswered.
 - Before a request of three points or more is done, Native is asked once which cases it allows that no check has tried, and to run them. Its own
   checks had tried the example alone: all passed, and what was built broke on the next input.
+- A check that Native ran into `| tail` or `| grep` and that passed is not run again before the turn ends. One that takes 18 minutes had been.
+- A check that is stopped at its 15 minutes is no longer called failed: Native is told that nobody knows whether it passes, and to make it faster.
+- `check; echo done` no longer shows that an item is done, and neither does a search as the check that finds nothing.
 - Research, exploration, planning and review are done with what was read and where, in words; they no longer need a command as evidence.
 - What waits for another item can no longer be put on hold for the same reason. The hold did not end with the wait, and a child gave its item back.
 - What a lead says of a child's item is answered with how the item stands after it, no longer as it stood before. The item of a stopped child that

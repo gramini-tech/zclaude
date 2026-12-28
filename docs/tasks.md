@@ -190,11 +190,14 @@ What the urgent item needs is urgent too. When it is verified or cancelled, all 
 
 | Its check       | Who verifies it                                                                    | Requests                  |
 | --------------- | ---------------------------------------------------------------------------------- | ------------------------- |
-| a command       | cdeck; the run that just passed counts if no code changed since                    | none                      |
+| a command       | cdeck; a run that passed counts if no code changed since, also one into a pipe     | none                      |
 | `answer`        | cdeck: there is a reply after the question                                         | none                      |
 | `look`          | for a lead's own item what it looked at; for a child's the lead, after its own look | part of one it makes anyway |
 | `reader`        | a child of kind `review` that did not do the work                                  | those of that child       |
 | `user`          | you; only this item waits for that                                                 | none                      |
+
+cdeck stops a check of its own after 15 minutes. Nobody knows then whether it passes, so the item is not verified, and the agent is told to make the
+check faster or to run it itself with more time.
 
 What it frees goes on by itself: the same agent takes it next, another child is told by cdeck, and the lead is woken only for an
 item of its own or one that nobody has.
