@@ -212,21 +212,53 @@ pub fn keep_local_auth(synced_value: &Value, local: Option<&Value>) -> Value {
     Value::Object(out)
 }
 
-/// An absolute path under the home directory as it travels: `${HOME}/...`; anything else as it is.
+/// An absolute path under the home directory as it travels: `${HOME}/...`, with `/` from Windows too;
+/// anything else as it is.
 #[must_use]
 pub fn tokenise_path(path: &str, home: &str) -> String {
-    match path.strip_prefix(home) {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{HOME_TOKEN}{rest}"),
+    let (given, base) = (forward(path, home), forward(home, home));
+    match given.strip_prefix(base.as_str()) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            // A command line that begins with a path keeps its arguments as they were written.
+            if rest.contains(char::is_whitespace) {
+                format!("{HOME_TOKEN}{}", &path[base.len()..])
+            } else {
+                format!("{HOME_TOKEN}{rest}")
+            }
+        }
         _ => path.to_owned(),
     }
 }
 
-/// A travelled path on this machine: `${HOME}` is this machine's home directory.
+/// A travelled path on this machine: `${HOME}` is its home directory, written with its own separator.
 #[must_use]
 pub fn expand_path(path: &str, home: &str) -> String {
     match path.strip_prefix(HOME_TOKEN) {
+        Some(rest) if is_windows(home) && !rest.contains(char::is_whitespace) => {
+            format!("{home}{}", rest.replace('/', "\\"))
+        }
         Some(rest) => format!("{home}{rest}"),
         None => path.to_owned(),
+    }
+}
+
+/// What a link points to, as it travels: a relative target from Windows with `/` as well.
+#[must_use]
+pub fn tokenise_link(target: &str, home: &str) -> String {
+    tokenise_path(&forward(target, home), home)
+}
+
+/// Whether a home directory is written the Windows way.
+fn is_windows(home: &str) -> bool {
+    home.contains('\\')
+}
+
+/// A path with `/` where the machine that it comes from writes `\`.
+fn forward(path: &str, home: &str) -> String {
+    if is_windows(home) {
+        path.replace('\\', "/")
+    } else {
+        path.to_owned()
     }
 }
 

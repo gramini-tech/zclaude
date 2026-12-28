@@ -27,6 +27,8 @@ The program, its folder, its variables, its services and its extension are calle
 - A check that Native ran into `| tail` or `| grep` and that passed is not run again before the turn ends. One that takes 18 minutes had been.
 - A check that is stopped at its 15 minutes is no longer called failed: Native is told that nobody knows whether it passes, and to make it faster.
 - `check; echo done` no longer shows that an item is done, and neither does a search as the check that finds nothing.
+- A link or a path under your home directory that was synced from Windows points to the same place on the other machines. It had arrived there
+  as `C:\Users\…`, so a skill that is linked from another folder was gone on every one of them.
 - Research, exploration, planning and review are done with what was read and where, in words; they no longer need a command as evidence.
 - What waits for another item can no longer be put on hold for the same reason. The hold did not end with the wait, and a child gave its item back.
 - What a lead says of a child's item is answered with how the item stands after it, no longer as it stood before. The item of a stopped child that

@@ -11,7 +11,7 @@ use super::manifest::{self, Entry};
 use super::paths::{
     CONFLICT_MARK, TREES, claude_dir, entry_name, expand_json, expand_path, expand_text, is_text,
     keep_local_auth, local_relative, mode_of, set_mode, settings_entries, settings_key, skipped,
-    strip_auth, synced, tokenise_json, tokenise_path, tokenise_text,
+    strip_auth, synced, tokenise_json, tokenise_link, tokenise_text,
 };
 use crate::sync::error::{Result, SyncError};
 
@@ -135,7 +135,7 @@ fn take_file(root: &Path, path: &Path, relative: &str, home: &str, out: &mut Sna
         match std::fs::read_link(path) {
             Ok(target) => {
                 let target = target.display().to_string();
-                let travelled = tokenise_path(&target, home);
+                let travelled = tokenise_link(&target, home);
                 out.entries.push((
                     entry,
                     Local {
