@@ -154,6 +154,19 @@ fn a_value_that_is_written_again_and_again_wants_a_name() {
 }
 
 #[test]
+fn what_stands_behind_a_go_field_cannot_have_a_name() {
+    let field = |behind: &str| format!("\tOwner string {behind}\n");
+    let two = |behind: &str| {
+        let one = field(behind);
+        format!("package a\n\ntype A struct {{\n{one}}}\n\ntype B struct {{\n\tID int\n{one}}}\n")
+    };
+    let tag = two("`json:\"ownerName\" gorm:\"column:owner_name;index\"`");
+    assert_eq!(kinds(&[change("a.go", "", &tag)], "", 2), NONE);
+    let text = "package a\n\nfunc A() error {\n\treturn wrap(\"failed to read the owner: %w\")\n}\n\nfunc B() error {\n\treturn wrap(\"failed to read the owner: %w\")\n}\n";
+    assert_eq!(kinds(&[change("a.go", "", text)], "", 2), ["a value again"]);
+}
+
+#[test]
 fn a_block_is_copied_when_it_stands_twice_and_moved_when_it_went_from_where_it_was() {
     use std::fmt::Write as _;
     let mut block = String::new();

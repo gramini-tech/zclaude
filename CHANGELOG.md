@@ -31,6 +31,8 @@ The program, its folder, its variables, its services and its extension are calle
   written 91,000 characters a run where a plain loop wrote 41,000: three times the tests, a list of what it did, and more prose.
 - The text for a strong model is cut to about 260 words, a little over half of what it was. Four versions of it, run on six benchmark tasks up to the first change,
   cost 11,200 tokens of thinking a run with two lines, 12,300 and 12,900 with either half of the earlier text, and 16,800 with all of it.
+- The tag behind a field of a Go struct is no longer called a value that wants a name. The language allows none there, and a benchmark run that did as
+  it was told moved the field into a type of its own, which broke whoever builds the struct.
 - Fewer refusals, which cost a reply each and 7% of the price of eleven benchmark runs. The check of an item may be the whole suite, since it runs
   when the item is done. A suite whose last run took under a minute may run again. A named package of a Go module is not every test there is. A commit
   that was held for something that may have its reason goes through when it is made again, as the message had always said.

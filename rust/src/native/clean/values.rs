@@ -74,6 +74,10 @@ fn is_taken_in(line: &Line) -> bool {
         || code.contains("require(")
 }
 
+/// What stands behind a field of a Go struct: `json:"id" gorm:"index"`. The language takes only the
+/// text itself there, so it cannot have a name, and sharing it would change the type.
+static TAG: LazyLock<Regex> = LazyLock::new(|| pattern(r#"^(?:\s*\w+:"[^"]*")+\s*$"#));
+
 /// A power of ten, such as 1000 or 100.0.
 fn is_round(number: &str) -> bool {
     let mut digits = number.chars().filter(char::is_ascii_digit);
@@ -120,7 +124,8 @@ fn written<'a>(file: &'a File<'_>) -> BTreeMap<&'a str, Vec<usize>> {
         .filter(|(_, line)| !is_taken_in(line) && !is_named(line));
     for (n, line) in lines {
         let long = line.values.iter().map(String::as_str);
-        let long = long.filter(|v| v.chars().count() >= LONG && !v.contains('\n'));
+        let long =
+            long.filter(|v| v.chars().count() >= LONG && !v.contains('\n') && !TAG.is_match(v));
         for value in long.chain(numbers(&line.code)) {
             let at = seen.entry(value).or_default();
             if at.last() != Some(&n) {
