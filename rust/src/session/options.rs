@@ -19,6 +19,8 @@ pub const MODE: &str = "mode";
 pub const WITHIN: &str = "within";
 /// The tier that finishes a request once a test has run on what was changed.
 pub const FINISH: &str = "finish";
+/// How hard that one thinks. Models do not mean the same by a word for it.
+pub const FINISH_EFFORT: &str = "finish_effort";
 /// Before the name of a setting: the request to a program, and what the log says of its refusal.
 pub const SET: &str = "set.";
 
@@ -107,15 +109,30 @@ pub fn within() -> Field {
     }
 }
 
-/// Who finishes, for a harness that can hand a request over.
+/// Who finishes, and how hard that one thinks, for a harness that can hand a request over.
 #[must_use]
-pub fn finish() -> Field {
-    let mut field = fields().swap_remove(0);
-    FINISH.clone_into(&mut field.key);
-    "Model that finishes".clone_into(&mut field.label);
-    "A weaker model than the one that begins. It takes over once a test has run on what was changed, and gives the work back when a test still fails after three repairs or the end falls short."
-        .clone_into(&mut field.help);
-    field
+pub fn finisher() -> [Field; 2] {
+    let mut all = fields();
+    let mut like = |at: usize, key: &str, label: &str, help: &str| Field {
+        key: key.to_owned(),
+        label: label.to_owned(),
+        help: help.to_owned(),
+        ..all.remove(at)
+    };
+    [
+        like(
+            0,
+            FINISH,
+            "Model that finishes",
+            "A weaker model than the one that begins. It takes over once a test has run on what was changed, and gives the work back when a test still fails after three repairs or the end falls short.",
+        ),
+        like(
+            0,
+            FINISH_EFFORT,
+            "Effort of the model that finishes",
+            "How hard that model thinks. Left out, it thinks as hard as the one that begins.",
+        ),
+    ]
 }
 
 /// Whether `values` can be set where `offered` is all there is; the error says what is wrong. One
@@ -170,18 +187,20 @@ pub struct Chosen {
     pub effort: Option<String>,
     pub mode: Option<String>,
     pub finish: Option<String>,
+    pub finish_effort: Option<String>,
     pub within: Option<Limit>,
     /// What each was before it was set last: a harness that refuses goes on with that.
     before: BTreeMap<&'static str, Option<String>>,
 }
 
 impl Chosen {
-    fn all(&mut self) -> [(&'static str, &mut Option<String>); 4] {
+    fn all(&mut self) -> [(&'static str, &mut Option<String>); 5] {
         [
             (TIER, &mut self.tier),
             (EFFORT, &mut self.effort),
             (MODE, &mut self.mode),
             (FINISH, &mut self.finish),
+            (FINISH_EFFORT, &mut self.finish_effort),
         ]
     }
 }
@@ -195,6 +214,7 @@ impl Chosen {
             (EFFORT, &self.effort),
             (MODE, &self.mode),
             (FINISH, &self.finish),
+            (FINISH_EFFORT, &self.finish_effort),
         ];
         for field in &mut fields {
             if let Some((_, Some(word))) = set.iter().find(|(key, _)| field.key == **key) {

@@ -9,9 +9,12 @@ impl Loop {
     /// person's settings have it.
     pub(super) fn wish(&self) -> Wish {
         let settings = &self.boot.settings;
+        let finisher = self.hand.tier();
+        let own = finisher.and(self.chosen.finish_effort.clone());
         Wish {
-            tier: self.hand.tier().unwrap_or_else(|| self.tier()).to_owned(),
-            effort: (self.chosen.effort.clone())
+            tier: finisher.unwrap_or_else(|| self.tier()).to_owned(),
+            effort: own
+                .or_else(|| self.chosen.effort.clone())
                 .or_else(|| settings.effort().as_ref().map(ToString::to_string)),
         }
     }

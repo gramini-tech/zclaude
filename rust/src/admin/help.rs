@@ -113,6 +113,7 @@ const RUN: &str = r#"Give a prompt to a session of its own
       --mode M                  how much it may do unasked: plan, ask, edits, auto or bypass
       --finish T                a weaker model that takes over once a test has run on what was
                                   changed. It gives the work back when repairs do not help
+      --finish-effort E         how hard that one thinks; without it, as hard as the first
       --within T                how long it may take: 90m, 8h. It is told how much is left, and
                                   leaves what works before the end
       --json                    every event of the session as a line of JSON

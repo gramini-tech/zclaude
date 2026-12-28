@@ -160,7 +160,10 @@ pub fn status(at: &At, _: &str) -> Shown {
         ("machine", opened.machine.clone()),
     ];
     if let Some(tier) = chosen.finish {
-        rows.push(("finished by", tier));
+        let effort = chosen
+            .finish_effort
+            .map(|effort| format!(", {effort} effort"));
+        rows.push(("finished by", tier + &effort.unwrap_or_default()));
     }
     if let Some(image) = &opened.image {
         rows.push(("container", image.clone()));

@@ -507,12 +507,15 @@ With `finish` set to a weaker tier, the model that the session is set to begins 
 first test that runs on what was changed, passed or not, the weaker one goes on in the same conversation. The first one takes the work back when a test
 still fails after three repairs or when the turn would end short of something, and keeps it to the end of the request. The next message begins with the first model again.
 
+`finish_effort` says how hard the weaker one thinks; without it, as hard as the first. A word for effort does not mean the same on two models: one that is
+weaker often needs a higher one for the same care.
+
 Nothing is set by default. The switch reads the whole conversation once at the other model's price for a new cache, so it pays only where much is left to
 do after the first test: in 60 recorded benchmark runs that was 60% of the money, and half of the code. A child has no `finish`: which model works on it is its lead's and the router's choice.
 
 ## `cdeck run`
 
-`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--finish T] [--within T] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
+`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--finish T] [--finish-effort E] [--within T] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
 events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
 and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it

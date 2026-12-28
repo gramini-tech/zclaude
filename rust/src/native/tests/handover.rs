@@ -66,6 +66,27 @@ async fn a_weaker_model_finishes_and_each_message_begins_with_the_first() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn whoever_finishes_thinks_as_hard_as_it_is_set_to_and_nobody_else_does() {
+    for (own, expected) in [
+        (Some("high"), ["low", "low", "high"]),
+        (None, ["low", "low", "low"]),
+    ] {
+        let script = vec![edit("one\n"), check("good"), Says::Words("Done.")];
+        let mut rig = rig(script, "T3");
+        let own = own.map(|effort| ("finish_effort", json!(effort)));
+        let set: Vec<_> = [("effort", json!("low"))].into_iter().chain(own).collect();
+        rig.set(&set);
+        rig.say("change it").await;
+        let requests = rig.requests();
+        let efforts = requests.iter().map(|body| {
+            let request: Value = serde_json::from_str(body).unwrap();
+            request["output_config"]["effort"].clone()
+        });
+        assert_eq!(efforts.take(3).collect::<Vec<_>>(), expected);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_a_weaker_model_finishes() {
     for finish in ["T1", "T2"] {
         let script = vec![edit("one\n"), check("good"), Says::Words("Done.")];

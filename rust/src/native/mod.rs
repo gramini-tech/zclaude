@@ -108,7 +108,8 @@ impl Harness for Native {
 
     fn options(&self, _: Place) -> Vec<Field> {
         let mut all = options::fields();
-        all.extend([options::within(), options::finish()]);
+        all.push(options::within());
+        all.extend(options::finisher());
         all
     }
 

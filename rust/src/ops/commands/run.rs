@@ -17,7 +17,7 @@ use crate::session::ask::{Ask, Stops};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Fault, Part, RunEnd, TurnEnd};
 use crate::session::ids::{AskId, ItemId};
-use crate::session::options::{EFFORT, FINISH, MODE, TIER, WITHIN};
+use crate::session::options::{EFFORT, FINISH, FINISH_EFFORT, MODE, TIER, WITHIN};
 use crate::session::reading::{Glance, Reading as _};
 use crate::session::talk::Talk;
 
@@ -44,6 +44,7 @@ struct Asked {
     mode: Option<String>,
     /// The tier that finishes.
     finish: Option<String>,
+    finish_effort: Option<String>,
     /// The minutes it may take.
     within: Option<u32>,
     profile: Option<String>,
@@ -200,6 +201,7 @@ impl Asked {
             "--effort" => &mut self.effort,
             "--mode" => &mut self.mode,
             "--finish" => &mut self.finish,
+            "--finish-effort" => &mut self.finish_effort,
             "--profile" => &mut self.profile,
             "--resume" => &mut self.resume,
             "--in" => &mut self.image,
@@ -217,6 +219,7 @@ impl Asked {
             (EFFORT, json!(self.effort)),
             (MODE, json!(self.mode)),
             (FINISH, json!(self.finish)),
+            (FINISH_EFFORT, json!(self.finish_effort)),
             (WITHIN, json!(self.within)),
         ];
         let given = all.into_iter().filter(|(_, value)| !value.is_null());
