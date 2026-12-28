@@ -43,9 +43,10 @@ The program, its folder, its variables, its services and its extension are calle
 - Fewer refusals, which cost a reply each and 7% of the price of eleven benchmark runs. The check of an item may be the whole suite, since it runs
   when the item is done. A suite whose last run took under a minute may run again. A named package of a Go module is not every test there is. A commit
   that was held for something that may have its reason goes through when it is made again, as the message had always said.
-- Native decides and judges at high effort and writes at medium, in one conversation, in a session at T1 or T2 where neither you nor your settings say
-  how hard to think. `--writer-effort E` sets how hard it thinks while it writes, `--writer T` lets a weaker model do the writing. After three repairs that
-  leave a test failing the first one goes on. A child that plans, reviews, analyses or settles what is wanted thinks at high where its lead names no effort.
+- Native thinks at high effort at T1 and T2 where neither you nor your settings say how hard. It had been the provider's default, which is medium for the newest
+  Opus. A child that plans, reviews, analyses or settles what is wanted thinks at high where its lead names no effort.
+- A child that codes starts on the same class of model as its lead (T2) at medium effort. It had started at T3, which at the effort that it needs costs, by
+  published figures, as much as the stronger one at low and does no better. A starting model that you set for a kind stays.
 - Native puts new behaviour where today's callers already call it, and its tests into the project's test file for that code. Two benchmark runs had failed
   only because a new test file of theirs used the same names as the grader's, and others because they wrote a new class beside the one in use.
 - Two scripts of the same name in two folders are two checks. `b/test.sh` was not run where `a/test.sh` had just passed.

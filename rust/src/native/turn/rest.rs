@@ -180,7 +180,7 @@ impl Loop {
     }
 
     /// Whether something is still to come for this turn.
-    pub(super) fn waits(&self) -> bool {
+    fn waits(&self) -> bool {
         let is_waiting = |list: &List| list.at(wake::now_ms()).waits();
         !self.journal.children_at_work().is_empty() || self.journal.list(is_waiting)
     }

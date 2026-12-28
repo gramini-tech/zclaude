@@ -47,7 +47,7 @@ impl Loop {
         let (boot, cx) = (Arc::clone(&self.boot), self.cx.clone());
         let (served, ran) = (self.served.clone(), std::mem::take(&mut self.ran));
         let (used, within) = (self.used(), self.chosen.within);
-        let (guide, has_writer) = (self.guide(), self.writer().is_some());
+        let guide = self.guide();
         let told = self.window.told().clone();
         let of = Arc::clone(&boot);
         let now = cx.blocking(move |cx| reread(&of, cx)).await;
@@ -57,7 +57,6 @@ impl Loop {
                 boot: &boot,
                 cx: &cx,
                 guide,
-                has_writer,
                 served: served.as_ref(),
                 used,
                 within,

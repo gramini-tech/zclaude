@@ -24,7 +24,6 @@ use crate::session::list::{Added, How, ListChange};
 use crate::session::log::{self, Writer};
 
 mod commands;
-mod handover;
 mod held;
 mod later;
 mod list;
@@ -35,6 +34,7 @@ mod product;
 mod question;
 mod seen;
 mod stall;
+mod strong;
 mod task;
 
 /// What only a request that checks a final message holds.
@@ -183,8 +183,8 @@ fn replied(request: &Seen, script: &Script, checks: &Script) -> Answer {
     stream(&next.unwrap_or(Says::Words("done")))
 }
 
-/// Most tests are about something else than who writes, too: at medium effort nobody else does.
-fn decides_and_writes_at_once(dir: &Path) {
+/// Most tests are about something else than how hard is thought.
+fn thinks_at_medium(dir: &Path) {
     let settings = dir.join("claude/settings.json");
     if !settings.exists() {
         std::fs::create_dir_all(dir.join("claude")).unwrap();
@@ -229,7 +229,7 @@ impl Rig {
         let kept = boot::Places::of(&work, &home, &Env::default()).kept();
         std::fs::create_dir_all(&kept).unwrap();
         std::fs::write(kept.join("guard.toml"), "disable = [\"product\"]\n").unwrap();
-        decides_and_writes_at_once(dir.path());
+        thinks_at_medium(dir.path());
         logged(&home, &work, brief);
         let script = Mutex::new(VecDeque::from(script));
         let checks: Arc<Mutex<VecDeque<Says>>> = Arc::default();

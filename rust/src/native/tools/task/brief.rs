@@ -220,7 +220,7 @@ mod tests {
     use crate::model::effort::Effort;
 
     #[test]
-    fn a_child_that_judges_thinks_hard_unless_its_lead_says_how_hard() {
+    fn a_child_thinks_as_hard_as_its_kind_wants_unless_its_lead_says_how_hard() {
         let given = json!({ "outcome": "a", "evidence": "b", "brief": "c", "paths": [] });
         let quiet: Child = serde_json::from_value(given.clone()).unwrap();
         let mut named = given;
@@ -231,7 +231,8 @@ mod tests {
             assert_eq!(effort(&quiet, kind), Some(Effort::High), "{kind}");
             assert_eq!(effort(&named, kind), Some(Effort::Low), "{kind}");
         }
-        assert_eq!(effort(&quiet, Kind::Development), None);
+        assert_eq!(effort(&quiet, Kind::Development), Some(Effort::Medium));
+        assert_eq!(effort(&quiet, Kind::Research), None);
         let of_item = Added {
             effort: Some(Effort::Medium),
             ..Added::default()

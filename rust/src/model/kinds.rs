@@ -16,15 +16,20 @@ pub struct Row {
     pub is_for: &'static str,
     pub role: Role,
     pub starts_at: Tier,
+    /// How hard it is thought about where nobody says; without one, as the model does by itself.
+    pub thinks: Option<Effort>,
     pub changes_files: bool,
     /// What shows that it is done; told when an item of the kind starts.
     pub shown_by: &'static str,
 }
 
+/// Whose account does it, on which model, and how hard that one thinks.
+type By = (Role, Tier, Option<Effort>);
+
 const fn row(
     word: &'static str,
     is_for: &'static str,
-    (role, starts_at): (Role, Tier),
+    (role, starts_at, thinks): By,
     changes_files: bool,
     shown_by: &'static str,
 ) -> Row {
@@ -33,13 +38,18 @@ const fn row(
         is_for,
         role,
         starts_at,
+        thinks,
         changes_files,
         shown_by,
     }
 }
 
-const CODING: (Role, Tier) = (Role::Coding, Tier::T3);
-const READING: (Role, Tier) = (Role::Researcher, Tier::T3);
+const CODING: By = (Role::Coding, Tier::T2, Some(Effort::Medium));
+const READING: By = (Role::Researcher, Tier::T3, None);
+/// What others build on, or rely on as the verdict.
+const fn judging(role: Role) -> By {
+    (role, Tier::T2, Some(Effort::High))
+}
 
 /// The kinds, each with its row: the enum, the list of all and what is known of one are made of this.
 macro_rules! kinds {
@@ -81,14 +91,14 @@ kinds! {
     Product: row(
         "product",
         "what a new problem is about, before anything is built",
-        (Role::Master, Tier::T2),
+        judging(Role::Master),
         true,
         "outcome, scope, success, stories, journeys and approach in its `evidence`, each from the request or from what was looked up",
     ),
     Planning: row(
         "planning",
         "what to do, and in which order",
-        (Role::Master, Tier::T2),
+        judging(Role::Master),
         false,
         "its steps are items on the list, each with its kind, its check and what it needs",
     ),
@@ -130,21 +140,21 @@ kinds! {
     Review: row(
         "review",
         "a judgement of what somebody made",
-        (Role::Coding, Tier::T2),
+        judging(Role::Coding),
         false,
         "each finding with its place and a quote; never by whoever made it",
     ),
     Documentation: row(
         "documentation",
         "how something works, for those who use or build it",
-        (Role::Documentation, Tier::T4),
+        (Role::Documentation, Tier::T4, None),
         true,
         "the commands and names in it exist, and it reads like a person wrote it",
     ),
     Marketing: row(
         "marketing",
         "whatever customers read or get, in any language: copy, messages, emails, and how those look",
-        (Role::Documentation, Tier::T3),
+        (Role::Documentation, Tier::T3, None),
         true,
         "each claim with what proves it, and the thing as its reader gets it, in each language, with no placeholder left open",
     ),
@@ -158,7 +168,7 @@ kinds! {
     Analysis: row(
         "analysis",
         "what measurements mean: product metrics, usage, profiles, speed, latency, quality",
-        (Role::Researcher, Tier::T2),
+        judging(Role::Researcher),
         true,
         "the query or sum behind each figure, what it counts and from when, and the main one reached by a second way",
     ),
@@ -206,14 +216,9 @@ impl Kind {
         self.row().starts_at
     }
 
-    /// How hard it is thought about where nobody says: what others build on, or rely on as the
-    /// verdict, more than the rest.
     #[must_use]
     pub const fn thinks(self) -> Option<Effort> {
-        match self.starts_at() {
-            Tier::T1 | Tier::T2 => Some(Effort::High),
-            _ => None,
-        }
+        self.row().thinks
     }
 
     #[must_use]

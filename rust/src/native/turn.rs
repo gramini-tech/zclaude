@@ -61,7 +61,6 @@ mod beside;
 mod climb;
 mod end;
 mod goal;
-mod handover;
 mod list;
 mod news;
 mod plan;
@@ -72,8 +71,6 @@ mod run;
 mod short;
 mod still;
 mod wish;
-
-use handover::Hand;
 
 /// What a reply says that leaves something for later.
 const PROMISES: [&str; 9] = [
@@ -130,8 +127,6 @@ pub struct Loop {
     has_begun: bool,
     /// A prompt that a hook refused, by its event: it is taken back once the turn has ended.
     refused: Option<u64>,
-    /// Who has the request at hand.
-    hand: Hand,
 }
 
 /// What the loop keeps in mind during one turn.
@@ -177,7 +172,6 @@ impl Loop {
             ran: false,
             has_begun: false,
             refused: None,
-            hand: Hand::default(),
         })
     }
 

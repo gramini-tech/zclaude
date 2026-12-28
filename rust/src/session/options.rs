@@ -17,10 +17,6 @@ pub const EFFORT: &str = "effort";
 pub const MODE: &str = "mode";
 /// The minutes that the work asked for may take, from when it is set to the end of the turn.
 pub const WITHIN: &str = "within";
-/// The tier that writes what the session's own has decided.
-pub const WRITER: &str = "writer";
-/// How hard is thought while it is written. Models do not mean the same by a word for it.
-pub const WRITER_EFFORT: &str = "writer_effort";
 /// Before the name of a setting: the request to a program, and what the log says of its refusal.
 pub const SET: &str = "set.";
 
@@ -109,32 +105,6 @@ pub fn within() -> Field {
     }
 }
 
-/// Who writes what the first one has decided, and how hard that one thinks, for a harness that can part the two.
-#[must_use]
-pub fn writer() -> [Field; 2] {
-    let mut all = fields();
-    let mut like = |at: usize, key: &str, label: &str, help: &str| Field {
-        key: key.to_owned(),
-        label: label.to_owned(),
-        help: help.to_owned(),
-        ..all.remove(at)
-    };
-    [
-        like(
-            0,
-            WRITER,
-            "Model that writes",
-            "It writes what the session's model has decided, which then judges all of it. Left out, that is the same model.",
-        ),
-        like(
-            0,
-            WRITER_EFFORT,
-            "Effort while it writes",
-            "How hard the writing is thought about. Left out, medium for the same model. What is wanted, how it is built and whether it is right are thought about as hard as `effort` says.",
-        ),
-    ]
-}
-
 /// Whether `values` can be set where `offered` is all there is; the error says what is wrong. One
 /// that offers nothing beforehand is asked when it runs.
 pub fn check(offered: &[Field], values: &BTreeMap<String, Value>) -> Result<(), String> {
@@ -186,21 +156,17 @@ pub struct Chosen {
     pub tier: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
-    pub writer: Option<String>,
-    pub writer_effort: Option<String>,
     pub within: Option<Limit>,
     /// What each was before it was set last: a harness that refuses goes on with that.
     before: BTreeMap<&'static str, Option<String>>,
 }
 
 impl Chosen {
-    fn all(&mut self) -> [(&'static str, &mut Option<String>); 5] {
+    fn all(&mut self) -> [(&'static str, &mut Option<String>); 3] {
         [
             (TIER, &mut self.tier),
             (EFFORT, &mut self.effort),
             (MODE, &mut self.mode),
-            (WRITER, &mut self.writer),
-            (WRITER_EFFORT, &mut self.writer_effort),
         ]
     }
 }
@@ -213,8 +179,6 @@ impl Chosen {
             (TIER, &self.tier),
             (EFFORT, &self.effort),
             (MODE, &self.mode),
-            (WRITER, &self.writer),
-            (WRITER_EFFORT, &self.writer_effort),
         ];
         for field in &mut fields {
             if let Some((_, Some(word))) = set.iter().find(|(key, _)| field.key == **key) {

@@ -49,8 +49,6 @@ pub struct Here<'a> {
     pub used: Option<u64>,
     /// How long the request may take.
     pub within: Option<Limit>,
-    /// Whether what is decided is written with less thought.
-    pub has_writer: bool,
     /// Whether the model itself ran something since facts were last read.
     pub ran: bool,
     /// The sources as they are now.
@@ -735,7 +733,6 @@ mod tests {
                 boot: &self.boot,
                 cx: &self.cx,
                 guide: Guide::Full,
-                has_writer: false,
                 served: None,
                 used: self.used,
                 within: None,

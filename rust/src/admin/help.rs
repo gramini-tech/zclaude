@@ -110,11 +110,8 @@ const RUN: &str = r#"Give a prompt to a session of its own
       --tier T                  how strong a model it works with (T1 to T5; default T2)
       --effort E                how hard it thinks: low, medium, high, xhigh or max. Without it, the
                                   `effortLevel` of your Claude Code settings; without that, native
-                                  thinks high at T1 and T2 about what to build and whether it is right
+                                  thinks high at T1 and T2
       --mode M                  how much it may do unasked: plan, ask, edits, auto or bypass
-      --writer-effort E         how hard native thinks while it writes what it has decided; without
-                                  it, medium. As much as --effort: no difference is made
-      --writer T                a weaker model that does the writing
       --within T                how long it may take: 90m, 8h. It is told how much is left, and
                                   leaves what works before the end
       --json                    every event of the session as a line of JSON

@@ -722,6 +722,8 @@ fn the_page_about_the_list_says_what_the_code_does() {
             row.is_for.to_owned(),
             row.role.to_string(),
             row.starts_at.to_string(),
+            row.thinks
+                .map_or_else(String::new, |effort| effort.to_string()),
             yes(row.changes_files),
             yes(kind.waits_for_product()),
             yes(kind.is_run_again()),

@@ -87,7 +87,7 @@ format number.
 | `woke`     | `later`, `late_ms`, `result`                                                                                                | `nothing`, `progress`, `done`, `blocked`, `needs_you` or `dropped` (called off)                                                                                                                                                                         |
 | `rewound`  | `to`, `touched?`, `left?`                                                                                                   | go on from just before event `to`; `touched` were put back, `left` names what was not, with the reason                                                                                                                                                  |
 | `told`     | `key`, `value`, `text`, `quoted?`                                                                                           | a fact the model was told. `quoted` is somebody else's text and is data only. A fired rule's `key` starts with `rule.`                                                                                                                                  |
-| `set`      | `values` (an object)                                                                                                        | options set; Native and Claude Code take `tier` (T1 to T5), `effort` (`low`, `medium`, `high`, `xhigh`, `max`) and `mode` (`plan`, `ask`, `edits`, `auto`, `bypass`); Native alone `within` (minutes), `writer` (a tier) and `writer_effort`. What the harness refuses is told as `set.<option>`, and what was set before holds |
+| `set`      | `values` (an object)                                                                                                        | options set; Native and Claude Code take `tier` (T1 to T5), `effort` (`low`, `medium`, `high`, `xhigh`, `max`) and `mode` (`plan`, `ask`, `edits`, `auto`, `bypass`); Native alone `within` (minutes). What the harness refuses is told as `set.<option>`, and what was set before holds |
 | `ended`    | `said` (ids), `how`                                                                                                         | a turn ended; `said` are the items it answered                                                                                                                                                                                                          |
 | `closed`   | none                                                                                                                        | the session is over                                                                                                                                                                                                                                     |
 
@@ -122,7 +122,7 @@ that fired: its `value` is `{"wants":"change"|"leave","at":[paths]}`, and `cdeck
 `stage.<skill>` has the phases of a playbook that are done; the last one for a skill says where it stands. `area.<name>` is a rule file, or a rule of the project by
 its path, that was told because its subject came up, with the `value` `"left out"` where this window goes without it;
 `untold.<path>`, right after `window`, names a rule that this window goes without. `handed` is what an earlier
-session left, told once a window, and `kept` what a turn left outside git. `writer` is who writes what was decided (`{"tier","effort"}`), or `false` once the first one has the request back, and `judge` the word to it to look at the whole. `goal` is what the person set with
+session left, told once a window, and `kept` what a turn left outside git. `goal` is what the person set with
 `/goal` (`{"off":true}` once it is met, given up or cleared), `goal.round` a look at it that sent the model back to work, and
 `forked` the session that this one is a copy of. Of the list, `list` is the news that the model had not heard, `list.shown` how far it has seen each item, `hand` what the
 item that begins is held to, `late` that its time is over, `status` that nobody has said for a while how far it is, `question` the word about `ask` beside the first reply that only searched, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
@@ -504,29 +504,19 @@ two lines of text, 12,300 and 12,900 with one half or the other of the earlier t
 else has given it or it was tried before. The checks, the gates, the rules of the project and "product goes first" are the same for all. A window keeps the
 text that it was opened with.
 
-## To decide, to write and to judge
+## How hard Native thinks
 
-A wrong thought about what is built, or a wrong verdict on it, costs the whole outcome; to write what is settled takes less. So a session at T1 or T2 has
-three stretches in each request:
+At `effort`, if you have set it; else at the `effortLevel` of your Claude Code settings; else, at T1 and T2, at high from the first request to the last. A wrong thought about
+what is built, or a wrong verdict on it, costs the whole outcome. A weaker model thinks as it does by itself. What holds for a child is in [tasks.md](tasks.md).
 
-| Stretch | Begins with                                                                                                                        | Thinks at                                                          |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| decide  | what you say                                                                                                                       | `effort`; else the `effortLevel` of your settings; else high       |
-| write   | the product item is settled, or the first change where none is due                                                                 | `writer_effort`; else medium                                       |
-| judge   | whoever wrote would end the turn with nothing to wait for, or a test still fails after three repairs of what was changed           | as in the first                                                    |
-
-It is one conversation throughout. A request that changes nothing is answered in the first stretch, and in plan mode nothing is handed on. The judge is asked to hold the
-whole diff against each sentence of the request, and ends the request itself; your next message begins with the first stretch.
-
-With `writer` set to a weaker tier, that model writes, by itself as hard as the first one thinks. Such a switch stores the whole conversation anew at the other model's price, and on twelve
-benchmark tasks it cost more than it saved. A change of effort alone kept what was stored: on the Opus of December 2026 each one wrote about 23 tokens and read the other 23,000.
-
-There is no split where the writer would not be the lesser of the two: with `effort` or your settings at medium or low the same model does all of it as before. A child has none either,
-since what it does was decided by its lead; which model it is and how hard it thinks is said in [tasks.md](tasks.md).
+Nobody else writes what the first model has decided. Three ways of that were measured on benchmark tasks and taken out again: a weaker model from the first test on (11 of 19 tasks
+passed, where the strong one alone passed 20 of 24), a weaker model that writes while the strong one judges (no more passes, 37% dearer than the strong one at low effort), and
+the same model at medium effort while it writes (12 tasks for 33 USD, high throughout 32 USD, no difference in passes). Most of the thought comes before the first change, and
+whoever takes over again has what was written meanwhile stored anew. That is dear on a small task and earns itself back only on a large one.
 
 ## `cdeck run`
 
-`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--writer T] [--writer-effort E] [--within T] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
+`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
 events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
 and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it

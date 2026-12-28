@@ -154,7 +154,7 @@ pub fn status(at: &At, _: &str) -> Shown {
             "effort",
             or(
                 chosen.effort,
-                "as the settings have it, else as the work asks",
+                "as the settings have it, else high at T1 and T2",
             ),
         ),
         ("mode", at.cx.gate.mode().word().to_owned()),
@@ -165,16 +165,6 @@ pub fn status(at: &At, _: &str) -> Shown {
         ("folder", opened.cwd.display().to_string()),
         ("machine", opened.machine.clone()),
     ];
-    let own = [
-        chosen.writer,
-        chosen
-            .writer_effort
-            .map(|effort| format!("{effort} effort")),
-    ];
-    let own: Vec<String> = own.into_iter().flatten().collect();
-    if !own.is_empty() {
-        rows.push(("written with", own.join(", ")));
-    }
     if let Some(image) = &opened.image {
         rows.push(("container", image.clone()));
     }

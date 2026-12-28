@@ -17,7 +17,7 @@ use crate::session::ask::{Ask, Stops};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Fault, Part, RunEnd, TurnEnd};
 use crate::session::ids::{AskId, ItemId};
-use crate::session::options::{EFFORT, MODE, TIER, WITHIN, WRITER, WRITER_EFFORT};
+use crate::session::options::{EFFORT, MODE, TIER, WITHIN};
 use crate::session::reading::{Glance, Reading as _};
 use crate::session::talk::Talk;
 
@@ -43,8 +43,6 @@ struct Asked {
     effort: Option<String>,
     mode: Option<String>,
     /// The tier that finishes.
-    writer: Option<String>,
-    writer_effort: Option<String>,
     /// The minutes it may take.
     within: Option<u32>,
     profile: Option<String>,
@@ -200,8 +198,6 @@ impl Asked {
             "--tier" => &mut self.tier,
             "--effort" => &mut self.effort,
             "--mode" => &mut self.mode,
-            "--writer" => &mut self.writer,
-            "--writer-effort" => &mut self.writer_effort,
             "--profile" => &mut self.profile,
             "--resume" => &mut self.resume,
             "--in" => &mut self.image,
@@ -218,8 +214,6 @@ impl Asked {
         let all = [
             (EFFORT, json!(self.effort)),
             (MODE, json!(self.mode)),
-            (WRITER, json!(self.writer)),
-            (WRITER_EFFORT, json!(self.writer_effort)),
             (WITHIN, json!(self.within)),
         ];
         let given = all.into_iter().filter(|(_, value)| !value.is_null());
@@ -461,7 +455,6 @@ mod tests {
             "--effort=low",
             "--mode",
             "plan",
-            "--writer=T4",
             "--at",
             "any",
             "--within=8h",
@@ -478,7 +471,6 @@ mod tests {
                 tier: Some("T3".into()),
                 effort: Some("low".into()),
                 mode: Some("plan".into()),
-                writer: Some("T4".into()),
                 at: Some("any".into()),
                 within: Some(480),
                 ..Asked::default()

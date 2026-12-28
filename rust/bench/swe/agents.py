@@ -85,13 +85,8 @@ def made_up(into: Path, exact: list[str]) -> None:
 
 
 class Native(BaseInstalledAgent):
-    def __init__(
-        self, *args, effort: str = "high", writer: str | None = None, writer_effort: str | None = None, **more
-    ):
+    def __init__(self, *args, effort: str = "high", **more):
         self._effort = effort
-        # The exact weaker model that writes, where it is another, and how hard is thought meanwhile.
-        self._writer = writer
-        self._writer_effort = writer_effort
         super().__init__(*args, **more)
 
     @staticmethod
@@ -102,31 +97,22 @@ class Native(BaseInstalledAgent):
     def model(self) -> str:
         return (self.model_name or "").split("/")[-1]
 
-    @property
-    def _exact(self) -> list[str]:
-        return [model for model in (self.model, self._writer) if model]
-
-    def _told(self) -> str:
-        settings = {"effort": self._effort, "writer-effort": self._writer_effort}
-        settings["writer"] = self._writer and TIERS[family(self._writer)]
-        return " ".join(f"--{name} {value}" for name, value in settings.items() if value)
-
     def get_version_command(self) -> str | None:
         return f"{BENCH}/bin/cdeck --version"
 
     async def install(self, environment: BaseEnvironment) -> None:
         with tempfile.TemporaryDirectory(prefix="swe-") as temp:
-            made_up(Path(temp), self._exact)
+            made_up(Path(temp), [self.model])
             await self.exec_as_root(environment, f"mkdir -p {STATE}")
             await environment.upload_dir(Path(temp), STATE)
 
     def command(self, prompt: str) -> str:
         tier = TIERS[family(self.model)]
-        return f"cdeck run --json --on native --profile plan --tier {tier} {self._told()} --mode bypass -- {prompt}"
+        return f"cdeck run --json --on native --profile plan --tier {tier} --effort {self._effort} --mode bypass -- {prompt}"
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         run = self.command(shlex.quote(self.render_instruction(instruction)))
-        enter = f"BENCH={BENCH} STATE={STATE} MODELS={shlex.quote(" ".join(self._exact))} bash {BENCH}/enter.sh {run} > {LOGS}/out.jsonl 2> {LOGS}/err.txt < /dev/null"
+        enter = f"BENCH={BENCH} STATE={STATE} MODELS={self.model} bash {BENCH}/enter.sh {run} > {LOGS}/out.jsonl 2> {LOGS}/err.txt < /dev/null"
         try:
             await self.exec_as_agent(environment, enter)
         finally:

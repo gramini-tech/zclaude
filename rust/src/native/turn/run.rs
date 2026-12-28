@@ -90,7 +90,6 @@ impl Loop {
             let ran = ran?;
             self.follow_up(&ran, &mut mind.track).await?;
             mind.track.has_changed |= ran.has_changed;
-            self.hands_over(&ran)?;
             if let Some(end) = self.count(ran.call, ran.said, mind)? {
                 return Ok(Some(end));
             }
