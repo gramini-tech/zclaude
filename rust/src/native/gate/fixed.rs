@@ -10,6 +10,11 @@ use crate::native::opinion::{Wants, fired, tally::PRODUCT};
 use crate::native::tools::Cx;
 use crate::native::tools::list::evidence::is_code;
 use crate::native::tools::list::product::comes_first;
+use crate::session::event::{Body, Event, RunEnd};
+
+/// How the person comes to be asked after all.
+const INSISTS: &str =
+    "Do without it; where it has to be, make the same call again and the user is asked";
 
 /// What a rule of cdeck's own holds, by what the session and the project show.
 pub(super) fn by_opinion(act: &Act, laws: &Laws, cx: &Cx) -> Option<Word> {
@@ -53,9 +58,19 @@ fn told(held: &Held, act: &Act, cx: &Cx) -> Word {
         tracing::warn!(%error, "that a rule fired is not in the log");
     }
     let why = format!("{} ({})", held.why, held.rule);
-    if held.may_ask {
-        Word::Person { why }
-    } else {
-        Word::No(why)
+    match (held.may_ask, was_refused(&why, cx)) {
+        (true, true) => Word::Person { why },
+        (true, false) => Word::No(format!("{why}. {INSISTS}")),
+        (false, _) => Word::No(why),
     }
+}
+
+/// Whether whoever works has heard this already and wants it still. Before that nobody is asked:
+/// there is mostly another way, and a question stops the work until a person comes.
+fn was_refused(why: &str, cx: &Cx) -> bool {
+    let is_it = |event: &Event| matches!(&event.body, Body::Ran { how: RunEnd::Denied(said), .. } if said.contains(why));
+    let was = cx
+        .past
+        .with(cx, |work| work.events.iter().any(|event| is_it(event)));
+    was.unwrap_or_default()
 }

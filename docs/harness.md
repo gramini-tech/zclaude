@@ -163,6 +163,9 @@ push). Without it nothing is asked. A child leaves git to the session that start
 All of this is part of the program: no Python is run for it, and none ships as a hook. Hooks of your own, in any
 language, run beside it. One named `session_handover.py` or `push_reminder.py` says those two things in Native's place.
 
+Some of these a person may allow: a file that others use, a data store, a login. The reason goes to the model first, since there is mostly another way. You are
+asked when it makes the same call again, and until you answer nothing is done.
+
 A finding has a rule's number, a file and a line. One that is certain holds the commit back until it is gone. One that may be
 meant holds it back once; what is still there at the end of the turn goes on the session's list.
 

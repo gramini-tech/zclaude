@@ -161,6 +161,31 @@ async fn whether_it_is_production_is_asked_once_and_assumed() {
     assert_eq!(settings, ["production = true\n"], "{settings:?}");
 }
 
+/// What a rule holds goes to whoever works first: most find another way. The person is asked when
+/// the same call is made again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_asks_the_person_only_when_the_call_is_made_again() {
+    let remove = || Says::Call("shell", json!({ "run": "rm util.js" }));
+    let mut rig = Rig::new(vec![remove(), remove(), Says::Words("It is gone.")]);
+    std::fs::write(rig.work.join("util.js"), "export const a = 1;\n").unwrap();
+    let uses = "import { a } from './util.js';\n";
+    std::fs::write(rig.work.join("app.js"), uses).unwrap();
+    rig.set(&[("mode", json!("bypass"))]);
+    let content = vec![Block::text("tidy up")];
+    rig.order(What::Say { content }).unwrap();
+    rig.until(|rig| !rig.journal.now().asks.is_empty()).await;
+    let requests = rig.requests();
+    assert_eq!(requests.len(), 2, "the first time it is only told");
+    assert!(requests[1].contains("util.js would be deleted and is used in 1 place"));
+    assert!(requests[1].contains("make the same call again and the user is asked"));
+    assert!(rig.work.join("util.js").exists());
+    let ask = rig.journal.now().asks[0].id.clone();
+    let value = crate::session::ask::allow(0);
+    rig.order(What::Answer { ask, value }).unwrap();
+    rig.quiet(3).await;
+    assert!(!rig.work.join("util.js").exists());
+}
+
 fn walk(folder: &std::path::Path) -> Vec<String> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {

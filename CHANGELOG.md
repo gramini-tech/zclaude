@@ -31,6 +31,8 @@ The program, its folder, its variables, its services and its extension are calle
   written 91,000 characters a run where a plain loop wrote 41,000: three times the tests, a list of what it did, and more prose.
 - The text for a strong model is cut to about 260 words, a little over half of what it was. Four versions of it, run on six benchmark tasks up to the first change,
   cost 11,200 tokens of thinking a run with two lines, 12,300 and 12,900 with either half of the earlier text, and 16,800 with all of it.
+- What a rule holds until you allow it is told to the model first, with the reason, and you are asked only when it makes the same call again. Two unattended
+  benchmark runs had stopped with a question about build output that they were tidying away.
 - Text that a command only writes to a file is no longer taken for a command that deletes a data store or reads a login. A script that imports
   `sqlite3` and holds a test for `drop table` had stopped an unattended run with a question. What `redis-cli` is given in a heredoc is now read.
 - `opus`, `sonnet`, `haiku` and `fable` mean the newest model of that name in cdeck's catalogue, in every session on a Claude plan. Claude Code
