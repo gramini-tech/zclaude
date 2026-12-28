@@ -134,7 +134,7 @@ struct Mind {
     went_on: u32,
     /// The last reply was none: empty, or its calls were written as text.
     was_none: bool,
-    /// The notes that a turn gets once: `promise`, `short`, `kept`.
+    /// The notes that a turn gets once: `promise`, `short`, `kept`, `points`, `question`.
     once: BTreeSet<&'static str>,
     /// How often a hook did not let the turn end.
     sent_back: u32,
@@ -142,6 +142,8 @@ struct Mind {
     has_rolled: bool,
     last: Option<(String, Value, String)>,
     repeats: u32,
+    /// Replies in a row that only looked.
+    looks: u32,
     has_called: bool,
     /// How far its list is.
     track: list::Track,
@@ -400,9 +402,7 @@ impl Loop {
         }
         self.tell_facts().await?;
         let (size, room) = (self.size(), self.room());
-        if self.wished.swap(false, Ordering::SeqCst)
-            || (!mind.has_rolled && self.is_full(size, room))
-        {
+        if self.wished.swap(false, Ordering::SeqCst) || (!mind.has_rolled && self.is_full(size)) {
             mind.has_rolled = true;
             return self.rolled(cancel).await;
         }
@@ -424,14 +424,10 @@ impl Loop {
         if *stop == Stop::Refused {
             return Ok(Some(TurnEnd::Refused));
         }
-        let is_answer = self.is_answer_first(cancel)?;
         let called: Vec<Call> = calls(parts).cloned().collect();
         if !called.is_empty() {
             mind.has_called = true;
             return self.run(called, mind).await;
-        }
-        if is_answer {
-            return Ok(None);
         }
         self.without_calls(parts, stop, mind, cancel).await
     }

@@ -410,7 +410,7 @@ fn kind_of(input: &Value) -> &'static str {
         "edit"
     } else if has(&["fetch", "url", "search"]) {
         "fetch"
-    } else if ops("find") || has(&["pattern", "query"]) {
+    } else if ops("find") || ops("ask") || has(&["pattern", "query"]) {
         "search"
     } else if has(&["ops", "path", "file_path"]) {
         "read"

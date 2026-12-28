@@ -29,6 +29,7 @@ mod list;
 mod opinion;
 mod plan;
 mod planning;
+mod question;
 mod seen;
 mod stall;
 mod task;

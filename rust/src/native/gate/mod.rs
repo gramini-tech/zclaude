@@ -191,6 +191,12 @@ impl Gate {
         }
     }
 
+    /// The way to a model, for what is asked beside the session's own turns.
+    #[must_use]
+    pub const fn asker(&self) -> Option<&Asker> {
+        self.asker.as_ref()
+    }
+
     #[must_use]
     pub fn laws(&self) -> Arc<Laws> {
         Arc::clone(&self.laws.read().unwrap_or_else(PoisonError::into_inner))

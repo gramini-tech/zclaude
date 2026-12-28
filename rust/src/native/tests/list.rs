@@ -106,13 +106,11 @@ async fn a_turn_goes_on_while_something_is_ready_and_not_for_ever() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_longer_request_is_questioned_before_the_first_change_and_its_points_are_named() {
+async fn the_points_of_a_longer_request_are_named_when_the_turn_would_end() {
     let request = "1. read the dates as UTC\n2. keep the old flag\n3. warn when both are given";
     let add = json!({"add": {"text": "UTC", "kind": "development", "words": "the dates as UTC", "check": "test -e a.txt"}});
     let mut rig = Rig::new(vec![
         list(add),
-        write("a.txt", "a\n"),
-        Says::Words("None."),
         write("a.txt", "a\n"),
         Says::Words("All of it is done."),
         Says::Words("The others ask for nothing."),
@@ -120,18 +118,8 @@ async fn a_longer_request_is_questioned_before_the_first_change_and_its_points_a
         Says::Words("An empty file was the case that nothing had tried."),
     ]);
     rig.say(request).await;
-    let results = rig.results();
-    assert!(
-        results[1].contains("a question comes before the first change"),
-        "{results:?}"
-    );
-    assert_eq!(told(&rig, "adviser").len(), 2);
     let points = told(&rig, "points");
-    assert_eq!(
-        points.len(),
-        2,
-        "beside the first change and at the end: {points:?}"
-    );
+    assert_eq!(points.len(), 1, "{points:?}");
     assert!(
         points[0].contains("- keep the old flag\n- warn when both are given"),
         "{points:?}"
@@ -139,7 +127,7 @@ async fn a_longer_request_is_questioned_before_the_first_change_and_its_points_a
     assert!(!points[0].contains("UTC"));
     assert_eq!(
         (stage(&rig, "i1"), rig.requests().len()),
-        (Stage::Verified, 8)
+        (Stage::Verified, 6)
     );
     let cases = told(&rig, "cases");
     assert_eq!(cases.len(), 1, "once a request: {cases:?}");
@@ -147,37 +135,6 @@ async fn a_longer_request_is_questioned_before_the_first_change_and_its_points_a
         cases[0].starts_with("The checks of i1 pass, and you chose them."),
         "{cases:?}"
     );
-    // A short one is not questioned.
-    let mut rig = Rig::new(vec![write("a.txt", "a\n"), Says::Words("done")]);
-    rig.say("make a").await;
-    assert_eq!((told(&rig, "adviser").len(), rig.requests().len()), (0, 2));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_request_is_not_questioned_again_once_the_window_was_folded_up() {
-    let request = "1. read the dates as UTC\n2. keep the old flag\n3. warn when both are given";
-    let folded_after = Says::Words("Summary: a.txt is written.");
-    let mut rig = Rig::new(vec![
-        write("a.txt", "a\n"),
-        Says::Words("None."),
-        write("a.txt", "a\n"),
-        shell("sleep 1"),
-        folded_after,
-        write("b.txt", "b\n"),
-        Says::Words("All of it is done."),
-        Says::Words("The others ask for nothing."),
-    ]);
-    let content = vec![Block::text(request)];
-    rig.order(What::Say { content }).unwrap();
-    while rig.requests().len() < 4 {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    rig.order(What::Compact).unwrap();
-    rig.quiet(8).await;
-    let has_folded = |b: &Body| matches!(b, Body::Folded { .. });
-    assert!(rig.bodies().iter().any(has_folded));
-    assert_eq!(told(&rig, "adviser").len(), 2);
-    assert_eq!((told(&rig, "points").len(), rig.end()), (2, TurnEnd::Done));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -577,8 +534,6 @@ async fn points_that_were_weighed_at_the_end_are_not_named_again() {
     let request = "1. read the dates as UTC\n2. keep the old flag\n3. work in small steps";
     let mut rig = Rig::new(vec![
         Says::Words("Both hold already."),
-        write("a.txt", "a\n"),
-        Says::Words("None."),
         write("a.txt", "a\n"),
         Says::Words("Done."),
     ]);

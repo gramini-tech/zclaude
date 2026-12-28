@@ -111,6 +111,15 @@ impl Past {
         }
     }
 
+    /// One that judges nothing: for what is done beside the session, and is not its own work.
+    #[must_use]
+    pub fn silent() -> Self {
+        Self {
+            seen: Mutex::default(),
+            is_off: true,
+        }
+    }
+
     #[must_use]
     pub const fn is_off(&self) -> bool {
         self.is_off

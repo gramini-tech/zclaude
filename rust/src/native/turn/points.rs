@@ -1,34 +1,24 @@
-//! The request, held against what is made of it. Its points that no item of the list quotes are
-//! named; and before the first change of a longer request the model says where it means to do
-//! otherwise than the words, as most work that failed had weighed the right reading and left it.
-
-use std::collections::BTreeMap;
+//! The request, held against what is made of it: its points that no item of the list quotes are
+//! named once, when the turn would end.
 
 use serde_json::{Value, json};
 
 use super::{Loop, Mind};
-use crate::native::cancel::Cancel;
 use crate::native::facts;
 use crate::native::gate::mode::Mode;
 use crate::native::opinion::Work;
-use crate::session::block::Block;
 use crate::session::block::say_all;
-use crate::session::event::{Author, Body, Call, RunEnd};
-use crate::session::list::{points, uncovered};
+use crate::session::event::{Author, Body};
+use crate::session::list::uncovered;
 use crate::session::log::LogError;
 
-/// The key of the fact that says how far the question before the first change is.
-const ADVISER: &str = "adviser";
-/// That of the points that no item answers; its value: whether they were named at the end.
+/// The key of the fact that names the points that no item answers.
 const NAMES: &str = "points";
-/// A request of so many points is worth a reply of its own before anything is changed.
+/// A request of so many points is a longer one.
 pub(super) const POINTS: usize = 3;
 /// Points named at once, and how much of each.
 const NAMED: usize = 12;
 const LONG: usize = 200;
-
-const QUESTION: &str = "Nothing is changed yet. The user can still change this request, and you are their adviser: name each requirement in it that you mean to meet otherwise than its words say, or that can be read in more than one way, each with your reason in a sentence. If there is none, say so. Make no change in this reply.";
-const STANDS: &str = "The request stands as it is written. Go through what you have named: keep to the words, and `ask` where only the user can decide. Then go on.";
 
 /// What the person has asked for since the last turn ended, and after which event.
 pub(super) fn request(work: &Work<'_>) -> (u64, String) {
@@ -61,13 +51,6 @@ pub(super) fn was_told(work: &Work<'_>, key: &str, is_it: impl Fn(&Value) -> boo
     })
 }
 
-/// After which event the person asked for what the model has still to answer that question on.
-pub(super) fn open_since(told: &BTreeMap<String, Value>) -> Option<&Value> {
-    let asked = told.get(ADVISER)?;
-    let is_open = asked.get("open") == Some(&Value::Bool(true));
-    asked.get("since").filter(|_| is_open)
-}
-
 impl Loop {
     /// Whether this session has a person's request before it, which it may carry out.
     pub(super) fn has_request(&self) -> bool {
@@ -77,8 +60,8 @@ impl Loop {
     }
 
     /// The points of the request that no item answers; nothing where it has few, or where they were
-    /// named already: once at the end, they are not named beside a later change.
-    async fn unlisted(&self, is_end: bool) -> Vec<String> {
+    /// named already.
+    async fn unlisted(&self) -> Vec<String> {
         let quotes: Vec<String> = self.journal.list(|list| {
             let items = list.items().iter();
             let quotes =
@@ -86,7 +69,7 @@ impl Loop {
             quotes.flatten().collect()
         });
         let look = move |work: &Work<'_>| {
-            if was_told(work, NAMES, |at_end| !is_end || *at_end == json!(true)) {
+            if was_told(work, NAMES, |_| true) {
                 return vec![];
             }
             let (_, request) = request(work);
@@ -98,22 +81,12 @@ impl Loop {
         left.unwrap_or_default()
     }
 
-    /// Name the points that no item answers, once beside the first change and once when the turn
-    /// would end; whether there were any.
-    pub(super) async fn names_points(
-        &self,
-        mind: &mut Mind,
-        is_end: bool,
-    ) -> Result<bool, LogError> {
-        let once = if is_end { "points.end" } else { "points" };
-        if !self.has_request() || !mind.once.insert(once) {
+    /// Name the points that no item answers, once, when the turn would end; whether there were any.
+    pub(super) async fn names_points(&self, mind: &mut Mind) -> Result<bool, LogError> {
+        if !self.has_request() || !mind.once.insert(NAMES) {
             return Ok(false);
         }
-        // Weighed at the end, they are not named again beside a later change.
-        if is_end {
-            mind.once.insert("points");
-        }
-        let left = self.unlisted(is_end).await;
+        let left = self.unlisted().await;
         if left.is_empty() {
             return Ok(false);
         }
@@ -128,73 +101,12 @@ impl Loop {
         } else {
             format!("\nand {more} more")
         };
-        let what = if is_end {
-            "Do what is missing, or say in your answer why it asks for nothing. How the work is to be done needs no item."
-        } else {
-            "`add` each that asks for a result, with its `words`; how the work is to be done needs no item."
-        };
         let text = format!(
-            "No item of the list answers this of the request:\n{}{more}\n{what}",
+            "No item of the list answers this of the request:\n{}{more}\nDo what is missing, or say in your answer why it asks for nothing. How the work is to be done needs no item.",
             named.join("\n")
         );
         self.journal
-            .append(facts::tell(NAMES, json!(is_end), text, None))?;
-        Ok(true)
-    }
-
-    /// After which event the person asked for what is before it, where that is long enough for a
-    /// question and none was asked yet.
-    async fn is_unasked(&self) -> Option<u64> {
-        let look = |work: &Work<'_>| {
-            let (since, text) = request(work);
-            let is_long = points(&text).len() >= POINTS;
-            (is_long && !was_told(work, ADVISER, |_| true)).then_some(since)
-        };
-        let seen = self.cx.blocking(move |cx| cx.past.judge(cx, look)).await;
-        seen.flatten()
-    }
-
-    /// Before the first change of a longer request: the calls that would change something wait for
-    /// one answer. The calls that are to run now.
-    pub(super) async fn asks_first(&self, called: Vec<Call>) -> Result<Vec<Call>, LogError> {
-        let is_change = self.has_request() && called.iter().any(|call| self.changes(call));
-        let since = if is_change {
-            self.is_unasked().await
-        } else {
-            None
-        };
-        let Some(since) = since else {
-            return Ok(called);
-        };
-        let (held, runs): (Vec<Call>, Vec<Call>) =
-            called.into_iter().partition(|call| self.changes(call));
-        for call in held {
-            let why = "Not done yet: a question comes before the first change. Make this call again after it.";
-            self.journal.append(Body::Ran {
-                call: call.id,
-                how: RunEnd::Denied(why.to_owned()),
-                shown: vec![Block::text(why)],
-                full: None,
-                touched: vec![],
-            })?;
-        }
-        let asked = json!({ "since": since, "open": true });
-        self.journal
-            .append(facts::tell(ADVISER, asked, QUESTION.to_owned(), None))?;
-        Ok(runs)
-    }
-
-    /// A reply has come after that question: the request stands. Whether it was the answer.
-    pub(super) fn is_answer_first(&self, cancel: &Cancel) -> Result<bool, LogError> {
-        let Some(since) = open_since(self.window.told()) else {
-            return Ok(false);
-        };
-        if cancel.is_cancelled() {
-            return Ok(false);
-        }
-        let stands = json!({ "since": since, "open": false });
-        self.journal
-            .append(facts::tell(ADVISER, stands, STANDS.to_owned(), None))?;
+            .append(facts::tell(NAMES, json!(true), text, None))?;
         Ok(true)
     }
 }

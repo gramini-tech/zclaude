@@ -65,7 +65,7 @@ impl Loop {
     pub(super) async fn is_open_still(&self, mind: &mut Mind) -> Result<bool, LogError> {
         self.answers().await?;
         self.speaks_for(&mut mind.track);
-        if self.names_points(mind, true).await? || self.has_more(&mut mind.track).await? {
+        if self.names_points(mind).await? || self.has_more(&mut mind.track).await? {
             return Ok(true);
         }
         self.is_answered(&mind.track)?;

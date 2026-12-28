@@ -192,15 +192,24 @@ impl Drive {
         }
     }
 
-    /// [`Self::ask`] for a reply whose words are not shown while they come: they are none to
-    /// anybody.
+    /// [`Self::ask`] for a reply that nobody sees while it comes.
+    pub async fn unseen(
+        &mut self,
+        window: &mut Window,
+        request: &Request<'_>,
+        cancel: &Cancel,
+    ) -> Result<Reply, NoReply> {
+        self.ask(window, request, &Live::default(), cancel).await
+    }
+
+    /// The words of such a reply: they are none to anybody.
     pub async fn quietly(
         &mut self,
         window: &mut Window,
         request: &Request<'_>,
         cancel: &Cancel,
     ) -> Result<Option<String>, NoReply> {
-        let reply = self.ask(window, request, &Live::default(), cancel).await?;
+        let reply = self.unseen(window, request, cancel).await?;
         Ok(super::turn::text_of(&reply.parts))
     }
 

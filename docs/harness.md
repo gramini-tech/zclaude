@@ -109,8 +109,8 @@ its path, that was told because its subject came up, with the `value` `"left out
 session left, told once a window, and `kept` what a turn left outside git. `goal` is what the person set with
 `/goal` (`{"off":true}` once it is met, given up or cleared), `goal.round` a look at it that sent the model back to work, and
 `forked` the session that this one is a copy of. Of the list, `list` is the news that the model had not heard, `list.shown` how far it has seen each item, `hand` what the
-item that begins is held to, `late` that its time is over, `status` that nobody has said for a while how far it is, `points` the points of the request that no item quotes, `adviser` the question before the
-first change of a longer request, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
+item that begins is held to, `late` that its time is over, `status` that nobody has said for a while how far it is, `points` the points of the request that no item
+quotes, `question` the word about `ask` after replies that only looked, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
 
 A session of a stock Claude Code has `taught`, the project's rules and the list of its facts as they were handed to it at
 the start, and the same `area.<path>` for a rule whose subject came up later.
@@ -149,6 +149,25 @@ language, run beside it. One named `session_handover.py` or `push_reminder.py` s
 
 A finding has a rule's number, a file and a line. One that is certain holds the commit back until it is gone. One that may be
 meant holds it back once; what is still there at the end of the turn goes on the session's list.
+
+### A question about the code
+
+`look` takes `{"ask": "…", "in": "folder"}` beside its reads and searches. A model of tier T4 then searches with `look` in a
+conversation of its own, which no log keeps, and answers with paths and line numbers. Code reads those lines and shows
+them: the small model's words never stand for the code.
+
+| What | Bound |
+| --- | --- |
+| its searches | 24 replies, 150 seconds or 70,000 tokens, whichever comes first; then it has to answer. It is given up after 240 seconds |
+| added to each place | 15 lines on both sides, and the file's imports as far as line 80 |
+| shown for one call | 40 KB, in the order that it named them. What does not fit is named with its lines and not shown |
+| what it may read | what the session may: each of its calls passes the same rules, hooks and fence |
+
+`cdeck stats` lists what it cost as `question`. Where it has no answer, the call says why and the session searches for itself.
+After two replies in a row that only looked, the session is told once a turn that a question would do it.
+
+In a turn that a wake began and that only looked, `later` without a `check` is refused once for each request: a
+command can look at the same interval and costs nothing. Set again, the wake is taken as it is.
 
 ### Plan mode
 

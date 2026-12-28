@@ -936,13 +936,9 @@ src/native/tools/edit.rs nearest: halstead.effort = 55127.0
 src/native/tools/edit.rs replace: abc = 41.8
 src/native/tools/edit.rs replace: halstead.effort = 111970.6
 src/native/tools/edit.rs write: halstead.effort = 54278.1
-src/native/tools/look.rs <file>: loc.ploc = 653.0
-src/native/tools/look.rs SRP_MODULE lines = 653.0
-src/native/tools/look.rs VIOLATION logic + calls  in apart
+src/native/tools/look.rs <file>: loc.ploc = 626.0
+src/native/tools/look.rs SRP_MODULE lines = 626.0
 src/native/tools/look.rs VIOLATION logic + calls  in read
-src/native/tools/look.rs apart: cognitive = 22.0
-src/native/tools/look.rs apart: cyclomatic = 19.0
-src/native/tools/look.rs apart: halstead.effort = 69177.4
 src/native/tools/look.rs matching: abc = 49.5
 src/native/tools/look.rs matching: cognitive = 20.0
 src/native/tools/look.rs matching: halstead.effort = 156931.9
@@ -970,7 +966,7 @@ src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/turn.rs Loop: nom = 41.0
-src/native/turn.rs Loop: wmc = 97.0
+src/native/turn.rs Loop: wmc = 96.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
 src/native/turn.rs Loop::turn: nexits = 6.0

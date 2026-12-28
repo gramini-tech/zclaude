@@ -8,7 +8,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch};
+use crate::native::command::only_reads;
 use crate::native::gate::act::Act;
+use crate::native::opinion::{Step, Work};
 use crate::native::wake;
 use crate::session::block::Block;
 use crate::session::event::{self, Body, WakeResult};
@@ -88,17 +90,26 @@ fn set_or_dropped(input: &Value, cx: &Cx) -> Done {
     done.map_or_else(Done::failed, |said| Done::ok(vec![Block::text(said)]))
 }
 
-fn set(seconds: f64, prompt: &str, check: Option<String>, cx: &Cx) -> Result<String, String> {
+/// Whether a wake can be set like that; why not, when it cannot.
+fn may_be_set(seconds: f64, prompt: &str, check: Option<&str>, cx: &Cx) -> Result<(), String> {
     if !(1.0..=SECONDS_MAX).contains(&seconds) {
         return Err("`seconds` is between 1 and 604800, which is a week.".to_owned());
     }
     if prompt.is_empty() {
         return Err("`prompt` is empty: you would not know what to do then.".to_owned());
     }
-    let check = check.filter(|c| !c.trim().is_empty());
     if check.is_some() && seconds < CHECK_SECONDS_MIN {
         return Err("A check is run every 5 seconds at most.".to_owned());
     }
+    if check.is_none() && was_idle(cx) {
+        return Err(IDLE.to_owned());
+    }
+    Ok(())
+}
+
+fn set(seconds: f64, prompt: &str, check: Option<String>, cx: &Cx) -> Result<String, String> {
+    let check = check.filter(|c| !c.trim().is_empty());
+    may_be_set(seconds, prompt, check.as_deref(), cx)?;
     let id = next_id(cx)?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // at most a week
     let ms = (seconds * 1000.0) as u64;
@@ -126,6 +137,32 @@ fn next_id(cx: &Cx) -> Result<ItemId, String> {
     let is_later = |event: &&event::Event| matches!(event.body, Body::Later(_));
     let before = events.iter().filter(is_later).count();
     Ok(ItemId(format!("w{}", before + 1)))
+}
+
+/// A look every so often costs the whole conversation each time, and a command nothing.
+const IDLE: &str = "Not set: in this turn, which a wake began, you have only looked. Put into `check` what you looked for: a command that exits 0 once there is something for you to do. It runs at the same interval without you. If no command can tell, set the wake again as it is.";
+
+/// Whether this turn was begun by a wake and did nothing but look. Said once for what the person
+/// last asked: set again after that, a wake is as it was meant.
+fn was_idle(cx: &Cx) -> bool {
+    if cx.journal.woken().is_empty() {
+        return false;
+    }
+    let look = |work: &Work<'_>| {
+        let is_said = |event: &&&event::Event| matches!(&event.body, Body::Said { by, .. } if *by != event::Author::Harness);
+        let said = work.events.iter().rev().find(is_said);
+        let said = said.map_or(0, |event| event.seq);
+        let was_told = |step: &Step<'_>| step.seq > said && step.said() == IDLE;
+        said < work.turn_since() && work.now().all(only_looks) && !work.steps().iter().any(was_told)
+    };
+    cx.past.judge(cx, look).unwrap_or_default()
+}
+
+fn only_looks(step: &Step<'_>) -> bool {
+    match step.command() {
+        Some(command) => step.touched.is_empty() && only_reads(command),
+        None => matches!(step.name, "look" | "web" | "later"),
+    }
 }
 
 /// A wake for a child's answer would be one too many.

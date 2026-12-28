@@ -80,8 +80,9 @@ fn reads(cwd: &Path, step: &Step<'_>, at: &Path) -> Vec<(u64, u64)> {
         return vec![];
     }
     let ops = crate::native::tools::look::operations(step.input);
-    // Each has its block in its place; an error there is no `Code`.
-    let shown = ops.into_iter().zip(step.shown);
+    // Each has its block in its place, an error there being no `Code`; what a question found comes last.
+    let ops = ops.into_iter().filter(|op| op.get("ask").is_none());
+    let shown = ops.zip(step.shown);
     let shown = shown.filter_map(|(op, shown)| match shown {
         Block::Code { text, .. } => lines_of(op.get("read")?, text, cwd, at),
         _ => None,

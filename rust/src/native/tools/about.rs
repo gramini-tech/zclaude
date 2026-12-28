@@ -74,7 +74,7 @@ fn several(input: &Value) -> Option<String> {
     let about = |one: &Value| {
         // `{"read":{"path"}}` or `{"path"}`.
         let inner = one.as_object().and_then(|o| o.values().next());
-        ["path", "pattern"].iter().find_map(|key| {
+        ["path", "pattern", "question"].iter().find_map(|key| {
             let word = one.get(key).or_else(|| inner?.get(key))?;
             word.as_str().map(str::to_owned)
         })

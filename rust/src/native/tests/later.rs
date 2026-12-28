@@ -51,7 +51,7 @@ async fn a_wake_comes_once_with_its_words_and_each_ends_in_a_result() {
     let mut rig = Rig::new(vec![
         later(json!({ "seconds": 1, "prompt": "look at the build" })),
         Says::Words("I'll check back."),
-        Says::Call("look", json!({ "ops": [{ "list": { "path": "." } }] })),
+        Says::Call("shell", json!({ "run": "echo seen >> seen.txt" })),
         later(json!({ "seconds": 1, "prompt": "once more" })),
         Says::Words("still building"),
         Says::Words("nothing new"),
@@ -72,6 +72,31 @@ async fn a_wake_comes_once_with_its_words_and_each_ends_in_a_result() {
     let seen = rig.requests().len();
     tokio::time::sleep(Duration::from_millis(1200)).await;
     assert_eq!(rig.requests().len(), seen, "nothing wakes it again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_that_only_looked_is_asked_once_for_a_check() {
+    let look = || Says::Call("look", json!({ "ops": [{ "list": { "path": "." } }] }));
+    let wait = || later(json!({ "seconds": 1, "prompt": "look at the build" }));
+    let mut rig = Rig::new(vec![
+        wait(),
+        Says::Words("I'll check back."),
+        look(),
+        wait(),
+        // No command can tell: it is set as it is, and is not asked about again.
+        wait(),
+        Says::Words("still building"),
+        look(),
+        wait(),
+        Says::Words("still building"),
+        look(),
+        Says::Words("built"),
+    ]);
+    rig.say("watch the build").await;
+    woken(&rig, 3).await;
+    let is_refused = |said: &&String| said.contains("Not set: in this turn");
+    assert_eq!(rig.results().iter().filter(is_refused).count(), 1);
+    assert_eq!(rig.requests().len(), 11);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering;
 use serde_json::json;
 
 use super::news::Unread;
-use super::points::open_since;
 use super::{Loop, Mind};
 use crate::native::cancel::Cancel;
 use crate::native::compact;
@@ -189,11 +188,10 @@ impl Loop {
         Ok((!done).then_some(TurnEnd::Stopped))
     }
 
-    /// Whether a request of `size` leaves too little of the window. A question that the model has
-    /// still to answer comes first: its summary would be the answer to that.
-    pub(super) fn is_full(&self, size: u64, room: Option<u64>) -> bool {
-        room.is_some_and(|room| size + RESERVE.min(room / 5) > room)
-            && open_since(self.window.told()).is_none()
+    /// Whether a request of `size` leaves too little of the window.
+    pub(super) fn is_full(&self, size: u64) -> bool {
+        self.room()
+            .is_some_and(|room| size + RESERVE.min(room / 5) > room)
     }
 
     /// The conversation did not fit: roll the window, and when that did not help, say so.

@@ -6,16 +6,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, join_all};
 use ignore::overrides::OverrideBuilder;
 use ignore::{WalkBuilder, WalkState};
 use regex::bytes::{Regex, RegexBuilder};
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch, pile_file, resolve, shown_path};
+use crate::model::tiers::Tier;
 use crate::native::gate::act::{self, Act};
 use crate::session::block::{Block, Ref};
+use crate::session::event::RunEnd;
 
 /// What one call shows at most, in bytes.
 const SHOWN: usize = 48 * 1024;
@@ -27,41 +28,28 @@ const FOUND_DEFAULT: usize = 200;
 /// Where a search stops collecting, whatever it was asked for.
 const FOUND_MAX: usize = 5000;
 const LISTED_MAX: usize = 1000;
+/// What the questions of a call quote together, in bytes: half as much again finds a tenth more, and
+/// costs whoever asked more than a second look does.
+const QUOTED: usize = 40 * 1024;
 
 mod answer;
+mod ask;
+mod ops;
+mod places;
+mod search;
+
+use ops::{FindOp, ListOp, Op, ReadOp, op_of};
+pub use ops::{asks, operations};
 
 pub struct Look;
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Op {
-    Read(ReadOp),
-    Find(FindOp),
-    List(ListOp),
+macro_rules! about {
+    () => {
+        "Read files, search them and list folders. An operation is one of: `read`, a file, or its lines `from` to `to`; images are shown to you. `find`, a regular expression, in the file or folder `in`, with `around` lines beside each match; with `glob` (src/**/*.ts) only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
+    };
 }
-
-#[derive(Debug, Deserialize)]
-struct ReadOp {
-    path: String,
-    from: Option<u64>,
-    to: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FindOp {
-    pattern: Option<String>,
-    #[serde(rename = "in")]
-    within: Option<String>,
-    glob: Option<String>,
-    around: Option<usize>,
-    max: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ListOp {
-    path: Option<String>,
-    depth: Option<usize>,
-}
+/// What it does by itself, without asking anybody.
+const ABOUT: &str = about!();
 
 impl Tool for Look {
     fn name(&self) -> &'static str {
@@ -69,7 +57,11 @@ impl Tool for Look {
     }
 
     fn about(&self) -> &'static str {
-        "Read files, search them and list folders. An operation is one of: `read`, a file, or its lines `from` to `to`; images are shown to you. `find`, a regular expression, in the file or folder `in`, with `around` lines beside each match; with `glob` (src/**/*.ts) only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
+        const ALL: &str = concat!(
+            about!(),
+            " `ask`, a question about the code in `in`: a small model searches, you get the lines. Say what you are about to change and all that you have to see for it, in one question."
+        );
+        ALL
     }
 
     fn input(&self) -> Value {
@@ -87,7 +79,8 @@ impl Tool for Look {
                     "around": { "type": "integer" },
                     "max": { "type": "integer", "description": "200 unless given" },
                     "list": { "type": "string" },
-                    "depth": { "type": "integer", "description": "1 unless given" }
+                    "depth": { "type": "integer", "description": "1 unless given" },
+                    "ask": { "type": "string" }
                 }
             } } },
             "required": ["ops"]
@@ -110,8 +103,44 @@ impl Tool for Look {
     }
 
     fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
-        cx.whole(input, looked)
+        Box::pin(all(input, cx))
     }
+}
+
+/// Everything that a call wants. What the questions found comes last, so that each of the others has its
+/// block in its place.
+async fn all(input: &Value, cx: &Cx) -> Done {
+    let ops = operations(input).into_iter();
+    let (asks, others): (Vec<Value>, Vec<Value>) =
+        ops.partition(|op| self::ops::question(op).is_some());
+    if asks.is_empty() {
+        return cx.whole(input, looked).await;
+    }
+    let mut done = Done {
+        how: RunEnd::Failed { exit: None },
+        ..Done::ok(vec![])
+    };
+    if !others.is_empty() {
+        done = cx.whole(&json!({ "ops": others }), looked).await;
+    }
+    let used: usize = done.shown.iter().map(|block| block.say().len()).sum();
+    let room = QUOTED.min(SHOWN.saturating_sub(used)) / asks.len();
+    let told = asks.iter().map(|op| ask::answered(op, room, cx));
+    let told = join_all(told).await;
+    if cx.cancel.is_cancelled() {
+        return Done::stopped();
+    }
+    for told in told {
+        match told {
+            // One that got an answer is not lost with the others.
+            Ok(found) => {
+                done.how = RunEnd::Ok;
+                done.shown.extend(found);
+            }
+            Err(why) => done.shown.push(Block::text(why)),
+        }
+    }
+    done
 }
 
 /// What a call finds. Blocking.
@@ -131,74 +160,16 @@ pub fn looked(input: &Value, cx: &Cx) -> Done {
     let found = results.into_iter().map(|r| r.unwrap_or_else(Block::text));
     let mut done = Done::ok(answer::answer(found.collect(), cx));
     if is_lost {
-        done.how = crate::session::event::RunEnd::Failed { exit: None };
+        done.how = RunEnd::Failed { exit: None };
     }
     done
 }
 
-/// Each kind of operation: the word it is about, and what goes with it.
-const KINDS: [(&str, &str, &[&str]); 3] = [
-    ("read", "path", &["from", "to"]),
-    ("find", "pattern", &["in", "glob", "around", "max"]),
-    ("list", "path", &["depth"]),
-];
-
-/// The operations of a call, each as `{"read": {"path": ..}}` and its like: what the gate judges is
-/// what runs, and whoever reads a call reads it here. Models put an operation's words beside it
-/// or inside it, two operations into one entry, a list where one is meant, or one without a list.
+/// Whether a session at this tier would ask one that is no smaller than itself.
 #[must_use]
-pub fn operations(input: &Value) -> Vec<Value> {
-    let ops = match input.get("ops") {
-        Some(Value::Array(ops)) => ops.clone(),
-        Some(one) => vec![one.clone()],
-        None => vec![input.clone()],
-    };
-    ops.into_iter().flat_map(apart).collect()
-}
-
-fn apart(op: Value) -> Vec<Value> {
-    let mut ops = Vec::new();
-    for (kind, about, with) in KINDS {
-        let given = match op.get(kind) {
-            None | Some(Value::Null) => continue,
-            Some(Value::Array(all)) => all.clone(),
-            Some(one) => vec![one.clone()],
-        };
-        for one in given {
-            let mut words = match one {
-                Value::Object(words) => words,
-                word => Map::from_iter([(about.to_owned(), word)]),
-            };
-            for key in with {
-                if let (false, Some(word)) = (words.contains_key(*key), op.get(key)) {
-                    words.insert((*key).to_owned(), word.clone());
-                }
-            }
-            if kind == "find" && !words.contains_key("in") {
-                let place = words.get("path").or_else(|| op.get("path")).cloned();
-                words.extend(place.map(|place| ("in".to_owned(), place)));
-            }
-            ops.push(json!({ kind: words }));
-        }
-    }
-    if !ops.is_empty() {
-        return ops;
-    }
-    // One that does not say which it is.
-    let has = |key: &str| op.get(key).is_some();
-    let kind = match &op {
-        Value::String(_) => "read",
-        _ if has("pattern") || has("glob") => "find",
-        _ if has("path") => "read",
-        _ => return vec![op],
-    };
-    apart(json!({ kind: op }))
-}
-
-fn op_of(op: Value) -> Result<Op, String> {
-    serde_json::from_value(op).map_err(|error| {
-        format!("each entry of `ops` has `read`, `find` or `list`, such as {{\"read\": \"src/main.rs\"}}: {error}")
-    })
+pub fn is_as_small(tier: &str) -> bool {
+    let tier = Tier::parse(tier).or_else(|| Tier::of_claude_family(tier));
+    tier.is_some_and(|tier| tier >= search::TIER)
 }
 
 fn read(op: &ReadOp, cx: &Cx) -> Result<Block, String> {

@@ -17,12 +17,13 @@ The program, its folder, its variables, its services and its extension are calle
 - An item begins with the first call that works on it and is verified by its check; the model says neither. A later edit runs the checks beside it
   again before the turn ends, and a turn does not end while something is ready. Of 88 failed runs of seven harnesses that we read, all 88 had
   said that they were done, and 47 had missed something that the request states: the points of a request that no item quotes are now named.
-- Before the first change of a request with three points or more, Native is asked once where it means to do otherwise than the words.
+- Native can put a question about the code to a small model: `ask` in `look`. The small model searches in a conversation of its own and names
+  places; code shows their lines with the imports and 15 lines around. In a trial on 24 public tasks it named 78% of the places that the
+  published solution changes, for 1.6 cents and in 42 seconds each. What it misses, Native still has to search for.
+- A wake whose turn only looked is asked once for a command that can look in its place, at the same interval and without a model.
 - A window that you set for a model in `modelSettings` holds for that model and its dated ids only. That of `claude-opus-5` was taken for
   every later version too, and stood above the window that a project asked for.
 - The check of a final message's claims is asked of a model only where something in the turn was not shown by a command.
-- The question before the first change is asked once a request, also after the window was folded up or the worker started again. With a small
-  window it came again after each fold, stopped the change it came before, and the turn never got further.
 - A child whose worker hangs is idle after 10 minutes also where it had not begun yet, or hangs with a command open; its worker says every
   20 seconds that a command runs, so a long build is not taken for that. One that waits for what nobody works at is idle too, and its lead is told once.
 - Every sentence of a request counts among its points, also beside a list. "It must work for whatever file is there" stood before six numbered

@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use super::{Act, Kind, copy, real, set};
 use crate::native::tools::resolve;
 
-/// Those of a list of `{read: ..}`, `{find: ..}` and `{list: ..}`.
+/// Those of a list of `{read: ..}`, `{find: ..}`, `{list: ..}` and `{ask: ..}`. A question looks through a
+/// folder; each reading that comes of it is judged by itself.
 #[must_use]
 pub fn looks(ops: &[Value], cwd: &Path) -> Vec<Act> {
     ops.iter().map(|op| look(op, cwd)).collect()
@@ -26,7 +27,8 @@ fn look(op: &Value, cwd: &Path) -> Act {
         ("Grep", "path", find.get("in"), given)
     } else {
         let all = json!({ "pattern": "*" });
-        ("Glob", "path", op.pointer("/list/path"), all)
+        let place = op.pointer("/list/path").or_else(|| op.pointer("/ask/in"));
+        ("Glob", "path", place, all)
     };
     let named = named.and_then(Value::as_str).unwrap_or(".");
     // A kept output is the session's own.

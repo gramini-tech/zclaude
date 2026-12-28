@@ -1,13 +1,17 @@
 //! Runs the calls of a reply, and watches for a model that goes round in circles.
 
 use super::{Loop, Mind, beside, halted};
-use crate::native::tools::{self, Touch};
+use crate::native::tools::{self, Tool as _, Touch};
 use crate::session::event::{Call, Fault, TurnEnd};
 use crate::session::log::LogError;
 
 /// The same call with the same result this often gets a word, and this often ends the turn.
 const REPEATS_TOLD: u32 = 3;
 const REPEATS_END: u32 = 6;
+/// So many replies in a row that only look are told of the question that does it for them.
+const LOOKS: u32 = 2;
+/// The key of that fact.
+const QUESTION: &str = "question";
 
 impl Loop {
     /// The calls that are to run now, and that their work has begun. Nothing takes effect before
@@ -15,7 +19,6 @@ impl Loop {
     async fn ready_for(&self, called: Vec<Call>) -> Result<Vec<Call>, LogError> {
         self.before(&called)?;
         self.journal.settled().await?;
-        let called = self.asks_first(called).await?;
         self.begins(&called)?;
         Ok(called)
     }
@@ -28,6 +31,7 @@ impl Loop {
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
         let called = self.ready_for(called).await?;
+        let only_looks = called.iter().all(is_look);
         mind.track.is_open = true;
         mind.track.has_changed = false;
         self.ran |= called.iter().any(is_running);
@@ -39,8 +43,20 @@ impl Loop {
                 return Ok(Some(end));
             }
         }
-        if mind.track.has_changed {
-            self.names_points(mind, false).await?;
+        self.may_ask(only_looks, mind)
+    }
+
+    /// Say once a turn that a question does the looking for less, where one reply after the other
+    /// only looked.
+    fn may_ask(&self, only_looks: bool, mind: &mut Mind) -> Result<Option<TurnEnd>, LogError> {
+        mind.looks = if only_looks { mind.looks + 1 } else { 0 };
+        let is_cheap = tools::look::is_as_small(&self.wish().tier);
+        if mind.looks >= LOOKS && !is_cheap && !self.cx.past.is_off() && mind.once.insert(QUESTION)
+        {
+            self.tell(
+                QUESTION,
+                "Your last replies only looked, and each carried this whole conversation. What you still have to see, put into one `ask` of `look`: what you are about to change, and all that you need to know for it.",
+            )?;
         }
         Ok(None)
     }
@@ -96,6 +112,11 @@ impl Loop {
             ))
         }))
     }
+}
+
+/// Whether a call looks at the project, and asks nobody to.
+fn is_look(call: &Call) -> bool {
+    call.name == tools::look::Look.name() && !tools::look::asks(&call.input)
 }
 
 fn is_running(call: &Call) -> bool {
