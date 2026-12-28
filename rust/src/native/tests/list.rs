@@ -533,12 +533,17 @@ async fn an_answer_that_waits_for_other_work_is_not_given_by_an_earlier_reply() 
 async fn points_that_were_weighed_at_the_end_are_not_named_again() {
     let request = "1. read the dates as UTC\n2. keep the old flag\n3. work in small steps";
     let mut rig = Rig::new(vec![
-        Says::Words("Both hold already."),
         write("a.txt", "a\n"),
+        Says::Words("Both hold now."),
+        write("a.txt", "b\n"),
         Says::Words("Done."),
     ]);
     rig.say(request).await;
     assert_eq!(told(&rig, "points").len(), 1);
+    // A plan of it changes nothing, and is over with its answer.
+    let mut rig = Rig::new(vec![Says::Words("I would do it so.")]);
+    rig.say(request).await;
+    assert_eq!((told(&rig, "points").len(), rig.requests().len()), (0, 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]

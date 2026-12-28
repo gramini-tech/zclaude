@@ -212,7 +212,7 @@ in those paths; a new child; itself. An item goes from one child to another at m
 | What is left                                          | What happens                                                                                                |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | checks that have not run since something changed      | cdeck runs each once                                                                                        |
-| points of your request that no item quotes            | told once, with the points                                                                                  |
+| points of your request that no item quotes, after something was changed | told once, with the points                                                                                  |
 | something ready                                       | it is sent back with what is next, at most twice while the list does not change; then the turn ends and the deck says what is open |
 | children at work, or an item that waits for them      | the turn rests without a request                                                                            |
 | only what waits for your answer                       | it waits for you                                                                                            |

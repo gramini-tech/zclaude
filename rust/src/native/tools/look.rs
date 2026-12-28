@@ -59,7 +59,7 @@ impl Tool for Look {
     fn about(&self) -> &'static str {
         const ALL: &str = concat!(
             about!(),
-            " `ask`, a question about the code in `in`: a small model searches, you get the lines. Say what you are about to change and all that you have to see for it, in one question."
+            " `ask`, a question about the code in `in`: a small model searches, you get the lines. Say what you are about to change and what you have to see for it."
         );
         ALL
     }

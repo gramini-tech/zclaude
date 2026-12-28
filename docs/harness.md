@@ -110,7 +110,7 @@ session left, told once a window, and `kept` what a turn left outside git. `goal
 `/goal` (`{"off":true}` once it is met, given up or cleared), `goal.round` a look at it that sent the model back to work, and
 `forked` the session that this one is a copy of. Of the list, `list` is the news that the model had not heard, `list.shown` how far it has seen each item, `hand` what the
 item that begins is held to, `late` that its time is over, `status` that nobody has said for a while how far it is, `points` the points of the request that no item
-quotes, `question` the word about `ask` after replies that only looked, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
+quotes, `question` the word about `ask` beside the first reply that only searched, `ready` and `undone` what sent the model back at the end of a turn, and `decide.<item>` what only the lead can decide.
 
 A session of a stock Claude Code has `taught`, the project's rules and the list of its facts as they were handed to it at
 the start, and the same `area.<path>` for a rule whose subject came up later.
@@ -164,7 +164,7 @@ them: the small model's words never stand for the code.
 | what it may read | what the session may: each of its calls passes the same rules, hooks and fence |
 
 `cdeck stats` lists what it cost as `question`. Where it has no answer, the call says why and the session searches for itself.
-After two replies in a row that only looked, the session is told once a turn that a question would do it.
+The first reply of a turn that does nothing but search, with `look` or a command, is told once that a question would do it.
 
 In a turn that a wake began and that only looked, `later` without a `check` is refused once for each request: a
 command can look at the same interval and costs nothing. Set again, the wake is taken as it is.

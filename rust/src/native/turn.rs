@@ -142,8 +142,6 @@ struct Mind {
     has_rolled: bool,
     last: Option<(String, Value, String)>,
     repeats: u32,
-    /// Replies in a row that only looked.
-    looks: u32,
     has_called: bool,
     /// How far its list is.
     track: list::Track,

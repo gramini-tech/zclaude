@@ -114,23 +114,22 @@ async fn a_question_without_an_answer_says_so_and_leaves_the_reading() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn replies_that_only_look_are_told_once_of_the_question() {
+async fn a_reply_that_only_searches_is_told_once_of_the_question() {
     let find = |words: &str| look(&json!([{ "find": words }]));
-    let mut rig = with_files(vec![
-        find("colour 1"),
-        find("colour 2"),
-        find("colour 3"),
-        find("colour 4"),
-        Says::Words("Seen."),
-    ]);
-    rig.say("where is it?").await;
-    assert_eq!(told(&rig, "question"), 1);
-    // Something else between them, and a session that is small itself: nothing is said.
-    let mut rig = with_files(vec![find("a"), write("b.txt", "b\n"), find("b")]);
-    rig.say("go").await;
-    assert_eq!(told(&rig, "question"), 0);
-    let mut rig = with_files(vec![find("a"), find("b"), find("c")]);
-    rig.set(&[("tier", json!("T4"))]);
-    rig.say("go").await;
-    assert_eq!(told(&rig, "question"), 0);
+    let shell = |run: &str| Says::Call("shell", json!({ "run": run }));
+    let read = || look(&json!([{ "read": "notes.txt" }]));
+    let ask = || look(&json!([{ "ask": "Where?" }]));
+    for (script, tier, times) in [
+        (vec![read(), find("a"), find("b")], "T2", 1),
+        (vec![shell("grep -rn colour . | head"), find("b")], "T2", 1),
+        // What is named is only read; what changes something is work; and a small model is as cheap.
+        (vec![read(), shell("echo b > b.txt")], "T2", 0),
+        (vec![ask()], "T2", 0),
+        (vec![find("a"), find("b")], "T4", 0),
+    ] {
+        let mut rig = with_files(script);
+        rig.set(&[("tier", json!(tier))]);
+        rig.say("where is it?").await;
+        assert_eq!(told(&rig, "question"), times, "{:#?}", rig.bodies());
+    }
 }

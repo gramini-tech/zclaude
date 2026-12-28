@@ -7,6 +7,7 @@ use super::{Loop, Mind};
 use crate::native::facts;
 use crate::native::gate::mode::Mode;
 use crate::native::opinion::Work;
+use crate::native::opinion::claims::changed_files;
 use crate::session::block::say_all;
 use crate::session::event::{Author, Body};
 use crate::session::list::uncovered;
@@ -59,8 +60,8 @@ impl Loop {
             && self.cx.gate.mode() != Mode::Plan
     }
 
-    /// The points of the request that no item answers; nothing where it has few, or where they were
-    /// named already.
+    /// The points of the request that no item answers; nothing where it has few, where they were
+    /// named already, or where nothing was changed: who only wanted to know something has it.
     async fn unlisted(&self) -> Vec<String> {
         let quotes: Vec<String> = self.journal.list(|list| {
             let items = list.items().iter();
@@ -69,7 +70,7 @@ impl Loop {
             quotes.flatten().collect()
         });
         let look = move |work: &Work<'_>| {
-            if was_told(work, NAMES, |_| true) {
+            if was_told(work, NAMES, |_| true) || !changed_files(work) {
                 return vec![];
             }
             let (_, request) = request(work);

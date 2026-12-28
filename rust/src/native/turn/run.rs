@@ -1,6 +1,10 @@
 //! Runs the calls of a reply, and watches for a model that goes round in circles.
 
+use serde_json::Value;
+
 use super::{Loop, Mind, beside, halted};
+use crate::native::command::only_reads;
+use crate::native::opinion::command_of;
 use crate::native::tools::{self, Tool as _, Touch};
 use crate::session::event::{Call, Fault, TurnEnd};
 use crate::session::log::LogError;
@@ -8,9 +12,7 @@ use crate::session::log::LogError;
 /// The same call with the same result this often gets a word, and this often ends the turn.
 const REPEATS_TOLD: u32 = 3;
 const REPEATS_END: u32 = 6;
-/// So many replies in a row that only look are told of the question that does it for them.
-const LOOKS: u32 = 2;
-/// The key of that fact.
+/// The key of the fact that says what a question is for.
 const QUESTION: &str = "question";
 
 impl Loop {
@@ -31,7 +33,7 @@ impl Loop {
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
         let called = self.ready_for(called).await?;
-        let only_looks = called.iter().all(is_look);
+        let only_searches = called.iter().all(looks) && called.iter().any(is_search);
         mind.track.is_open = true;
         mind.track.has_changed = false;
         self.ran |= called.iter().any(is_running);
@@ -43,22 +45,21 @@ impl Loop {
                 return Ok(Some(end));
             }
         }
-        self.may_ask(only_looks, mind)
+        self.may_ask(only_searches, mind)?;
+        Ok(None)
     }
 
-    /// Say once a turn that a question does the looking for less, where one reply after the other
-    /// only looked.
-    fn may_ask(&self, only_looks: bool, mind: &mut Mind) -> Result<Option<TurnEnd>, LogError> {
-        mind.looks = if only_looks { mind.looks + 1 } else { 0 };
-        let is_cheap = tools::look::is_as_small(&self.wish().tier);
-        if mind.looks >= LOOKS && !is_cheap && !self.cx.past.is_off() && mind.once.insert(QUESTION)
-        {
+    /// Say once a turn that a question does the searching for less, beside the first reply that did
+    /// nothing but search: after it the lines themselves would be read.
+    fn may_ask(&self, only_searches: bool, mind: &mut Mind) -> Result<(), LogError> {
+        let is_small = tools::look::is_as_small(&self.wish().tier);
+        if only_searches && !is_small && !self.cx.past.is_off() && mind.once.insert(QUESTION) {
             self.tell(
                 QUESTION,
-                "Your last replies only looked, and each carried this whole conversation. What you still have to see, put into one `ask` of `look`: what you are about to change, and all that you need to know for it.",
+                "You are searching. Put the rest of it into one `ask` of `look`, before you read whole files: what you are about to change, and all that you have to see for it. A small model finds the places and you get their lines, for about half of what reading your way there costs. If you know the lines already, read them.",
             )?;
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Run calls that may run at the same time.
@@ -114,9 +115,19 @@ impl Loop {
     }
 }
 
-/// Whether a call looks at the project, and asks nobody to.
-fn is_look(call: &Call) -> bool {
-    call.name == tools::look::Look.name() && !tools::look::asks(&call.input)
+/// Whether a call looks at the project itself, and asks nobody to.
+fn looks(call: &Call) -> bool {
+    match command_of(&call.name, &call.input) {
+        Some(command) => only_reads(command),
+        None => call.name == tools::look::Look.name() && !tools::look::asks(&call.input),
+    }
+}
+
+/// Whether it does not know yet where to look.
+fn is_search(call: &Call) -> bool {
+    let is_reading = |op: &Value| op.get("read").is_some();
+    call.name != tools::look::Look.name()
+        || !tools::look::operations(&call.input).iter().all(is_reading)
 }
 
 fn is_running(call: &Call) -> bool {
