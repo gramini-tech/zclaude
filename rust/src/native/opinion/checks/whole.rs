@@ -23,6 +23,12 @@ const VALUED: [&str; 15] = [
 /// Folders that hold all the tests of a project.
 const ALL: [&str; 7] = [".", "./", "src", "test", "tests", "test/", "tests/"];
 
+/// Whether a run of Go names no test and all packages of its module; no package is that of the folder.
+fn names_every_package(part: &str) -> bool {
+    let is_all = |word: &String| matches!(word.as_str(), "./..." | "..." | "all");
+    !part.contains("-run") && words(part).iter().any(is_all)
+}
+
 /// Whether one command of a line runs every test there is.
 fn is_every_test(part: &str) -> bool {
     if shows(part) != Shows::Test {
@@ -31,9 +37,11 @@ fn is_every_test(part: &str) -> bool {
     let all = words(part);
     let mut rest = all.iter().map(String::as_str);
     let program = rest.next().unwrap_or_default();
+    if program == "go" {
+        return names_every_package(part);
+    }
     let known: &[&str] = match program {
         "cargo" => &["test", "nextest", "run"],
-        "go" => return !part.contains("-run"),
         "npm" | "pnpm" | "yarn" | "bun" => &["test", "t", "run"],
         "python" | "python3" => &["pytest", "unittest"],
         "vitest" => &["run"],

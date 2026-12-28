@@ -47,23 +47,10 @@ const NEXT: &str = "Next: ";
 /// How long the check of an item may take.
 pub const LIMIT: Duration = Duration::from_mins(15);
 
-/// What holds for an item, whoever keeps the list.
-macro_rules! items {
-    () => {
-        " `rank` is 0, which stops everything else, to 9; else 5. `needs` come first, `found` brought it up, `within` is its minutes, `effort` (low to xhigh) how hard a child thinks: low where there is one way, high where nobody would see a mistake. Your first change begins an item and its passing check verifies it: say neither. `done` is for the rest, with the command or output (#12) that showed it as `evidence`. `start` picks another than the next. `set` its `status`, beside calls you make anyway: what is done and next; what is in the way (`hold`); why you cannot (`fail`) or nobody needs it (`cancel`, in the user's words if any); whose it is now (`to`): `a`, or `lead`; once, that it is bigger than thought (`more`, naming the file or output that shows it, and what is left). `verify` a child's `a/i1` once you have looked. `{}` shows all."
-    };
-}
-
-const FULL: &str = concat!(
-    "What is to be done, in order. Before you begin, `add` every point of a request with `words`, the user's own that it answers, and `check`: a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`. A check compares with something other than your own expectation and tries a case that the request does not give.",
-    items!()
-);
+const FULL: &str = "What is to be done, in order. Before you begin, `add` every point of a request with `words`, the user's own that it answers, and `check`: a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`. A check compares with something other than your own expectation and tries a case that the request does not give. `rank` is 0, which stops everything else, to 9; else 5. `needs` come first, `found` brought it up, `within` is its minutes, `effort` (low to xhigh) how hard a child thinks: low where there is one way, high where nobody would see a mistake. Your first change begins an item and its passing check verifies it: say neither. `done` is for the rest, with the command or output (#12) that showed it as `evidence`. `start` picks another than the next. `set` its `status`, beside calls you make anyway: what is done and next; what is in the way (`hold`); why you cannot (`fail`) or nobody needs it (`cancel`, in the user's words if any); whose it is now (`to`): `a`, or `lead`; once, that it is bigger than thought (`more`, naming the file or output that shows it, and what is left). `verify` a child's `a/i1` once you have looked. `{}` shows all.";
 
 /// For a strong model: it keeps what it is at in mind, and a list of that costs it replies.
-const LIGHT: &str = concat!(
-    "What is given to others, waits or outlives this turn, in order. What you do yourself in this turn needs no item. `add` takes `words`, the user's own that it answers, and `check`: a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`.",
-    items!()
-);
+const LIGHT: &str = "What is given to others, waits or outlives this turn, in order. What you do yourself in this turn needs no item. `check` is a command that succeeds once it is done, else `answer`, `look`, `reader` or `user`; it is run for you. `rank` is 0, which stops everything else, to 9; `within` its minutes, `effort` (low to xhigh) how hard a child thinks. `done` takes the output (#12) that shows it as `evidence`. `set` what is in the way (`hold`), why it cannot be done (`fail`) or nobody needs it (`cancel`), and whose it is now (`to`): `a`, or `lead`. `verify` a child's `a/i1` once you have looked. `{}` shows all.";
 
 pub struct List;
 
@@ -96,7 +83,7 @@ impl Tool for List {
         let entries =
             entries.flat_map(|all| all.as_array().map_or(std::slice::from_ref(all), |all| all));
         let checks = entries.filter_map(|one| How::parse(one.get("check")?.as_str()?));
-        acts.extend(checks.filter_map(|how| Some(Act::run(how.command()?, None))));
+        acts.extend(checks.filter_map(|how| Some(Act::check(how.command()?))));
         acts
     }
 

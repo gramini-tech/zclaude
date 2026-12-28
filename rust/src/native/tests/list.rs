@@ -151,6 +151,18 @@ async fn what_a_later_change_breaks_is_found_before_the_end() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_check_may_be_every_test_there_is_before_anything_has_changed() {
+    let all = "npm test";
+    let add = json!({ "add": { "text": "sort it", "kind": "development", "check": all } });
+    let mut rig = Rig::new(vec![list(add), shell(all), Says::Words("Not begun.")]);
+    rig.say("sort the list").await;
+    let results = rig.results();
+    assert!(results[0].contains("i1"), "{}", results[0]);
+    assert!(!results[0].contains("runs once"), "{}", results[0]);
+    assert!(results[1].contains("runs once"), "{}", results[1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_check_is_run_again_as_it_was_written() {
     let check = "grep -q '^    yes' src/a.sh &&\n  test -s src/a.sh";
     let add = json!({"add": {"text": "a says yes", "kind": "development", "check": check}});

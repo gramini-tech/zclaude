@@ -493,11 +493,13 @@ Only a permission's hook waits, for a person; every other is answered as it come
 
 ## How much Native tells a model
 
-What holds for every model stands in `rust/assets/prompt/system.md`: how the tools work, that the request's words decide, where new code and tests go,
-how to write. A session at T1 or T2 gets that alone. From T3 down it also gets `guided.md` (how to go about the work), the demand to list every point
-of a request, what is in hand with how such work is done well, the hint about `ask`, and a word when a status is old. A strong model does these by
-itself, and thinks longer when it is told to. What is in hand is told to it too where somebody else has given it or it was tried before. The checks,
-the gates, the rules of the project and "product goes first" are the same for all. A window keeps the text that it was opened with.
+What holds for every model stands in `rust/assets/prompt/system.md`, in some 260 words: how the tools work, that the request's words decide, where new code
+and tests go, and that done is said of what was seen. A session at T1 or T2 gets that alone. From T3 down it also gets `guided.md` (how to go about the
+work), the demand to list every point of a request, what is in hand with how such work is done well, the hint about `ask`, and a word when a status is old.
+A strong model does these by itself, and the more it is told the longer it thinks: up to the first change, on five benchmark tasks, 51,000 tokens with two
+lines of text, 59,000 and 67,000 with one half or the other of the earlier text, 81,000 with all of it. What is in hand is told to it too where somebody
+else has given it or it was tried before. The checks, the gates, the rules of the project and "product goes first" are the same for all. A window keeps the
+text that it was opened with.
 
 ## Another model finishes
 

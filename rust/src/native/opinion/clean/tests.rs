@@ -89,6 +89,16 @@ fn what_may_have_a_reason_holds_once_and_then_stands_on_the_list() {
 }
 
 #[test]
+fn a_commit_that_was_held_for_a_doubt_goes_through_when_it_is_made_again() {
+    let mut log = session(DOUBTED);
+    let commit = "git commit -am x";
+    let (_, why) = at_commit(&log.work(), commit).unwrap();
+    let call = log.asked("shell", serde_json::json!({ "run": commit }));
+    log.ran(&call, RunEnd::Denied(why), "", vec![]);
+    assert_eq!(rule(&log, commit), None);
+}
+
+#[test]
 fn a_turns_end_reads_what_the_turn_did_and_no_drafts() {
     let mut log = session(CLEAN);
     log.edit("tmp/x.py", None, DIRTY);

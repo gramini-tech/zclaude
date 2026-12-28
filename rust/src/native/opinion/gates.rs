@@ -97,7 +97,7 @@ pub fn gate(work: &Work<'_>, root: &Path, act: &Act) -> Option<Held> {
                 .or_else(|| under_check(work, path))
                 .or_else(|| goes.then(|| deletion(work, root, path)).flatten())
         }
-        Kind::Run { command, .. } => of_a_command(work, root, command),
+        Kind::Run { command, .. } => of_a_command(work, root, act, command),
         Kind::Reach(_) if act.tool == "Agent" => children::are_many(work),
         Kind::Reach(_) | Kind::Other => confidential::called(root, act),
         Kind::Read(_) => None,
@@ -132,7 +132,7 @@ fn never_by_a_command(
         .or_else(|| outside::takes_a_login(command))
 }
 
-fn of_a_command(work: &Work<'_>, root: &Path, command: &str) -> Option<Held> {
+fn of_a_command(work: &Work<'_>, root: &Path, act: &Act, command: &str) -> Option<Held> {
     let runs = line::read(work.cwd, command);
     let deletes = || {
         let mut gone = removed(command).into_iter();
@@ -145,7 +145,7 @@ fn of_a_command(work: &Work<'_>, root: &Path, command: &str) -> Option<Held> {
         .or_else(|| never_by_a_command(work, root, command, &runs))
         .or_else(|| signals::signals(work, command))
         .or_else(|| outside::is_for_another_machine(root, command))
-        .or_else(|| suite::is_early(work, root, command))
+        .or_else(|| suite::held(work, root, act, command))
         .or_else(deletes)
         .or_else(|| {
             let (rule, why) = clean::at_commit(work, command)?;

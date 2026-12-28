@@ -25,6 +25,8 @@ pub struct Act {
     pub kind: Kind,
     /// Which of the call's operations it is, where a call has several.
     pub part: usize,
+    /// It is only written down now, and run once the work is done.
+    pub is_later: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,12 +46,14 @@ pub enum Kind {
 }
 
 impl Act {
-    fn new(tool: &str, input: Value, kind: Kind) -> Self {
+    #[must_use]
+    pub fn new(tool: &str, input: Value, kind: Kind) -> Self {
         Self {
             tool: tool.to_owned(),
             input,
             kind,
             part: 0,
+            is_later: false,
         }
     }
 
@@ -63,6 +67,15 @@ impl Act {
                 outside,
             },
         )
+    }
+
+    /// The command that is to show that something is done, when it is.
+    #[must_use]
+    pub fn check(command: &str) -> Self {
+        Self {
+            is_later: true,
+            ..Self::run(command, None)
+        }
     }
 
     /// With the time that is waited for it, where one was given.

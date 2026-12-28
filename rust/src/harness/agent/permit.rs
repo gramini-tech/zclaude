@@ -238,21 +238,19 @@ fn pick(options: &[(String, String)], kinds: &[&str]) -> Option<String> {
 }
 
 fn read_act(at: &Path) -> Act {
-    Act {
-        tool: "Read".to_owned(),
-        input: json!({ "file_path": at.to_string_lossy() }),
-        kind: Kind::Read(at.to_path_buf()),
-        part: 0,
-    }
+    Act::new(
+        "Read",
+        json!({ "file_path": at.to_string_lossy() }),
+        Kind::Read(at.to_path_buf()),
+    )
 }
 
 fn write_act(at: &Path, content: &str) -> Act {
-    Act {
-        tool: "Write".to_owned(),
-        input: json!({ "file_path": at.to_string_lossy(), "content": content }),
-        kind: Kind::Write(at.to_path_buf()),
-        part: 0,
-    }
+    Act::new(
+        "Write",
+        json!({ "file_path": at.to_string_lossy(), "content": content }),
+        Kind::Write(at.to_path_buf()),
+    )
 }
 
 /// What a call does, in the words the gate's rules and hooks are written in. A call that names
@@ -282,12 +280,11 @@ pub(super) fn acts_of(call: &Value, cwd: &Path) -> Vec<Act> {
     }
     let command = |tool: &str, path: &Path| {
         let file = sh_quote(&shown_path(cwd, path));
-        Act {
-            tool: RUN.to_owned(),
-            input: json!({ "command": format!("{tool} {file}") }),
-            kind: Kind::Write(path.to_path_buf()),
-            part: 0,
-        }
+        Act::new(
+            RUN,
+            json!({ "command": format!("{tool} {file}") }),
+            Kind::Write(path.to_path_buf()),
+        )
     };
     let mut acts: Vec<Act> = match kind {
         Some("read" | "search") => files.iter().map(|path| read_act(path)).collect(),
@@ -295,18 +292,17 @@ pub(super) fn acts_of(call: &Value, cwd: &Path) -> Vec<Act> {
         Some("delete") => files.iter().map(|path| command("rm", path)).collect(),
         Some("move") => match files.as_slice() {
             // Where it goes is written too; hooks have seen both in the command.
-            [from, to] => vec![Act {
-                tool: RUN.to_owned(),
-                input: json!({
+            [from, to] => vec![Act::new(
+                RUN,
+                json!({
                     "command": format!(
                         "mv {} {}",
                         sh_quote(&shown_path(cwd, from)),
                         sh_quote(&shown_path(cwd, to))
                     ),
                 }),
-                kind: Kind::Write(to.clone()),
-                part: 0,
-            }],
+                Kind::Write(to.clone()),
+            )],
             _ => files.iter().map(|path| command("mv", path)).collect(),
         },
         Some("fetch") => {
@@ -343,10 +339,9 @@ fn named(input: &Value, cwd: &Path) -> Option<PathBuf> {
 
 /// A file changed, as an edit of it.
 fn change(path: &Path) -> Act {
-    Act {
-        tool: "Edit".to_owned(),
-        input: json!({ "file_path": path.to_string_lossy() }),
-        kind: Kind::Write(path.to_path_buf()),
-        part: 0,
-    }
+    Act::new(
+        "Edit",
+        json!({ "file_path": path.to_string_lossy() }),
+        Kind::Write(path.to_path_buf()),
+    )
 }

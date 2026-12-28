@@ -29,6 +29,11 @@ The program, its folder, its variables, its services and its extension are calle
 - Native tells a strong model less. A session at T1 or T2 gets the tools, the user's rules and what to do where a request can be read in two ways; how to
   go about the work, the demand to list every point and the reminders are for T3 and below. On six benchmark tasks with one strong model, Native had
   written 91,000 characters a run where a plain loop wrote 41,000: three times the tests, a list of what it did, and more prose.
+- The text for a strong model is cut to about 260 words, a little over half of what it was. Four versions of it, run on five benchmark tasks up to the first change,
+  cost 51,000 tokens of thinking with two lines, 59,000 and 67,000 with either half of the earlier text, and 81,000 with all of it.
+- Fewer refusals, which cost a reply each and 7% of the price of eleven benchmark runs. The check of an item may be the whole suite, since it runs
+  when the item is done. A suite whose last run took under a minute may run again. A named package of a Go module is not every test there is. A commit
+  that was held for something that may have its reason goes through when it is made again, as the message had always said.
 - `--finish T` lets a weaker model finish a request, after the first test that passes on what was changed. It gives the work back when two tests in a row
   fail or the turn would end short. Nothing is set by default: nobody has measured yet what it saves.
 - Native puts new behaviour where today's callers already call it, and its tests into the project's test file for that code. Two benchmark runs had failed

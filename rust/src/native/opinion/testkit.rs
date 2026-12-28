@@ -47,6 +47,11 @@ impl Log {
         });
     }
 
+    /// What happened last took so long.
+    pub fn took(&mut self, ms: u64) {
+        self.events.last_mut().unwrap().ms = Some(ms);
+    }
+
     pub fn said(&mut self, text: &str) {
         self.push(Body::Said {
             id: ItemId::fresh(),

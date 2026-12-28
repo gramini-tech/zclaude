@@ -1,5 +1,5 @@
 //! 04.2: every test there is runs once, when what was asked is built. The log shows whether that
-//! is so, so no file has to say it. A line that was held here and is sent again runs: whoever does
+//! is so, so no file has to say it. Again only where that takes no time. A line that was held here and is sent again runs: whoever does
 //! that has a reason.
 
 use std::path::Path;
@@ -9,6 +9,7 @@ use regex::Regex;
 use super::line::{self, Run};
 use super::{Held, Work, is_scratch, settings};
 use crate::native::boot::project;
+use crate::native::gate::act::Act;
 use crate::native::opinion::Step;
 use crate::native::opinion::checks::{failed_names, has_whole};
 use crate::native::team;
@@ -19,6 +20,8 @@ use crate::session::event::{Author, Body, RunEnd};
 const ONCE: &str = "every test there is runs once";
 /// Programs whose words are only words.
 const SAYS: [&str; 6] = ["echo", "printf", "grep", "rg", "git", "cat"];
+/// A run that takes no longer than this costs less than to be refused: that is a reply.
+const CHEAP_MS: u64 = 60_000;
 /// Words of the person's that are about the tests themselves.
 const TESTS: [&str; 4] = ["test", "tests", "suite", "ci"];
 
@@ -65,7 +68,12 @@ impl Batteries {
     }
 }
 
-pub(super) fn is_early(work: &Work<'_>, root: &Path, command: &str) -> Option<Held> {
+/// A check that is only written down may be every test there is: it is run when the item is done.
+pub(super) fn held(work: &Work<'_>, root: &Path, act: &Act, command: &str) -> Option<Held> {
+    (!act.is_later).then(|| is_early(work, root, command))?
+}
+
+fn is_early(work: &Work<'_>, root: &Path, command: &str) -> Option<Held> {
     let batteries = Batteries::of(root);
     let reason = batteries.whole(root, command)?;
     if was_held(work, command) {
@@ -98,6 +106,9 @@ fn not_yet(work: &Work<'_>, is_whole: impl Fn(&str) -> bool) -> Option<String> {
         let has_run = matches!(step.how, RunEnd::Ok | RunEnd::Failed { .. });
         step.seq > since && has_run && step.command().is_some_and(&is_whole)
     })?;
+    if ms_of(work, last).is_some_and(|ms| ms <= CHEAP_MS) {
+        return None;
+    }
     let failed = failed_names(&last.said());
     let found = match last.how {
         RunEnd::Ok => "and all of them passed".to_owned(),
@@ -107,6 +118,12 @@ fn not_yet(work: &Work<'_>, is_whole: impl Fn(&str) -> bool) -> Option<String> {
     Some(format!(
         "and for this it has, {found}. Now run by name what failed and the tests of what you changed since; with those green that run stands. If a change since reaches everything, send this line again and it runs"
     ))
+}
+
+/// How long a call took.
+fn ms_of(work: &Work<'_>, step: &Step<'_>) -> Option<u64> {
+    let ended = work.events.iter().rev().find(|event| event.seq == step.seq);
+    ended?.ms
 }
 
 fn has_changed(step: &Step<'_>) -> bool {
@@ -211,6 +228,18 @@ mod tests {
         refused(&mut log, ALL);
         log.edit("src/a.rs", Some("a"), "b");
         assert!(why(&log, ALL).is_some(), "what was held is long past");
+    }
+
+    #[test]
+    fn what_takes_less_than_a_refusal_may_run_again() {
+        for (ms, may) in [(CHEAP_MS, true), (CHEAP_MS + 1, false)] {
+            let mut log = Log::new();
+            log.said("Make the parser strict.");
+            log.edit("src/a.rs", None, "a");
+            log.shell(ALL, 0, "ok");
+            log.took(ms);
+            assert_eq!(why(&log, ALL).is_none(), may, "{ms}");
+        }
     }
 
     #[test]

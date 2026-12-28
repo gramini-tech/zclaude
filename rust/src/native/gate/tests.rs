@@ -300,15 +300,14 @@ async fn a_path_that_was_not_cleared_is_not_written() {
 #[tokio::test(flavor = "multi_thread")]
 async fn another_programs_call_is_granted_only_the_once_and_a_plan_refuses_it() {
     let foreign = async |rig: &Rig| {
-        let act = Act {
-            tool: "Bash".into(),
-            input: json!({ "command": "make all" }),
-            kind: Kind::Run {
+        let act = Act::new(
+            "Bash",
+            json!({ "command": "make all" }),
+            Kind::Run {
                 command: "make all".into(),
                 outside: Some("its own tools".into()),
             },
-            part: 0,
-        };
+        );
         rig.cx.gate.foreign(vec![act], None, &rig.cx).await
     };
     let rig = Rig::new(&json!({}), Mode::Ask, None);

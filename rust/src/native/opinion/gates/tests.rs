@@ -332,6 +332,7 @@ fn what_may_never_happen_is_held_without_any_opinion() {
             input,
             kind,
             part: 0,
+            is_later: false,
         };
         rule(never(&work, &log.cwd, &act))
     };

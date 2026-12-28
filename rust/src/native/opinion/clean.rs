@@ -13,7 +13,7 @@ use crate::native::command::parts;
 use crate::native::tools::resolve;
 use crate::native::undo;
 use crate::session::block::say_all;
-use crate::session::event::Body;
+use crate::session::event::{Body, RunEnd};
 use crate::session::list::{Added, How, Rank};
 use crate::session::reading::Glance;
 
@@ -69,6 +69,10 @@ fn was_told(work: &Work<'_>, found: &Found) -> bool {
     let says = |text: &str| text.contains(&found.what) && text.contains(&found.path);
     work.events.iter().any(|event| match &event.body {
         Body::Told { text, .. } => says(text),
+        Body::Ran {
+            how: RunEnd::Denied(why),
+            ..
+        } => says(why),
         Body::Ran { shown, .. } => says(&say_all(shown)),
         _ => false,
     })

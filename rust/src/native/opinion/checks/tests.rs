@@ -330,6 +330,7 @@ fn a_line_that_runs_every_test_is_known_by_what_it_does_not_name() {
     for (line, whole) in [
         ("go test ./...", true),
         ("go test -run TestA ./x", false),
+        ("go test ./x ./y", false),
         ("npm test", true),
         ("jest a.test.js", false),
         ("uv run pytest", true),

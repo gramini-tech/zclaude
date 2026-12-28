@@ -205,12 +205,7 @@ mod tests {
     #[test]
     fn only_a_rule_that_the_person_made_a_gate_refuses() {
         let signs = Signs::of(&rules(&[("pnpm", PNPM), ("clock", CLOCK)]));
-        let write = |path: &str, input: Value| Act {
-            tool: "Edit".to_owned(),
-            input,
-            kind: Kind::Write(path.into()),
-            part: 0,
-        };
+        let write = |path: &str, input: Value| Act::new("Edit", input, Kind::Write(path.into()));
         let bad = "SystemTime::now()";
         let root = Path::new("/w");
         let new = write(
@@ -221,15 +216,14 @@ mod tests {
         assert_eq!(refused.0, ".cdeck/rules/clock.md");
         let kept = json!({ "old_string": bad, "new_string": format!("{bad} ") });
         assert_eq!(signs.refuses(&write("/w/src/a.rs", kept), root), None);
-        let run = Act {
-            tool: "Bash".to_owned(),
-            input: json!({ "command": "npm install" }),
-            kind: Kind::Run {
+        let run = Act::new(
+            "Bash",
+            json!({ "command": "npm install" }),
+            Kind::Run {
                 command: "npm install".to_owned(),
                 outside: None,
             },
-            part: 0,
-        };
+        );
         assert_eq!(signs.refuses(&run, root), None, "it is said afterwards");
     }
 
