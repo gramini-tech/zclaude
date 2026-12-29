@@ -53,7 +53,7 @@ impl Web {
     pub fn new(
         name: &str,
         about: &Http,
-        version: &str,
+        version: Option<&str>,
         host: Arc<dyn Host>,
         inbox: Arc<Inbox>,
     ) -> Result<Self, McpError> {
@@ -211,7 +211,7 @@ pub fn is_stream(response: &Response) -> bool {
 }
 
 /// All of an answer.
-async fn whole(mut response: Response) -> Result<Vec<u8>, McpError> {
+pub async fn whole(mut response: Response) -> Result<Vec<u8>, McpError> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(cut)? {
         body.extend_from_slice(&chunk);

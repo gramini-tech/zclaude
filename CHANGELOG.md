@@ -9,6 +9,8 @@ The program, its folder, its variables, its services and its extension are calle
 - MCP servers in Native can ask you something, as a form or an address; keep prompts ready (`/mcp__server__prompt`); show things that you
   point at (`@server:address`); and give back sounds and files. `headersHelper`, `oauth`, `timeout` and servers of the `sse` kind work, and one whose
   list changes, or whose session ended, is taken up again.
+- Native can ask agents that run elsewhere and speak A2A, versions 1.0 and 0.3: `/mcp add <name> <address of its card>`. Such an agent is a tool like those of
+  a server; its questions reach the model or you, and a task that takes long goes on.
 - Native can use a browser of its own, the Chrome that you have open, and the windows of the desktop: `/mcp add browser`, `chrome` or `desktop`
   fetches a program with a fixed checksum. Nothing is fetched until a person asks. `/ios` and `/android` drive simulators and phones.
 - Native can work with programs that draw a screen, such as an editor, a debugger or an installer: it reads the screen as text and types keys.

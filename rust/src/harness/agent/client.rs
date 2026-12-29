@@ -25,7 +25,7 @@ use tokio::sync::oneshot;
 
 use super::skills::Skills;
 use crate::model::lines;
-use crate::native::mcp::{How, Server};
+use crate::native::mcp::{How, Server, Speaks};
 
 /// The protocol version spoken.
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -868,8 +868,8 @@ pub fn mcp_servers(servers: &[Server], http: bool) -> (Vec<Value>, Vec<String>) 
                 "args": args,
                 "env": pairs(env),
             })),
-            How::Http(at) if http => out.push(json!({
-                "type": if at.is_sse { "sse" } else { "http" },
+            How::Http(at) if http && at.speaks != Speaks::Agent => out.push(json!({
+                "type": if at.speaks == Speaks::Sse { "sse" } else { "http" },
                 "name": server.name, "url": at.url, "headers": pairs(&at.headers),
             })),
             How::Http(_) => left.push(server.name.clone()),

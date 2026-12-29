@@ -6,24 +6,25 @@ use std::sync::Mutex;
 use reqwest::RequestBuilder;
 use url::Url;
 
-use super::server::Http;
+use super::server::{Http, Speaks};
 use super::{McpError, locked};
 
 pub struct Place {
     pub url: String,
     is_sse: bool,
-    version: Mutex<String>,
+    /// The version of the protocol; none where that is not MCP.
+    version: Mutex<Option<String>>,
     session: Mutex<Option<String>>,
     /// Where messages go when it is not the server's own address.
     door: Mutex<Option<Url>>,
 }
 
 impl Place {
-    pub fn new(about: &Http, version: &str) -> Self {
+    pub fn new(about: &Http, version: Option<&str>) -> Self {
         Self {
             url: about.url.clone(),
-            is_sse: about.is_sse,
-            version: Mutex::new(version.to_owned()),
+            is_sse: about.speaks == Speaks::Sse,
+            version: Mutex::new(version.map(str::to_owned)),
             session: Mutex::default(),
             door: Mutex::default(),
         }
@@ -31,7 +32,7 @@ impl Place {
 
     /// Speak this version from now on.
     pub fn speaks(&self, version: &str) {
-        version.clone_into(&mut locked(&self.version));
+        *locked(&self.version) = Some(version.to_owned());
     }
 
     /// Whether its answers come over one stream.
@@ -60,7 +61,10 @@ impl Place {
 
     /// `request` with what the server is to know of the state it is asked in.
     pub fn on(&self, request: RequestBuilder) -> RequestBuilder {
-        let request = request.header("mcp-protocol-version", &*locked(&self.version));
+        let request = match &*locked(&self.version) {
+            Some(version) => request.header("mcp-protocol-version", version),
+            None => request,
+        };
         match &*locked(&self.session) {
             Some(session) => request.header("mcp-session-id", session),
             None => request,

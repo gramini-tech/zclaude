@@ -10,7 +10,7 @@ use super::super::skills::Skills;
 #[cfg(unix)]
 use super::Launch;
 use super::{AcpError, Client, Heard, Request, Transport, mcp_servers, session_info};
-use crate::native::mcp::{How, Http, Server};
+use crate::native::mcp::{How, Http, Server, Speaks};
 
 fn cwd() -> PathBuf {
     PathBuf::from("/work")
@@ -314,15 +314,23 @@ fn session_info_reads_both_shapes_and_the_servers_are_passed_as_taken() {
             }),
             limit: None,
         },
+        Server {
+            name: "agent".to_owned(),
+            how: How::Http(Http {
+                speaks: Speaks::Agent,
+                ..Http::default()
+            }),
+            limit: None,
+        },
     ];
     let (taken, left) = mcp_servers(&servers, false);
     assert_eq!(taken.len(), 1);
     assert_eq!(taken[0]["env"], json!([{ "name": "K", "value": "V" }]));
-    assert_eq!(left, ["two"]);
+    assert_eq!(left, ["two", "agent"]);
     let (taken, left) = mcp_servers(&servers, true);
     assert_eq!(taken.len(), 2);
     assert_eq!(taken[1]["type"], "http");
-    assert_eq!(left, Vec::<String>::new());
+    assert_eq!(left, ["agent"], "a server of tools is all that it knows");
 }
 
 #[tokio::test]

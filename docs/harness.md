@@ -482,7 +482,7 @@ programs are never written. `off` in its own list names, by project folder, the 
 | Field of an entry | What Native does with it |
 | --- | --- |
 | `command`, `args`, `env` | starts a program in the project's folder, with `CLAUDE_PROJECT_DIR` set |
-| `url`, `headers`, `type` | speaks to an address; `"type": "sse"` is the way of 2024, which is also tried where an address takes no messages |
+| `url`, `headers`, `type` | speaks to an address; `"type": "sse"` is the way of 2024, which is also tried where an address takes no messages; `"type": "a2a"` is an agent (below) |
 | `headersHelper` | a command that prints more headers as a JSON object; it has 10 seconds, and runs again when a server refuses them |
 | `oauth` | `clientId`, `clientSecret`, `callbackPort`, `scopes`, `authServerMetadataUrl` of a client that is registered with the service |
 | `timeout` | how long one call may take, in milliseconds; 10 minutes without it. Time that a person takes to answer does not count |
@@ -501,6 +501,14 @@ to this machine, an answer that names another service is refused, and logins tha
 | --- | --- |
 | `POST mcp/login` | `step`: `look`, `start` (`given?`), `code` (the address a browser ended on elsewhere), `cancel` or `logout`; and `url` |
 | `POST sessions/{id}/mcp` | the same with the worker's ticket, and `token` (`refused?`, `scope?`) |
+
+**Agents elsewhere (A2A).** An agent that speaks [A2A](https://a2a-protocol.org), version 1.0 or 0.3, goes on the same list by the address of its card:
+`/mcp add dates https://agents.example/.well-known/agent-card.json`. Any other address of an agent needs `"type": "a2a"` in the file. It is then a server with one tool,
+`ask`, so your leave, headers, `/mcp disable` and finding it hold as for the others. What it makes comes back as text, pictures and files. If it has a question, the
+model gets it with the thread to go on in, and answers from what it knows or asks you. If it needs something that only you can give, it asks you. A task that is
+stopped here is called off there; one that takes longer than a call goes on, and the model can look again. A key from `headers` or `headersHelper` goes to no
+other host than that of the address you gave. For an agent on Google Cloud, `"headersHelper"` can print the header from `gcloud auth print-access-token`. An agent that wants you to sign in is added by the
+address that it is spoken to at. Streams, push messages and the gRPC and REST forms of A2A are not used, and files are not sent to an agent.
 
 **What else a server can do.** Its questions come to you as any question of the session: a form, or an address that is shown whole and
 that only you open. Its prompts are commands, `/mcp__server__prompt`. `@server:address` in a prompt brings along what the

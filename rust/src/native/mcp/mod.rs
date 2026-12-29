@@ -1,4 +1,5 @@
-//! MCP servers, as their client: over a program's pipes or over HTTP. Speaks the version without
+//! MCP servers, as their client: over a program's pipes or over HTTP. [`a2a`] is an agent
+//! elsewhere, taken as one. Speaks the version without
 //! a handshake (2026-07-28), and with servers that do not know it those before (2025-11-25, and
 //! the stream of 2024-11-05).
 
@@ -11,6 +12,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+mod a2a;
 mod card;
 mod client;
 mod inbox;
@@ -30,7 +32,7 @@ mod who;
 
 pub use card::{Card, Offer, Prompt};
 pub use client::Client;
-pub use server::{How, Http, SESSION, Server, filled, mark};
+pub use server::{How, Http, SESSION, Server, Speaks, filled, mark};
 pub use who::{Challenge, Given, Need};
 
 const MODERN: &str = "2026-07-28";

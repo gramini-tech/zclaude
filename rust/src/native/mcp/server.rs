@@ -39,8 +39,32 @@ pub struct Http {
     pub helper: Option<String>,
     /// What there is to know about its sign-in.
     pub given: Given,
-    /// It speaks the way that was usual until 2025: answers come over a stream of their own.
-    pub is_sse: bool,
+    pub speaks: Speaks,
+}
+
+/// Which way a server at an address speaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Speaks {
+    /// Each answer comes back with its question.
+    #[default]
+    Http,
+    /// As was usual until 2025: answers come over a stream of their own.
+    Sse,
+    /// It is an agent, which speaks A2A.
+    Agent,
+}
+
+impl Speaks {
+    /// As an entry says, or its address: that of an agent's card has a name of its own.
+    fn of(kind: Option<&str>, url: &str) -> Self {
+        let names_a_card = || url.ends_with("/agent-card.json") || url.ends_with("/agent.json");
+        match kind {
+            Some("sse") => Self::Sse,
+            Some("a2a") => Self::Agent,
+            _ if names_a_card() => Self::Agent,
+            _ => Self::Http,
+        }
+    }
 }
 
 impl Server {
@@ -90,11 +114,11 @@ fn at_address(entry: &Value, var: Var<'_>) -> Option<Http> {
     }
     let given = entry.get("oauth").cloned().unwrap_or_default();
     Some(Http {
+        speaks: Speaks::of(text(entry, "type", var).as_deref(), &url),
         url,
         headers: table(entry, "headers", var),
         helper: text(entry, "headersHelper", var),
         given: serde_json::from_value(given).unwrap_or_default(),
-        is_sse: text(entry, "type", var).as_deref() == Some("sse"),
     })
 }
 
@@ -155,10 +179,13 @@ mod tests {
                     client_id: Some("c".into()),
                     ..Given::default()
                 },
-                is_sse: true,
+                speaks: Speaks::Sse,
             })
         );
         assert_eq!(server.limit, Some(Duration::from_millis(1500)));
+        assert_eq!(Speaks::of(Some("a2a"), "https://a"), Speaks::Agent);
+        let card = "https://a/.well-known/agent-card.json";
+        assert_eq!(Speaks::of(Some("http"), card), Speaks::Agent);
         assert!(!mark(&server).contains('k') || mark(&server).len() == 24);
         for none in [json!({"args":[]}), json!({"type":"ws","url":"wss://x"})] {
             assert!(Server::of("s", &none, &var).is_none());

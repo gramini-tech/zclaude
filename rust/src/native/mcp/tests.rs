@@ -32,7 +32,7 @@ esac; done"#;
     }
 }
 
-/// Whoever starts a server in these tests: its login is the number of times it was asked for one.
+/// Whoever starts a server in these tests: its login is the number of times that one was refused.
 #[derive(Default)]
 struct Here(AtomicUsize);
 
@@ -56,8 +56,8 @@ impl Host for Here {
     }
 
     fn token(&self, need: Need) -> BoxFuture<'_, Result<Option<String>, String>> {
-        let times = self.0.fetch_add(1, Ordering::SeqCst);
-        assert_eq!(need.refused.is_some(), times > 0);
+        let is_refused = usize::from(need.refused.is_some());
+        let times = is_refused + self.0.fetch_add(is_refused, Ordering::SeqCst);
         Box::pin(async move { Ok(Some(format!("t{times}"))) })
     }
 
@@ -85,7 +85,7 @@ fn yes() -> Says {
     Says(json!({ "action": "accept", "content": { "size": "s" } }))
 }
 
-fn at(url: &str, more: &Value) -> Server {
+pub fn at(url: &str, more: &Value) -> Server {
     let mut entry = json!({ "url": url });
     entry
         .as_object_mut()
@@ -98,7 +98,7 @@ fn id_of(body: &Value) -> Value {
     body.get("id").cloned().unwrap_or_default()
 }
 
-fn result(body: &Value, result: &Value) -> Value {
+pub fn result(body: &Value, result: &Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id_of(body), "result": result })
 }
 

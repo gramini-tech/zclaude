@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use super::a2a::Remote;
 use super::card::RESOURCE;
 use super::inbox::{Inbox, Said};
 use super::pipes::Pipes;
-use super::server::{How, SESSION, Server};
+use super::server::{How, SESSION, Server, Speaks};
 use super::web::{Headers, Web, plain};
-use super::{Host, LEGACY, MODERN, McpError, Person, locked};
+use super::{CALL, Host, LEGACY, MODERN, McpError, Person, locked};
 use crate::native::cancel::Cancel;
 
 /// Which way of speaking a server knows.
@@ -25,6 +26,8 @@ pub enum Era {
 pub enum Wire {
     Pipes(Pipes),
     Web(Arc<Web>),
+    /// An agent elsewhere, which speaks no MCP itself.
+    Agent(Box<Remote>),
 }
 
 pub struct Talk {
@@ -55,8 +58,13 @@ impl Talk {
                 program.envs(env.iter().map(|(name, text)| (name, filled(text))));
                 Wire::Pipes(Pipes::open(program, Arc::clone(&inbox))?)
             }
+            How::Http(http) if http.speaks == Speaks::Agent => {
+                let limit = server.limit.unwrap_or(CALL);
+                let remote = Remote::new(&server.name, http, limit, host, Arc::clone(&inbox));
+                Wire::Agent(Box::new(remote))
+            }
             How::Http(http) => {
-                let web = Web::new(&server.name, http, MODERN, host, Arc::clone(&inbox))?;
+                let web = Web::new(&server.name, http, Some(MODERN), host, Arc::clone(&inbox))?;
                 Wire::Web(Arc::new(web))
             }
         };
@@ -73,7 +81,7 @@ impl Talk {
     pub const fn web(&self) -> Option<&Arc<Web>> {
         match &self.wire {
             Wire::Web(web) => Some(web),
-            Wire::Pipes(_) => None,
+            Wire::Pipes(_) | Wire::Agent(_) => None,
         }
     }
 
@@ -98,6 +106,8 @@ impl Talk {
         match &self.wire {
             Wire::Pipes(pipes) => pipes.say(message),
             Wire::Web(web) => web.say(message).await,
+            // It hears what it asked for with the next request.
+            Wire::Agent(_) => {}
         }
     }
 
@@ -127,6 +137,7 @@ impl Talk {
             match &self.wire {
                 Wire::Pipes(pipes) => pipes.ask(id, &message).await,
                 Wire::Web(web) => web.ask(id, &message, &headers).await,
+                Wire::Agent(agent) => agent.ask(&message).await,
             }
         };
         tokio::pin!(asked);
