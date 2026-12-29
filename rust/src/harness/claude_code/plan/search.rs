@@ -27,7 +27,13 @@ impl PlanProgram {
                 let words = self.program.last_words();
                 return Err(failed(&format!("Claude Code ended. {words}")));
             };
-            if let Some(end) = read(&line) {
+            let Ok(told) = serde_json::from_str(&line) else {
+                continue;
+            };
+            // It begins once our tools' server has answered, here too.
+            if text(&told, "type") == "control_request" {
+                self.asks(&told);
+            } else if let Some(end) = read(&told) {
                 return end;
             }
         }
@@ -35,17 +41,16 @@ impl PlanProgram {
 }
 
 /// What a line of its says of the search; none where it is about something else.
-fn read(line: &str) -> Option<Result<Value, NoReply>> {
-    let told: Value = serde_json::from_str(line).ok()?;
-    match text(&told, "type") {
+fn read(told: &Value) -> Option<Result<Value, NoReply>> {
+    match text(told, "type") {
         "user" => {
             let results = told.pointer("/tool_use_result/results");
             Some(match results.and_then(Value::as_array) {
                 Some(results) => Ok(json!({ "content": blocks(results) })),
-                None => Err(failed(&said(&told))),
+                None => Err(failed(&said(told))),
             })
         }
-        "result" => Some(Err(refusal(&told))),
+        "result" => Some(Err(refusal(told))),
         _ => None,
     }
 }
@@ -77,9 +82,8 @@ mod tests {
 
     #[test]
     fn what_the_program_found_reads_as_a_reply_of_the_provider() {
-        let line = |results: Value| {
-            json!({ "type": "user", "tool_use_result": { "results": results } }).to_string()
-        };
+        let line =
+            |results: Value| json!({ "type": "user", "tool_use_result": { "results": results } });
         let pages = json!([{ "title": "A", "url": "https://a" }]);
         let some = json!([{ "tool_use_id": "s", "content": pages }, "It is so."]);
         assert_eq!(
@@ -100,13 +104,13 @@ mod tests {
     fn a_search_that_the_program_did_not_make_is_a_failure() {
         let line = json!({ "type": "user", "message": { "content": [
             { "type": "tool_result", "is_error": true, "content": "not allowed here" }] } });
-        let why = |line: &Value| match read(&line.to_string()) {
+        let why = |line: &Value| match read(line) {
             Some(Err(NoReply::Failed(fault))) => fault.what,
             other => panic!("{other:?}"),
         };
         assert_eq!(why(&line), "not allowed here");
         let ended = json!({ "type": "result", "result": "I have no such tool." });
         assert_eq!(why(&ended), "I have no such tool.");
-        assert!(read(&json!({ "type": "assistant" }).to_string()).is_none());
+        assert!(read(&json!({ "type": "assistant" })).is_none());
     }
 }

@@ -26,6 +26,10 @@ if command -v git >/dev/null; then
   }
   git config --global --add safe.directory '*'
 fi
+# A slim image has no root certificates, and the programs of the system then reach no address.
+if [ ! -s /etc/ssl/certs/ca-certificates.crt ] && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ]; then
+  export SSL_CERT_FILE="$BENCH/roots.crt"
+fi
 relay 34590 "$BENCH/way/way.sock" >>"$STATE/relay.log" 2>&1 &
 env -u CLAUDE_CONFIG_DIR cdeck router serve >>"$STATE/daemon.log" 2>&1 &
 i=0
@@ -34,4 +38,6 @@ until (exec 3<>/dev/tcp/127.0.0.1/34317) 2>/dev/null || [ "$i" -ge 100 ]; do
   sleep 0.1
 done
 env -u CLAUDE_CONFIG_DIR cdeck router on --yes >>"$STATE/daemon.log" 2>&1
+# The browser that a person adds by one command, where the container reaches the network.
+env -u CLAUDE_CONFIG_DIR timeout 60 cdeck setup mcp add browser >>"$STATE/daemon.log" 2>&1 || true
 exec env -u CLAUDE_CONFIG_DIR "$@"

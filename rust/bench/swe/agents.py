@@ -30,12 +30,15 @@ def family(model: str) -> str:
 
 
 def only(models: dict, exact: list[str]) -> dict:
-    """The catalogue with each of `exact` as the one member of its family, so that the family's tier can mean nothing else."""
+    """The catalogue with each of `exact` as the newest of its family, so that the family's tier means it. Older ones stay:
+    a model's maker may name one of them to go on where a safeguard flags a request."""
     rows = models["models"]
     for model in exact:
-        rows = [row for row in rows if family(model) not in row["id"] or row["id"] == model]
-        if not any(row["id"] == model for row in rows):
+        ids = [row["id"] for row in rows]
+        if model not in ids:
             raise SystemExit(f"{model} is not in the catalogue that SWE_MODELS names")
+        newer = {name for name in ids[: ids.index(model)] if family(model) in name}
+        rows = [row for row in rows if row["id"] not in newer]
     return {**models, "models": rows}
 
 

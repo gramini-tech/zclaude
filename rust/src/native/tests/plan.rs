@@ -7,7 +7,8 @@ use super::*;
 use crate::session::event::{Kept, Stop};
 
 /// Writes down what it is started with and told, and says what the test has laid ready: a reply
-/// for each prompt, and for each set of calls whose results are all there.
+/// for each prompt, and for each set of calls whose results are all there. As the real one, it
+/// does nothing before our tools' server has introduced itself.
 const FAKE: &str = r#"#!/bin/bash
 cd "${0%/*}"
 echo "$*" >>args
@@ -22,6 +23,14 @@ while IFS= read -r line; do
     *'"subtype":"interrupt"'*) exit 1;;
     *) continue;;
   esac
+  if [ -z "$knows" ]; then
+    knows=1
+    echo '{"type":"control_request","request_id":"hello","request":{"subtype":"mcp_message","server_name":"cdeck","message":{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}}}'
+    until [[ $line == *'"hello"'* ]]; do
+      IFS= read -r line || exit 1
+      printf '%s\n' "$line" >>told
+    done
+  fi
   if [ -f forgets ] && [[ $* == *--resume* ]]; then
     rm forgets
     echo '{"type":"result","is_error":true,"errors":["No message found with message.uuid of: a1"]}'
