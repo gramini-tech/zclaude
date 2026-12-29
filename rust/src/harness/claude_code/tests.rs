@@ -9,6 +9,7 @@ use crate::session::event::Event;
 use crate::session::event::RunEnd;
 use crate::session::log::Writer;
 use crate::session::log::testkit::opened;
+use crate::session::reading::{Reading as _, State};
 
 struct World {
     dir: tempfile::TempDir,
@@ -311,7 +312,18 @@ async fn a_subagent_of_its_own_is_at_work_until_its_answer_is_said() {
     say(&journal, running.as_mut(), "p", "helped").await;
     until(&journal, |j| j.now().children == 1).await;
     until(&journal, |j| j.now().children == 0).await;
+    // What tells the program of it is in its record as said, and ends with the turn that it began.
+    let is_end =
+        |event: Option<&Event>| event.is_some_and(|event| matches!(event.body, Body::Ended { .. }));
+    until(&journal, |j| is_end(j.events().unwrap().last())).await;
     let events = world.read();
+    let is_told =
+        |event: &Event| matches!(&event.body, Body::Said { by, .. } if *by == Author::Harness);
+    assert!(events.iter().any(is_told), "{events:?}");
+    let state = |events: &[Event]| Glance::of(events).out().state;
+    let (_, before) = events.split_last().unwrap();
+    assert_ne!(state(before), State::Idle, "it is at work until then");
+    assert_eq!(state(&events), State::Idle);
     let at = |what: &dyn Fn(&Body) -> bool| events.iter().position(|e| what(&e.body)).unwrap();
     let ended = at(&|body| matches!(body, Body::Ended { .. }));
     let answer = at(&|body| {

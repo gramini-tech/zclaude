@@ -64,7 +64,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails it. `from` gives it a kept output (#12). One that runs longer than `seconds` (120) goes on in the background, as does one with `background`: you are told when it ends, so do not poll. With `lines` each line also reaches you as it is printed: for a command that prints only what you would act on. With `screen` it has a terminal whose screen you see, for a program that draws or asks. `job`, its number, with `wait` waits up to that many seconds, with `stop` ends it, with `keys` types to its screen: `:wq<enter>`, `<esc>`, `<c-c>`. All end with this session; what is to stay up needs `setsid` or a service. To write outside your folders, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless named."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails it. `from` gives it a kept output (#12). One that runs longer than `seconds` (120) goes on in the background, as does one with `background`: you are told when it ends, so do not poll. With `lines` you get each line at once, which ends a `wait`: for one that prints only what you act on. With `screen` it has a terminal whose screen you see, for a program that draws or asks. `job`, its number, with `wait` waits up to that many seconds, with `stop` ends it, with `keys` types to its screen: `:wq<enter>`, `<esc>`, `<c-c>`. All end with this session; what is to stay up needs `setsid` or a service. To write outside your folders, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless named."
     }
 
     fn input(&self) -> Value {
@@ -260,7 +260,7 @@ async fn on_job(pile: &PileId, input: &Input, cx: &Cx) -> Done {
 
 /// Wait for a command, and end it when the turn is stopped.
 async fn follow(job: &Arc<Job>, limit: Duration, cx: &Cx) -> Done {
-    let (_waits, is_stopped) = (job.waits(), job.attended(limit, &cx.cancel).await);
+    let (_waits, is_stopped) = (job.waits(), job.attended(limit, cx).await);
     let mut done = finished(job, cx).await;
     if is_stopped {
         done.how = RunEnd::Stopped;
@@ -591,6 +591,19 @@ mod tests {
         }
         assert_eq!(rest.trim_end(), "two\nrest");
         assert_eq!(cx.jobs.news(&cx.piles).len(), 0);
+    }
+
+    #[test]
+    fn a_wait_for_a_command_that_is_followed_is_over_with_its_next_line() {
+        let (_dir, cx) = cx();
+        let run = "sleep 0.3; echo ready; sleep 30";
+        let job = held(Shell.run(&json!({"run": run, "lines": true}), &cx)).full;
+        let job = job.unwrap().0;
+        let began = Instant::now();
+        let (_, text) = shell(&cx, &json!({"job": job, "wait": 20}));
+        assert!(text.contains("ready"), "{text}");
+        assert!(began.elapsed() < Duration::from_secs(10), "{text}");
+        shell(&cx, &json!({"job": job, "stop": true}));
     }
 
     #[test]

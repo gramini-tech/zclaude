@@ -24,9 +24,13 @@ The program, its folder, its variables, its services and its extension are calle
 - A login that cannot be read for a moment, such as from a busy Keychain, stands as it was last read. Until now every plan counted as signed out until the next
   look, and requests failed with "no account has room for it".
 - `cdeck run --on claude-code` waits for the subagents that Claude Code has at work in the background, and prints their answer. It had ended with the first turn.
+- A Claude Code session is no longer shown as at work for ever once something in its background has ended: the notice of that counted as a prompt without an answer.
+- `cdeck run --result` gives Native's whole account of its work, where it had given only what was added to it after a check.
+- `wait` for a command whose lines Native follows is over with the next line, such as `ready`; it had lasted as long as was asked for.
 - Native spends fewer replies on its list. What is wanted may come with the work itself; a check that is a sentence is left out and named; a child that only
   answers is verified in the reply that goes on; and moving or counting data needs no paths.
-- The check of Native's final message sees which files were read and what searches found, so it sends nobody back to prove what was looked up.
+- The check of Native's final message sees which files were read and what searches found, so it sends nobody back to prove what was looked up. Caches
+  that a run leaves behind (`__pycache__` and the like) are no changed files.
 - A child that Native cannot start is refused before your hooks hear of it: a hook that counts agents had counted those too.
 - `cdeck run --trust` lets the hooks, leaves, servers and notes that a project brings along work in that session. Without it, a run in a project that you have
   not agreed to says that it goes without them; it had said nothing.

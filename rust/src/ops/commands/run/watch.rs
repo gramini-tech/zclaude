@@ -74,6 +74,11 @@ impl Watch {
         self.end = None;
     }
 
+    /// What it has answered: its account of the work with what it added when it was asked about it.
+    pub(super) fn answer(&self) -> String {
+        self.now.account()
+    }
+
     /// Whether to read on.
     pub(super) fn take(&mut self, value: Value) -> bool {
         // Words on their way have no number; their event brings them whole.
@@ -202,6 +207,23 @@ mod tests {
 
     fn watching(item: &str) -> Watch {
         Watch::of(item.into(), Tells::Words, false)
+    }
+
+    #[test]
+    fn its_answer_is_its_account_and_what_it_added_to_it() {
+        let mut watch = watching("i");
+        let said = |seq: u64, text: &str| {
+            json!({ "seq": seq, "at_ms": 1, "event": "replied", "id": format!("r{seq}"), "upto": 0,
+                "stop": "done", "parts": [{ "type": "text", "text": text }] })
+        };
+        watch.take(said(1, "It says quince."));
+        watch.take(
+            json!({ "seq": 2, "at_ms": 1, "event": "told", "key": "account",
+            "value": null, "text": "kept" }),
+        );
+        watch.take(said(3, "One run failed."));
+        assert_eq!(watch.answer(), "It says quince.\n\nOne run failed.");
+        assert_eq!(watch.last, "One run failed.");
     }
 
     #[test]

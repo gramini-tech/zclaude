@@ -9,7 +9,8 @@ use crate::session::journal::Proof;
 use crate::session::list::{How, Item, ListChange, missing};
 
 /// What is wanted is settled before the work is done, so there is nothing to close afterwards.
-pub(super) const SETTLED: &str = ". Now the work: this item needs no other word";
+pub(super) const SETTLED: &str =
+    ". It is closed: no `done`, `verify` or `set` for it. Now the work";
 
 pub(super) fn is_product(item: &Item) -> bool {
     item.add.kind == Some(Kind::Product)

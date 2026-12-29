@@ -75,7 +75,7 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
             .as_ref()
             .map_or_else(ToString::to_string, |code| how(*code).to_owned());
         let seconds = began.elapsed().as_secs();
-        let whole = answer::whole(&talk.name(), &watch.last, value.as_ref(), &how, seconds);
+        let whole = answer::whole(&talk.name(), &watch, value.as_ref(), &how, seconds);
         print(&whole);
     } else if let Some(value) = value.filter(|_| !asked.json) {
         print(&value);
@@ -111,7 +111,8 @@ fn fitting(form: &Form, talk: &mut Talk, watch: &mut Watch) -> Result<Option<Val
         if watch.end != Some(End::Turn(TurnEnd::Done)) {
             return Ok(None);
         }
-        let why = match form.value(&watch.last) {
+        let whole = form.value(&watch.answer());
+        let why = match whole.or_else(|_| form.value(&watch.last)) {
             Ok(value) => return Ok(Some(value)),
             Err(why) => why,
         };

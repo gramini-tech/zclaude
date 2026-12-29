@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::super::{Job, Step, Work};
+use super::super::{Job, Step, Work, is_cache};
 use super::cut;
 use crate::session::event::RunEnd;
 
@@ -24,7 +24,8 @@ fn tail(text: &str, max: usize) -> String {
 /// The files that the session's calls changed, one a line: an edit is no command, and is known.
 fn files_changed(work: &Work<'_>) -> String {
     let touched = work.steps().iter().flat_map(|s| s.touched);
-    let paths: BTreeSet<&str> = touched.map(|t| t.path.as_str()).collect();
+    let paths = touched.map(|t| t.path.as_str());
+    let paths: BTreeSet<&str> = paths.filter(|path| !is_cache(path)).collect();
     let mut lines: Vec<&str> = paths.iter().copied().take(FILES).collect();
     if paths.len() > FILES {
         lines.push("(and more)");
@@ -132,6 +133,15 @@ mod tests {
             "{ended}"
         );
         assert!(!ended.contains("succeeded"), "{ended}");
+    }
+
+    #[test]
+    fn what_a_run_leaves_behind_is_no_file_that_was_changed() {
+        let mut log = Log::new();
+        log.edit("mean.py", Some("a"), "b");
+        log.edit("__pycache__/mean.pyc", None, "x");
+        let said = evidence(&log.work());
+        assert!(said.contains("which is certain:\n\nmean.py\n\n"), "{said}");
     }
 
     #[test]

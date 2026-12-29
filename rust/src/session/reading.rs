@@ -218,6 +218,13 @@ pub struct Glance {
 /// What a member's brief opens with, ahead of what is to come out of its work.
 pub const OUTCOME: &str = "Outcome: ";
 
+fn fault_in(how: &TurnEnd) -> Option<Fault> {
+    match how {
+        TurnEnd::Failed(fault) => Some(fault.clone()),
+        _ => None,
+    }
+}
+
 /// The title that a session is given, by a person or by the one it was moved from.
 fn title_in(body: &Body) -> Option<String> {
     match body {
@@ -434,11 +441,8 @@ impl Reading for Glance {
             }
             Body::Ended { said, how } => {
                 self.running.clear();
-                self.said.retain(|id| !said.contains(id));
-                self.fault = match how {
-                    TurnEnd::Failed(fault) => Some(fault.clone()),
-                    _ => None,
-                };
+                self.aside.over(said, &mut self.said);
+                self.fault = fault_in(how);
             }
             Body::Closed => self.closed = true,
             _ => {}

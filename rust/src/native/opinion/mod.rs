@@ -605,12 +605,28 @@ pub fn is_check(command: &str) -> bool {
     parts(command).iter().any(|p| checks.contains(&shows(p)))
 }
 
-/// Drafts and logs of the work itself.
+/// Folders that a program fills by running.
+const CACHES: [&str; 4] = ["__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"];
+
+fn is_below(path: &str, folders: &[&str]) -> bool {
+    let is_one = |part: Component<'_>| {
+        folders
+            .iter()
+            .any(|name| part == Component::Normal(name.as_ref()))
+    };
+    Path::new(path).components().any(is_one)
+}
+
+/// Whether a run has left it behind, which nobody wrote.
+#[must_use]
+pub fn is_cache(path: &str) -> bool {
+    is_below(path, &CACHES)
+}
+
+/// Whether it is no work: a draft, a log, or a cache.
 #[must_use]
 pub fn is_scratch(path: &str) -> bool {
-    Path::new(path)
-        .components()
-        .any(|c| c == Component::Normal("tmp".as_ref()))
+    is_below(path, &["tmp"]) || is_cache(path)
 }
 
 #[cfg(test)]

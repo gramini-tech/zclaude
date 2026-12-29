@@ -237,7 +237,7 @@ async fn what_is_wanted_may_be_said_with_the_work_itself() {
     let results = rig.results();
     assert!(!results[0].contains("No command"), "{}", results[0]);
     assert!(
-        results[0].contains("(settled). Now the work"),
+        results[0].contains("(settled). It is closed"),
         "{}",
         results[0]
     );

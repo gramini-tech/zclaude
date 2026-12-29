@@ -2,7 +2,8 @@
 //! its harness's own go on beside its turn.
 
 use super::Glance;
-use crate::session::event::Body;
+use crate::session::event::{Author, Body};
+use crate::session::ids::ItemId;
 
 /// The key of the fact that says how full the window is, in percent.
 pub const ROOM: &str = "room";
@@ -14,6 +15,8 @@ pub const HELPERS: &str = "helpers";
 pub(super) struct Aside {
     pub(super) room: Option<u64>,
     helpers: u64,
+    /// What the harness said by itself and no turn has ended yet.
+    own: Vec<ItemId>,
 }
 
 impl Aside {
@@ -24,12 +27,28 @@ impl Aside {
             Body::Told { key, value, .. } if key == HELPERS => {
                 self.helpers = value.as_u64().unwrap_or(0);
             }
+            Body::Said { id, by, .. } if *by == Author::Harness => self.own.push(id.clone()),
             _ => {}
         }
     }
 }
 
+impl Aside {
+    /// Take from `open` what ends with a turn: `said`, and what the harness had said by itself. No
+    /// person waits for an answer to that, and a turn that names it is not always written.
+    pub(super) fn over(&mut self, said: &[ItemId], open: &mut Vec<ItemId>) {
+        let own = std::mem::take(&mut self.own);
+        open.retain(|id| !said.contains(id) && !own.contains(id));
+    }
+}
+
 impl Glance {
+    /// What it says of its work, with what it has added to that.
+    #[must_use]
+    pub fn account(&self) -> String {
+        self.account.text()
+    }
+
     /// How many subagents its harness has at work, which are no sessions.
     #[must_use]
     pub const fn helpers(&self) -> u64 {

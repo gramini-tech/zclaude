@@ -12,7 +12,7 @@ use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, watch};
 
 use super::{Jobs, Kind, Told, locked};
-use crate::native::cancel::Cancel;
+use crate::native::tools::Cx;
 use crate::session::ids::PileId;
 use crate::session::pile::Piles;
 
@@ -20,6 +20,9 @@ use crate::session::pile::Piles;
 const PILE_MAX: u64 = 2 * 1024 * 1024 * 1024;
 /// How often its size is looked at.
 const LOOK: Duration = Duration::from_millis(500);
+
+/// How often whoever waits for a line looks.
+const SOON: Duration = Duration::from_millis(100);
 
 /// A line that is longer is told in parts.
 const LINE_MAX: usize = 64 * 1024;
@@ -122,6 +125,13 @@ impl Job {
         (from < to).then_some(from..to)
     }
 
+    /// Until it prints a line that the model is to hear of; for ever where it follows none.
+    async fn prints(&self, piles: &Piles) {
+        while self.heard.is_none() || !self.has_unheard(piles) {
+            tokio::time::sleep(SOON).await;
+        }
+    }
+
     fn has_unheard(&self, piles: &Piles) -> bool {
         let heard = self
             .heard
@@ -150,12 +160,13 @@ impl Job {
         let _ = tokio::time::timeout(limit, end.wait_for(Option::is_some)).await;
     }
 
-    /// Until it ends, or `limit` passes. When its turn is stopped, which may have been before it
-    /// began, it is ended: whether that was so.
-    pub(super) async fn attended(&self, limit: Duration, cancel: &Cancel) -> bool {
-        let ended = self.ended(limit);
+    /// Until it ends, `limit` passes, or a line comes of one that is followed. When its turn is
+    /// stopped, which may have been before it began, it is ended: whether that was so.
+    pub(super) async fn attended(&self, limit: Duration, cx: &Cx) -> bool {
+        let (ended, cancel) = (self.ended(limit), &cx.cancel);
         tokio::select! {
             () = ended => {}
+            () = self.prints(&cx.piles) => {}
             () = cancel.cancelled() => {}
         }
         let is_stopped = cancel.is_cancelled() && self.end().is_none();

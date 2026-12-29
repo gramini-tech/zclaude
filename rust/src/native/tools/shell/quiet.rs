@@ -45,7 +45,7 @@ pub async fn quietly(run: &str, limit: Duration, cx: &Cx) -> (Came, String) {
         is_kept: false,
     };
     job.told.store(true, Ordering::SeqCst);
-    job.attended(limit, &cx.cancel).await;
+    job.attended(limit, cx).await;
     let came = match job.end() {
         Some(End::Exit(0)) => Came::Passed,
         Some(_) => Came::Failed,

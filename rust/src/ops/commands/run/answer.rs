@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use super::given::object;
+use super::watch::Watch;
 use crate::model::cli::CliError;
 use crate::model::fits::misfits;
 
@@ -58,12 +59,13 @@ fn bare(answer: &str) -> &str {
 /// All of a run as one object.
 pub(super) fn whole(
     session: &str,
-    answer: &str,
+    watch: &Watch,
     value: Option<&Value>,
     how: &str,
     seconds: u64,
 ) -> Value {
-    let mut all = json!({ "session": session, "end": how, "answer": answer, "seconds": seconds });
+    let mut all =
+        json!({ "session": session, "end": how, "answer": watch.answer(), "seconds": seconds });
     if let (Some(value), Some(all)) = (value, all.as_object_mut()) {
         all.insert("value".to_owned(), value.clone());
     }

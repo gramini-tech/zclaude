@@ -40,6 +40,8 @@ mod way;
 pub const MOST: usize = 8;
 /// Commands and files named in an answer.
 const NAMED: usize = 30;
+/// Before what it says itself.
+const WORDS: &str = "Its answer, word for word:";
 /// In place of the words of a child that has ended without any.
 const SILENT: &str =
     "It said nothing about its work: look at what it changed before you count on it.";
@@ -82,13 +84,13 @@ pub fn answer(
     let turn = before.get(from..).unwrap_or_default();
     let (id, cwd) = (&opened.id, &opened.cwd);
     let brief = Brief::of(events.iter().copied());
+    let words = words(turn, how, brief.as_ref(), cwd);
     let shown = format!(
         "{} {}{}",
         ended(name, how),
         did(turn, brief.as_ref(), glance.list(), others, cwd),
         climbed(&tries(events))
     );
-    let words = words(turn, how, brief.as_ref(), cwd);
     let content = [Some(shown), words, undecided(&glance)];
     Some(Answer {
         id: ItemId(format!("{id}#{}", end.seq)),
@@ -130,11 +132,12 @@ fn words(turn: &[&Event], how: &TurnEnd, brief: Option<&Brief>, cwd: &Path) -> O
         return (*how == TurnEnd::Done).then(|| SILENT.to_owned());
     }
     let is_reader = brief.is_some_and(|brief| brief.kind == Some(Kind::Review));
-    Some(if is_reader {
+    let said = if is_reader {
         findings(&said, cwd)
     } else {
-        said
-    })
+        format!("{WORDS}\n\n{said}")
+    };
+    Some(said)
 }
 
 /// Whether a child does what an answer to its own question set off: that is its parent's work, also
@@ -467,7 +470,7 @@ mod tests {
             said,
             [
                 "The child a has answered. Its log shows changes to src/a.rs, docs/b.md; outside what it was to change: docs/b.md; the commands `cargo test parse` (exit 101); its check `make fast` was not run.",
-                "All green."
+                "Its answer, word for word:\n\nAll green."
             ]
         );
         // The next turn is another answer, of what was done in it.
@@ -615,7 +618,7 @@ mod tests {
         assert_eq!(
             said[1..],
             [
-                "Done.",
+                "Its answer, word for word:\n\nDone.",
                 "What it left to others:\n- It asked \"Keep the table?\" and went on with: Keep.\n- It still asks: Keep the table?"
             ]
         );

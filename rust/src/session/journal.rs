@@ -10,7 +10,7 @@ use tokio::sync::watch;
 
 use super::ask::{Ask, Stops, Want, deny};
 use super::block::Block;
-use super::event::{Author, Body, Event, Later, Opened, TurnEnd};
+use super::event::{Author, Body, Event, Later, Opened};
 use super::ids::{AskId, ItemId, SessionId};
 use super::log::{LogError, Writer};
 use super::order::{Order, Refused, What};
@@ -20,6 +20,7 @@ use crate::harness::Place;
 use crate::model::paths::Home;
 
 mod disk;
+mod end;
 mod list;
 mod orders;
 mod refused;
@@ -181,39 +182,6 @@ impl Journal {
     #[must_use]
     pub fn is_wanted(&self) -> bool {
         self.lock().log.is_wanted()
-    }
-
-    /// End the turn, unless something was said that it has not read (after event `upto`): then
-    /// nothing is written, and the turn goes on. One step, so that no prompt falls in between.
-    pub fn end(&self, upto: Option<u64>, how: TurnEnd) -> Result<bool, LogError> {
-        self.end_at(None, upto, how)
-    }
-
-    /// The same for a turn that was over at `at_ms`.
-    pub fn end_at(
-        &self,
-        at_ms: Option<u64>,
-        upto: Option<u64>,
-        how: TurnEnd,
-    ) -> Result<bool, LogError> {
-        let mut inner = self.lock();
-        let said = inner.glance.unanswered().to_vec();
-        if let Some(upto) = upto
-            && inner.glance.said_after(upto)
-        {
-            return Ok(false);
-        }
-        if said.is_empty() {
-            return Ok(true);
-        }
-        let at_ms = at_ms.unwrap_or_else(|| crate::model::time::now_ms().unsigned_abs());
-        let event = inner
-            .log
-            .append_at(at_ms, Body::Ended { said, how }, None)?;
-        let event = inner.took(event)?;
-        drop(inner);
-        self.grew.send_replace(event.seq);
-        Ok(true)
     }
 
     /// An order's effect on the log. What is refused leaves nothing behind.
@@ -438,6 +406,7 @@ mod tests {
     use super::super::event::Author;
     use super::super::log::testkit::opened;
     use super::*;
+    use crate::session::event::TurnEnd;
 
     pub(super) fn journal() -> (tempfile::TempDir, Journal) {
         let dir = tempfile::tempdir().unwrap();
