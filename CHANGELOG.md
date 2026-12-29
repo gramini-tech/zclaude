@@ -15,6 +15,7 @@ The program, its folder, its variables, its services and its extension are calle
   Atlassian and Notion. For GitHub and GitLab it names the commands that need no server, `gh` and `glab`.
 - `/mcp add devtools` gives Native Chrome's own DevTools: performance traces, heap snapshots, Lighthouse, CSS rules and log points. It runs on the JavaScript
   that VS Code carries; no Node is installed.
+- The checks of commands in Native's `auto` mode go to a Claude plan with room first, as Claude Code's own always have; a helper judges only where there is none.
 - Native looks packages up in one short call (`web` with `packages`): the newest version, its licence and known faults, for npm, PyPI, crates.io, Go, Maven,
   NuGet and RubyGems. A dependency that it writes down from memory is held up with that call.
 - The checks that Native makes with a small model (of commands in `auto` mode, of claims, of a goal in words, and questions of your hooks) got no answer from GLM, from

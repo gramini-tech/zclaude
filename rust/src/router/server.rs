@@ -28,13 +28,16 @@ use crate::model::route_table::RouteTable;
 use crate::model::tiers::{Tier, Tiers};
 use crate::model::{pool::begin, roles::Role};
 use crate::providers::body::Body as ReadBody;
-use crate::providers::{Burst, Limits, ProviderId};
+use crate::providers::{Limits, ProviderId};
 use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
 use crate::router::classify::Request as Classified;
 use crate::router::headers::{self, Answered};
 use crate::router::ledger::{self, Row, Usage};
-use crate::router::select::{Ask, Penalties, Picker, Resolved, Snapshot};
+use crate::router::select::{Ask, Penalties, Resolved, Snapshot};
 use crate::router::sse::Tap;
+
+mod choosing;
+use choosing::Choosing;
 
 pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
 const DEFAULT_BODY_CAP: usize = 67_108_864;
@@ -675,109 +678,6 @@ impl Logins for NoLogins {
     }
 }
 
-/// The selector for one request: the whole table when admitted, the session's
-/// own login only when not (Node's passthroughOnly), and always for a command check.
-struct Choosing<'a> {
-    routing: &'a std::sync::Mutex<Routing>,
-    rerank: &'a tokio::sync::Notify,
-    own_login_only: bool,
-    /// The conversation, and where its cache was (looked up once, before the first pick, as Node does).
-    conversation: String,
-    prefer: Option<String>,
-    /// Somebody waits for this answer and goes on without it.
-    waited_for: bool,
-}
-
-/// The owner's own servers after everyone else: how fast one answers is not known, and a plan
-/// takes a small question in seconds. One that the session was started on keeps its place.
-fn own_servers_last(targets: &mut [Resolved], ask: &Ask<'_>) {
-    targets.sort_by_key(|target| {
-        let is_server = matches!(
-            target,
-            Resolved::Account {
-                provider: ProviderId::Local,
-                ..
-            }
-        );
-        is_server && target.owner() != ask.session_profile
-    });
-}
-
-impl Choosing<'_> {
-    /// Where somebody waits for the answer, a throttled account is not paced: another can give it.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // the table's bounds are small and positive
-    fn burst(&self) -> Burst {
-        let routing = self.routing.lock();
-        let table = &routing
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .table;
-        let most = table.burst_max_attempts as u64;
-        Burst {
-            max_attempts: if self.waited_for { 0 } else { most },
-            max_wait_ms: table.burst_max_wait_ms,
-            quota_threshold_ms: table.burst_quota_threshold_ms,
-        }
-    }
-
-    /// The first moment from now to `until_ms` at which this request may have a target: a sit-out
-    /// ending that gives it one, or the ranking's next event (a window's reset). A sit-out that
-    /// ends without helping this request is no reason to wait.
-    fn back_at(&self, ask: &Ask<'_>, now_ms: u64, until_ms: u64) -> Option<u64> {
-        let routing = self
-            .routing
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut ends: Vec<u64> = routing
-            .penalties
-            .sitting_out(now_ms)
-            .into_iter()
-            .map(|(_, _, until, _)| until)
-            .filter(|at| at + HOLD_PAST_MS <= until_ms)
-            .collect();
-        ends.sort_unstable();
-        let freed = ends.into_iter().find(|at| {
-            let mut penalties = routing.penalties.clone();
-            let mut picker = Picker {
-                table: &routing.table,
-                snapshot: &routing.snapshot,
-                penalties: &mut penalties,
-                now_ms: *at,
-            };
-            !picker.choose(ask, &[], None).is_empty()
-        });
-        let event = routing
-            .snapshot
-            .next_event_ms
-            .filter(|at| *at > now_ms && at + HOLD_PAST_MS <= until_ms);
-        freed.into_iter().chain(event).min()
-    }
-}
-
-impl Choosing<'_> {
-    /// See [`Picker::plan_for_native`]; `is_left`: whoever else there is has refused.
-    fn plan_for_native(&self, ask: &Ask<'_>, is_left: bool) -> Option<String> {
-        let mut routing = self
-            .routing
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Routing {
-            table,
-            snapshot,
-            penalties,
-            ..
-        } = &mut *routing;
-        let mut picker = Picker {
-            table,
-            snapshot,
-            penalties,
-            now_ms: crate::model::time::now_ms().unsigned_abs(),
-        };
-        ask.native
-            .then(|| picker.plan_for_native(ask, is_left, self.prefer.as_deref()))
-            .flatten()
-    }
-}
-
 /// The answer to our own harness when a plan has to serve it that only its maker's program may
 /// use: whose it is. The harness asks that program.
 fn ask_the_program(plan: &str) -> Response<Body> {
@@ -787,63 +687,6 @@ fn ask_the_program(plan: &str) -> Response<Body> {
         response.headers_mut().insert("x-cdeck-program", plan);
     }
     response
-}
-
-impl Selector for Choosing<'_> {
-    fn choose(&mut self, ask: &Ask<'_>, excluded: &[String]) -> Vec<Resolved> {
-        let mut routing = self
-            .routing
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.own_login_only {
-            let session = Resolved::Session {
-                name: "session".into(),
-            };
-            return if excluded.iter().any(|e| e == "session") {
-                Vec::new()
-            } else {
-                vec![session]
-            };
-        }
-        let Routing {
-            table,
-            snapshot,
-            penalties,
-            ..
-        } = &mut *routing;
-        let mut picker = Picker {
-            table,
-            snapshot,
-            penalties,
-            now_ms: crate::model::time::now_ms().unsigned_abs(),
-        };
-        let mut targets = picker.choose(ask, excluded, self.prefer.as_deref());
-        if self.waited_for {
-            own_servers_last(&mut targets, ask);
-        }
-        targets
-    }
-
-    fn penalise(&mut self, key: &str, for_ms: Option<u64>, why: &str, tiers: &[Tier]) {
-        let mut routing = self
-            .routing
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let now = crate::model::time::now_ms().unsigned_abs();
-        if tiers.is_empty() {
-            routing
-                .penalties
-                .penalise(key, for_ms, why, now, None, None);
-        }
-        for tier in tiers {
-            routing
-                .penalties
-                .penalise(key, for_ms, why, now, Some(*tier), None);
-        }
-        routing.affinity.release(&self.conversation);
-        drop(routing);
-        self.rerank.notify_one();
-    }
 }
 
 /// The live ranking as `api/events` carries it (`kind: ranking`) and `api/state` shows it:
@@ -1119,14 +962,13 @@ async fn relay(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .affinity
         .get(&conversation, crate::model::time::now_ms().unsigned_abs());
-    let is_side = request.why.as_deref() == Some(crate::native::opinion::claims::WHY);
     let mut selector = Choosing {
         rerank: &router.rerank,
         routing: &router.routing,
         own_login_only: !admitted || request.command_check,
         conversation: conversation.clone(),
         prefer,
-        waited_for: is_side,
+        why: request.why.as_deref(),
     };
     let attempts = Attempts {
         client: &router.client,
@@ -1142,7 +984,7 @@ async fn relay(
         request: &request,
         harness: router.harness.as_deref(),
     };
-    let hold = Hold::of(router, started_at, !is_side);
+    let hold = Hold::of(router, started_at, !selector.waits());
     let answer = match answered(router, &attempts, &mut selector, &ask, &hold).await {
         Ok(answer) => answer,
         Err(plan) => return ask_the_program(&plan),

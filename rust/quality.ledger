@@ -1233,9 +1233,9 @@ src/router/select.rs Picker<'_>::model_targets: halstead.effort = 75575.7
 src/router/select.rs Picker<'_>::place_by_role: halstead.effort = 86117.1
 src/router/select.rs SRP_STRUCT ModelAccount: LCOM4=2
 src/router/select.rs SRP_STRUCT Penalties: LCOM4=2
-src/router/server.rs <file>: loc.ploc = 1497.0
-src/router/server.rs <file>: loc.sloc = 1739.0
-src/router/server.rs SRP_MODULE lines = 1497.0
+src/router/server.rs <file>: loc.ploc = 1356.0
+src/router/server.rs <file>: loc.sloc = 1581.0
+src/router/server.rs SRP_MODULE lines = 1356.0
 src/router/server.rs VIOLATION logic + calls  in commit
 src/router/server.rs api: halstead.effort = 55262.7
 src/router/server.rs commit: abc = 57.4
@@ -1247,8 +1247,8 @@ src/router/server.rs handle: abc = 42.8
 src/router/server.rs handle: cyclomatic = 18.0
 src/router/server.rs handle: halstead.effort = 69965.3
 src/router/server.rs handle: nexits = 6.0
-src/router/server.rs relay: abc = 56.4
-src/router/server.rs relay: halstead.effort = 146391.8
+src/router/server.rs relay: abc = 55.9
+src/router/server.rs relay: halstead.effort = 138933.4
 src/router/server.rs state_of: abc = 42.1
 src/router/server.rs state_of: halstead.effort = 88245.1
 src/router/sessions/door.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Facts: layer import rule

@@ -609,7 +609,8 @@ where tool calls are parsed, and one larger than the model's context window goes
 server's health is checked at most every thirty seconds with a two-and-a-half-second budget, so one
 that went away is skipped rather than waited on; an alternate that refuses a request moves it on in
 the same request, and one that did not answer sits out for a minute. Claude Code's auto-mode
-permission checks never go to an alternate: they go to Anthropic whatever the table says.
+permission checks never go to an alternate: they go to Anthropic whatever the table says. Those of
+cdeck's own harness go to a Claude plan with room first, and to an alternate only when there is none.
 
 ### Your own model servers (local profiles)
 

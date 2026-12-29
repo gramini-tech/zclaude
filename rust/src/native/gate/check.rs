@@ -15,6 +15,8 @@ use crate::session::block::say_all;
 use crate::session::event::{Body, Event};
 use crate::session::reading::live;
 
+/// What the ledger and the router know the check by.
+pub const WHY: &str = "command check";
 /// The tiers asked, cheapest first.
 const TIERS: [&str; 2] = ["T4", "T3"];
 const LIMIT: Duration = Duration::from_secs(safeguard::TIMEOUT_SECS);
@@ -43,24 +45,23 @@ pub async fn judge(
     let mut why = String::new();
     for tier in TIERS {
         let body = safeguard::check_request(tier, &calls, &said, Some(context));
-        let reply =
-            match tokio::time::timeout(LIMIT, asker.once("command check", &body, cancel)).await {
-                Ok(Ok(reply)) => json!({ "content": reply.parts }),
-                Ok(Err(NoReply::Cancelled(_))) => return Err("it was stopped".to_owned()),
-                Ok(Err(NoReply::Program(_))) => continue,
-                Ok(Err(NoReply::TooLong)) => {
-                    "it is too long for the check".clone_into(&mut why);
-                    continue;
-                }
-                Ok(Err(NoReply::Failed(fault))) => {
-                    why = fault.what;
-                    continue;
-                }
-                Err(_) => {
-                    "the check took too long".clone_into(&mut why);
-                    continue;
-                }
-            };
+        let reply = match tokio::time::timeout(LIMIT, asker.once(WHY, &body, cancel)).await {
+            Ok(Ok(reply)) => json!({ "content": reply.parts }),
+            Ok(Err(NoReply::Cancelled(_))) => return Err("it was stopped".to_owned()),
+            Ok(Err(NoReply::Program(_))) => continue,
+            Ok(Err(NoReply::TooLong)) => {
+                "it is too long for the check".clone_into(&mut why);
+                continue;
+            }
+            Ok(Err(NoReply::Failed(fault))) => {
+                why = fault.what;
+                continue;
+            }
+            Err(_) => {
+                "the check took too long".clone_into(&mut why);
+                continue;
+            }
+        };
         let verdicts = safeguard::verdicts_in(&reply).unwrap_or_default();
         let each = calls.iter().zip(acts).map(|(call, act)| {
             let verdict = verdicts.get(&call.id)?;

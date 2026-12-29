@@ -30,7 +30,7 @@ use crate::session::ids::CallId;
 
 pub mod act;
 mod case;
-mod check;
+pub mod check;
 mod fixed;
 mod grants;
 mod hear;

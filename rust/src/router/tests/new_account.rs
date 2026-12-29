@@ -8,8 +8,11 @@ use serde_json::{Value, json};
 use crate::accounts::test_support::{Scratch, call};
 use crate::model::env::Env;
 use crate::model::testkit::{Answer, http_server};
+use crate::model::tiers::Tier;
+use crate::providers::ProviderId;
 use crate::router::attempt::Logins;
 use crate::router::machine::Machine;
+use crate::router::select::{Account, LocalServer};
 use crate::router::server::{self, Router};
 use crate::router::sessions::testkit::on_threads;
 
@@ -46,6 +49,7 @@ fn zai(lists: &'static [&'static str]) -> (String, Arc<Mutex<Vec<String>>>) {
 
 struct Rig {
     scratch: Scratch,
+    router: Arc<Router>,
     url: String,
     ticket: String,
 }
@@ -85,9 +89,11 @@ impl Rig {
         router.routing.lock().unwrap().snapshot = machine.snapshot();
         router.logins = machine as Arc<dyn Logins>;
         router.sessions = Some(sessions);
-        tokio::spawn(server::serve(listener, Arc::new(router)));
+        let router = Arc::new(router);
+        tokio::spawn(server::serve(listener, Arc::clone(&router)));
         Self {
             scratch,
+            router,
             url,
             ticket,
         }
@@ -182,4 +188,60 @@ async fn a_provider_without_a_model_is_a_refusal_that_says_so() {
     assert_eq!(status, 503);
     assert!(said.contains("no Z.ai model"), "{said}");
     assert!(asked.lock().unwrap().iter().all(|a| a == "models"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_check_goes_to_a_claude_plan_before_a_helper() {
+    let (base, _) = zai(&["glm-5.4", "glm-5.3-flash"]);
+    let rig = Rig::new(&base).await;
+    rig.add_zai();
+    assert_eq!(rig.turn().await.0, 200);
+    let own = LocalServer {
+        name: "own".into(),
+        url: base.clone(),
+        model: "m".into(),
+        context_window: None,
+        tools: true,
+        serves: Tier::T4,
+    };
+    let has = |accounts: Vec<Account>| {
+        let snapshot = &mut rig.router.routing.lock().unwrap().snapshot;
+        snapshot.accounts = accounts;
+        snapshot.ranked.clear();
+        snapshot.local = vec![own.clone()];
+    };
+    let ask = async |why: &str, from: &str| {
+        let body = json!({ "model": "T4", "stream": true, "max_tokens": 9,
+            "messages": [{ "role": "user", "content": "hello" }] });
+        let sent = reqwest::Client::new()
+            .post(format!("{}/v1/messages", rig.url))
+            .header("x-cdeck-token", &rig.ticket)
+            .header("x-cdeck-why", why)
+            .header("x-cdeck-profile", from)
+            .body(body.to_string());
+        let reply = sent.send().await.unwrap();
+        let plan = reply.headers().get("x-cdeck-program");
+        let plan = plan.map_or("", |plan| plan.to_str().unwrap()).to_owned();
+        (reply.status().as_u16(), plan)
+    };
+    let plan = Account {
+        name: "plan".into(),
+        provider: ProviderId::Anthropic,
+        eligible: vec![Tier::T4],
+    };
+    let helper = (200, String::new());
+    has(vec![plan]);
+    assert_eq!(ask("question", "glm").await, helper);
+    assert_eq!(ask("command check", "glm").await, (421, "plan".to_owned()));
+    assert_eq!(
+        ask("command check", "own").await,
+        helper,
+        "it stays at home"
+    );
+    has(vec![]);
+    assert_eq!(
+        ask("command check", "glm").await,
+        helper,
+        "no plan has room"
+    );
 }
