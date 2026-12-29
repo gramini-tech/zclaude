@@ -53,6 +53,8 @@ pub struct SettingsTier {
     pub tier: Tier,
     pub path: PathBuf,
     pub env: Map<String, Value>,
+    /// The file as it stands, its `env` block among the rest.
+    pub whole: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +123,12 @@ pub fn settings_tiers(vars: &Vars, cwd: &Path) -> Vec<SettingsTier> {
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            Some(SettingsTier { tier, path, env })
+            Some(SettingsTier {
+                tier,
+                path,
+                env,
+                whole: parsed,
+            })
         })
         .collect()
 }

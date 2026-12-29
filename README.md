@@ -700,6 +700,10 @@ Every request is a line in `~/.cdeck/router/ledger/`, one file a day, kept for 9
 model that answered, model id, status, duration, token counts, which session asked and what for. No prompts and no
 responses, not behind a flag.
 
+Claude Code keeps a subagent's conversation in the provider's cache for five minutes, and the main one's for an hour on a
+subscription. A subagent that waits longer than that for a build or a test run stores its whole window again. cdeck asks for the hour
+there too; `subagentPromptCacheTtl` in your settings, or `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`, sets another time.
+
 `cdeck stats` adds that up: what each account, model and session used, what it went on (turns, children, checks,
 summaries, the house), how often a conversation was read again although it had been in the cache and why, how long
 questions and finished turns waited for you, and which rules spoke up. Tokens are weighted the way they are priced: input

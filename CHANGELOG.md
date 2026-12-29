@@ -499,6 +499,8 @@ The program, its folder, its variables, its services and its extension are calle
 - A provider's reset time with an impossible year or a negative hour is no time. It overflowed.
 - Development: complexity, size and structure are judged at every commit, and Kani and Miri before a push that touches what
   they prove ([docs/performance.md](docs/performance.md)).
+- Subagents of Claude Code keep what they have read in the provider's cache for an hour, as the main conversation does. It had been five minutes,
+  so one that waited for a long build paid for its whole conversation again. A time that you set yourself stays.
 
 ## 0.7.0: zclaude in Rust
 

@@ -9,6 +9,10 @@
 //! `ENABLE_TOOL_SEARCH` goes with them because a non-first-party base URL turns
 //! MCP tool search off. Failing to find a router is never fatal: the launch
 //! continues unrouted.
+//!
+//! Claude Code keeps what a subagent has read in the provider's cache for five minutes, unlike the
+//! main conversation's hour. A subagent that waits longer for a build pays for its whole window
+//! again, so a routed session asks for the hour there too, unless the person chose a time.
 
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
@@ -22,13 +26,18 @@ use crate::model::route_table::RouteTable;
 use crate::model::router_state::{self, RouterState};
 use serde_json::Value;
 
-use crate::launch::conflicts;
+use crate::launch::conflicts::{self, SettingsTier};
 use crate::launch::envs::{Vars, env_of};
 use crate::model::pairs::Pairs;
 
 /// The header a session carries the router's admission token in.
 const TOKEN_HEADER: &str = "x-cdeck-token";
 const HOST: &str = "127.0.0.1";
+/// How long a subagent's window stays in the provider's cache, as a variable and as a setting.
+const SUBAGENT_CACHE: &str = "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL";
+const SUBAGENT_CACHE_SETTING: &str = "subagentPromptCacheTtl";
+/// Set by whoever wants five minutes everywhere.
+const SHORT_CACHE: &str = "FORCE_PROMPT_CACHING_5M";
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const START_WAIT: Duration = Duration::from_secs(5);
 
@@ -72,6 +81,8 @@ pub struct Own {
     /// With a proxy set, Claude Code sends all it has through it, also what goes to this machine:
     /// the hosts to except, theirs and then the router's.
     pub no_proxy: Option<String>,
+    /// They chose how long a subagent's window stays in the cache.
+    pub has_cache_time: bool,
 }
 
 impl Own {
@@ -87,11 +98,34 @@ impl Own {
     }
 }
 
+/// Every line of these values once.
+fn lines(values: &[String]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for line in values.iter().flat_map(|v| v.split('\n')).map(str::trim) {
+        if !line.is_empty() && !lines.iter().any(|seen| seen == line) {
+            lines.push(line.to_owned());
+        }
+    }
+    lines
+}
+
+/// Whether the person chose, anywhere, how long a subagent's window stays in the cache.
+fn has_cache_time(vars: &Vars, tiers: &[SettingsTier]) -> bool {
+    let names = [SUBAGENT_CACHE, SHORT_CACHE];
+    let is_set = |tier: &SettingsTier| {
+        tier.whole.get(SUBAGENT_CACHE_SETTING).is_some()
+            || names.iter().any(|name| tier.env.contains_key(*name))
+    };
+    names.iter().any(|name| vars.contains_key(*name)) || tiers.iter().any(is_set)
+}
+
 #[must_use]
 pub fn own(vars: &Vars, cwd: &Path) -> Own {
     let mut plain = vars.clone();
     plain.insert("CLAUDE_CONFIG_DIR".to_owned(), String::new());
-    let settings = conflicts::settings_tiers(&plain, cwd)
+    let tiers = conflicts::settings_tiers(&plain, cwd);
+    let has_cache_time = has_cache_time(vars, &tiers);
+    let settings = tiers
         .into_iter()
         .find(|t| t.tier == conflicts::Tier::User)
         .map(|t| t.env)
@@ -102,14 +136,6 @@ pub fn own(vars: &Vars, cwd: &Path) -> Own {
         let said = |value: &String| !value.trim().is_empty();
         all.into_iter().flatten().filter(said).collect::<Vec<_>>()
     };
-    let mut headers: Vec<String> = Vec::new();
-    for value in both("ANTHROPIC_CUSTOM_HEADERS") {
-        for line in value.split('\n').map(str::trim).filter(|l| !l.is_empty()) {
-            if !headers.iter().any(|seen| seen == line) {
-                headers.push(line.to_owned());
-            }
-        }
-    }
     let proxies = ["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"];
     let no_proxy = proxies.iter().any(|name| !both(name).is_empty()).then(|| {
         let mut hosts = [both("no_proxy"), both("NO_PROXY")].concat();
@@ -117,11 +143,12 @@ pub fn own(vars: &Vars, cwd: &Path) -> Own {
         hosts.join(",")
     });
     Own {
-        headers,
+        headers: lines(&both("ANTHROPIC_CUSTOM_HEADERS")),
         session: vars.get(SESSION).cloned(),
         why: vars.get(WHY).cloned(),
         agent: vars.get(AGENT).cloned(),
         no_proxy,
+        has_cache_time,
     }
 }
 
@@ -157,6 +184,9 @@ pub fn routing_inject(url: &str, token: &str, profile: &str, own: &Own) -> Pairs
     ]
     .into_iter()
     .collect();
+    if !own.has_cache_time {
+        pairs.set(SUBAGENT_CACHE, "1h");
+    }
     if let Some(hosts) = &own.no_proxy {
         // The first is the one that is read when both are there.
         pairs.set("no_proxy", hosts);
@@ -292,9 +322,9 @@ mod tests {
                 "ANTHROPIC_BASE_URL",
                 "ANTHROPIC_CUSTOM_HEADERS",
                 "CDECK_ROUTER",
-                "ENABLE_TOOL_SEARCH"
-            ],
-            "Node's order"
+                "ENABLE_TOOL_SEARCH",
+                "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"
+            ]
         );
     }
 
@@ -348,6 +378,29 @@ mod tests {
         let own = super::own(&vars, dir.path());
         assert_eq!(own.headers, ["B: 2", "C: 3", "A: 1"]);
         assert_eq!(own.no_proxy, None);
+    }
+
+    #[test]
+    fn a_subagent_s_window_is_kept_for_an_hour_unless_the_person_chose_a_time() {
+        let asked = |settings: &str, var: Option<&str>| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+            std::fs::write(dir.path().join(".claude/settings.json"), settings).unwrap();
+            let mut vars: Vars = [("HOME".to_owned(), dir.path().display().to_string())].into();
+            vars.extend(var.map(|name| (name.to_owned(), "5m".to_owned())));
+            routing_inject("http://127.0.0.1:1", "t", "work", &own(&vars, dir.path()))
+                .get(SUBAGENT_CACHE)
+                .map(str::to_owned)
+        };
+        assert_eq!(asked("{}", None).as_deref(), Some("1h"));
+        for (settings, var) in [
+            ("{}", Some(SUBAGENT_CACHE)),
+            ("{}", Some(SHORT_CACHE)),
+            (r#"{"subagentPromptCacheTtl":"5m"}"#, None),
+            (r#"{"env":{"FORCE_PROMPT_CACHING_5M":"1"}}"#, None),
+        ] {
+            assert_eq!(asked(settings, var), None, "{settings} {var:?}");
+        }
     }
 
     #[test]
