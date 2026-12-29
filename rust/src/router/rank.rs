@@ -171,21 +171,27 @@ fn room(account: &AccountState, pct: f64, tier: Tier) -> f64 {
     account.weight() * (CEILING - pct).max(0.0) / 100.0 / tier_weight(tier)
 }
 
+/// The windows that bind the tier, each with the room in it and its reset; none for an account
+/// whose quota does not expire.
+fn expiring(account: &AccountState, tier: Tier, now_ms: f64) -> Vec<(&str, f64, Option<f64>)> {
+    account
+        .windows
+        .iter()
+        .filter(|w| account.billing.expires() && binds(w, tier))
+        .map(|w| {
+            let (pct, resets) = live(w, now_ms);
+            (w.name.as_str(), (CEILING - pct).max(0.0) / 100.0, resets)
+        })
+        .collect()
+}
+
 /// The latest moment this account can start being spent and still spend all of
 /// its perishable room for this tier; `None` when nothing of it is running.
 /// The latest moment the account's perishable room for `tier` can start being spent
 /// (`None`: nothing running, a reserve).
 #[must_use]
 pub fn deadline(account: &AccountState, tier: Tier, demand: Demand, now_ms: f64) -> Option<f64> {
-    let windows: Vec<(&str, f64, Option<f64>)> = account
-        .windows
-        .iter()
-        .filter(|w| binds(w, tier))
-        .map(|w| {
-            let (pct, resets) = live(w, now_ms);
-            (w.name.as_str(), (CEILING - pct).max(0.0) / 100.0, resets)
-        })
-        .collect();
+    let windows = expiring(account, tier, now_ms);
     let short = windows.iter().find(|(name, ..)| *name == "fiveHour");
     // A running five-hour window's room lapses at its reset, which costs something only when
     // the account's weekly room is bound by its five-hour windows. A plan whose weekly room

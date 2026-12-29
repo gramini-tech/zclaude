@@ -35,7 +35,7 @@ impl Picker<'_> {
         let mut out = Vec::new();
         for profile in &self.snapshot.zai {
             let name = format!("glm.{profile}");
-            if self.is_spent(profile, ask.tier) || self.is_out(&name, excluded) {
+            if self.is_spent(profile) || self.is_out(&name, excluded) {
                 continue;
             }
             out.push(Resolved::Account {
@@ -49,11 +49,11 @@ impl Picker<'_> {
         out
     }
 
-    /// Whether an account's window is used up for the tier: it would only refuse, once a minute
-    /// until its reset.
-    fn is_spent(&self, account: &str, tier: Tier) -> bool {
+    /// Whether an account's window is used up: it would only refuse, once a minute until its reset.
+    /// One that has room for weaker work only, or whose models are not known yet, is not.
+    fn is_spent(&self, account: &str) -> bool {
         let mut accounts = self.snapshot.accounts.iter();
-        accounts.any(|one| one.name == account && !one.eligible.contains(&tier))
+        accounts.any(|one| one.name == account && one.eligible.is_empty())
     }
 
     /// Whether a target sits out or was tried already.

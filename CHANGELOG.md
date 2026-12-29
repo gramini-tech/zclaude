@@ -503,6 +503,11 @@ The program, its folder, its variables, its services and its extension are calle
   so one that waited for a long build paid for its whole conversation again. A time that you set yourself stays.
 - `cdeck stats` weighs what is kept in the cache for an hour at 2, its price, where it counted 1.25 for all. Days recorded before
   this do not say how long anything was kept and go on counting 1.25.
+- No session stays on an account that can wait while a plan's quota runs out, whoever the provider is. This held between Claude
+  logins only. An account paid per token had a deadline at midnight, by its spending limit; it has none now, draws no session, and
+  gives a session back once a plan has room. `cdeck router status` and the console name such an account "paid per token".
+- A Z.ai account that was just added, or whose models were not read yet, takes work again. It had been taken for one whose window is
+  used up.
 
 ## 0.7.0: zclaude in Rust
 

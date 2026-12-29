@@ -72,15 +72,15 @@ export function accountCard(account, now = rightNow(), lock = null) {
   return card;
 }
 
-/** "spend by HH:MM" for an account with a deadline; "no deadline" for one without. */
-export function deadlineText(deadline, now = rightNow()) {
-  if (!deadline) return "no deadline";
+/** "spend by HH:MM" for an account whose quota runs out; for one without a deadline, why it has none. */
+export function deadlineText(deadline, now = rightNow(), paid = "plan") {
+  if (!deadline) return paid === "tokens" ? "paid per token" : "no deadline";
   if (deadline <= now) return `spending since ${clock(deadline)}`;
   return `spend by ${clock(deadline)} (${inText(deadline, now)})`;
 }
 
 function orderRow(row, now) {
-  const when = el("span", { class: "muted", text: ` ${deadlineText(row.deadline, now)}` });
+  const when = el("span", { class: "muted", text: ` ${deadlineText(row.deadline, now, row.paid)}` });
   return el("li", {}, el("span", { text: row.name }), when);
 }
 
@@ -91,7 +91,7 @@ export function orderCard(tier, rows, now = rightNow()) {
   if (!next) body.push(el("p", { class: "empty", text: `No account can take ${tier} work right now.` }));
   else {
     const nextName = el("b", { text: next.name });
-    const nextWhen = el("span", { class: "muted", text: ` ${deadlineText(next.deadline, now)}` });
+    const nextWhen = el("span", { class: "muted", text: ` ${deadlineText(next.deadline, now, next.paid)}` });
     body.push(el("div", { class: "next" }, el("span", { class: "k", text: "Next" }), nextName, nextWhen));
     if (rest.length > 0) body.push(el("ol", { class: "order" }, ...rest.map((row) => orderRow(row, now))));
   }

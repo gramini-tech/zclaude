@@ -19,6 +19,7 @@
 //!   translated upstream's errors are re-shaped as Anthropic errors keeping the reason.
 
 pub mod anthropic;
+mod billing;
 pub mod body;
 pub mod catalog;
 mod chat;
@@ -40,6 +41,7 @@ mod golden;
 #[cfg(test)]
 mod golden_tests;
 
+pub use billing::Billing;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -450,27 +452,6 @@ pub struct Window {
 pub struct Reading {
     pub windows: Vec<Window>,
     pub entry: Value,
-}
-
-/// How an account is paid for, which decides how ranking spends it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Billing {
-    /// A subscription whose windows reset: unspent room is waste, so it is ranked by
-    /// deadlines. `weight` is the plan's size relative to a Pro plan.
-    Subscription { weight: f64 },
-    /// Pay per token, under a daily budget the owner must declare. Never ahead of
-    /// subscription room.
-    Metered { daily_budget_usd: f64 },
-    /// A monthly credit (a Google AI plan's Gemini API credit) that rolls over for
-    /// `rollover_months`: spent soonest-expiring first.
-    Credits {
-        monthly_usd: f64,
-        rollover_months: u32,
-    },
-    /// A free tier, counted against declared limits. Takes no repository content.
-    Free,
-    /// A machine of the owner's own.
-    Unmetered,
 }
 
 /// A Pro plan, the unit a plan's weight is measured in.

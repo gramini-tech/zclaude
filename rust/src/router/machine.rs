@@ -181,6 +181,12 @@ fn deadlines_of(
         .collect()
 }
 
+/// An account's place in the order: until when it can wait, and how it is paid.
+fn placed(a: &AccountState, deadline: Option<&u64>) -> Value {
+    let (provider, paid) = (a.provider.as_str(), a.billing.word());
+    serde_json::json!({ "name": a.name, "provider": provider, "deadline": deadline, "paid": paid })
+}
+
 /// The ranking as the CLI and the pages show it: per tier, the accounts best first with
 /// the moment their perishable room must start being spent; every account's windows.
 fn standing(
@@ -201,13 +207,7 @@ fn standing(
                 .into_iter()
                 .flatten()
                 .filter_map(|name| by_name.get(name.as_str()))
-                .map(|a| {
-                    serde_json::json!({
-                        "name": a.name,
-                        "provider": a.provider.as_str(),
-                        "deadline": deadlines.get(&tier).and_then(|d| d.get(&a.name)),
-                    })
-                })
+                .map(|a| placed(a, deadlines.get(&tier).and_then(|d| d.get(&a.name))))
                 .collect();
             (tier.as_str().to_owned(), Value::Array(rows))
         })

@@ -182,8 +182,26 @@ logs that it did.
 ## Every turn decides
 
 Urgency applies even while the current account still has room, because room that lapses unused is money spent for
-nothing. The prompt cache is the last thing weighed: a move makes the new account re-read the whole cached context,
-so a conversation never moves without urgency.
+nothing. The prompt cache is the last thing weighed: a move makes the new account store the whole context again,
+so a conversation never moves without urgency. It is decided at every request, also in the middle of a turn: storing a
+conversation again is paid once, and a turn can run for hours while the quota runs out.
+
+What an account is paid by decides whether it can be urgent at all:
+
+| Paid by | What is left at the reset | So |
+| --- | --- | --- |
+| a plan of any provider, or a monthly credit | is lost | it has a deadline and draws sessions to it |
+| the token | nothing was paid for it; a spending limit is no quota | it has no deadline and draws nobody; a session on it goes to a plan as soon as one has room |
+| nothing: a free tier, a server of your own | costs nothing | it has no deadline |
+
+This holds for a session of cdeck's own harness as for one of Claude Code. Where you started a session on an account
+yourself, only another account of the same provider takes over, so the models stay the ones you chose; a session that
+names none can go to any plan that serves its tier.
+
+`bench_waiting_for_the_end_of_a_turn_wastes_more_quota_than_it_saves` weighs the two costs over 240 made-up weeks, with
+turns from under a minute to five hours and a move at 5 minutes of work. Waiting for the turn's end saves 10 to 12 minutes
+of work a week in storing and loses 64 to 69 in quota. A margin of 1.0, 2 or 3 in place of 1.5 costs more as well; 1.2 costs
+0.1% less, too little to tell them apart.
 
 - A conversation moves off the account holding its prompt cache only when the first-ranked account's time to its
   deadline is under two thirds of its own (`MOVE_MARGIN` = 1.5); then it moves at once. An account with no deadline

@@ -33,6 +33,15 @@ const ACCOUNTS: [(&str, &str, &[&str], bool); 5] = [
     ("a5", "default_claude_pro", &[], true),
 ];
 
+/// A Z.ai account that is signed in, as the registry holds it.
+fn glm_with_a_key(dir: &std::path::Path) -> serde_json::Value {
+    let home = dir.join("glm/home");
+    std::fs::create_dir_all(&home).unwrap();
+    let key = serde_json::json!({ "apiKey": "made-up-key" }).to_string();
+    std::fs::write(dir.join("glm/zai-credentials.json"), key).unwrap();
+    serde_json::json!({ "name": "glm", "provider": "zai", "login": { "dir": home.to_str() } })
+}
+
 pub(super) fn machine(dir: &std::path::Path, roles: bool) -> Machine {
     let home = Home::at(dir);
     let now = crate::model::time::now_js();
@@ -55,8 +64,7 @@ pub(super) fn machine(dir: &std::path::Path, roles: bool) -> Machine {
         }
         profiles.insert(name.into(), record);
     }
-    let mut glm = serde_json::json!({ "name": "glm", "provider": "zai",
-        "login": { "dir": dir.join("glm").to_str() } });
+    let mut glm = glm_with_a_key(dir);
     let mut ml = serde_json::json!({ "name": "ml", "provider": "local",
         "server": { "url": "http://ml:8003", "network": "vpn",
                     "model": { "id": "qwen-local", "contextWindow": 131_072, "tools": true },
@@ -300,7 +308,8 @@ fn our_own_harness_asks_a_plans_program_for_its_session_or_when_nobody_else_is_l
     assert_eq!(plan_of(Some("a4"), Tier::T3, false).as_deref(), Some("a4"));
     // Another provider's account serves by itself.
     assert_eq!(plan_of(Some("glm"), Tier::T2, false), None);
-    assert_eq!(plan_of(None, Tier::T2, false), None);
+    // Nobody chose an account: the plan whose window ends in an hour goes before one with three left.
+    assert_eq!(plan_of(None, Tier::T2, false).as_deref(), Some("a4"));
     // One that is locked is not used.
     assert_ne!(plan_of(Some("a5"), Tier::T3, true).as_deref(), Some("a5"));
     assert_eq!(plan_of(Some("a5"), Tier::T3, false), None);

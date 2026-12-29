@@ -1147,7 +1147,7 @@ src/providers/messages.rs adapt_for_endpoint: cognitive = 27.0
 src/providers/messages.rs adapt_for_endpoint: cyclomatic = 16.0
 src/providers/messages.rs adapt_for_endpoint: halstead.effort = 125944.0
 src/providers/messages.rs prepare_with: nargs = 6.0
-src/providers/mod.rs <file>: loc.ploc = 662.0
+src/providers/mod.rs <file>: loc.ploc = 653.0
 src/providers/mod.rs REPEATED_MATCH Self
 src/providers/mod.rs REPEATED_MATCH Self
 src/providers/poll.rs parse_iso: nexits = 10.0
@@ -1268,7 +1268,7 @@ src/router/harness.rs VIOLATION logic + calls  in Refused::failed
 src/router/harness.rs answer: halstead.effort = 65827.8
 src/router/ledger.rs Row::to_value: abc = 78.7
 src/router/ledger.rs Row::to_value: halstead.effort = 92827.4
-src/router/machine.rs <file>: loc.ploc = 972.0
+src/router/machine.rs <file>: loc.ploc = 970.0
 src/router/machine.rs Machine: nom = 22.0
 src/router/machine.rs Machine: nom = 38.0
 src/router/machine.rs Machine: nom = 76.0
@@ -1286,14 +1286,13 @@ src/router/machine.rs VIOLATION logic + calls  in Machine::accounts
 src/router/machine.rs VIOLATION logic + calls  in Machine::other_account
 src/router/machine.rs VIOLATION logic + calls  in Machine::profile_of
 src/router/machine.rs signed_in_as: nexits = 7.0
-src/router/machine.rs standing: halstead.effort = 62508.8
+src/router/machine.rs standing: halstead.effort = 56677.0
 src/router/machine.rs standing: nargs = 6.0
 src/router/pace.rs Pace: nom = 25.0
 src/router/pace.rs Pace: wmc = 52.0
 src/router/pace.rs Pace::learn: halstead.effort = 80301.4
 src/router/pace.rs Pace::load: halstead.effort = 69511.7
 src/router/pace.rs VIOLATION logic + calls  in Pace::load
-src/router/rank.rs deadline: halstead.effort = 68153.9
 src/router/rank_tests.rs conversation_week: cognitive = 26.0
 src/router/rank_tests.rs conversation_week: halstead.effort = 142579.8
 src/router/rank_tests.rs lapsed_pro_weekly: cognitive = 25.0
@@ -1306,20 +1305,19 @@ src/router/ranker.rs run: halstead.effort = 59386.8
 src/router/safeguard.rs REPEATED_MATCH Self
 src/router/safeguard.rs render: halstead.effort = 60865.2
 src/router/safeguard.rs verdicts_in: nexits = 10.0
-src/router/select.rs <file>: loc.ploc = 824.0
+src/router/select.rs <file>: loc.ploc = 732.0
 src/router/select.rs FRAGMENT stmts  in follows_the_default_routes_in_sticky_mode = 3.0
 src/router/select.rs FRAGMENT stmts  in moves_the_conversations_target_to_the_front_when_still_allowed = 3.0
 src/router/select.rs Penalties::penalise: nargs = 6.0
-src/router/select.rs Picker<'_>: nom = 75.0
-src/router/select.rs Picker<'_>: wmc = 183.0
-src/router/select.rs Picker<'_>::choose: halstead.effort = 113175.7
+src/router/select.rs Picker<'_>: nom = 48.0
+src/router/select.rs Picker<'_>: wmc = 134.0
+src/router/select.rs Picker<'_>::choose: halstead.effort = 105426.7
 src/router/select.rs Picker<'_>::expand: cognitive = 21.0
 src/router/select.rs Picker<'_>::expand: cyclomatic = 18.0
 src/router/select.rs Picker<'_>::expand: halstead.effort = 110779.3
 src/router/select.rs Picker<'_>::model_targets: cognitive = 16.0
 src/router/select.rs Picker<'_>::model_targets: halstead.effort = 75575.7
 src/router/select.rs Picker<'_>::place_by_role: halstead.effort = 86117.1
-src/router/select.rs Picker<'_>::plan_for_native: halstead.effort = 57222.1
 src/router/select.rs SRP_STRUCT ModelAccount: LCOM4=2
 src/router/select.rs SRP_STRUCT Penalties: LCOM4=2
 src/router/server.rs <file>: loc.ploc = 1497.0
@@ -1442,7 +1440,7 @@ src/router/tests/research.rs FRAGMENT stmts  in an_agent_that_is_not_there_falls
 src/router/tests/research.rs FRAGMENT stmts  in nothing_but_a_research_subagent_ever_reaches_google_or_a_harness = 3.0
 src/router/tests/research.rs rig_at: abc = 45.3
 src/router/tests/research.rs rig_at: halstead.effort = 51813.6
-src/router/tests/routing_golden.rs machine: halstead.effort = 111156.8
+src/router/tests/routing_golden.rs machine: halstead.effort = 103108.7
 src/router/tests/routing_research.rs lines: halstead.effort = 54939.0
 src/router/translated.rs into_anthropic: halstead.effort = 54107.7
 src/service/api.rs VIOLATION logic + calls  in api
@@ -1473,12 +1471,12 @@ src/service/phone.rs VIOLATION logic + calls  in take_back
 src/service/phone.rs set_up: nexits = 6.0
 src/service/renew.rs TQ_UNTESTED renew_now  in renew_now
 src/service/renew.rs run: halstead.effort = 62438.3
-src/service/router_cmd.rs <file>: loc.ploc = 641.0
+src/service/router_cmd.rs <file>: loc.ploc = 640.0
 src/service/router_cmd.rs FRAGMENT stmts  in accept_risk = 3.0
-src/service/router_cmd.rs SRP_MODULE lines = 641.0
+src/service/router_cmd.rs SRP_MODULE lines = 640.0
 src/service/router_cmd.rs ask: nargs = 6.0
 src/service/router_cmd.rs ranking_lines: abc = 49.2
-src/service/router_cmd.rs ranking_lines: halstead.effort = 158627.1
+src/service/router_cmd.rs ranking_lines: halstead.effort = 121698.3
 src/service/router_cmd.rs serving_lines: halstead.effort = 65753.3
 src/service/router_cmd.rs status: abc = 74.3
 src/service/router_cmd.rs status: cognitive = 26.0

@@ -499,7 +499,9 @@ only hook for a launcher is an administrator policy, which cdeck does not write.
 **Sticky** (the default) keeps each conversation on the account that holds its prompt cache.
 Requests for Anthropic carry the session's own login exactly as Claude Code sent it; cdeck does not
 read, store or refresh it. A conversation moves only when the account ranked first has much less time
-to its deadline than its own (under two thirds: `MOVE_MARGIN` = 1.5), and then at once; short of that
+to its deadline than its own (under two thirds: `MOVE_MARGIN` = 1.5), and then at once, also in the middle of a turn, since
+quota that runs out unused is money lost and a move is paid once. That is so for the plans of every provider; an account that
+is paid per token has no quota to lose, and a session on one goes back to a plan as soon as one has room. Short of that
 it stays, because a move makes the new account re-read the whole cached context. A conversation with
 no cache yet goes to the account ranked first, and an account with no deadline always yields to
 one whose room is lapsing. When a conversation moves, cdeck reads the new account's login and sends

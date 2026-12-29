@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "rank_turns_tests.rs"]
+mod turns;
+
 const HOUR: f64 = MS_PER_HOUR;
 const NOW: f64 = 1_000.0 * HOUR;
 
@@ -652,6 +655,21 @@ fn a_plan_paced_by_the_work_has_no_five_hour_deadline() {
         deadline(&pro, Tier::T2, demand, NOW),
         Some(NOW + 3.0 * HOUR)
     );
+}
+
+#[test]
+fn a_spending_limit_is_no_quota_and_is_never_due() {
+    let limited = |billing| AccountState {
+        billing,
+        ..account("key", 1.0, vec![window("dailySpend", 20.0, Some(3.0))])
+    };
+    let due = |billing| deadline(&limited(billing), Tier::T2, Demand::default(), NOW);
+    let tokens = Billing::Metered {
+        daily_budget_usd: 5.0,
+    };
+    assert_eq!(due(tokens), None, "what is not spent today costs nothing");
+    assert_eq!(due(Billing::Free), None);
+    assert!(due(Billing::Subscription { weight: 1.0 }).is_some());
 }
 
 #[test]

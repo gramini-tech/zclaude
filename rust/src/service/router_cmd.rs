@@ -196,6 +196,19 @@ fn live_ranking(home: &Home) -> Option<Value> {
     state.get("ranking").filter(|r| !r.is_null()).cloned()
 }
 
+/// An account of the order: until when its quota can wait, or that it has none.
+fn placed(row: &Value, now_ms: u64) -> Option<String> {
+    let name = row.get("name").and_then(Value::as_str)?;
+    let until = |at| format!("spend by {}", crate::model::time::local_clock(at, now_ms));
+    let by_token = || row["paid"] == "tokens";
+    let due = row.get("deadline").and_then(Value::as_u64).map(until);
+    let note = due.or_else(|| by_token().then(|| "paid per token".to_owned()));
+    Some(note.map_or_else(
+        || name.to_owned(),
+        |note| format!("{name} {}", grey(&format!("({note})"))),
+    ))
+}
+
 /// The ranking as lines: tiers in the same order share one, each account with the time
 /// its perishable room must start being spent; then who sits out, and the next re-rank.
 #[must_use]
@@ -207,19 +220,7 @@ pub fn ranking_lines(ranking: &Value, now_ms: u64) -> Vec<String> {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|row| {
-                let name = row.get("name").and_then(Value::as_str)?;
-                Some(match row.get("deadline").and_then(Value::as_u64) {
-                    Some(at) => format!(
-                        "{name} {}",
-                        grey(&format!(
-                            "(spend by {})",
-                            crate::model::time::local_clock(at, now_ms)
-                        ))
-                    ),
-                    None => name.to_owned(),
-                })
-            })
+            .filter_map(|row| placed(row, now_ms))
             .collect();
         let order = if accounts.is_empty() {
             grey("no account has room")

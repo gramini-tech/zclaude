@@ -189,6 +189,7 @@ test("overview: an account with a card is not named again among the other profil
 
 test("overview: deadlines in words", () => {
   assert.equal(deadlineText(null, NOW), "no deadline");
+  assert.equal(deadlineText(null, NOW, "tokens"), "paid per token");
   assert.equal(deadlineText(at(32), NOW), "spend by 10:32 (in 32m)");
   assert.equal(deadlineText(at(-3), NOW), "spending since 09:57");
   const card = orderCard(

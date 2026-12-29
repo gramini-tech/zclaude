@@ -42,7 +42,7 @@ fn the_live_order_groups_tiers_and_names_each_deadline() {
         "tiers": {
             "T1": [{ "name": "pro", "deadline": soon }, { "name": "ultra", "deadline": null }],
             "T2": [{ "name": "pro", "deadline": soon }, { "name": "ultra", "deadline": null }],
-            "T3": [{ "name": "ultra", "deadline": null }],
+            "T3": [{ "name": "ultra", "deadline": null, "paid": "plan" }, { "name": "key", "deadline": null, "paid": "tokens" }],
             "T4": [],
             "T5": [],
         },
@@ -55,7 +55,7 @@ fn the_live_order_groups_tiers_and_names_each_deadline() {
         lines,
         vec![
             format!("rank T1, T2 → pro (spend by {at}) then ultra"),
-            "rank T3 → ultra".to_owned(),
+            "rank T3 → ultra then key (paid per token)".to_owned(),
             "rank T4, T5 → no account has room".to_owned(),
             format!("pro sits out until {at} (quota)"),
             format!("re-ranks at {at} (a reset, an expiry or a penalty's end)"),
