@@ -30,7 +30,7 @@ mod who;
 
 pub use card::{Card, Offer, Prompt};
 pub use client::Client;
-pub use server::{How, Http, SESSION, Server, mark};
+pub use server::{How, Http, SESSION, Server, filled, mark};
 pub use who::{Challenge, Given, Need};
 
 const MODERN: &str = "2026-07-28";

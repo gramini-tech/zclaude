@@ -524,7 +524,7 @@ bring.
 
 ### Plugins
 
-A plugin brings skills, commands, roles, hooks, servers and output styles together, in the form that Claude Code gave them. Native has those that
+A plugin brings skills, commands, roles, hooks, servers, language servers and output styles together, in the form that Claude Code gave them. Native has those that
 Claude Code installed, which it only reads, and those on its own list, `~/.cdeck/plugins/plugins.json`, which it fetches itself. What follows
 `/plugin` in a session is what follows `cdeck setup plugin` in a terminal.
 
@@ -547,6 +547,22 @@ and `blockedMarketplaces` bound where they may come from. A project that switche
 
 What you set is filled in for `${user_config.name}` in servers, skills and hooks with `args`; a hook that a shell runs reads it as `CLAUDE_PLUGIN_OPTION_NAME`. A
 secret is kept from the text that a model reads. Native has no use for a plugin's themes, workflows, monitors and channels.
+
+### Language servers
+
+A plugin that names a language server switches it on, as in Claude Code: `/plugin add anthropics/claude-plugins-official`, then
+`/plugin add rust-analyzer-lsp@claude-plugins-official`; there are such plugins for Go, C, Swift, Java, Python and others. The server itself is a program that you install;
+where it is missing, `/plugin` says so. With one, Native tells the model two things that it would otherwise spend calls on:
+
+| When | What it hears |
+| --- | --- |
+| `look` finds lines | what they are part of, as `[in impl Shop › sell]`, once for lines that follow each other |
+| `edit` changes a file and no command follows | the errors that this file has now and did not have before, at most 10 |
+
+Nobody waits for a server: a search gives it 300 ms and an edit 2.5 seconds, and one that starts, still reads the project or takes longer is passed over. The daemon runs one server
+for each project and language, for all sessions of the machine, and ends it after ten minutes without a question. In a large Rust project one took
+1.6 GB. It starts only in a project that you trust, and inside the fence that commands have. rust-analyzer runs without build scripts, macros of other crates and `cargo check`, so
+that it does not hold up the commands of a session; `initializationOptions` in the plugin's entry changes that.
 
 ### PDFs and notebooks
 

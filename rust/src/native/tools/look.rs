@@ -1,15 +1,10 @@
 //! `look`: many reads, searches and listings in one call, all at the same time.
 
-use std::fs::File;
-use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::future::{BoxFuture, join_all};
+use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
-use ignore::{WalkBuilder, WalkState};
-use regex::bytes::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch, pile_file, resolve, shown_path};
@@ -34,6 +29,7 @@ const QUOTED: usize = 40 * 1024;
 
 mod answer;
 mod ask;
+mod find;
 mod ops;
 mod paper;
 pub mod places;
@@ -43,7 +39,7 @@ pub mod search;
 use ops::{FindOp, ListOp, Op, op_of};
 pub use ops::{asks, operations};
 pub use read::media_type;
-use read::{push_line, read};
+use read::read;
 
 pub struct Look;
 
@@ -117,14 +113,14 @@ async fn all(input: &Value, cx: &Cx) -> Done {
     let ops = operations(input).into_iter();
     let (asks, others): (Vec<Value>, Vec<Value>) = ops.partition(stands_apart);
     if asks.is_empty() {
-        return cx.whole(input, looked).await;
+        return looked_and_named(others, cx).await;
     }
     let mut done = Done {
         how: RunEnd::Failed { exit: None },
         ..Done::ok(vec![])
     };
     if !others.is_empty() {
-        done = cx.whole(&json!({ "ops": others }), looked).await;
+        done = looked_and_named(others, cx).await;
     }
     let used: usize = done.shown.iter().map(|block| block.say().len()).sum();
     let room = QUOTED.min(SHOWN.saturating_sub(used)) / asks.len();
@@ -158,21 +154,44 @@ async fn told(op: &Value, room: usize, cx: &Cx) -> Result<Vec<Block>, String> {
     }
 }
 
+/// What an operation came to.
+enum Seen {
+    Shown(Block),
+    Found(find::Hits),
+}
+
 /// What a call finds. Blocking.
 #[must_use]
 pub fn looked(input: &Value, cx: &Cx) -> Done {
-    let ops = operations(input);
-    if ops.is_empty() {
+    said(seen(&operations(input), cx), cx)
+}
+
+/// The same, with the names of what the lines are part of where somebody knows them.
+async fn looked_and_named(ops: Vec<Value>, cx: &Cx) -> Done {
+    let mut seen = cx.blocking(move |cx| seen(&ops, cx)).await;
+    find::name(&mut seen, cx).await;
+    cx.blocking(move |cx| said(seen, cx)).await
+}
+
+/// Do each operation. One that cannot be read leaves the others their answers.
+fn seen(ops: &[Value], cx: &Cx) -> Vec<Result<Seen, String>> {
+    crate::model::proc::side_by_side(ops.to_vec(), |op| match op_of(op)? {
+        Op::Read(op) => read(&op, cx).map(Seen::Shown),
+        Op::Find(op) => find(&op, cx),
+        Op::List(op) => list(&op, cx).map(Seen::Shown),
+    })
+}
+
+fn said(results: Vec<Result<Seen, String>>, cx: &Cx) -> Done {
+    if results.is_empty() {
         return Done::failed("`ops` is empty");
     }
-    // One that cannot be read leaves the others their answers.
-    let results = crate::model::proc::side_by_side(ops, |op| match op_of(op)? {
-        Op::Read(op) => read(&op, cx),
-        Op::Find(op) => find(&op, cx),
-        Op::List(op) => list(&op, cx),
-    });
     let is_lost = results.iter().all(Result::is_err);
-    let found = results.into_iter().map(|r| r.unwrap_or_else(Block::text));
+    let found = results.into_iter().map(|one| match one {
+        Ok(Seen::Shown(block)) => block,
+        Ok(Seen::Found(hits)) => hits.say(),
+        Err(why) => Block::text(why),
+    });
     let mut done = Done::ok(answer::answer(found.collect(), cx));
     if is_lost {
         done.how = RunEnd::Failed { exit: None };
@@ -222,7 +241,7 @@ pub(super) fn only_with(text: &str, cx: &Cx) -> Option<PathBuf> {
     with.next().filter(|_| with.next().is_none())
 }
 
-fn find(op: &FindOp, cx: &Cx) -> Result<Block, String> {
+fn find(op: &FindOp, cx: &Cx) -> Result<Seen, String> {
     let within = op.within.as_deref().unwrap_or(".");
     let pile = pile_file(cx, within);
     let root = pile.clone().unwrap_or_else(|| resolve(&cx.cwd, within));
@@ -231,9 +250,9 @@ fn find(op: &FindOp, cx: &Cx) -> Result<Block, String> {
     }
     let max = op.max.unwrap_or(FOUND_DEFAULT).clamp(1, FOUND_MAX);
     match op.pattern.as_deref().filter(|p| !p.is_empty()) {
-        Some(pattern) => search(op, pattern, &root, pile.is_some(), max, cx),
+        Some(pattern) => find::search(op, pattern, &root, pile.is_some(), max, cx),
         None => match op.glob.as_deref() {
-            Some(glob) => files(glob, &root, max, cx),
+            Some(glob) => files(glob, &root, max, cx).map(Seen::Shown),
             None => Err("`find` needs a `pattern` or a `glob`.".to_owned()),
         },
     }
@@ -278,211 +297,6 @@ fn files(glob: &str, root: &Path, max: usize, cx: &Cx) -> Result<Block, String> 
         let _ = write!(text, "[{} more files]", count - max);
     }
     Ok(plain(text))
-}
-
-/// One file's matches, as lines.
-struct Found {
-    name: String,
-    lines: Vec<(u64, bool, String)>,
-    matches: usize,
-}
-
-/// How much of a file is searched at once; a longer line is searched whole.
-const PIECE: usize = 1024 * 1024;
-
-/// The numbers of the lines that match, at most `max`, up to the first zero byte.
-fn matching(reader: &mut impl Read, pattern: &Regex, max: usize) -> std::io::Result<Vec<u64>> {
-    let mut found = Vec::new();
-    let mut piece = Vec::new();
-    let mut before = 0;
-    loop {
-        let kept = piece.len();
-        let read = reader.by_ref().take(PIECE as u64).read_to_end(&mut piece)?;
-        let new = piece.get(kept..).unwrap_or_default();
-        let is_last = read < PIECE || new.contains(&0);
-        // Whole lines only; what is after the last of them is searched with what follows it.
-        let whole = if is_last {
-            piece.iter().position(|b| *b == 0).unwrap_or(piece.len())
-        } else {
-            new.iter()
-                .rposition(|b| *b == b'\n')
-                .map_or(0, |at| kept + at + 1)
-        };
-        let text = piece.get(..whole).unwrap_or_default();
-        let count = |part: Option<&[u8]>| {
-            let newlines = part.unwrap_or_default().iter().filter(|b| **b == b'\n');
-            newlines.count() as u64
-        };
-        let (mut at, mut line) = (0, before + 1);
-        while let Some(hit) = pattern.find_at(text, at) {
-            line += count(text.get(at..hit.start()));
-            let start = text
-                .get(..hit.start())
-                .and_then(|t| t.iter().rposition(|b| *b == b'\n'))
-                .map_or(0, |n| n + 1);
-            let rest = text.get(start..).unwrap_or_default();
-            let end = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
-            // A match can start here and end lines later: it counts when the line has one alone.
-            if start < text.len() && pattern.is_match(rest.get(..end).unwrap_or_default()) {
-                found.push(line);
-                if found.len() == max {
-                    return Ok(found);
-                }
-            }
-            at = start + end + 1;
-            line += 1;
-            if at >= text.len() {
-                break;
-            }
-        }
-        if is_last {
-            return Ok(found);
-        }
-        before += count(Some(text));
-        piece.drain(..whole);
-    }
-}
-
-/// These lines of a file, with `around` lines before and after each.
-fn with_lines_around(
-    reader: &mut impl std::io::BufRead,
-    matches: &[u64],
-    around: u64,
-) -> std::io::Result<Vec<(u64, bool, String)>> {
-    let mut lines = Vec::new();
-    let mut bytes = Vec::new();
-    let mut next = matches.iter().copied().peekable();
-    let mut last = None;
-    for number in 1.. {
-        // The match before this line and the one at or after it say whether it is shown.
-        while let Some(at) = next.next_if(|at| *at < number) {
-            last = Some(at);
-        }
-        let follows = last.is_some_and(|at: u64| number <= at + around);
-        if next.peek().is_none() && !follows {
-            break;
-        }
-        bytes.clear();
-        if reader.read_until(b'\n', &mut bytes)? == 0 {
-            break;
-        }
-        let is_match = next.peek() == Some(&number);
-        if follows || next.peek().is_some_and(|at| *at <= number + around) {
-            let mut text = String::new();
-            push_line(
-                &mut text,
-                String::from_utf8_lossy(&bytes).trim_end_matches(['\n', '\r']),
-            );
-            lines.push((number, is_match, text));
-        }
-    }
-    Ok(lines)
-}
-
-/// The pattern, and whether it was taken as text: models often search for code as it is written.
-fn pattern_of(words: &str) -> Result<(Regex, bool), String> {
-    let build = |words: &str| RegexBuilder::new(words).multi_line(true).crlf(true).build();
-    match build(words) {
-        Ok(pattern) => Ok((pattern, false)),
-        Err(_) => build(&regex::escape(words))
-            .map(|pattern| (pattern, true))
-            .map_err(|e| format!("the pattern: {e}")),
-    }
-}
-
-fn search(
-    op: &FindOp,
-    words: &str,
-    root: &Path,
-    is_pile: bool,
-    max: usize,
-    cx: &Cx,
-) -> Result<Block, String> {
-    let (pattern, as_text) = pattern_of(words)?;
-    let around = op.around.unwrap_or(0).min(20) as u64;
-    let total = AtomicUsize::new(0);
-    let all: Mutex<Vec<Found>> = Mutex::new(Vec::new());
-    let in_file = |path: &Path| -> std::io::Result<()> {
-        let matches = matching(&mut File::open(path)?, &pattern, FOUND_MAX)?;
-        if matches.is_empty() {
-            return Ok(());
-        }
-        total.fetch_add(matches.len(), Ordering::Relaxed);
-        let mut reader = BufReader::new(File::open(path)?);
-        let found = Found {
-            name: match &op.within {
-                Some(name) if is_pile => name.clone(),
-                _ => shown_path(&cx.cwd, path),
-            },
-            lines: with_lines_around(&mut reader, &matches, around)?,
-            matches: matches.len(),
-        };
-        all.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(found);
-        Ok(())
-    };
-    walk(root, op.glob.as_deref(), cx)?.build_parallel().run(|| {
-        Box::new(|entry| {
-            if total.load(Ordering::Relaxed) >= FOUND_MAX || cx.cancel.is_cancelled() {
-                return WalkState::Quit;
-            }
-            if let Ok(entry) = entry
-                && entry.file_type().is_some_and(|t| t.is_file())
-                && let Err(error) = in_file(entry.path())
-            {
-                tracing::debug!(path = %entry.path().display(), %error, "a file is not searched");
-            }
-            WalkState::Continue
-        })
-    });
-    let mut all = all
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let note = if as_text {
-        "[not a regular expression, so it was searched as text]\n"
-    } else {
-        ""
-    };
-    if all.is_empty() {
-        return Ok(Block::text(format!("{note}Nothing matches {words:?}.")));
-    }
-    all.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(plain(format!("{note}{}", say_found(&all, max))))
-}
-
-/// File by file; a line of a match is `12:`, one around it `12-`.
-fn say_found(all: &[Found], max: usize) -> String {
-    use std::fmt::Write as _;
-    let matches: usize = all.iter().map(|f| f.matches).sum();
-    let mut out = String::new();
-    let mut shown = 0;
-    'files: for found in all {
-        let _ = writeln!(out, "{}", found.name);
-        let mut last = None;
-        for (line, is_match, text) in &found.lines {
-            if *is_match {
-                if shown == max {
-                    break 'files;
-                }
-                shown += 1;
-            }
-            if last.is_some_and(|last| *line > last + 1) && found.lines.len() > found.matches {
-                out.push_str("--\n");
-            }
-            last = Some(*line);
-            let _ = write!(out, "{line}{}{text}", if *is_match { ':' } else { '-' });
-        }
-    }
-    if matches > shown {
-        let _ = write!(
-            out,
-            "[{} more matches, {} files in all: narrow the search or raise `max`]",
-            matches - shown,
-            all.len()
-        );
-    }
-    out
 }
 
 fn list(op: &ListOp, cx: &Cx) -> Result<Block, String> {
@@ -651,45 +465,6 @@ mod tests {
             &json!([{ "find": { "pattern": "failed", "in": "out" } }, { "read": { "path": "out/log" } }]),
         );
         assert!(text.contains("out/log\n1:failed here"), "{text}");
-    }
-
-    #[test]
-    fn a_search_finds_the_lines_wherever_a_file_is_cut_into_pieces() {
-        let pattern = |p: &str| pattern_of(p).unwrap().0;
-        let found = |text: &[u8], p: &str| matching(&mut &text[..], &pattern(p), 9).unwrap();
-        assert_eq!(found(b"a\nb\n\na", "^a$"), [1, 4]);
-        assert_eq!(found(b"a\r\nb a\r\n", "a$"), [1, 2], "written on Windows");
-        assert_eq!(
-            found(b"x a\nb\na b\n", r"a\s+b"),
-            [3],
-            "within one line only"
-        );
-        assert_eq!(found(b"a\nb\n", "$"), [1, 2]);
-        assert_eq!(found(b"", "^"), [0u64; 0]);
-        assert_eq!(found(b"a\n\0\na\n", "a"), [1], "not past what is no text");
-        let mut long = "word\n".repeat(PIECE / 5 * 2);
-        long.push_str("the end");
-        let lines = PIECE as u64 / 5 * 2;
-        assert_eq!(found(long.as_bytes(), "end"), [lines + 1]);
-        let one = format!("{}end\nend", "x".repeat(PIECE + 9));
-        assert_eq!(
-            found(one.as_bytes(), "end$"),
-            [1, 2],
-            "a line longer than a piece"
-        );
-        let around = with_lines_around(&mut &b"1\n2\n3\n4\n5\n6\n7\n"[..], &[2, 5], 1).unwrap();
-        let shown: Vec<(u64, bool)> = around.iter().map(|(n, is, _)| (*n, *is)).collect();
-        assert_eq!(
-            shown,
-            [
-                (1, false),
-                (2, true),
-                (3, false),
-                (4, false),
-                (5, true),
-                (6, false)
-            ]
-        );
     }
 
     #[test]

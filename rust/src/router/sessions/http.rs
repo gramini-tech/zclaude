@@ -123,6 +123,7 @@ async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Va
             Ok(json!({}))
         }
         Asked::Login(_) => sessions.signs_in(body).await,
+        Asked::Code(id) => sessions.knows_of_code(id, body).await,
         Asked::Child(id) => sessions.open_child(&id, read(body)?).await,
         Asked::Tell(id, child) => sessions.order_child(&id, &child, read(body)?).await,
         _ => Err(ApiError::invalid("that call takes no body")),

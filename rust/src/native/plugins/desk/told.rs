@@ -54,9 +54,9 @@ fn servers(plugin: &Plugin) -> Vec<String> {
             .or_else(|| word("url").map(str::to_owned))
             .unwrap_or_default()
     };
-    let all = plugin.servers();
-    let one = |(name, entry): (&String, &Value)| format!("{name}: `{}`", redact(&runs(entry)));
-    all.iter().map(one).collect()
+    let one = |(name, entry): (String, Value)| format!("{name}: `{}`", redact(&runs(&entry)));
+    let all = plugin.servers().into_iter().chain(plugin.code_servers());
+    all.map(one).collect()
 }
 
 /// What it brings along, in a line.
@@ -67,6 +67,7 @@ fn brings(plugin: &Plugin) -> String {
         count(plugin.agents().len(), "role"),
         count(hooks(plugin).len(), "hook"),
         count(plugin.servers().len(), "server"),
+        count(plugin.code_servers().len(), "language server"),
         count(plugin.styles().len(), "style"),
     ];
     let all: Vec<String> = all.into_iter().flatten().collect();

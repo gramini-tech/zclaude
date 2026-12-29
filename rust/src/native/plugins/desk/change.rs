@@ -40,7 +40,7 @@ impl Desk {
             ));
         }
         let how = if is_on { "on" } else { "off" };
-        let wants = is_on.then(|| told::wants(&stands.plugin));
+        let wants = is_on.then(|| told::wants(&stands.plugin) + &self.lacks(&stands.plugin));
         Ok(format!(
             "{id} is {how} for Native in every folder.{}",
             wants.unwrap_or_default()

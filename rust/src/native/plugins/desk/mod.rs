@@ -7,6 +7,7 @@ use crate::native::boot::Places;
 mod add;
 mod change;
 mod get;
+mod lacks;
 mod look;
 mod take;
 mod told;

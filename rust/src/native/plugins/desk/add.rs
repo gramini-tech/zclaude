@@ -77,7 +77,9 @@ impl Desk {
             entry: None,
         };
         let plugin = taken(&self.at.home, &new, folder, into)?;
-        Ok(Came::Plugin(told::new(&plugin, self.named(&id)?.is_on)))
+        Ok(Came::Plugin(
+            told::new(&plugin, self.named(&id)?.is_on) + &self.lacks(&plugin),
+        ))
     }
 
     /// A marketplace came: with a single plugin that is what was meant.
@@ -115,7 +117,7 @@ impl Desk {
             let plugin = self.get(new, Some(shop.at.clone()), vars).await?;
             let desk = self.clone();
             let stands = pool::blocking(move || desk.named(&id)).await?;
-            said.push(told::new(&plugin, stands.is_on));
+            said.push(told::new(&plugin, stands.is_on) + &self.lacks(&plugin));
             wanted.extend(self.not_here(&plugin, &shop.name).await?);
         }
         Ok(said.join("\n\n"))

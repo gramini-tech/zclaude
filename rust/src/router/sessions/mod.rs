@@ -46,6 +46,7 @@ use crate::model::api::{ApiError, Reply};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
+use crate::native::code::Code;
 use crate::native::team::Brief;
 use crate::native::tools::look::media_type;
 use crate::session::container::{self, Room};
@@ -83,6 +84,7 @@ pub struct Sessions {
     first: Mutex<Vec<children::First>>,
     /// The files of the folder that somebody is picking one from.
     files: files::Found,
+    code: Code,
     /// When old ones were last looked for.
     tidied: Mutex<Option<Instant>>,
     /// Told when a session changed, for lists of them.
@@ -172,6 +174,7 @@ impl Sessions {
         changed: Box<dyn Fn(Value) + Send + Sync>,
     ) -> Self {
         Self {
+            code: Code::new(home.clone(), env.clone()),
             home,
             env,
             key,

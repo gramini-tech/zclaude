@@ -18,6 +18,7 @@ mod fetch;
 pub mod list;
 mod parts;
 mod policy;
+mod serves;
 mod setting;
 mod shop;
 mod source;

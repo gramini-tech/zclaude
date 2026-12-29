@@ -110,7 +110,8 @@ fn program(entry: &Value, var: Var<'_>) -> Option<How> {
     })
 }
 
-fn filled(text: &str, var: &dyn Fn(&str) -> Option<String>) -> String {
+/// `text` with `${VAR}` and `${VAR:-default}` filled in.
+pub fn filled(text: &str, var: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some((before, after)) = rest.split_once("${") {

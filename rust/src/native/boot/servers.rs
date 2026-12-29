@@ -164,23 +164,12 @@ fn known<'a>(entries: impl Iterator<Item = (&'a String, &'a Value)>, var: Var<'_
 
 /// The servers that a plugin brings along.
 fn of_plugin(plugin: &Plugin, var: Var<'_>) -> Found {
-    let folders = [("ROOT", &plugin.at), ("DATA", &plugin.data)];
-    let folders = folders.map(|(name, at)| {
-        let name = format!("CLAUDE_PLUGIN_{name}");
-        (name, at.to_string_lossy().into_owned())
-    });
-    let var = |name: &str| {
-        let folder = folders.iter().find(|(known, _)| known == name);
-        let folder = folder.map(|(_, at)| at.clone());
-        folder
-            .or_else(|| plugin.setting(name))
-            .or_else(|| var(name))
-    };
+    let var = |name: &str| plugin.variable(name).or_else(|| var(name));
     let server = |(name, entry): (String, Value)| {
         let name = format!("plugin_{}_{name}", plugin.name);
         let mut server = Server::of(&name, &entry, &var)?;
         if let How::Program { env, .. } = &mut server.how {
-            env.extend(folders.clone());
+            env.extend(plugin.folders());
         }
         Some((name, server))
     };

@@ -871,21 +871,20 @@ src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Li
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tests/plan.rs put_out: halstead.effort = 53746.3
 src/native/tools/ask.rs made: halstead.effort = 51031.0
-src/native/tools/edit.rs SRP_MODULE lines = 377.0
+src/native/tools/edit.rs SRP_MODULE lines = 370.0
 src/native/tools/edit.rs VIOLATION logic + calls  in drafted
 src/native/tools/edit.rs nearest: halstead.effort = 55127.0
 src/native/tools/edit.rs replace: abc = 41.8
 src/native/tools/edit.rs replace: halstead.effort = 111970.6
 src/native/tools/edit.rs write: halstead.effort = 54278.1
-src/native/tools/look.rs SRP_MODULE lines = 468.0
-src/native/tools/look.rs matching: abc = 49.5
-src/native/tools/look.rs matching: cognitive = 20.0
-src/native/tools/look.rs matching: halstead.effort = 156931.9
-src/native/tools/look.rs say_found: cognitive = 16.0
-src/native/tools/look.rs search: halstead.effort = 88499.1
-src/native/tools/look.rs search: nargs = 6.0
-src/native/tools/look.rs search: nexits = 9.0
-src/native/tools/look.rs with_lines_around: halstead.effort = 53084.4
+src/native/tools/look.rs SRP_MODULE lines = 292.0
+src/native/tools/look/find.rs matching: abc = 49.5
+src/native/tools/look/find.rs matching: cognitive = 20.0
+src/native/tools/look/find.rs matching: halstead.effort = 156931.9
+src/native/tools/look/find.rs say_found: cognitive = 16.0
+src/native/tools/look/find.rs search: halstead.effort = 79889.9
+src/native/tools/look/find.rs search: nargs = 6.0
+src/native/tools/look/find.rs with_lines_around: halstead.effort = 53084.4
 src/native/tools/shell.rs SRP_MODULE lines = 361.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule

@@ -2,6 +2,7 @@
 //! rules, their hooks, the mode, and the person themselves. What a call does is judged one act at
 //! a time ([`act`]), so nothing here knows a tool.
 
+use std::collections::BTreeSet;
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
@@ -102,6 +103,8 @@ pub struct Laws {
     /// The commands in a skill's text are not run.
     pub skips_commands: bool,
     pub waits: Waits,
+    /// The endings of the files that a language server knows about.
+    pub code: BTreeSet<String>,
 }
 
 pub struct Gate {
@@ -210,6 +213,7 @@ impl Gate {
                 is_trusted: true,
                 skips_commands: false,
                 waits: Waits::default(),
+                code: BTreeSet::new(),
                 auto: Auto::default(),
                 signs: Signs::default(),
             })),
@@ -384,6 +388,11 @@ impl Fixed {
             auto: Auto::of(settings),
             skips_commands: settings.is_on("/disableSkillShellExecution"),
             waits: Waits::of(settings),
+            code: if settings.trusted {
+                crate::native::code::endings(&boot.plugins)
+            } else {
+                BTreeSet::new()
+            },
         }
     }
 

@@ -1,8 +1,6 @@
-//! What a plugin brings along beside pages: hooks, servers, and what else it needs.
+//! What a plugin brings along beside pages and servers: hooks, and what else it needs.
 
-use std::collections::BTreeMap;
-
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::Plugin;
 use super::parts::each;
@@ -15,11 +13,6 @@ const LEFT_OUT: [(&str, &str); 4] = [
     ("monitors", "monitors"),
     ("channels", "channels"),
 ];
-
-/// The servers in a file or a field, whether or not they stand under `mcpServers`.
-fn table<'a>(says: &'a Value, key: &str) -> Option<&'a Map<String, Value>> {
-    says.get(key).unwrap_or(says).as_object()
-}
 
 /// What a plugin calls another that it needs.
 fn needed(one: &Value) -> Option<String> {
@@ -54,25 +47,6 @@ impl Plugin {
             )
         });
         std::iter::once(usual).chain(named).collect()
-    }
-
-    /// Its servers, by the name that each has in it. A broken file is its own fault, and no reason to
-    /// stand still.
-    #[must_use]
-    pub fn servers(&self) -> BTreeMap<String, Value> {
-        let read = |path: &str| self.file(path).ok().flatten();
-        let named = each(self.says.get("mcpServers")).into_iter();
-        let named = named.filter_map(|part| match part.as_str() {
-            Some(path) => read(path),
-            None => Some(part.clone()),
-        });
-        let mut all = BTreeMap::new();
-        for part in read(".mcp.json").into_iter().chain(named) {
-            let servers = table(&part, "mcpServers").into_iter().flatten();
-            let servers = servers.filter(|(_, entry)| entry.is_object());
-            all.extend(servers.map(|(name, entry)| (name.clone(), entry.clone())));
-        }
-        all
     }
 
     /// Other plugins that it needs, as it names them.

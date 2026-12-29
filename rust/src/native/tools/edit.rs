@@ -13,8 +13,10 @@ use crate::native::gate::act::{self, Act};
 use crate::session::block::{Block, Ref};
 use crate::session::event::{Touched, Was};
 
+mod broken;
 mod draft;
 mod given;
+use broken::{Next, broken};
 use draft::Draft;
 use given::{is_again, listed, refused};
 
@@ -133,18 +135,20 @@ impl Tool for Edit {
 }
 
 async fn changed_then_checked(input: Value, cx: &Cx) -> Result<Done, String> {
-    let (done, check) = cx.blocking(move |cx| changed(&input, cx)).await?;
-    match check {
-        Some(check) => Ok(done.then(shell::run(&check, cx).await)),
-        None => Ok(done),
+    let (mut done, next) = cx.blocking(move |cx| changed(&input, cx)).await?;
+    match next {
+        Next::Run(check) => return Ok(done.then(shell::run(&check, cx).await)),
+        Next::Ask(files) => done.shown.extend(broken::told(files, cx).await),
     }
+    Ok(done)
 }
 
-/// Change the files. What came of it, and the command that is to run then, as `shell` takes it.
-fn changed(input: &Value, cx: &Cx) -> Result<(Done, Option<Value>), String> {
+/// Change the files. What came of it, and what follows.
+fn changed(input: &Value, cx: &Cx) -> Result<(Done, Next), String> {
     let (changed, check) = drafted(input, cx)?;
+    let next = check.map_or_else(|| Next::Ask(broken::asks(&changed, cx)), Next::Run);
     let done = write(changed, cx).map_err(|why| format!("{why}\nNothing was changed."))?;
-    Ok((done, check))
+    Ok((done, next))
 }
 
 /// The files as the call would leave them, and the command that is to run then.
@@ -371,19 +375,6 @@ fn nearest(text: &str, old: &str) -> String {
         at + shown.len(),
         shown.join("\n")
     )
-}
-
-/// What is wrong with a file that could be read as data before this change, and now cannot.
-fn broken(path: &Path, old: &str, new: &str) -> Option<String> {
-    if path.extension()? != "json" || new.trim().is_empty() {
-        return None;
-    }
-    let reads = |text: &str| crate::model::jsonc::parse(text).is_some();
-    if reads(new) || !(old.is_empty() || reads(old)) {
-        return None;
-    }
-    let error = serde_json::from_str::<serde::de::IgnoredAny>(new).err()?;
-    Some(format!("this is no JSON any more: {error}"))
 }
 
 impl files::Files {

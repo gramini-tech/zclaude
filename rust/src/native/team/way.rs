@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::places::{Alive, Places};
 use crate::harness::Models;
+use crate::native::code::Question;
 use crate::session::block::Block;
 use crate::session::ids::SessionId;
 
@@ -107,6 +108,17 @@ impl Team {
             client.post(format!("{api}/sessions/{own}/mcp")).json(step)
         };
         self.call(asks).await
+    }
+
+    /// What language servers say to a question about the code, unless it takes longer than `limit`.
+    pub async fn knows(&self, own: &SessionId, asks: &Question, limit: Duration) -> Option<Value> {
+        let post = |client: &reqwest::Client, api: String| {
+            client.post(format!("{api}/sessions/{own}/code")).json(asks)
+        };
+        tokio::time::timeout(limit, self.call(post))
+            .await
+            .ok()?
+            .ok()
     }
 
     /// The last sign of life of each child at work.

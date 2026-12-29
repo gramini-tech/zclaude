@@ -19,6 +19,8 @@ The program, its folder, its variables, its services and its extension are calle
 - `language`, `outputStyle` and your own styles, `claudeMdExcludes`, `skillOverrides`, `allowedMcpServers`, `deniedMcpServers`, the time limits of commands and
   servers, `askUserQuestionTimeout` and the settings files of whoever manages a machine count in Native.
 - `look` reads PDFs by their pages and notebooks by their cells, and `edit` changes a notebook's cells.
+- Plugins with a language server, such as `rust-analyzer-lsp` and `gopls-lsp`, work in Native. A search says which function or type its lines are in, and an edit
+  which new errors the file has. One server serves all sessions of a project on a machine.
 - Native wakes itself in a rhythm: every five minutes, or by a crontab line in your local time, for a month and also after a restart. `/loop` is
   built on it. It can follow a command and hear each line that it prints, and send a line to your phone. A prompt may call up several skills at once.
 - Skills and roles have in Native all that their heads ask for: tools that need no leave or are refused, model and effort, named arguments, hooks, a
