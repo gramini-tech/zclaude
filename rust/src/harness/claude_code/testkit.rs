@@ -35,7 +35,7 @@ while IFS= read -r line; do
         printf '%s%s]}\n' "$jobs" "$server"
         echo '{"type":"user","uuid":"h3","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>done</task-notification>"}}' >>"$record"
         put '{"type":"assistant","uuid":"h2","parent_tool_use_id":null,"requestId":"r","message":{"id":"n2","stop_reason":"end_turn","content":[{"type":"text","text":"plum"}]}}'
-        echo '{"type":"result","subtype":"success","is_error":false,"user_message_uuids":[]}'
+        echo '{"type":"result","subtype":"success","is_error":false,"origin":{"kind":"task-notification","producer":"session-task"},"queued_turn_count":0}'
         continue
       fi
       put '{"type":"assistant","uuid":"a1","parent_tool_use_id":null,"requestId":"q","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"}}]}}'

@@ -21,18 +21,12 @@ impl Team {
                     .filter_map(|uuid| self.record.known.get(uuid.as_str()?).copied())
                     .collect()
             });
-        match read {
-            // A turn it began by itself, such as for a subagent that is done. What it was told then
-            // stands in its record as said, and ends with this.
-            Some(read) if read.is_empty() => {
-                self.journal.append(Body::Ended { said: vec![], how })?;
-            }
-            Some(read) => {
-                self.journal.end(read.into_iter().max(), how)?;
-            }
-            None => {
-                self.journal.end(None, how)?;
-            }
+        // What it was told in a turn of its own stands in its record as said, and ends with this.
+        if read.as_ref().is_some_and(Vec::is_empty) || began_by_itself(line) {
+            self.journal.append(Body::Ended { said: vec![], how })?;
+        } else {
+            self.journal
+                .end(read.and_then(|read| read.into_iter().max()), how)?;
         }
         Ok(())
     }
@@ -63,6 +57,13 @@ impl Team {
         self.journal.end(None, how)?;
         Ok(())
     }
+}
+
+/// Whether no prompt began the turn, such as one for a subagent that is done. It names none then.
+fn began_by_itself(result: &Value) -> bool {
+    result
+        .pointer("/origin/kind")
+        .is_some_and(|kind| kind == "task-notification")
 }
 
 fn how_it_ended(result: &Value, stopped: bool) -> TurnEnd {

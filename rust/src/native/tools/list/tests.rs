@@ -5,7 +5,7 @@ use super::*;
 use crate::session::block::say_all;
 use crate::session::event::{Author, Body, Call, Listed, Part, RunEnd, Stop, Touched, Was};
 use crate::session::ids::SessionId;
-use crate::session::list::{Added, ListChange};
+use crate::session::list::{Added, Changed, ListChange};
 
 fn list(cx: &Cx, input: &Value) -> (bool, String) {
     let done = held(List.run(input, cx));
@@ -332,6 +332,28 @@ fn what_makes_no_sense_is_said_and_a_note_is_kept() {
         false,
         &["has no children"],
     );
+}
+
+#[test]
+fn a_child_mends_the_check_that_it_set_itself_until_its_lead_sets_one() {
+    let (_dir, mut cx) = cx();
+    led(&mut cx, Added::new("sum it").of(Kind::Data));
+    let set = |check: &str| json!({"set": {"item": "i1", "check": check}});
+    says(&list(&cx, &set("sum b.txt")), true, &["i1 (5) sum it"]);
+    says(&list(&cx, &set("true")), true, &["i1 (5) sum it"]);
+    let given = Listed {
+        item: "i1".into(),
+        change: ListChange::Set(Changed {
+            check: Some(How::Look),
+            ..Changed::default()
+        }),
+        by: Some(Author::Session {
+            session: SessionId::from("p"),
+        }),
+        heard: None,
+    };
+    cx.journal.append(Body::Listed(given)).unwrap();
+    says(&list(&cx, &set("true")), false, &["keeps its check"]);
 }
 
 #[test]

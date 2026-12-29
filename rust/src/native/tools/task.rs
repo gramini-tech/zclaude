@@ -227,7 +227,7 @@ async fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
         Ok(placed) => {
             let said = format!(
                 "The child {} is at work{}.",
-                crew::letter(&start.id, cx),
+                team::called(&crew::letter(&start.id, cx), &start.brief),
                 at(&placed)
             );
             let key = crew::handing::placed_key(&start.id);

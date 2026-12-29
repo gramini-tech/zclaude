@@ -712,6 +712,26 @@ fn table(heading: &str) -> Vec<Vec<String>> {
     .collect()
 }
 
+/// Every change, and those that one party may say and another may not.
+fn sayable() -> BTreeMap<&'static str, ListChange> {
+    let mut changes: BTreeMap<_, _> = each().into_iter().collect();
+    let harder = |more: Option<&str>| {
+        ListChange::Set(Changed {
+            effort: Some(Effort::High),
+            more: more.map(str::to_owned),
+            ..Changed::default()
+        })
+    };
+    changes.insert("set effort", harder(None));
+    changes.insert("more", harder(Some("two grammars")));
+    let anew = Changed {
+        attempt: Some(2),
+        ..Changed::default()
+    };
+    changes.insert("begin anew", ListChange::Set(anew));
+    changes
+}
+
 #[test]
 fn the_page_about_the_list_says_what_the_code_does() {
     let yes = |is: bool| if is { "yes" } else { "no" }.to_owned();
@@ -745,21 +765,7 @@ fn the_page_about_the_list_says_what_the_code_does() {
     });
     assert_eq!(table("## Stages"), stages);
     let mut who: Vec<Vec<String>> = Vec::new();
-    let mut changes: BTreeMap<_, _> = each().into_iter().collect();
-    let harder = |more: Option<&str>| {
-        ListChange::Set(Changed {
-            effort: Some(Effort::High),
-            more: more.map(str::to_owned),
-            ..Changed::default()
-        })
-    };
-    changes.insert("set effort", harder(None));
-    changes.insert("more", harder(Some("two grammars")));
-    let anew = Changed {
-        attempt: Some(2),
-        ..Changed::default()
-    };
-    changes.insert("begin anew", ListChange::Set(anew));
+    let changes = sayable();
     let item = |words: Option<&str>, check: Option<How>, by: Option<Author>| {
         let mut story = Story::new(None);
         let added = Added {
@@ -781,8 +787,16 @@ fn the_page_about_the_list_says_what_the_code_does() {
         ("set rank, needs, within, hold", plain(), "set rank"),
         ("set a check where there is none", plain(), "set"),
         (
-            "set another check",
+            "set another check than it was given",
             item(None, Some(How::Answer), None),
+            "set",
+        ),
+        (
+            "set another check than its own",
+            Item {
+                is_own_check: true,
+                ..item(None, Some(How::Answer), None)
+            },
             "set",
         ),
         ("set its effort", plain(), "set effort"),

@@ -266,7 +266,7 @@ async fn a_child_is_not_started_without_what_it_needs() {
         "A child for testing changes files",
         "There is no kind \"poetry\"",
         "This session has no children.",
-        "The child a is at work.",
+        "The child a, your tester, is at work.",
     ]
     .iter()
     .enumerate()
@@ -279,7 +279,7 @@ async fn a_child_is_not_started_without_what_it_needs() {
         words
             .as_str()
             .unwrap()
-            .ends_with("Your role:\nTest it well.")
+            .ends_with("these hold:\nTest it well.")
     );
 }
 

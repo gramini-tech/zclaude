@@ -104,7 +104,7 @@ fn against_set(item: &Item, set: &Changed, who: Who) -> Option<&'static str> {
         Who::Lead | Who::Person if set.status.is_some() => {
             Some("has the status that whoever works on it says: ask for it with `tell`")
         }
-        Who::Holder if set.check.is_some() && item.add.check().is_some() => {
+        Who::Holder if set.check.is_some() && item.add.check().is_some() && !item.is_own_check => {
             Some("keeps its check: who leads you decides how it is shown")
         }
         _ => None,

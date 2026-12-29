@@ -15,7 +15,7 @@ use crate::session::log::{self, LogError};
 use crate::session::reading::{Glance, live};
 
 /// Raised with every change of what the file holds.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[must_use]
 pub fn file(dir: &Path) -> PathBuf {

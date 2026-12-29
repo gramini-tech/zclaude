@@ -81,6 +81,8 @@ pub struct Item {
     /// Somebody has looked at what was made and found it wanting, and nobody has begun anew.
     pub is_wanting: bool,
     pub notice: Option<Notice>,
+    /// Whoever has it set its check: nobody who leads it had said how it is shown.
+    pub(super) is_own_check: bool,
     /// Being urgent, it stops everybody and not only its owner.
     pub(super) is_for_all: bool,
     /// The event that put it on the list, and the one that brought it to its stage.
@@ -156,6 +158,7 @@ impl Item {
             raises: 0,
             is_wanting: false,
             notice: None,
+            is_own_check: false,
             added: event.seq,
             moved: event.seq,
             begun: event.seq,
@@ -202,8 +205,12 @@ impl Item {
         }
     }
 
-    /// That a check fails after later changes says nothing against what was made; a verdict does.
+    /// Whose check it has, and whether it was found wanting. That a check fails after later changes
+    /// says nothing against what was made; a verdict does.
     pub(super) fn judge(&mut self, listed: &Listed) {
+        if matches!(&listed.change, ListChange::Set(set) if set.check.is_some()) {
+            self.is_own_check = listed.by.is_none();
+        }
         if let ListChange::Verify { ok, .. } = &listed.change {
             self.is_wanting = !ok && listed.by != Some(Author::Harness);
         }

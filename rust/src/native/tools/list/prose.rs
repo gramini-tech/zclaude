@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use crate::session::list::How;
 
 /// Words that join a sentence and are seldom arguments.
-const JOIN: [&str; 20] = [
-    "a", "after", "and", "are", "before", "has", "is", "it", "no", "nothing", "only", "prints",
-    "returns", "says", "shows", "still", "that", "the", "while", "with",
+const JOIN: [&str; 21] = [
+    "a", "after", "and", "are", "before", "has", "is", "it", "no", "nothing", "only", "over",
+    "prints", "returns", "says", "shows", "still", "that", "the", "while", "with",
 ];
 /// So many different ones in a line are no arguments.
 const MANY: usize = 3;
@@ -21,10 +21,14 @@ fn bare(line: &str) -> Vec<&str> {
 /// Whether `check` says in words what a command would show.
 fn is_sentence(check: &str) -> bool {
     let is_one_line = !check.contains('\n');
-    let words = bare(check).into_iter();
-    let words = words.map(|word| word.trim_end_matches([',', '.', ';', ':']));
-    let joins: BTreeSet<&str> = words.filter(|word| JOIN.contains(word)).collect();
-    is_one_line && joins.len() >= MANY
+    let words = bare(check);
+    let plain = words
+        .iter()
+        .map(|word| word.trim_end_matches([',', '.', ';', ':']));
+    let joins: BTreeSet<&str> = plain.filter(|word| JOIN.contains(word)).collect();
+    // A comma after a word joins too: no shell reads one there.
+    let is_joined = words.iter().any(|word| word.ends_with(','));
+    is_one_line && joins.len() + usize::from(is_joined) >= MANY
 }
 
 /// The check that `text` names.
@@ -61,6 +65,7 @@ mod tests {
         }
         for sentence in [
             "curl -s http://127.0.0.1:80/ returns a word while the server runs",
+            "awk sum over b.txt, cross-checked with paste|bc",
             "git diff --stat shows only a.txt, and the diff is one line",
         ] {
             let why = check_in(Some(sentence)).unwrap_err();

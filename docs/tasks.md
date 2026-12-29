@@ -134,7 +134,8 @@ A log from before this list reads the same way: `close` as verified, `drop` as c
 | start                              | yes                 | yes                  | yes                    | yes | yes   |
 | set rank, needs, within, hold      | yes                 | yes                  | yes                    | yes | yes   |
 | set a check where there is none    | yes                 | yes                  | yes                    | yes | no    |
-| set another check                  | no                  | yes                  | yes                    | yes | no    |
+| set another check than it was given | no                 | yes                  | yes                    | yes | no    |
+| set another check than its own     | yes                 | yes                  | yes                    | yes | no    |
 | set its effort                     | no                  | yes                  | yes                    | yes | yes   |
 | ask for more, once                 | yes                 | yes                  | yes                    | yes | yes   |
 | begin it anew                      | no                  | no                   | no                     | no  | yes   |

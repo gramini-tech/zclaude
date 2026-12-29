@@ -87,7 +87,12 @@ pub fn answer(
     let words = words(turn, how, brief.as_ref(), cwd);
     let shown = format!(
         "{} {}{}",
-        ended(name, how),
+        ended(
+            &brief
+                .as_ref()
+                .map_or_else(|| name.to_owned(), |brief| called(name, brief)),
+            how
+        ),
         did(turn, brief.as_ref(), glance.list(), others, cwd),
         climbed(&tries(events))
     );
@@ -108,6 +113,13 @@ fn climbed(tries: &[(String, bool)]) -> String {
             tiers.join(", then ")
         ),
     }
+}
+
+/// A child by its letter, and by its role where it has one.
+#[must_use]
+pub fn called(name: &str, brief: &Brief) -> String {
+    let role = brief.role.as_deref();
+    role.map_or_else(|| name.to_owned(), |role| format!("{name}, your {role},"))
 }
 
 fn ended(id: &str, how: &TurnEnd) -> String {
@@ -472,6 +484,15 @@ mod tests {
                 "The child a has answered. Its log shows changes to src/a.rs, docs/b.md; outside what it was to change: docs/b.md; the commands `cargo test parse` (exit 101); its check `make fast` was not run.",
                 "Its answer, word for word:\n\nAll green."
             ]
+        );
+        let of_a_role = Brief {
+            role: Some("counter".into()),
+            ..brief(Kind::Data)
+        };
+        let called = called("a", &of_a_role);
+        assert_eq!(
+            ended(&called, &TurnEnd::Done),
+            "The child a, your counter, has answered."
         );
         // The next turn is another answer, of what was done in it.
         let checked = json!({ "ran": "make fast", "ok": false });

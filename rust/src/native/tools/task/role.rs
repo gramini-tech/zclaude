@@ -14,6 +14,10 @@ use crate::native::tools::Cx;
 /// As many lines of a role's notes are told.
 const NOTES: usize = 200;
 
+/// What stands above a role's text. Whoever started the child has often not read that.
+const HEAD: &str = "Your role, in the user's words. Where the words above ask for something else, \
+                    such as another form of answer, these hold:";
+
 /// What the role of a child brings along.
 #[derive(Default)]
 pub struct Taken {
@@ -39,7 +43,7 @@ pub fn taken(name: &str, cx: &Cx) -> Result<Option<Taken>, String> {
     let skills = with_skills(&form.skills, cx)?;
     let known = with_notes(notes.as_deref())?;
     Ok(Some(Taken {
-        text: format!("\n\nYour role:\n{words}{skills}{known}"),
+        text: format!("\n\n{HEAD}\n{words}{skills}{known}"),
         tier: form.tier,
         effort: form.effort,
         mode: form.mode.as_deref().and_then(Mode::of),
