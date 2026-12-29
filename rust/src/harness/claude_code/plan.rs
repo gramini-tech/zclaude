@@ -28,13 +28,15 @@ use crate::session::container::wire::Wire;
 use crate::session::event::{Fault, Kept, Part, Stop, calls};
 use crate::session::ids::{ItemId, SessionId};
 
+mod search;
+
 /// Without a word for this long, the program is given up.
 const SILENCE: Duration = Duration::from_secs(300);
 /// Our tools are one server to it, which speaks over the same lines; it puts this before a name.
 const SERVER: &str = "cdeck";
 const PREFIX: &str = "mcp__cdeck__";
 /// What it would add to our requests, or do beside them, and waits that are ours to end.
-const SET: [(&str, &str); 16] = [
+const SET: [(&str, &str); 17] = [
     ("CLAUDE_CODE_ENTRYPOINT", "cdeck"),
     ("ENABLE_TOOL_SEARCH", "false"),
     ("DISABLE_AUTO_COMPACT", "1"),
@@ -51,6 +53,7 @@ const SET: [(&str, &str); 16] = [
     ("MCP_TOOL_TIMEOUT", "604800000"),
     ("CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT", "604800000"),
     ("MAX_MCP_OUTPUT_TOKENS", "1000000"),
+    ("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "100000"),
 ];
 
 /// Where a session's programs are started.
@@ -100,6 +103,9 @@ pub struct Wanted {
     /// The kind of session it works for; see [`crate::harness::Models::agent`].
     #[serde(default)]
     pub agent: Option<String>,
+    /// It is to search the web, with the tool of its own for that.
+    #[serde(default)]
+    pub searches: bool,
 }
 
 /// The program at work.
@@ -144,6 +150,23 @@ fn goes_on<'a>(session: &'a str, wanted: &'a Wanted) -> Vec<&'a str> {
     args
 }
 
+/// The tools it has and may use: none but ours, unless it is there to search.
+const fn tools_of(wanted: &Wanted) -> [&'static str; 6] {
+    let (own, allowed) = if wanted.searches {
+        (search::TOOL, search::TOOL)
+    } else {
+        ("", "mcp__cdeck")
+    };
+    [
+        "--tools",
+        own,
+        "--allowedTools",
+        allowed,
+        "--strict-mcp-config",
+        "--mcp-config",
+    ]
+}
+
 /// What starts it. `session`: its own name for the conversation.
 pub(crate) async fn command_for(
     place: &Place,
@@ -161,9 +184,9 @@ pub(crate) async fn command_for(
         .args(program::STREAMS)
         .arg("--system-prompt-file")
         .arg(&system)
-        .args(["--tools", "", "--strict-mcp-config", "--mcp-config"])
+        .args(tools_of(wanted))
         .arg(json!({ "mcpServers": { SERVER: { "type": "sdk", "name": SERVER } } }).to_string())
-        .args(["--allowedTools", "mcp__cdeck", "--setting-sources", ""])
+        .args(["--setting-sources", ""])
         .args(model.map_or(vec![], |w| vec!["--model".into(), w]))
         .args(
             wanted
@@ -179,8 +202,7 @@ pub(crate) async fn command_for(
         .envs(SET)
         .env(SESSION, place.id.as_str())
         .envs(wanted.why.iter().map(|why| (WHY, why)))
-        .envs(wanted.agent.iter().map(|agent| (AGENT, agent)))
-        .env("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "100000");
+        .envs(wanted.agent.iter().map(|agent| (AGENT, agent)));
     Ok(command)
 }
 

@@ -248,7 +248,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     let brief = Brief::of(&events);
     let models = models(start, brief.as_ref());
     let role = role_of(&mut boot, brief.as_ref(), start);
-    let asker = Asker::new(model::Model::new(models.clone()), reach(start, &env));
+    let asker = Asker::new(model::Model::new(models), reach(start, &env));
     let gate = Arc::new(Gate::new(
         gate::Parts {
             home: start.journal.home().clone(),
@@ -277,7 +277,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         files: Arc::default(),
         undo: Arc::default(),
         more: Arc::new(more),
-        net: Arc::new(Net::new(models)),
+        net: Arc::new(Net::new(asker.clone())),
         gate,
         team,
         cleared: tools::Cleared::default(),

@@ -314,6 +314,38 @@ async fn a_question_of_the_harness_itself_goes_the_same_way() {
     assert_ne!(fault.next, "");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_on_a_plan_is_made_by_its_own_program() {
+    let search = json!({ "search": "newest release" });
+    let mut rig = rig(
+        vec![Says::Program("max"), Says::Program("max")],
+        &[
+            Says::Call("web", search),
+            Says::Words(""),
+            Says::Words("found it"),
+        ],
+    );
+    let pages = json!([{ "title": "Releases", "url": "https://a.example" }]);
+    let results = json!({ "results": [{ "content": pages }, "It is 2.0."] });
+    let line = json!({ "type": "user", "tool_use_result": results });
+    std::fs::write(rig.dir.path().join("reply-2"), format!("{line}\n")).unwrap();
+    say(&mut rig, "what is the newest release?").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    let args = lines(&rig, "args");
+    assert_eq!(args.len(), 2, "{args:#?}");
+    assert!(args[0].contains("--allowedTools mcp__cdeck "));
+    assert!(args[1].contains("--tools WebSearch "));
+    assert!(args[1].contains("--allowedTools WebSearch "));
+    assert!(args[1].contains("--model haiku"));
+    assert_eq!(lines(&rig, "asks")[1], "s for search.");
+    assert!(told(&rig)[1].contains("newest release"));
+    let answer = lines(&rig, "told").pop().unwrap();
+    assert!(
+        answer.contains("It is 2.0.") && answer.contains("https://a.example"),
+        "{answer}"
+    );
+}
+
 fn without_a_place() -> drive::Asker {
     let (base, _) = http_server(|_| stream(&Says::Program("max")));
     drive::Asker::new(

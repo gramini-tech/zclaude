@@ -260,6 +260,7 @@ mod tests {
             from: None,
             why: None,
             agent: None,
+            searches: false,
         }
     }
 

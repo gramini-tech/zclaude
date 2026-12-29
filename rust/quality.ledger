@@ -880,7 +880,6 @@ src/native/tools/look/find.rs search: nargs = 6.0
 src/native/tools/look/find.rs with_lines_around: halstead.effort = 53084.4
 src/native/tools/shell.rs SRP_MODULE lines = 361.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
-src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/turn.rs Loop: nom = 30.0

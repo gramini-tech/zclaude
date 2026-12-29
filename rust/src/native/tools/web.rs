@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::look::media_type;
 use super::{Cx, Done, Tool, Touch, kept};
-use crate::harness::Models;
+use crate::native::drive::Asker;
 use crate::native::gate::act::Act;
 use crate::native::gate::hooks::LONGEST;
 use crate::session::block::{Block, Ref};
@@ -33,15 +33,16 @@ pub struct Web;
 #[derive(Debug, Default)]
 pub struct Net {
     client: OnceLock<Result<reqwest::Client, String>>,
-    models: Models,
+    /// Who has a provider search.
+    asker: Option<Asker>,
 }
 
 impl Net {
     #[must_use]
-    pub fn new(models: Models) -> Self {
+    pub const fn new(asker: Asker) -> Self {
         Self {
             client: OnceLock::new(),
-            models,
+            asker: Some(asker),
         }
     }
 

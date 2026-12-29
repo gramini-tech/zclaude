@@ -15,6 +15,11 @@ use crate::session::event::{Fault, Kept};
 use crate::session::ids::{CallId, ItemId, RequestId};
 use crate::session::journal::OnDisk;
 
+/// What the ledger says that a search of the web was for.
+pub const SEARCH: &str = "search";
+/// What a plan's program is told to be for it.
+const SEARCHES: &str = "You search the web with the one tool that you have.";
+
 /// Who is to answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wish {
@@ -72,6 +77,11 @@ impl Asker {
         Self { model, reach }
     }
 
+    #[must_use]
+    pub const fn model(&self) -> &Model {
+        &self.model
+    }
+
     /// One question that is no part of a conversation: a request as the router takes it.
     /// `why` is what the ledger says that it was for.
     pub async fn once(
@@ -93,6 +103,22 @@ impl Asker {
         }
     }
 
+    /// A search of the web by the program of `plan`: what it found, as a provider's reply.
+    pub async fn search(
+        &self,
+        plan: String,
+        request: &Value,
+        query: &str,
+        cancel: &Cancel,
+    ) -> Result<Value, NoReply> {
+        let mut wanted = self.wanted(plan, SEARCH, request);
+        wanted.system = json!([{ "type": "text", "text": SEARCHES }]).to_string();
+        wanted.tools.clear();
+        wanted.searches = true;
+        let program = self.start(wanted).await?;
+        program.search(query, cancel).await
+    }
+
     /// The program of `plan` for the question in `body`.
     fn wanted(&self, plan: String, why: &str, body: &Value) -> Wanted {
         let part = |name: &str| body.get(name).map(Value::to_string).unwrap_or_default();
@@ -108,6 +134,7 @@ impl Asker {
             from: None,
             why: Some(why.to_owned()),
             agent: self.model.agent().cloned(),
+            searches: false,
         }
     }
 
@@ -250,6 +277,7 @@ impl Drive {
                 from: from.clone(),
                 why: request.why.map(str::to_owned),
                 agent: self.asker.model.agent().cloned(),
+                searches: false,
             };
             let program = self.asker.start(wanted).await?;
             let content = match &from {

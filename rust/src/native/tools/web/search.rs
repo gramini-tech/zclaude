@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 use super::{Cx, Done, LIMIT};
 use crate::model::api::reason;
+use crate::native::drive::{Asker, SEARCH};
+use crate::native::model::NoReply;
 use crate::session::block::Block;
 
 /// The tier that turns a query into a search: the work is the provider's.
@@ -25,18 +27,23 @@ async fn asked(query: &str, cx: &Cx) -> Result<Value, String> {
             "Search the web for this and report what the results say, briefly, each fact with its address:\n{query}"
         ) }],
     });
-    let models = &cx.net.models;
+    let asker = cx.net.asker.as_ref().ok_or("nobody here can be asked")?;
+    let models = asker.model().at();
     let response = models
         .client()
         .post(format!("{}/v1/messages", models.base))
         .header("anthropic-version", "2023-06-01")
         .header("x-cdeck-token", &models.ticket)
-        .header("x-cdeck-why", "search")
+        .header("x-cdeck-why", SEARCH)
         .json(&body)
         .timeout(LIMIT * 2)
         .send()
         .await
         .map_err(|error| reason(&error))?;
+    let plan = response.headers().get("x-cdeck-program");
+    if let Some(plan) = plan.and_then(|name| name.to_str().ok()) {
+        return by_its_program(asker, plan.to_owned(), &body, query, cx).await;
+    }
     let status = response.status();
     let reply: Value = response.json().await.map_err(|error| reason(&error))?;
     if status.is_success() {
@@ -44,6 +51,24 @@ async fn asked(query: &str, cx: &Cx) -> Result<Value, String> {
     }
     let why = reply.pointer("/error/message").and_then(Value::as_str);
     Err(why.unwrap_or(status.as_str()).to_owned())
+}
+
+/// The search on a plan that only its maker's program may use.
+async fn by_its_program(
+    asker: &Asker,
+    plan: String,
+    request: &Value,
+    query: &str,
+    cx: &Cx,
+) -> Result<Value, String> {
+    let search = asker.search(plan, request, query, &cx.cancel);
+    match tokio::time::timeout(LIMIT * 2, search).await {
+        Ok(Ok(reply)) => Ok(reply),
+        Ok(Err(NoReply::Failed(fault))) => Err(fault.what),
+        Ok(Err(NoReply::Cancelled(_))) => Err("it was stopped".to_owned()),
+        Ok(Err(_)) => Err("the account cannot be used now".to_owned()),
+        Err(_) => Err("nothing came for too long".to_owned()),
+    }
 }
 
 /// A search that was not made is no search that found nothing, and is not to be read as one.

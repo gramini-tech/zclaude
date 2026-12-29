@@ -109,6 +109,12 @@ impl Model {
         self
     }
 
+    /// The daemon that it asks.
+    #[must_use]
+    pub const fn at(&self) -> &Models {
+        &self.at
+    }
+
     /// The kind of session that asks; see [`Models::agent`].
     #[must_use]
     pub const fn agent(&self) -> Option<&String> {
