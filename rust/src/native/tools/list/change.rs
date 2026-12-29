@@ -6,6 +6,7 @@ use serde_json::json;
 use super::hold::without_a_second_hold;
 use super::input::{End, Note, Set, Verdict};
 use super::more::granted;
+use super::prose::check_in;
 use super::quote::speaker_of;
 use super::{Said, effort_of, item_of, judged, line_of, named, rank_of};
 use crate::native::crew;
@@ -13,7 +14,7 @@ use crate::native::opinion::Work;
 use crate::native::tools::Cx;
 use crate::session::event::{Author, Body, Event};
 use crate::session::ids::ItemId;
-use crate::session::list::{Added, Changed, Failure, Hold, How, Item, ListChange, short};
+use crate::session::list::{Changed, Failure, Hold, How, Item, ListChange, short};
 use crate::session::options::WITHIN;
 
 /// Say `change` of an item, here or, where it is a child's, to that child.
@@ -88,7 +89,7 @@ fn changed(set: Set, more: Changed) -> Result<Changed, String> {
     Ok(Changed {
         rank: rank_of(set.rank)?,
         kind: set.kind.as_deref().map(named).transpose()?,
-        check: set.check.as_deref().and_then(How::parse),
+        check: check_in(set.check.as_deref())?,
         within_min: set.within.filter(|within| *within > 0).or(more.within_min),
         effort: more.effort.or(effort_of(set.effort.as_deref())?),
         needs: set.needs.map(ids),
@@ -120,7 +121,7 @@ pub(super) async fn verify(verdict: Verdict, cx: &Cx) -> Said {
     crew::may(cx, &item, &change, None)?;
     if verdict.ok {
         let since = item.moved;
-        let is_read = by == How::Reader || is_an_answer(&item.add);
+        let is_read = by == How::Reader || cx.journal.list(|list| list.is_an_answer(&item));
         let seen = cx.blocking(move |cx| judged(cx, |work| Ok(has_looked(work, since, is_read))));
         if !seen.await? {
             return Err(format!(
@@ -130,14 +131,6 @@ pub(super) async fn verify(verdict: Verdict, cx: &Cx) -> Said {
         }
     }
     tell(cx, &item.id.0, change, None).await
-}
-
-/// Whether a child's answer is all there is to look at, as the item changes no file.
-fn is_an_answer(added: &Added) -> bool {
-    let has_no_paths = added.paths.is_empty();
-    added
-        .kind
-        .is_some_and(|kind| !kind.changes_files() || (has_no_paths && !kind.needs_paths()))
 }
 
 /// Whether anything was read or run after event `since`, or, for a reader's verdict, a child has
@@ -184,22 +177,4 @@ pub(super) fn noted(note: Note, cx: &Cx) -> Said {
     };
     cx.journal.append(body).map_err(|error| error.to_string())?;
     Ok("Noted.".to_owned())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::kinds::Kind;
-
-    #[test]
-    fn what_changes_no_file_is_looked_at_in_the_answer() {
-        let of = |kind, paths: &[&str]| Added {
-            paths: paths.iter().map(|&path| path.to_owned()).collect(),
-            ..Added::new("it").of(kind)
-        };
-        assert!(is_an_answer(&of(Kind::Research, &[])));
-        assert!(is_an_answer(&of(Kind::Operations, &[])));
-        assert!(!is_an_answer(&of(Kind::Operations, &["deploy"])));
-        assert!(!is_an_answer(&of(Kind::Development, &[])));
-    }
 }

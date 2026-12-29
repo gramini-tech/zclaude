@@ -5,6 +5,7 @@ use super::{Loop, Mind};
 use crate::model::paths::Home;
 use crate::native::cancel::Cancel;
 use crate::native::gate::hooks;
+use crate::native::gate::mode::Mode;
 use crate::native::opinion::checks::Note;
 use crate::native::opinion::{Work, checks, claims, clean, kept};
 use crate::native::team;
@@ -125,7 +126,9 @@ impl Loop {
     /// A child leaves git to the session that started it.
     async fn outside_git(&self, look: fn(&Work<'_>) -> Option<String>) -> Option<String> {
         let is_child = self.journal.opened().parent.is_some();
-        if is_child || self.cx.gate.laws().hooks.run_a(kept::GUARD, hooks::STOP) {
+        // Nothing is committed in plan mode either.
+        let is_not_ours = is_child || self.cx.gate.mode() == Mode::Plan;
+        if is_not_ours || self.cx.gate.laws().hooks.run_a(kept::GUARD, hooks::STOP) {
             return None;
         }
         let looked = self.cx.blocking(move |cx| cx.past.judge(cx, look));

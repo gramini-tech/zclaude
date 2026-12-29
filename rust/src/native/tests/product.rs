@@ -223,3 +223,47 @@ async fn a_child_that_is_product_answers_with_all_of_it() {
     assert_eq!(first.add.frame.as_deref(), Some(FRAME));
     assert_eq!(rig.requests().len(), 2, "sent back once for the rest");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_wanted_may_be_said_with_the_work_itself() {
+    let add = json!({ "add": { "text": "sort it", "kind": "development", "evidence": FRAME } });
+    let mut rig = rig(vec![
+        list(add),
+        write("src/a.rs", "a\n"),
+        list(json!({ "set": { "item": "i2", "cancel": "it is done" } })),
+        Says::Words("Done."),
+    ]);
+    rig.say("sort the list").await;
+    let results = rig.results();
+    assert!(!results[0].contains("No command"), "{}", results[0]);
+    assert!(
+        results[0].contains("(settled). Now the work"),
+        "{}",
+        results[0]
+    );
+    assert!(!results[1].contains("product goes first"), "{}", results[1]);
+    let (first, work) = (item(&rig, "i1"), item(&rig, "i2"));
+    assert_eq!(first.stage, Stage::Verified);
+    assert_eq!(first.add.frame.as_deref(), Some(FRAME));
+    assert_eq!(work.add.kind, Some(Kind::Development), "it is still to do");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_check_opens_again_needs_only_that_check() {
+    let add = json!({ "add": { "text": "what", "kind": "product", "evidence": FRAME, "check": "test ! -e src/bad" } });
+    let mut rig = rig(vec![
+        list(add),
+        write("src/bad", "a\n"),
+        Says::Words("Done."),
+        list(json!({ "done": "i1" })),
+        Says::Call("shell", json!({ "run": "rm src/bad" })),
+        list(json!({ "done": "i1" })),
+        Says::Words("Done."),
+    ]);
+    rig.say("sort the list").await;
+    let results = rig.results();
+    let still = "i1 is not done: `test ! -e src/bad`";
+    assert!(results[2].contains(still), "{}", results[2]);
+    assert_eq!(item(&rig, "i1").stage, Stage::Verified);
+    assert_eq!(item(&rig, "i1").add.frame.as_deref(), Some(FRAME));
+}

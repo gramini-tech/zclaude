@@ -593,7 +593,7 @@ to the model whole, which Claude's models can read; a provider that takes no PDF
 what came of a call, so it is stopped once it has the results and gets the file as its next message.
 
 A notebook reads as its cells, each under a line `# %% [code] <id>`, with its outputs as lines that begin with `#> `. `edit` changes that text and writes a
-notebook again: a cell that changed loses its outputs, and all others stay as they were.
+notebook again: a cell that changed loses its outputs, which the answer says, and all others stay as they were.
 
 ### Programs with a screen
 
@@ -795,7 +795,8 @@ whoever takes over again has what was written meanwhile stored anew. That is dea
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
 events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
 and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it
-started at (event 1 for a new session); without it, the model's text.
+started at (event 1 for a new session); without it, the model's text. Subagents that Claude Code has at work in the background count as members: the run
+ends when their answers have been said. A command in the background does not, since a server that it started never ends.
 
 `--continue` takes the session of this folder in which something happened last. `--allow`, `--deny`, `--say`, `--role`, `--settings` and `--mcp` become settings of
 that session alone, above your files and below the machine's. With `--schema` the prompt asks for JSON of that form; an answer that does not fit is

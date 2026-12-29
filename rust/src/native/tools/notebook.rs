@@ -59,6 +59,26 @@ pub fn closed(path: &Path, text: &Text, was: Option<&[u8]>) -> Result<Vec<u8>, S
     }
 }
 
+/// Whether cells of a notebook that had run have not any more: what one puts out is of the code
+/// that it had then.
+#[must_use]
+pub fn has_lost_a_run(path: &Path, was: &[u8], now: &[u8]) -> bool {
+    let runs = |bytes: &[u8]| {
+        let book: Option<Value> = serde_json::from_slice(bytes).ok();
+        let cells = book.as_ref().and_then(|book| book.get("cells")?.as_array());
+        let mut names = Vec::new();
+        for (n, cell) in cells.into_iter().flatten().enumerate() {
+            let count = cell.get("execution_count").and_then(Value::as_u64);
+            names.extend(count.map(|_| name_of(cell, n)));
+        }
+        names
+    };
+    is_one(path) && {
+        let left = runs(now);
+        runs(was).iter().any(|name| !left.contains(name))
+    }
+}
+
 /// The cells of a notebook, with what they put out where that is wanted. `None` when it is none.
 fn shown(bytes: &[u8], with_outputs: bool) -> Option<String> {
     let book: Value = serde_json::from_slice(bytes).ok()?;
@@ -143,6 +163,16 @@ mod tests {
         let new = edited(|text| text.replace("# Sales", "# Costs\n\nof the year")).unwrap();
         let there = "    \"# Costs\\n\",\n    \"\\n\",\n    \"of the year\"\n";
         assert_eq!(new, BOOK.replace("    \"# Sales\"\n", there));
+    }
+
+    #[test]
+    fn it_is_known_whether_a_change_cleared_a_run() {
+        let has_lost = |from: &str, to: &str| {
+            let new = edited(|text| text.replace(from, to)).unwrap();
+            has_lost_a_run(Path::new("a.ipynb"), BOOK.as_bytes(), new.as_bytes())
+        };
+        assert!(has_lost("x = 42", "x = 43"));
+        assert!(!has_lost("# Sales", "# Costs"), "it had never run");
     }
 
     #[test]

@@ -21,6 +21,13 @@ The program, its folder, its variables, its services and its extension are calle
   Until now the turn ended there. `switchModelsOnFlag: false` in your settings keeps it so.
 - What `permissions.deny` keeps from being read is now also passed over by Native's searches, and a command that prints such a file (`cat`, `head`, `grep` and
   others) is refused. Until now only reading it was. `--deny`, `--settings` and `--mcp` of a `cdeck run` hold for the children of that session as well.
+- A login that cannot be read for a moment, such as from a busy Keychain, stands as it was last read. Until now every plan counted as signed out until the next
+  look, and requests failed with "no account has room for it".
+- `cdeck run --on claude-code` waits for the subagents that Claude Code has at work in the background, and prints their answer. It had ended with the first turn.
+- Native spends fewer replies on its list. What is wanted may come with the work itself; a check that is a sentence is left out and named; a child that only
+  answers is verified in the reply that goes on; and moving or counting data needs no paths.
+- The check of Native's final message sees which files were read and what searches found, so it sends nobody back to prove what was looked up.
+- A child that Native cannot start is refused before your hooks hear of it: a hook that counts agents had counted those too.
 - `cdeck run --trust` lets the hooks, leaves, servers and notes that a project brings along work in that session. Without it, a run in a project that you have
   not agreed to says that it goes without them; it had said nothing.
 - Say "remember that ..." in Native and it is kept at once. It had taken until ten minutes after the last word.

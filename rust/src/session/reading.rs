@@ -20,8 +20,9 @@ pub const CHILD: &str = "child.";
 /// What a session is called, where its first prompt does not say it: a value that is set.
 pub const TITLE: &str = "title";
 
-/// The key of the fact that says how full the window is, in percent.
-pub const ROOM: &str = "room";
+mod aside;
+use aside::Aside;
+pub use aside::{HELPERS, ROOM};
 
 /// Something read from a session, one event at a time.
 pub trait Reading: Default {
@@ -157,7 +158,7 @@ pub struct Now {
     pub rang: Option<Rang>,
     /// When the next wake is due.
     pub wakes_ms: Option<u64>,
-    /// How many of its children are at work.
+    /// How many of its children, and of its harness's own subagents, are at work.
     pub children: usize,
     /// The last sign of life.
     pub at_ms: u64,
@@ -186,15 +187,6 @@ impl Rang {
     }
 }
 
-/// How full the window is once `body` has happened.
-fn room_after(room: Option<u64>, body: &Body) -> Option<u64> {
-    match body {
-        Body::Window { .. } | Body::Folded { .. } => None,
-        Body::Told { key, value, .. } if key == ROOM => value.as_u64(),
-        _ => room,
-    }
-}
-
 /// Reads [`Now`].
 #[derive(Debug, Default)]
 pub struct Glance {
@@ -209,7 +201,7 @@ pub struct Glance {
     order: Vec<AskId>,
     assumed: Vec<Assumed>,
     account: Account,
-    room: Option<u64>,
+    aside: Aside,
     rang: Option<Rang>,
     list: List,
     laters: BTreeMap<ItemId, Later>,
@@ -386,7 +378,7 @@ impl Reading for Glance {
         self.seq = event.seq;
         self.at_ms = event.at_ms;
         self.account.take(event);
-        self.room = room_after(self.room, &event.body);
+        self.aside.take(&event.body);
         self.rang = Rang::of(event).or_else(|| self.rang.take());
         if let Some(title) = title_in(&event.body) {
             self.title = title;
@@ -477,10 +469,10 @@ impl Reading for Glance {
             status: self.list.in_hand().and_then(super::list::Item::latest),
             assumed: self.assumed.clone(),
             last: title_of(&self.account.text()),
-            room: self.room,
+            room: self.aside.room,
             rang: self.rang.clone(),
             wakes_ms: self.laters.values().map(|later| later.due_ms).min(),
-            children: self.list.children().values().filter(|c| c.at_work).count(),
+            children: self.at_work(),
             at_ms: self.at_ms,
             seq: self.seq,
         }

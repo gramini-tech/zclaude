@@ -11,7 +11,8 @@ use super::uuid_of;
 
 /// Speaks the protocol as Claude Code does, and keeps its record: a reply that calls a tool, the
 /// permission for it, the result, the end. Started without an earlier record it dies on "die". On
-/// "early" its record has the last words before it says them.
+/// "early" its record has the last words before it says them. On "helped" its turn ends while a
+/// subagent and a server of its go on, and the subagent's answer comes in a turn of its own.
 const FAKE: &str = r#"#!/bin/bash
 record=RECORD
 put() { printf '%s\n' "$1" >>"$record"; printf '%s\n' "$1"; }
@@ -24,6 +25,18 @@ while IFS= read -r line; do
       [[ $line == *'"text":"die"'* ]] && { echo "Not logged in" >&2; exit 1; }
       printf '{"type":"user","uuid":"%s","message":{"content":[{"type":"text","text":"x"}]}}\n' "$uuid" >>"$record"
       printf '{"type":"attachment","uuid":"x"}\n' >>"$record"
+      if [[ $line == *'"text":"helped"'* ]]; then
+        jobs='{"type":"system","subtype":"background_tasks_changed","tasks":['
+        server='{"task_id":"b","task_type":"local_bash"}'
+        printf '%s{"task_id":"a","task_type":"local_agent"},%s]}\n' "$jobs" "$server"
+        put '{"type":"assistant","uuid":"h1","parent_tool_use_id":null,"requestId":"q","message":{"id":"n1","stop_reason":"end_turn","content":[{"type":"text","text":"it is at work"}]}}'
+        echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"user_message_uuids\":[\"$uuid\"]}"
+        sleep 0.3
+        printf '%s%s]}\n' "$jobs" "$server"
+        put '{"type":"assistant","uuid":"h2","parent_tool_use_id":null,"requestId":"r","message":{"id":"n2","stop_reason":"end_turn","content":[{"type":"text","text":"plum"}]}}'
+        echo '{"type":"result","subtype":"success","is_error":false,"user_message_uuids":[]}'
+        continue
+      fi
       put '{"type":"assistant","uuid":"a1","parent_tool_use_id":null,"requestId":"q","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"}}]}}'
       [[ $line == *'"text":"hang"'* ]] && continue
       [[ $line == *'"text":"early"'* ]] && early=1

@@ -467,3 +467,39 @@ async fn what_a_project_brings_along_is_asked_once_and_not_by_a_child() {
     assert!(is_asked(None));
     assert!(!is_asked(Some(&brief(&[], None))));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_does_not_hear_of_a_child_that_could_not_begin() {
+    let settings = json!({ "hooks": { "PreToolUse": hook("echo one >> asked") } });
+    let mut rig = Rig::with(
+        &[("claude/settings.json", &settings)],
+        vec![
+            start(&[], &json!({ "kind": "testing" })),
+            start(&["src"], &json!({ "tier": "T9" })),
+            start(
+                &["src"],
+                &json!({ "check": "it is fast and the tests pass after that" }),
+            ),
+            start(&["src"], &json!({})),
+            start(&["src"], &json!({})),
+            Says::Words("One is at work."),
+        ],
+    );
+    rig.tell("go");
+    rig.waiting(6).await;
+    let results = rig.results();
+    for (at, why) in [
+        "changes files",
+        "`tier` is T1 to T5",
+        "is a sentence",
+        "is at work",
+        "Give this one other paths",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(results[at].contains(why), "{why}: {}", results[at]);
+    }
+    let asked = std::fs::read_to_string(rig.work.join("asked")).unwrap();
+    assert_eq!(asked, "one\n", "of the one that began");
+}

@@ -6,8 +6,8 @@ use super::evidence::{answered, read_after, shown_by, word};
 use super::input::Claim;
 use super::quote::said_after;
 use super::ran::last_run;
+use super::settled::{SETTLED, is_product, settled};
 use super::{LIMIT, Said, item_of, judged, line_of};
-use crate::model::kinds::Kind;
 use crate::native::crew;
 use crate::native::gate::hooks::DONE;
 use crate::native::opinion::Work;
@@ -33,7 +33,8 @@ pub(super) async fn done(claim: Claim, cx: &Cx) -> Said {
     if item.add.check() == Some(&How::User) {
         crew::person::ask(&item, cx)?;
     }
-    Ok(line_of(cx, &item.id))
+    let more = if is_product(&item) { SETTLED } else { "" };
+    Ok(line_of(cx, &item.id) + more)
 }
 
 /// What shows that it is done, unless a hook does not have it so.
@@ -63,25 +64,12 @@ fn may_be_done(item: &Item) -> Result<(), String> {
 }
 
 async fn proof_of(item: &Item, evidence: Option<String>, cx: &Cx) -> Result<Proof, String> {
-    if item.add.kind == Some(Kind::Product) {
-        return Ok(by_frame(item, evidence, cx));
+    if is_product(item) {
+        return settled(item, evidence, cx).await;
     }
     match item.add.check().and_then(How::command) {
         Some(command) => by_command(item, command, cx).await,
         None => by_evidence(item, evidence, cx).await,
-    }
-}
-
-/// What product settles is its own evidence; the list refuses it where a part is missing.
-fn by_frame(item: &Item, frame: Option<String>, cx: &Cx) -> Proof {
-    Proof {
-        done: ListChange::Done {
-            evidence: CallId("frame".to_owned()),
-            level: Level::Observed,
-            frame: frame.map(Into::into),
-        },
-        by: seen_by(item, cx.journal.opened().parent.is_some()),
-        shown: "settled".to_owned(),
     }
 }
 
@@ -92,7 +80,7 @@ fn passed(work: &Work<'_>, command: &str) -> Option<(CallId, Level)> {
 }
 
 /// The check of an item: its last run counts where nothing has changed since.
-async fn by_command(item: &Item, command: &str, cx: &Cx) -> Result<Proof, String> {
+pub(super) async fn by_command(item: &Item, command: &str, cx: &Cx) -> Result<Proof, String> {
     let run = command.to_owned();
     let seen = cx.blocking(move |cx| cx.past.with(cx, |work| passed(work, &run)));
     let (evidence, level) = if let Ok(Some(shown)) = seen.await {
@@ -181,7 +169,7 @@ fn shown_for(cx: &Cx, item: &Item, evidence: &str) -> Result<(CallId, Level), St
 
 /// Who verifies an item that no command does. What only a look shows is for somebody else to look
 /// at, where there is somebody.
-fn seen_by(item: &Item, is_child: bool) -> Option<How> {
+pub(super) fn seen_by(item: &Item, is_child: bool) -> Option<How> {
     match item.add.check() {
         Some(How::Answer) => Some(How::Answer),
         Some(How::Reader | How::User) => None,

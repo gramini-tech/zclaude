@@ -16,9 +16,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use super::{
-    Asks, Can, Delta, DeltaOf, GateBy, Harness, Live, Place, Ready, Rewind, Running, Start, Steer,
-};
+use super::{Asks, Can, GateBy, Harness, Live, Place, Ready, Rewind, Running, Start, Steer};
 use crate::launch::SESSION;
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -33,9 +31,11 @@ use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
 use crate::session::options::{self, Chosen, EFFORT, MODE, SET, TIER};
 use crate::session::order::{Order, Refused, What};
-use crate::session::reading::read;
+use crate::session::reading::{Glance, read};
 
 mod asks;
+mod hearing;
+mod helpers;
 pub mod plan;
 pub mod processes;
 pub(crate) mod program;
@@ -44,6 +44,7 @@ pub mod seat;
 pub mod transcript;
 
 use asks::Pending;
+use helpers::Helpers;
 use program::Program;
 use transcript::Record;
 
@@ -284,6 +285,7 @@ struct Team {
     asks: HashMap<AskId, Pending>,
     /// Commands it left running in the background.
     background: HashSet<String>,
+    helpers: Helpers,
     wakes: bool,
     /// The reply whose words are coming.
     speaking: Option<ItemId>,
@@ -307,6 +309,7 @@ impl Team {
             &events,
         );
         let opening = handoff::facts(&events);
+        let helpers = Helpers::left_in(&Glance::of(&events));
         let waits: HashSet<ItemId> = start.journal.unanswered().into_iter().collect();
         let left = events
             .into_iter()
@@ -329,6 +332,7 @@ impl Team {
             record,
             asks: HashMap::new(),
             background: HashSet::new(),
+            helpers,
             wakes: false,
             speaking: None,
             said_last: None,
@@ -371,6 +375,7 @@ impl Team {
                 }
                 () = tokio::time::sleep(LOOK), if looks => {
                     self.catch_up(Duration::ZERO).await?;
+                    self.looks_after_helpers()?;
                 }
             }
             self.stays
@@ -381,6 +386,7 @@ impl Team {
     /// Go on with what the worker before this one left, which is none of what is ordered now.
     async fn recover(&mut self) -> Result<(), LogError> {
         self.void_asks()?;
+        self.lost_helpers()?;
         let mut was_read = false;
         for (seq, said) in std::mem::take(&mut self.left) {
             let known = HashSet::from([uuid_of(said.id.as_str())]);
@@ -542,107 +548,6 @@ impl Team {
         Ok(())
     }
 
-    async fn heard(&mut self, line: &str) -> Result<(), LogError> {
-        let Ok(line) = serde_json::from_str::<Value>(line) else {
-            tracing::debug!("a line that is no JSON");
-            return Ok(());
-        };
-        let is_ours = line.get("parent_tool_use_id").is_none_or(Value::is_null);
-        match text(&line, "type") {
-            "stream_event" if is_ours => {
-                if self.words(&line) {
-                    self.catch_up(BEHIND).await?;
-                }
-            }
-            // A subagent's words are in a record of its own.
-            "assistant" if is_ours => self.said(&line),
-            "user" if is_ours => {
-                self.said(&line);
-                self.catch_up(BEHIND).await?;
-            }
-            "control_request" => {
-                self.catch_up(if self.speaking.is_some() {
-                    SOON
-                } else {
-                    BEHIND
-                })
-                .await?;
-                self.asked(&line)?;
-            }
-            "control_cancel_request" => {
-                let request = text(&line, "request_id");
-                let gone: Vec<AskId> = self
-                    .asks
-                    .iter()
-                    .filter(|(_, pending)| pending.request_id == request)
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                for id in gone {
-                    self.void(&id)?;
-                }
-            }
-            "control_response" => self.was_set(&line)?,
-            "system" => self.jobs(&line),
-            "result" => {
-                self.catch_up(BEHIND).await?;
-                self.ended(&line)?;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// It said a line, which its record has before that or after.
-    fn said(&mut self, line: &Value) {
-        let uuid = text(line, "uuid");
-        self.said_last = (!self.read.remove(uuid)).then(|| uuid.to_owned());
-    }
-
-    /// Whether a reply is whole now.
-    fn words(&mut self, line: &Value) -> bool {
-        let event = line.get("event").unwrap_or(&Value::Null);
-        match text(event, "type") {
-            "message_start" => {
-                self.speaking = event
-                    .pointer("/message/id")
-                    .and_then(Value::as_str)
-                    .map(Into::into);
-            }
-            "content_block_delta" => {
-                let delta = event.get("delta").unwrap_or(&Value::Null);
-                let of = match text(delta, "type") {
-                    "text_delta" => DeltaOf::Text(text(delta, "text").to_owned()),
-                    "thinking_delta" => DeltaOf::Thinking(text(delta, "thinking").to_owned()),
-                    _ => return false,
-                };
-                if let Some(item) = self.speaking.clone() {
-                    self.live.send(Delta { item, of });
-                }
-            }
-            "message_stop" => {
-                self.speaking = None;
-                return true;
-            }
-            _ => {}
-        }
-        false
-    }
-
-    fn jobs(&mut self, line: &Value) {
-        let task = text(line, "task_id");
-        match text(line, "subtype") {
-            "task_started"
-                if line.get("is_backgrounded").and_then(Value::as_bool) == Some(true) =>
-            {
-                self.background.insert(task.to_owned());
-            }
-            "task_notification" => {
-                self.background.remove(task);
-            }
-            _ => {}
-        }
-    }
-
     fn asked(&mut self, line: &Value) -> Result<(), LogError> {
         let request_id = text(line, "request_id");
         let request = line.get("request").unwrap_or(&Value::Null);
@@ -710,6 +615,7 @@ impl Team {
             return Ok(());
         };
         self.background.clear();
+        self.lost_helpers()?;
         self.wakes = false;
         self.void_asks()?;
         let how = if self.stop_by.take().is_some() {

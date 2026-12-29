@@ -227,7 +227,7 @@ impl Kind {
     }
 
     /// Whether all of its work is in files of the project. A build, an installation or a measurement
-    /// may change none of them, and what is found out or drafted may be an answer.
+    /// may change none of them, and what is found out, counted or drafted may be an answer.
     #[must_use]
     pub const fn needs_paths(self) -> bool {
         self.changes_files()
@@ -237,6 +237,7 @@ impl Kind {
                     | Self::Marketing
                     | Self::Benchmarking
                     | Self::Analysis
+                    | Self::Data
                     | Self::Operations
             )
     }
@@ -312,6 +313,7 @@ mod tests {
                 Kind::Marketing,
                 Kind::Benchmarking,
                 Kind::Analysis,
+                Kind::Data,
                 Kind::Operations
             ]
         );

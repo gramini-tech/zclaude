@@ -353,14 +353,12 @@ src/harness/agent/updates.rs Turn: wmc = 46.0
 src/harness/claude_code/asks.rs SRP_MODULE lines = 380.0
 src/harness/claude_code/asks.rs SRP_STRUCT Pending: LCOM4=3
 src/harness/claude_code/asks.rs permit: halstead.effort = 85618.5
-src/harness/claude_code/mod.rs <file>: loc.ploc = 725.0
+src/harness/claude_code/mod.rs <file>: loc.ploc = 638.0
 src/harness/claude_code/mod.rs ARCHITECTURE layer harness ↛ launch via crate::launch::SESSION: layer import rule
 src/harness/claude_code/mod.rs FRAGMENT stmts  in uuid_of = 3.0
-src/harness/claude_code/mod.rs Team: nom = 33.0
-src/harness/claude_code/mod.rs Team: wmc = 111.0
+src/harness/claude_code/mod.rs Team: nom = 26.0
+src/harness/claude_code/mod.rs Team: wmc = 80.0
 src/harness/claude_code/mod.rs Team::catch_up: cognitive = 17.0
-src/harness/claude_code/mod.rs Team::heard: cyclomatic = 16.0
-src/harness/claude_code/mod.rs Team::heard: nexits = 9.0
 src/harness/claude_code/mod.rs VIOLATION logic + calls  in Team::start
 src/harness/claude_code/plan.rs ARCHITECTURE layer harness ↛ launch via crate::launch::AGENT: layer import rule
 src/harness/claude_code/plan.rs ARCHITECTURE layer harness ↛ launch via crate::launch::SESSION: layer import rule
@@ -857,12 +855,11 @@ src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Li
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tests/plan.rs put_out: halstead.effort = 53746.3
 src/native/tools/ask.rs made: halstead.effort = 51031.0
-src/native/tools/edit.rs SRP_MODULE lines = 370.0
+src/native/tools/edit.rs SRP_MODULE lines = 292.0
 src/native/tools/edit.rs VIOLATION logic + calls  in drafted
 src/native/tools/edit.rs nearest: halstead.effort = 55127.0
 src/native/tools/edit.rs replace: abc = 41.8
 src/native/tools/edit.rs replace: halstead.effort = 111970.6
-src/native/tools/edit.rs write: halstead.effort = 54278.1
 src/native/tools/look.rs SRP_MODULE lines = 292.0
 src/native/tools/look/find.rs matching: abc = 49.5
 src/native/tools/look/find.rs matching: cognitive = 20.0
@@ -1173,11 +1170,11 @@ src/router/harness.rs VIOLATION logic + calls  in Refused::failed
 src/router/harness.rs answer: halstead.effort = 65827.8
 src/router/ledger.rs Row::to_value: abc = 78.7
 src/router/ledger.rs Row::to_value: halstead.effort = 92827.4
-src/router/machine.rs <file>: loc.ploc = 970.0
+src/router/machine.rs <file>: loc.ploc = 967.0
 src/router/machine.rs Machine: nom = 22.0
 src/router/machine.rs Machine: nom = 38.0
-src/router/machine.rs Machine: nom = 76.0
-src/router/machine.rs Machine: wmc = 102.0
+src/router/machine.rs Machine: nom = 75.0
+src/router/machine.rs Machine: wmc = 101.0
 src/router/machine.rs Machine: wmc = 52.0
 src/router/machine.rs Machine::accounts: abc = 66.4
 src/router/machine.rs Machine::accounts: halstead.effort = 186994.3
@@ -1465,9 +1462,9 @@ src/session/log.rs VIOLATION logic + calls  in read_file
 src/session/log.rs Writer::attach: nexits = 8.0
 src/session/log.rs ends: nexits = 7.0
 src/session/reading.rs Glance: nom = 23.0
-src/session/reading.rs Glance::take: abc = 50.8
+src/session/reading.rs Glance::take: abc = 50.5
 src/session/reading.rs Glance::take: cyclomatic = 21.0
-src/session/reading.rs Glance::take: halstead.effort = 111837.0
+src/session/reading.rs Glance::take: halstead.effort = 111083.6
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Delta: layer import rule

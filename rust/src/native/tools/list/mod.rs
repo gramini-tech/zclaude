@@ -34,8 +34,10 @@ mod meant;
 pub mod more;
 mod place;
 pub mod product;
+pub mod prose;
 mod quote;
 pub mod ran;
+mod settled;
 
 pub use quote::said_after;
 
@@ -117,6 +119,7 @@ fn all(cx: &Cx) -> Done {
 async fn changed(input: Input, cx: &Cx) -> Done {
     // What stands in this answer is no news before the next request.
     let before = cx.journal.list(Items::seq);
+    let input = product::framed(input, cx);
     let (new, steps) = product::of_open(input, cx).steps();
     let mut said = add::all(new, cx).await;
     let steps = stream::iter(steps).then(|step| taken(step, cx));

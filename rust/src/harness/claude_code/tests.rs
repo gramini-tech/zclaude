@@ -100,7 +100,8 @@ async fn until(journal: &Journal, met: impl Fn(&Journal) -> bool) {
     let mut grew = journal.follow();
     tokio::time::timeout(Duration::from_secs(20), async {
         while !met(journal) {
-            grew.changed().await.unwrap();
+            // What a program writes to a file makes no journal grow.
+            let _ = tokio::time::timeout(Duration::from_millis(50), grew.changed()).await;
         }
     })
     .await
@@ -301,4 +302,36 @@ fn images_and_pdfs_are_sent_as_what_they_are_and_the_rest_as_words() {
     let kinds: Vec<_> = sent.iter().map(|block| &block["type"]).collect();
     assert_eq!(kinds, ["text", "document", "image", "text"]);
     assert_eq!(sent[1]["source"]["media_type"], "application/pdf");
+}
+
+#[tokio::test]
+async fn a_subagent_of_its_own_is_at_work_until_its_answer_is_said() {
+    let world = World::new();
+    let (journal, mut running) = world.open();
+    say(&journal, running.as_mut(), "p", "helped").await;
+    until(&journal, |j| j.now().children == 1).await;
+    until(&journal, |j| j.now().children == 0).await;
+    let events = world.read();
+    let at = |what: &dyn Fn(&Body) -> bool| events.iter().position(|e| what(&e.body)).unwrap();
+    let ended = at(&|body| matches!(body, Body::Ended { .. }));
+    let answer = at(&|body| {
+        matches!(body, Body::Replied { parts, .. }
+            if parts.iter().any(|part| matches!(part, Part::Text { text, .. } if text == "plum")))
+    });
+    let told =
+        |n: u64| at(&move |body| matches!(body, Body::Told { value, .. } if *value == json!(n)));
+    assert!(told(1) < ended, "its turn is over and the work is not");
+    assert!(ended < answer && answer < told(0), "all is said by then");
+}
+
+#[tokio::test]
+async fn subagents_are_gone_with_the_program_that_had_them() {
+    let world = World::new();
+    let journal = Journal::resume(&world.home, &"s".into()).unwrap();
+    let left = crate::native::facts::tell("helpers", json!(2), String::new(), None);
+    journal.append(left).unwrap();
+    assert_eq!(journal.now().children, 2);
+    drop(journal);
+    let (journal, _running) = world.open();
+    until(&journal, |j| j.now().children == 0).await;
 }

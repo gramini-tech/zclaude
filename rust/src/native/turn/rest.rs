@@ -21,16 +21,23 @@ use crate::session::log::LogError;
 /// The key of the fact that says what was told of an item, before its name.
 const DECIDE: &str = "decide.";
 
+/// Who looks at what is complete, and how closely.
+const fn look_at(is_own: bool, is_answer: bool) -> &'static str {
+    match (is_own, is_answer) {
+        (true, _) => "start a child of kind review for it, then `verify` it with what that found",
+        (_, true) => {
+            "`verify` it in the reply with which you go on: its answer is all there is to it. Look yourself only where you doubt it"
+        }
+        _ => "look at what it made or found, then `verify` it with what you saw",
+    }
+}
+
 /// What whoever leads can do about an item that stands so.
-fn choices(item: &Item, state: &State) -> &'static str {
+/// `is_answer`: nothing was made for it but an answer.
+fn choices(item: &Item, state: &State, is_answer: bool) -> &'static str {
     let is_own = item.owner == Owner::Here;
     match state {
-        State::Is(Stage::Complete) if is_own => {
-            "start a child of kind review for it, then `verify` it with what that found"
-        }
-        State::Is(Stage::Complete) => {
-            "look at what it made or found, then `verify` it with what you saw"
-        }
+        State::Is(Stage::Complete) => look_at(is_own, is_answer),
         State::Is(Stage::Errored) if is_own => {
             "cut it in two, change its check if that is wrong (never to make it pass), give it `to` a child, ask, or `cancel` it; `start` tries again"
         }
@@ -92,24 +99,27 @@ impl Loop {
     /// was anything.
     pub(super) async fn decides(&self) -> Result<bool, LogError> {
         let told = self.window.told();
-        let open: Vec<(Item, State, String)> = self.journal.list(|list| {
+        let open: Vec<(Item, State, String, bool)> = self.journal.list(|list| {
             let moment = list.at(wake::now_ms());
             let all = moment.to_decide().into_iter().filter(|(item, state)| {
                 let key = format!("{DECIDE}{}", item.id);
                 told.get(&key) != Some(&json!(mark(item, state)))
             });
-            all.map(|(item, state)| (item.clone(), state, moment.line(item)))
-                .collect()
+            all.map(|(item, state)| {
+                let is_answer = list.is_an_answer(item);
+                (item.clone(), state, moment.line(item), is_answer)
+            })
+            .collect()
         });
         if open.is_empty() || self.cx.past.is_off() {
             return Ok(false);
         }
         let places = self.cx.team.places(&self.journal.opened().id).await;
-        for (item, state, line) in open {
+        for (item, state, line, is_answer) in open {
             let text = format!(
                 "For you to decide: {line}.{} You can: {}.",
                 record(&item, &state, places.as_deref()),
-                choices(&item, &state)
+                choices(&item, &state, is_answer)
             );
             let key = format!("{DECIDE}{}", item.id);
             let body = facts::tell(&key, json!(mark(&item, &state)), text, None);

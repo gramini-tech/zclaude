@@ -1,7 +1,7 @@
 //! `edit`: many changes in one call, all of them or none, and a command that checks them.
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
@@ -10,15 +10,16 @@ use serde_json::{Value, json};
 use super::{Cx, Done, Tool, Touch, look, shell};
 use crate::native::files::{self, Since};
 use crate::native::gate::act::{self, Act};
-use crate::session::block::{Block, Ref};
-use crate::session::event::{Touched, Was};
+use crate::session::block::Block;
 
 mod broken;
 mod draft;
 mod given;
-use broken::{Next, broken};
+mod put;
+use broken::Next;
 use draft::Draft;
 use given::{is_again, listed, refused};
+use put::{Changed, write};
 
 pub struct Edit;
 
@@ -147,7 +148,7 @@ async fn changed_then_checked(input: Value, cx: &Cx) -> Result<Done, String> {
 fn changed(input: &Value, cx: &Cx) -> Result<(Done, Next), String> {
     let (changed, check) = drafted(input, cx)?;
     let next = check.map_or_else(|| Next::Ask(broken::asks(&changed, cx)), Next::Run);
-    let done = write(changed, cx).map_err(|why| format!("{why}\nNothing was changed."))?;
+    let done = write(&changed, cx).map_err(|why| format!("{why}\nNothing was changed."))?;
     Ok((done, next))
 }
 
@@ -177,93 +178,6 @@ fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<Value>), Stri
         return Err("The file already is as you want it.\nNothing was changed.".to_owned());
     }
     Ok((changed, check))
-}
-
-/// A file that a call changes.
-struct Changed {
-    path: PathBuf,
-    name: String,
-    was: Option<Vec<u8>>,
-    now: Option<Vec<u8>>,
-    news: Option<String>,
-}
-
-impl Changed {
-    fn texts(&self) -> (String, String) {
-        let text = |bytes: Option<&Vec<u8>>| {
-            String::from_utf8_lossy(bytes.map_or(&[], Vec::as_slice)).into_owned()
-        };
-        (text(self.was.as_ref()), text(self.now.as_ref()))
-    }
-
-    /// The change as it is shown, with both states kept.
-    fn kept(&self, cx: &Cx) -> (Block, Touched) {
-        let keep = |bytes: Option<&Vec<u8>>| match bytes {
-            None => Was::Absent,
-            Some(bytes) => cx.piles.keep(bytes).map_or(Was::Lost, Was::Kept),
-        };
-        let (before, after) = (keep(self.was.as_ref()), keep(self.now.as_ref()));
-        let pile = |was: &Was| match was {
-            Was::Kept(pile) => Some(pile.clone()),
-            _ => None,
-        };
-        let (old, new) = self.texts();
-        let (added, removed) = files::counts(&old, &new);
-        let block = Block::Diff {
-            file: Ref::File {
-                path: self.name.clone(),
-                line: None,
-            },
-            before: pile(&before),
-            after: pile(&after),
-            added,
-            removed,
-        };
-        let touched = Touched {
-            path: self.name.clone(),
-            before,
-            after,
-        };
-        (block, touched)
-    }
-}
-
-/// Put it on the disk: every file, or, when one cannot be written, none.
-fn write(changed: Vec<Changed>, cx: &Cx) -> Result<Done, String> {
-    // A path was looked up again since the gate saw it: a link may be in its place now.
-    if let Some(one) = changed.iter().find(|one| !cx.cleared.holds(&one.path)) {
-        return Err(format!("{} leads somewhere else than before.", one.name));
-    }
-    let put = |path: &Path, bytes: Option<&Vec<u8>>| match bytes {
-        Some(bytes) => files::write(path, bytes),
-        None => files::remove(path),
-    };
-    for (n, one) in changed.iter().enumerate() {
-        if let Err(error) = put(&one.path, one.now.as_ref()) {
-            for before in changed.iter().take(n) {
-                let _ = put(&before.path, before.was.as_ref());
-            }
-            return Err(format!("{}: {error}", one.name));
-        }
-    }
-    let mut done = Done::ok(vec![]);
-    for one in changed {
-        cx.files.saw(&one.path);
-        let (block, touched) = one.kept(cx);
-        done.shown.push(block);
-        done.touched.push(touched);
-        if let Some(lines) = &one.news {
-            done.shown.push(Block::text(format!(
-                "{} had been changed since you read it:\n{lines}",
-                one.name
-            )));
-        }
-        let (old, new) = one.texts();
-        if let Some(why) = broken(&one.path, &old, &new) {
-            done.shown.push(Block::text(format!("{}: {why}", one.name)));
-        }
-    }
-    Ok(done)
 }
 
 /// Why `old` could not be replaced.

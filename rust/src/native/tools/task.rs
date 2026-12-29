@@ -22,6 +22,7 @@ use crate::session::list::{Added, Item, down};
 use crate::session::reading::OUTCOME;
 
 mod brief;
+mod fit;
 mod role;
 use brief::prepared;
 
@@ -123,6 +124,13 @@ impl Tool for Task {
         let mut acts = vec![Act::harmless("Agent", given)];
         acts.extend(check.map(|run| Act::run(run, None)));
         acts
+    }
+
+    fn unfit(&self, input: &Value, cx: &Cx) -> Option<String> {
+        let Ok(Input::Start(child)) = serde_json::from_value(input.clone()) else {
+            return None;
+        };
+        child.fits(cx).err()
     }
 
     fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {

@@ -2,15 +2,18 @@
 
 use std::collections::BTreeSet;
 
-use super::super::{Job, Step, Work, is_scratch};
+use super::super::{Job, Step, Work};
 use super::cut;
-use crate::native::tools::{self, Touch};
 use crate::session::event::RunEnd;
+
+mod other;
+use other::other;
 
 const COMMANDS: usize = 40;
 const RESULT: usize = 600;
-const INPUT: usize = 200;
 const FILES: usize = 100;
+/// So many of the calls that looked at files, the last ones.
+const LOOKS: usize = 30;
 
 /// The end of a command's output says how it went.
 fn tail(text: &str, max: usize) -> String {
@@ -55,27 +58,17 @@ fn command(work: &Work<'_>, step: &Step<'_>, command: &str) -> String {
     )
 }
 
-/// What a call did that ran no command: the files it changed, or what it asked for outside this
-/// machine's files.
-fn other(step: &Step<'_>) -> Option<String> {
-    let touched = step.touched.iter().map(|t| t.path.as_str());
-    let paths: Vec<&str> = touched.filter(|path| !is_scratch(path)).collect();
-    if !paths.is_empty() {
-        let paths = cut(&paths.join(", "), RESULT);
-        return Some(format!("[then it changed {paths}]"));
-    }
-    let is_seen = tools::find(step.name).is_some_and(|t| t.touch(step.input) != Touch::Read);
-    let (what, how) = (cut(&step.input.to_string(), INPUT), in_words(step.how));
-    (is_seen && step.touched.is_empty()).then(|| format!("[{} {what}: {how}]", step.name))
-}
-
 /// The files, and the commands with their results, between them the other things that were done.
 #[must_use]
 pub fn evidence(work: &Work<'_>) -> String {
     let mut done: Vec<String> = Vec::new();
-    let mut commands = 0;
+    let (mut commands, mut looks) = (0, 0);
     // Older commands count too: a check that ran last turn still holds.
     for step in work.steps().iter().rev() {
+        looks += usize::from(step.name == "look");
+        if step.name == "look" && looks > LOOKS {
+            continue;
+        }
         let Some(line) = step.command() else {
             done.extend(other(step));
             continue;
@@ -142,15 +135,16 @@ mod tests {
     }
 
     #[test]
-    fn pages_and_questions_are_named_and_reading_is_not() {
+    fn pages_questions_and_searches_are_named() {
         let mut log = Log::new();
         for (name, input) in [
             ("web", json!({"fetch": "https://example.com/guide"})),
             ("ask", json!({"question": "Linear or log?"})),
-            ("look", json!({"ops": [{"read": {"path": "a"}}]})),
+            ("look", json!({"ops": [{"read": "a.py"}]})),
+            ("look", json!({"ops": [{"find": "\\bf\\("}]})),
         ] {
             let call = log.asked(name, input);
-            log.ran(&call, RunEnd::Ok, "", vec![]);
+            log.ran(&call, RunEnd::Ok, "a.py\n1:def f():", vec![]);
         }
         let said = evidence(&log.work());
         assert!(
@@ -161,6 +155,14 @@ mod tests {
             said.contains("[ask {\"question\":\"Linear or log?\"}: succeeded]"),
             "{said}"
         );
-        assert!(!said.contains("[look"), "{said}");
+        let read = "[look {\"ops\":[{\"read\":\"a.py\"}]}: succeeded]\n\n";
+        assert!(
+            said.contains(read),
+            "what a file holds is not repeated: {said}"
+        );
+        assert!(
+            said.contains("\\\\(\"}]}: succeeded]\na.py\n1:def f():"),
+            "{said}"
+        );
     }
 }

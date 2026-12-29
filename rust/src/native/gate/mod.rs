@@ -297,7 +297,8 @@ impl Gate {
             let meant = as_meant(&tool.input(), &given)?;
             let input = tool.whole(&meant.input, cx);
             let acts = numbered(tool.acts(&input, &cx.cwd));
-            Ok::<_, String>((input, acts, meant.note))
+            let unfit = tool.unfit(&input, cx);
+            unfit.map_or(Ok((input, acts, meant.note)), Err)
         };
         let (input, acts, note) = match cx.blocking(read).await {
             Ok(read) => read,

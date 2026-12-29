@@ -898,3 +898,32 @@ fn another_attempt_has_its_own_time_and_is_seen_in_every_line() {
     story.say("i1", ListChange::Start);
     assert_eq!(item(&story).attempt, 1);
 }
+
+#[test]
+fn an_answer_is_all_of_what_a_child_without_paths_brings() {
+    let is_answer = |kind: Kind, paths: &[&str]| {
+        let mut story = Story::new(None);
+        let value = json!({ "outcome": "it", "paths": paths });
+        story.push(crate::native::facts::tell(
+            "child.c",
+            value,
+            String::new(),
+            None,
+        ));
+        let add = ListChange::Add(Added::new("it").of(kind));
+        story.push(Body::Listed(Listed {
+            item: "a/i1".into(),
+            change: add,
+            by: Some(child("c")),
+            heard: Some(1),
+        }));
+        let glance = Glance::of(&story.events);
+        let list = glance.list();
+        list.is_an_answer(list.get(&"a/i1".into()).unwrap())
+    };
+    assert!(is_answer(Kind::Research, &[]));
+    assert!(is_answer(Kind::Data, &[]));
+    assert!(is_answer(Kind::Operations, &[]));
+    assert!(!is_answer(Kind::Operations, &["deploy"]));
+    assert!(!is_answer(Kind::Development, &[]));
+}

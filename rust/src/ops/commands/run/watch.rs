@@ -116,8 +116,7 @@ impl Watch {
             self.is_between.store(false, Ordering::SeqCst);
             return None;
         }
-        let children = self.now.children().values();
-        let at_work = children.filter(|child| child.at_work).count();
+        let at_work = self.now.at_work();
         let wakes = self.now.laters().len();
         if at_work + wakes == 0 {
             let asked = self.open.last().map(|(_, title)| End::Asked(title.clone()));
@@ -272,6 +271,10 @@ mod tests {
             child(json!({ "gone": true })),
         ];
         assert_eq!(read(gone), (2, done, true));
+        // Subagents of the harness's own count too.
+        let helpers = |n: u64| json!({ "event": "told", "key": "helpers", "value": n, "text": "" });
+        let helped = vec![helpers(1), ended("mine", "done"), helpers(0)];
+        assert_eq!(read(helped), (2, Some(End::Turn(TurnEnd::Done)), true));
         let failed = vec![later, ended("mine", "done"), woken, ended("w1", "stopped")];
         let stopped = Some(End::Turn(TurnEnd::Stopped));
         assert_eq!(read(failed), (3, stopped, false));

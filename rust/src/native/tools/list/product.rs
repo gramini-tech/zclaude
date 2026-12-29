@@ -10,6 +10,9 @@ use crate::session::event::{Author, Call};
 use crate::session::ids::ItemId;
 use crate::session::list::{Added, List as Items, missing};
 
+/// What the item of product is called where the model gives it no name.
+const SETTLE: &str = "Settle what is wanted";
+
 /// The same for a strong model.
 pub const RULE_LIGHT: &str = "Each new problem goes to product first: in the reply with your first change, `add` an item of kind product whose `evidence` has `Outcome:`, `Scope:`, `Success:`, `Stories:`, `Journeys:` and `Approach:`, a few words each. A question that changes nothing needs none.";
 
@@ -32,7 +35,7 @@ pub(super) fn first(cx: &Cx) -> Result<ItemId, String> {
     if let Some(id) = cx.journal.list(there) {
         return Ok(id);
     }
-    let added = Added::new("Settle what is wanted").of(Kind::Product);
+    let added = Added::new(SETTLE).of(Kind::Product);
     let put = cx.journal.put(added, Some(Author::Harness));
     put.map_err(|why| why.to_string())
 }
@@ -67,6 +70,29 @@ pub fn is_settled_by(call: &Call) -> bool {
         entries.flat_map(|all| all.as_array().map_or(std::slice::from_ref(all), |all| all));
     let mut frames = entries.filter_map(|one| one.get("evidence")?.as_str());
     call.name == List.name() && frames.any(|frame| missing(frame).is_empty())
+}
+
+/// What is wanted, where it came as the `evidence` of other work: product settles that, and the
+/// work stays to be done.
+pub(super) fn framed(mut input: Input, cx: &Cx) -> Input {
+    let mut new: Vec<New> = input.add.into_iter().map(New::from).collect();
+    let is_wanted = is_due(cx) && !new.iter().any(is_product);
+    let others = new.iter_mut().filter(|new| !is_product(new));
+    let mut frames = others.filter_map(|new| {
+        new.evidence
+            .take_if(|evidence| missing(evidence).is_empty())
+    });
+    let first = frames.next();
+    frames.for_each(drop);
+    let product = first.filter(|_| is_wanted).map(|frame| New {
+        text: SETTLE.to_owned(),
+        kind: Some(Kind::Product.as_str().to_owned()),
+        evidence: Some(frame),
+        ..New::default()
+    });
+    let all = product.into_iter().chain(new);
+    input.add = all.map(|new| Add::Whole(Box::new(new))).collect();
+    input
 }
 
 /// What is said of a product item, said of the one that is open already.

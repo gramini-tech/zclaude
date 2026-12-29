@@ -30,6 +30,9 @@ use serde_json::Value;
 use crate::router::attempt::Logins;
 use crate::router::select::{Account, LocalServer, ModelAccount, Snapshot};
 
+mod logins;
+use logins::LastRead;
+
 const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
 
 /// Whether a usage entry's refusal came from the usage endpoint itself (its detail says so), as
@@ -310,6 +313,7 @@ pub struct Machine {
     /// every `accounts()` pass (the 30 s snapshot), so a routed turn reads
     /// memory instead of the registry file and a `security` subprocess.
     tokens: Mutex<HashMap<String, (String, Option<f64>)>>,
+    logins: LastRead,
     /// Tokens Anthropic refused: whatever a pass put in `tokens`, these are read afresh.
     refused: Mutex<HashSet<String>>,
     /// Each account's learned five-hour windows per week (`router/pace.json`).
@@ -339,6 +343,7 @@ impl Machine {
             harness_room: Mutex::new(HashMap::new()),
             observed: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
+            logins: LastRead::default(),
             refused: Mutex::new(HashSet::new()),
             counter: Mutex::default(),
             pace: Mutex::new(crate::router::pace::Pace::load(&crate::router::pace::file(
@@ -514,15 +519,6 @@ impl Machine {
             sessions,
             ..AccountState::default()
         }
-    }
-
-    /// The login kept for a config directory.
-    fn login_in(&self, dir: &str) -> Option<credentials::OAuth> {
-        let login = Login::Profile {
-            canonical_dir: dir.to_owned(),
-        };
-        let text = credentials::read_login(&SystemSecurity, &login, &self.env);
-        credentials::parse_login(&text.ok().flatten()?)
     }
 
     /// The machine's accounts, whatever their provider, for ranking: an Anthropic login read

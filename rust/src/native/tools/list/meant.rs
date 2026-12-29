@@ -2,7 +2,7 @@
 
 use super::input::New;
 use super::quote::speaker_of;
-use super::{effort_of, named, rank_of};
+use super::{effort_of, named, prose, rank_of};
 use crate::model::kinds::Kind;
 use crate::native::tools::Cx;
 use crate::session::ids::ItemId;
@@ -14,7 +14,11 @@ pub(super) fn meant(new: New, cx: &Cx) -> Result<(Added, String), String> {
     if text.is_empty() {
         return Err("An item needs a text.".to_owned());
     }
-    let check = new.check.as_deref().and_then(How::parse);
+    // The item is taken without a check that cannot be run: another is soon said.
+    let (check, no_check) = match prose::check_in(new.check.as_deref()) {
+        Ok(check) => (check, String::new()),
+        Err(why) => (None, format!(" Without its check: {why}")),
+    };
     let check = check.or_else(|| text.ends_with('?').then_some(How::Answer));
     let found: Option<ItemId> = new.found.as_deref().map(|id| id.trim().into());
     let kind = kind_of(new.kind.as_deref(), found.as_ref(), cx)?;
@@ -31,7 +35,7 @@ pub(super) fn meant(new: New, cx: &Cx) -> Result<(Added, String), String> {
         paths: new.paths,
         ..Added::new(text)
     };
-    Ok((added, note))
+    Ok((added, note + &no_check))
 }
 
 /// The words that the item answers, or what there is to say where the user did not write them.

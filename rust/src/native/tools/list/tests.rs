@@ -500,3 +500,20 @@ fn what_only_the_user_can_show_is_done_with_their_words() {
         &["verified (observed: user: go ahead)"],
     );
 }
+
+#[test]
+fn a_check_that_is_a_sentence_is_left_out_and_said() {
+    let (_dir, cx) = cx();
+    let sentence = "git diff shows only a.txt and the diff is right";
+    let add = json!({"add": {"text": "one", "check": sentence}});
+    let said = list(&cx, &add);
+    says(
+        &said,
+        true,
+        &["i1 added.", "Without its check", "is a sentence"],
+    );
+    let item = |cx: &Cx| cx.journal.list(|list| list.items()[0].clone());
+    assert_eq!(item(&cx).add.check(), None);
+    let set = json!({"set": {"item": "i1", "check": sentence}});
+    says(&list(&cx, &set), false, &["is a sentence"]);
+}

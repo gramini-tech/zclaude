@@ -21,6 +21,7 @@ pub use self::say::{Row, Step, history, said_of};
 pub use self::state::{State, Why};
 pub use self::status::{Status, short};
 
+mod answers;
 mod asked;
 mod blocks;
 mod calls;

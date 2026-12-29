@@ -74,6 +74,11 @@ pub trait Tool: Sync {
     fn preview(&self, _: &Value, _: &Cx) -> Result<Vec<Block>, String> {
         Ok(vec![])
     }
+    /// Why it could not be done anyway, as far as that is known. It is looked at before a hook hears
+    /// of the call: one that counts children is not to count those that never were.
+    fn unfit(&self, _: &Value, _: &Cx) -> Option<String> {
+        None
+    }
     /// Do it. Whatever it waits for is awaited, and what reads files or computes is done on the pool
     /// ([`blocking`]), so that no call holds the session up.
     fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done>;

@@ -14,7 +14,7 @@ The tables on this page are compared with the code by a test (`rust/src/session/
 | `kind`    | what the work is for, one of the words below                                                               |
 | `words`   | the part of your request that it answers, word for word; a quote that you did not write is left out        |
 | `rank`    | 0 to 9, 5 where nobody says; 0 stops everything else                                                       |
-| `check`   | a command that succeeds when it is done, or `answer`, `look`, `reader`, `user`                             |
+| `check`   | a command that succeeds when it is done, or `answer`, `look`, `reader`, `user`; a sentence is left out     |
 | `within`  | about how many minutes it may take; else the time in which 9 of 10 of its kind were done here, else 30     |
 | `effort`  | how hard whoever works on it thinks: `low`, `medium`, `high`, `xhigh`, or `max` where you name it         |
 | `needs`   | items that have to be verified before it                                                                   |
@@ -92,6 +92,9 @@ Most of the time this costs no request: product, with what it settles as `eviden
 wherever it stands in it. A change that came too early is kept, and `edit` with only `again: true` makes it. What product settled goes along to every child that
 works on a part of it, stays when the window is folded up, and stands in `/list i1`.
 
+The six may also come as the `evidence` of the work itself: cdeck makes product of them, and the work stays to be done. Where product has a check and
+only that has failed since, `done` runs it again and nothing is written anew.
+
 ## Stages
 
 A change moves an item from the stage on the left to the one in the cell. An empty cell is refused, and the answer says which
@@ -112,7 +115,8 @@ What causes each, and what follows:
 1. **`start`**: cdeck says it as the first call that works on the next item begins; an agent says it to take another first. Its clock
    begins, and its words, its limits and what shows its kind are told with the next request.
 2. **`done`**: its command passed, or its owner named what shows it: a command, or `user:` and words that you wrote after the item was added. A child's answer completes the item it was started for.
-3. **`verify ok`**: cdeck where a command says so, the lead for a child's item after looking at it, or you. What needs it is free,
+3. **`verify ok`**: cdeck where a command says so, the lead for a child's item, or you. The lead looks at what a child has made; where it brought an
+   answer alone, the answer is what there is to look at. What needs it is free,
    and its kind, model and time go on record.
 4. **`verify not ok`**: a verdict against it, or its check fails after a later change. It is new again and keeps its age and time.
 5. **`fail`**: its worker ended four times, its turn failed for good, the last of its attempts was found wanting, or its owner says what
@@ -328,7 +332,7 @@ An item that waits for another begins by itself, so a `hold` on top of its `need
 | planning, a few minutes of work, or files that the lead is changing                  | the lead                                         |
 | a review                                                                             | a fresh child, never whoever made the change     |
 | inside the paths of a child at work, and of its kind of account                      | that child                                       |
-| much to read for a short answer                                                      | a child without paths                            |
+| much to read for a short answer, or data that is only read or counted                | a child without paths                            |
 | independent, with paths of its own and a command as check                            | a child, at the account and model of its kind    |
 
 When the kind of an item turns out to be another, the lead is told both places and the time that went into it, and decides. Refused by
