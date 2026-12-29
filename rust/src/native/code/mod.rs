@@ -32,6 +32,7 @@ use crate::native::plugins::Plugin;
 use client::Client;
 pub use faults::Fault;
 use known::Known;
+pub use known::first;
 pub use seen::ending;
 use start::Project;
 use talk::locked;

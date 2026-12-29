@@ -255,3 +255,27 @@ fn a_plugin_of_claude_code_counts_where_it_was_installed_for() {
     assert_eq!(on[0].servers().len(), 1);
     assert_eq!(on[0].data, folder("plugins/data/kit-shop"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_language_server_says_what_it_needs_beforehand() {
+    let rig = Rig::new();
+    let runs = |name: &str, command: &str| {
+        let servers = json!({ name: { "command": command, "extensionToLanguage": { ".x": "x" } } });
+        let at = rig.far.path().join(name);
+        std::fs::create_dir_all(at.join(".claude-plugin")).unwrap();
+        let manifest = json!({ "name": name, "lspServers": servers });
+        std::fs::write(at.join(".claude-plugin/plugin.json"), manifest.to_string()).unwrap();
+        format!("add {}", at.display())
+    };
+    let said = rig.says(&runs("rust", "rust-analyzer")).await.unwrap();
+    assert!(
+        said.contains("`rustup component add rust-analyzer rust-src`"),
+        "{said}"
+    );
+    let said = rig.says(&runs("other", "nobody-has-it")).await.unwrap();
+    assert!(
+        said.contains("`nobody-has-it`, which is not on this machine"),
+        "{said}"
+    );
+    assert!(!said.contains("It needs what"), "{said}");
+}

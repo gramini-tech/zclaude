@@ -1,9 +1,12 @@
 {
  "rust-analyzer": {
-  "checkOnSave": false,
-  "cachePriming": { "enable": false },
-  "cargo": { "buildScripts": { "enable": false } },
-  "procMacro": { "enable": false },
-  "diagnostics": { "disabled": ["unresolved-proc-macro", "macro-error"] }
+  "first": "rustup component add rust-analyzer rust-src",
+  "options": {
+   "checkOnSave": false,
+   "cachePriming": { "enable": false },
+   "cargo": { "buildScripts": { "enable": false } },
+   "procMacro": { "enable": false },
+   "diagnostics": { "disabled": ["unresolved-proc-macro", "macro-error"] }
+  }
  }
 }

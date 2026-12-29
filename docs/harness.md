@@ -566,7 +566,8 @@ secret is kept from the text that a model reads. Native has no use for a plugin'
 
 A plugin that names a language server switches it on, as in Claude Code: `/plugin add anthropics/claude-plugins-official`, then
 `/plugin add rust-analyzer-lsp@claude-plugins-official`; there are such plugins for Go, C, Swift, Java, Python and others. The server itself is a program that you install;
-where it is missing, `/plugin` says so. With one, Native tells the model two things that it would otherwise spend calls on:
+where it is missing, `/plugin` says so. rust-analyzer also needs the sources of the standard library (`rustup component add rust-analyzer rust-src`): without
+them it knows no `String` and overlooks errors. With one, Native tells the model two things that it would otherwise spend calls on:
 
 | When | What it hears |
 | --- | --- |

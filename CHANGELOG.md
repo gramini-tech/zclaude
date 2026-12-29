@@ -18,6 +18,7 @@ The program, its folder, its variables, its services and its extension are calle
 - The checks that Native makes with a small model (of commands in `auto` mode, of claims, of a goal in words, and questions of your hooks) got no answer from GLM, from
   accounts with a key and from local models: each was asked three times in vain, and a command waited some 25 seconds. They answer now, at the first try.
 - A project is asked whether you trust it also when all that a plugin would start there is its language server. Until now the server just did not start.
+- `/plugin add rust-analyzer-lsp` names the command that installs what rust-analyzer needs. Without the sources of the standard library it overlooked errors.
 - Of long output, the lines in the middle that name an error or a failed test are now shown too.
 - Native can use a browser of its own, the Chrome that you have open, and the windows of the desktop: `/mcp add browser`, `chrome` or `desktop`
   fetches a program with a fixed checksum. Nothing is fetched until a person asks. `/ios` and `/android` drive simulators and phones.

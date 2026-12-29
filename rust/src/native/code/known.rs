@@ -17,8 +17,26 @@ const WAYS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/assets/code-servers.json"
 ));
-static USUAL: LazyLock<BTreeMap<String, Value>> =
+static USUAL: LazyLock<BTreeMap<String, Usual>> =
     LazyLock::new(|| serde_json::from_str(WAYS).unwrap_or_default());
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Usual {
+    /// What the person has to run once. The server would do it itself, which the fence refuses, and
+    /// then goes without a word.
+    first: Option<String>,
+    options: Value,
+}
+
+fn usual(command: &str) -> Option<&'static Usual> {
+    USUAL.get(std::path::Path::new(command).file_stem()?.to_str()?)
+}
+
+/// What the person has to run once before the program `command` knows all that it can.
+#[must_use]
+pub fn first(command: &str) -> Option<&'static str> {
+    usual(command)?.first.as_deref()
+}
 
 /// Large projects take a while to be read.
 const START: u64 = 60_000;
@@ -80,10 +98,8 @@ impl Known {
 
     /// What it is told as it starts.
     pub fn options(&self) -> Value {
-        let program = std::path::Path::new(&self.command).file_stem();
-        let usual = program.and_then(|name| USUAL.get(name.to_str()?));
-        let usual = usual.cloned().unwrap_or_default();
-        over(usual, self.initialization_options.clone())
+        let usual = usual(&self.command).cloned().unwrap_or_default();
+        over(usual.options, self.initialization_options.clone())
     }
 }
 
