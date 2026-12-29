@@ -75,6 +75,14 @@ pub fn read(
     Ok((found.into_values().collect(), waiting))
 }
 
+/// Those that a role describes in its own head.
+#[must_use]
+pub fn described(all: &Value, env: &Env) -> Vec<Server> {
+    let var = |name: &str| env.get(name).map(str::to_owned);
+    let all = all.as_object().into_iter().flatten();
+    known(all, &var).into_values().collect()
+}
+
 type Found = BTreeMap<String, Server>;
 type Var<'a> = &'a dyn Fn(&str) -> Option<String>;
 

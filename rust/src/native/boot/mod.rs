@@ -15,6 +15,7 @@ use crate::native::gate::trust;
 use crate::native::guide::Guide;
 use crate::session::event::Fault;
 
+pub mod form;
 pub mod front;
 pub mod instructions;
 pub mod project;
@@ -23,7 +24,9 @@ pub mod servers;
 pub mod settings;
 pub mod skills;
 pub mod taught;
+mod yaml;
 
+use form::Form;
 use instructions::Instructions;
 use roles::Role;
 use settings::Settings;
@@ -48,6 +51,8 @@ pub struct Places {
     pub login_file: PathBuf,
     /// cdeck's own folder.
     pub home: PathBuf,
+    /// Folders beside the project that the person has added to this session.
+    pub added: Vec<PathBuf>,
 }
 
 /// The repository that a folder is in.
@@ -65,7 +70,32 @@ impl Places {
             config: default_config_dir(home, env).into(),
             login_file: config_file_path(env),
             home: home.root().to_owned(),
+            added: vec![],
         }
+    }
+
+    /// With the folders that the person has added.
+    #[must_use]
+    pub fn with(mut self, added: &[PathBuf]) -> Self {
+        added.clone_into(&mut self.added);
+        self
+    }
+
+    /// Whether somebody else than the person may have written what is at `path`.
+    #[must_use]
+    pub fn is_brought(&self, path: &Path) -> bool {
+        let is_in = |folder: &PathBuf| path.starts_with(folder);
+        let is_shared = is_in(&self.root) || self.added.iter().any(is_in);
+        is_shared && !is_in(&self.config) && !is_in(&self.home)
+    }
+
+    /// The folders whose skills and roles count, the strongest last: those that were added, then the
+    /// project's from its root to where the session is.
+    pub fn folders(&self) -> impl Iterator<Item = &Path> {
+        let inside = self.cwd.ancestors();
+        let mut inside: Vec<&Path> = inside.take_while(|f| f.starts_with(&self.root)).collect();
+        inside.reverse();
+        self.added.iter().map(PathBuf::as_path).chain(inside)
     }
 
     /// Where notes about the project are kept, by either harness.
@@ -127,9 +157,20 @@ pub struct Boot {
     pub roles: Vec<Role>,
     /// What was left out and why, a line each.
     pub notes: Vec<String>,
+    /// The session's role does without the instructions.
+    pub is_uninstructed: bool,
 }
 
 impl Boot {
+    /// Have what a session with this role has.
+    pub fn take_role(&mut self, form: &Form, env: &Env) {
+        self.servers.extend(servers::described(&form.servers, env));
+        self.is_uninstructed = form.is_uninstructed;
+        if form.is_uninstructed {
+            self.instructions.always.clear();
+        }
+    }
+
     pub fn read(places: Places, env: &Env) -> Result<Self, Fault> {
         crate::model::pool::holds_its_thread();
         let settings = Settings::read(&places)?;
@@ -177,6 +218,7 @@ impl Boot {
             waiting,
             plugins,
             notes,
+            is_uninstructed: false,
         })
     }
 
@@ -222,6 +264,10 @@ impl Boot {
                 );
             }
         }
+        let marks = attribution(&self.settings);
+        if !marks.is_empty() {
+            let _ = write!(out, "\n# Marks\n\n{marks}");
+        }
         let skills = skills::listed(&self.skills, opens);
         if !skills.is_empty() {
             let open = match opens {
@@ -236,6 +282,19 @@ impl Boot {
         }
         out.trim_start().to_owned()
     }
+}
+
+/// What the person wants at the end of commits and pull requests. Without a word of theirs nothing is.
+fn attribution(settings: &Settings) -> String {
+    let marks = [
+        ("commit", "Every commit message ends with"),
+        ("pr", "Every description of a pull request ends with"),
+    ];
+    let said = marks.into_iter().filter_map(|(what, ends)| {
+        let mark = settings.get(&format!("/attribution/{what}"))?.as_str()?;
+        (!mark.trim().is_empty()).then(|| format!("{ends}:\n\n{}\n", mark.trim()))
+    });
+    said.collect::<Vec<_>>().join("\n")
 }
 
 fn index(folder: &Path) -> String {
@@ -320,6 +379,7 @@ pub(crate) mod testkit {
                 config: base.join("claude"),
                 login_file: base.join("claude.json"),
                 home: base.join("cdeck"),
+                added: vec![],
             },
         }
     }
@@ -391,5 +451,23 @@ mod tests {
             assert!(text.contains(part), "{part}");
         }
         assert!(!text.contains("- note 200"));
+    }
+
+    #[test]
+    fn a_mark_at_the_end_of_commits_is_there_only_when_the_person_wants_one() {
+        let at = scratch("");
+        let theirs = || {
+            let boot = Boot::read(at.places.clone(), &Env::from_pairs([])).unwrap();
+            attribution(&boot.settings)
+        };
+        assert_eq!(theirs(), "");
+        at.config(
+            "settings.json",
+            r#"{"attribution":{"commit":"Made-with: care","pr":""}}"#,
+        );
+        assert_eq!(
+            theirs(),
+            "Every commit message ends with:\n\nMade-with: care\n"
+        );
     }
 }

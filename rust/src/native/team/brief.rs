@@ -2,7 +2,7 @@
 //! work write the same files.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ pub const CHECKED: &str = "check";
 pub const PLAIN: &str = "general-purpose";
 /// The kind that a child without a role is, where it changes nothing.
 const LOOKER: &str = "Explore";
+const PLANNER: &str = "Plan";
 /// What a child was started for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Brief {
@@ -38,9 +39,24 @@ pub struct Brief {
     /// A role that the person wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// Where its role keeps notes, which it may change too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<PathBuf>,
     /// The strongest tier that it may go on at when its check fails, as the router placed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up_to: Option<String>,
+}
+
+/// Whether Claude Code has this role built in: whoever names it means a child without a role.
+#[must_use]
+pub fn is_built_in(role: &str) -> bool {
+    is_looker(role) || role == PLAIN || role == "claude"
+}
+
+/// Whether a child of this role changes nothing.
+#[must_use]
+pub fn is_looker(role: &str) -> bool {
+    role == LOOKER || role == PLANNER
 }
 
 impl Brief {
@@ -60,7 +76,11 @@ impl Brief {
     pub fn covers(&self, path: &Path, cwd: &Path) -> bool {
         let shown = shown_path(cwd, path);
         let is_inside = |own: &String| path.starts_with(real(&resolve(cwd, own)));
-        is_scratch(&shown) || self.paths.iter().any(is_inside)
+        let is_noted = self
+            .notes
+            .as_ref()
+            .is_some_and(|at| path.starts_with(real(at)));
+        is_scratch(&shown) || is_noted || self.paths.iter().any(is_inside)
     }
 
     /// What roles.json knows it by: that says whose account it works on.

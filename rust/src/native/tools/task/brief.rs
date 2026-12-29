@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use super::Child;
+use super::role::{self, Taken};
 use crate::model::kinds::Kind;
 use crate::model::tiers::Tier;
 use crate::native::opinion::{claims, rules::Book};
@@ -15,7 +16,7 @@ use crate::session::event::Event;
 use crate::session::handoff::{last_within, numbered, said_until};
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::list::{Added, How, List, Rank};
-use crate::session::options::{EFFORT, MODE};
+use crate::session::options::{EFFORT, FOLDERS, MODE, TURNS, folders_in};
 use crate::session::reading::live;
 
 /// How much of the person's words goes along with a child's brief, in bytes.
@@ -24,17 +25,17 @@ const ASKED: usize = 8_000;
 /// What a child is started with, and its first words; or what is in the way.
 /// `next` is the item that it takes over, as it is put on its own list.
 pub fn prepared(mut child: Child, next: Option<Added>, cx: &Cx) -> Result<(Start, String), String> {
-    let tier = child.may_start(cx)?;
-    let kind = child.kind_with(next.as_ref())?;
+    let may = child.may_start(cx);
+    let kind = may.and_then(|()| child.kind_with(next.as_ref()))?;
     may_begin(next.as_ref(), kind, cx)?;
-    let item = child.with_role(kind, cx);
-    let item = with_frame(item.and_then(|()| child.item(kind, next))?, cx);
+    let (role, tier) = child.with_role(kind, cx)?;
+    let item = with_frame(child.item(kind, next)?, cx);
     let id = SessionId::fresh();
     let words = child.first_words(&id, cx)?;
     let start = Start {
         id,
         tier: tier.map(|tier| tier.to_string()),
-        set: set_to(&item, cx),
+        set: set_to(&item, &role, cx),
         item,
         brief: Brief {
             outcome: child.outcome,
@@ -42,17 +43,25 @@ pub fn prepared(mut child: Child, next: Option<Added>, cx: &Cx) -> Result<(Start
             paths: child.paths,
             kind: Some(kind),
             role: child.role,
+            notes: role.notes,
             up_to: None,
         },
     };
     Ok((start, words))
 }
 
-/// It may do what this session may, as it is now, and thinks as hard as its item says.
-fn set_to(item: &Added, cx: &Cx) -> Map<String, Value> {
-    let mode = (MODE.to_owned(), json!(cx.gate.mode().word()));
+/// It may do what this session may, as it is now and in the same folders, or as much less as its role
+/// has it, and thinks as hard as its item says.
+fn set_to(item: &Added, role: &Taken, cx: &Cx) -> Map<String, Value> {
+    let now = cx.gate.mode();
+    let mode = role.mode.map_or(now, |mode| mode.min(now));
+    let mode = (MODE.to_owned(), json!(mode.word()));
     let effort = item.effort.map(|effort| (EFFORT.to_owned(), json!(effort)));
-    [mode].into_iter().chain(effort).collect()
+    let turns = role.turns.map(|turns| (TURNS.to_owned(), json!(turns)));
+    let folders = folders_in(&cx.gate.laws().places.added);
+    let folders = folders.map(|folders| (FOLDERS.to_owned(), folders));
+    let set = [mode].into_iter().chain(effort);
+    set.chain(turns).chain(folders).collect()
 }
 
 /// Whether something else is so urgent that nothing is started, or product is still to settle what is
@@ -114,19 +123,37 @@ impl Child {
         })
     }
 
-    /// Add what is written for its role to its brief.
-    fn with_role(&mut self, kind: Kind, cx: &Cx) -> Result<(), String> {
+    /// Add what is written for its role to its brief, and take the model and the effort from there
+    /// where this session names none.
+    fn with_role(&mut self, kind: Kind, cx: &Cx) -> Result<(Taken, Option<Tier>), String> {
         if kind == Kind::Review {
             self.read_all(cx)?;
         }
-        let text = self.role.as_deref().map(|name| written_for(name, cx));
-        let text = text.transpose()?;
-        self.brief += &text.map_or_else(String::new, |text| format!("\n\nYour role:\n{text}"));
-        Ok(())
+        let name = self.role.take();
+        let role = match name.as_deref() {
+            Some(name) => role::taken(name, cx)?,
+            None => None,
+        };
+        let role = role.unwrap_or_default();
+        self.brief += &role.text;
+        self.role = name.filter(|_| !role.text.is_empty());
+        self.tier = self.tier.take().or(role.tier.map(|tier| tier.to_string()));
+        let effort = role.effort.map(|effort| effort.to_string());
+        self.effort = self.effort.take().or(effort);
+        Ok((role, self.tier()?))
     }
 
-    /// The tier named for a child that this session may start as it is asked for, or what is in the way.
-    fn may_start(&self, cx: &Cx) -> Result<Option<Tier>, String> {
+    /// The tier that is named for it.
+    fn tier(&self) -> Result<Option<Tier>, String> {
+        let tier = self.tier.as_deref().map(|tier| {
+            let read = Tier::parse(tier);
+            read.ok_or_else(|| "`tier` is T1 to T5.".to_owned())
+        });
+        tier.transpose()
+    }
+
+    /// What is in the way of a child that this session starts as it is asked for.
+    fn may_start(&self, cx: &Cx) -> Result<(), String> {
         if cx.journal.opened().parent.is_some() {
             return Err("A child starts no children: do the work yourself.".to_owned());
         }
@@ -153,12 +180,7 @@ impl Child {
                 "{path} is outside the project, so no child changes it."
             ));
         }
-        match self.tier.as_deref() {
-            None => Ok(None),
-            Some(tier) => Tier::parse(tier)
-                .map(Some)
-                .ok_or_else(|| "`tier` is T1 to T5.".to_owned()),
-        }
+        Ok(())
     }
 
     /// The brief of a reader: what was changed, what was asked, and the rules.
@@ -193,19 +215,6 @@ fn asked(events: &[&Event]) -> String {
         "\n\nWhat the user said to the session that started you{before}. Your work is the outcome above and nothing more of this; the limits in it hold for you too:\n\n{}",
         numbered(said)
     )
-}
-
-/// What the person has written for a role.
-fn written_for(name: &str, cx: &Cx) -> Result<String, String> {
-    let roles = cx.more.roles.get();
-    if let Some(role) = roles.iter().find(|role| role.name == name) {
-        return role.text().map_err(|error| error.to_string());
-    }
-    let names: Vec<&str> = roles.iter().map(|role| role.name.as_str()).collect();
-    Err(match names.join(", ").as_str() {
-        "" => format!("There is no role {name:?}, nor any other: name the `kind` of work."),
-        names => format!("There is no role {name:?}. There is {names}."),
-    })
 }
 
 /// What is so urgent that everything else waits.

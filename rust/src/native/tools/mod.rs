@@ -13,6 +13,7 @@ use super::cancel::Cancel;
 use super::files::Files;
 use super::gate::Gate;
 use super::gate::act::Act;
+use super::gate::lent::Lent;
 use super::guide::Guide;
 use super::opinion::Past;
 use super::team::Team;
@@ -107,6 +108,8 @@ pub struct Cx {
     pub team: Arc<Team>,
     /// The files that this call may change.
     pub cleared: Cleared,
+    /// What skills have brought along for this turn.
+    pub lent: Arc<Lent>,
 }
 
 /// What came of asking the person.
@@ -383,6 +386,7 @@ echo "exit $?" >&2
             gate: Arc::new(Gate::open(&cwd)),
             team: Arc::default(),
             cleared: Cleared::All,
+            lent: Arc::default(),
             journal,
             cwd,
         };

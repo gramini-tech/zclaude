@@ -19,6 +19,7 @@ use text::{section, span};
 
 use super::Work;
 use crate::native::boot::skills::Skill;
+use crate::native::prompt::around;
 use crate::native::tools::{Cx, resolve};
 use crate::session::event::Body;
 
@@ -108,6 +109,20 @@ pub async fn open(
     })
 }
 
+fn book_of(
+    skill: &Skill,
+    dir: &Path,
+    raw: &str,
+    arguments: Option<&str>,
+    cx: &Cx,
+) -> Result<(Playbook, String), String> {
+    let text = skill.text(arguments.unwrap_or_default(), &around(cx));
+    let text = text.map_err(|error| format!("{}: {error}", skill.path.display()))?;
+    let book = Playbook::read(raw, dir, &text);
+    let book = book.map_err(|what| format!("{}/playbook.json: {what}", dir.display()))?;
+    Ok((book, text))
+}
+
 fn next(
     skill: &Skill,
     dir: &Path,
@@ -115,10 +130,7 @@ fn next(
     arguments: Option<&str>,
     cx: &Cx,
 ) -> Result<Leaving, String> {
-    let text = skill.text(arguments.unwrap_or_default());
-    let text = text.map_err(|error| format!("{}: {error}", skill.path.display()))?;
-    let book = Playbook::read(raw, dir, &text)
-        .map_err(|what| format!("{}/playbook.json: {what}", dir.display()))?;
+    let (book, text) = book_of(skill, dir, raw, arguments, cx)?;
     let key = stage_of(&skill.name);
     let done = match arguments {
         Some(_) => None,

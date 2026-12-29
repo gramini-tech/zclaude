@@ -1,15 +1,90 @@
 //! What a prompt calls up by its name: skills and commands, and what a server has ready.
 
+use std::sync::Arc;
+
+use super::printed::with_output;
+use crate::native::boot::form::Form;
 use crate::native::boot::skills::Skill;
+use crate::native::boot::skills::fill::Around;
+use crate::native::gate::{Kept, Laws};
 use crate::native::opinion::playbook;
+use crate::native::tools::task::of_skill;
 use crate::native::tools::{Cx, more};
 use crate::session::block::say_all;
 
-/// A skill's text as it begins: its first phase, or all of one that has none.
-pub async fn begun(skill: &Skill, arguments: &str, cx: &Cx) -> Result<String, String> {
-    let whole = || skill.text(arguments).map_err(|error| error.to_string());
-    let opened = playbook::open(skill, Some(arguments), cx).await;
-    opened.unwrap_or_else(whole)
+/// The session as the text of a skill can name it.
+#[must_use]
+pub fn around(cx: &Cx) -> Around {
+    let laws = cx.gate.laws();
+    let effort = cx.lent.effort().or(laws.effort);
+    Around {
+        session: cx.journal.opened().id.0.clone(),
+        effort: effort.map(|effort| effort.to_string()).unwrap_or_default(),
+        root: laws.places.root.clone(),
+        config: laws.places.config.clone(),
+    }
+}
+
+/// Whether what `skill` brings along may do anything: that of a project only once the person has
+/// agreed to it.
+fn is_trusted(skill: &Skill, laws: &Laws) -> bool {
+    laws.is_trusted || !laws.places.is_brought(&skill.path)
+}
+
+/// Open a skill, with what the person wrote after its name or, where the model goes on with it,
+/// `None`. What it asks for holds from here on; its text is its first phase, or all of one that has
+/// none, with the output of the commands in it.
+pub async fn begun(skill: &Skill, arguments: Option<&str>, cx: &Cx) -> Result<String, String> {
+    let (form, whole) = page_of(skill, arguments, cx).await?;
+    lend(skill, &form, cx);
+    let opened = playbook::open(skill, arguments, cx).await;
+    let text = opened.unwrap_or(Ok(whole))?;
+    let text = with_output(text, why_not(skill, &cx.gate.laws()), cx).await;
+    Ok(if form.is_for_a_child {
+        of_skill(skill, &form, text, cx).await
+    } else {
+        text
+    })
+}
+
+/// What a skill asks for, as far as it may, and its whole text.
+async fn page_of(
+    skill: &Skill,
+    arguments: Option<&str>,
+    cx: &Cx,
+) -> Result<(Form, String), String> {
+    let (read, given) = (skill.clone(), arguments.unwrap_or_default().to_owned());
+    let read = cx.blocking(move |cx| Ok((read.form()?, read.text(&given, &around(cx))?)));
+    let read: std::io::Result<(Form, String)> = read.await;
+    let (mut form, whole) = read.map_err(|error| format!("{}: {error}", skill.path.display()))?;
+    if !is_trusted(skill, &cx.gate.laws()) {
+        (form.tools, form.hooks) = (None, None);
+    }
+    Ok((form, whole))
+}
+
+/// What a skill asks for holds from here on: for the turn, and its hooks for the session.
+fn lend(skill: &Skill, form: &Form, cx: &Cx) {
+    cx.lent.add(form, &cx.gate.laws().places);
+    if form.hooks.is_some() {
+        cx.gate.keep(Kept {
+            form: Arc::new(form.clone()),
+            root: skill.root().to_owned(),
+            notes: None,
+            is_role: false,
+        });
+    }
+}
+
+/// Why the commands in a skill's text are not run, where they are not.
+fn why_not(skill: &Skill, laws: &Laws) -> Option<&'static str> {
+    if laws.skips_commands {
+        Some("the settings have it off")
+    } else if is_trusted(skill, laws) {
+        None
+    } else {
+        Some("nobody has agreed yet to what this project brings along")
+    }
 }
 
 /// The name that a prompt begins with, after a slash, and what follows it.
@@ -27,7 +102,7 @@ pub(super) async fn called_up(text: &str, skills: &[Skill], cx: &Cx) -> Vec<Stri
     let mut called = Vec::new();
     let mut rest = text;
     while let Some((name, after)) = command(rest)
-        && let Some(skill) = skills.iter().find(|s| s.name == name)
+        && let Some(skill) = skills.iter().find(|s| s.name == name && !s.is_hidden)
         && called.len() < CALLED_MAX
     {
         called.push(skill);
@@ -45,7 +120,7 @@ pub(super) async fn called_up(text: &str, skills: &[Skill], cx: &Cx) -> Vec<Stri
 
 /// A skill that a prompt names.
 async fn asked_for(skill: &Skill, arguments: &str, cx: &Cx) -> String {
-    match begun(skill, arguments, cx).await {
+    match begun(skill, Some(arguments), cx).await {
         Ok(text) => format!("The user has asked for this skill; follow it.\n\n{text}"),
         Err(why) => format!("The skill {} cannot be used: {why}", skill.name),
     }

@@ -36,6 +36,7 @@ impl Rig {
             about: String::new(),
             path: cx.cwd.join("skills/do/SKILL.md"),
             offered: true,
+            ..Skill::default()
         };
         let rig = Self {
             _dir: dir,
@@ -391,6 +392,7 @@ async fn the_playbooks_that_ship_can_be_followed() {
             about: String::new(),
             path: (dir.path().join(builtin::FOLDER).join(name)).join("SKILL.md"),
             offered: true,
+            ..Skill::default()
         };
         let first = open(&skill, Some(""), &cx).await.unwrap().unwrap();
         assert!(first.contains(this) && !first.contains(next), "{first}");

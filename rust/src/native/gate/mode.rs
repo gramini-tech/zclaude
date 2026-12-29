@@ -86,6 +86,40 @@ impl Mode {
     }
 }
 
+/// What the person says to the model that checks calls in auto mode.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Auto {
+    /// Their words, by what they are about.
+    pub text: Value,
+    /// It is to see every command that changes something, also one that a rule allows.
+    pub checks_all: bool,
+}
+
+impl Auto {
+    /// From the person's own settings alone: a project does not say what may be done to them.
+    #[must_use]
+    pub fn of(settings: &Settings) -> Self {
+        settings
+            .persons("/autoMode")
+            .map(Self::read)
+            .unwrap_or_default()
+    }
+
+    fn read(said: &Value) -> Self {
+        let lists = ["environment", "allow", "soft_deny", "hard_deny"];
+        let words = lists.into_iter().filter_map(|name| {
+            let all = said.get(name)?.as_array()?.iter().filter_map(Value::as_str);
+            // That word stands for Claude Code's own list; ours is in what the model is told.
+            let own: Vec<&str> = all.filter(|text| *text != "$defaults").collect();
+            (!own.is_empty()).then(|| (name.to_owned(), own.into()))
+        });
+        Self {
+            text: Value::Object(words.collect()),
+            checks_all: said.get("classifyAllShell") == Some(&Value::Bool(true)),
+        }
+    }
+}
+
 /// The mode that this event sets.
 #[must_use]
 pub fn set_by(event: &Event) -> Option<Mode> {

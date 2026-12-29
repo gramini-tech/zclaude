@@ -2,7 +2,9 @@
 //! rules, their hooks, the mode, and the person themselves. What a call does is judged one act at
 //! a time ([`act`]), so nothing here knows a tool.
 
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
@@ -31,7 +33,9 @@ mod check;
 mod fixed;
 mod grants;
 pub mod hooks;
+pub mod lent;
 pub mod mode;
+mod only;
 mod person;
 mod rules;
 pub mod trust;
@@ -39,8 +43,10 @@ pub mod word;
 
 use act::{Act, Kind, numbered};
 use grants::Grants;
-use hooks::{Heard, Hooks, Who};
-use mode::Mode;
+use hooks::{By, Heard, Hooks, Who};
+pub use lent::{AllKept, Kept};
+use mode::{Auto, Mode};
+use only::Only;
 use rules::Rules;
 
 /// A short name for some bytes, to see whether they changed.
@@ -70,6 +76,8 @@ pub struct Parts<'a> {
     pub asker: Option<Asker>,
     /// The session's log so far.
     pub events: &'a [Event],
+    /// What the role asks for that the session has.
+    pub role: Option<Kept>,
 }
 
 /// What the settings say, as they were read last.
@@ -77,14 +85,21 @@ pub struct Laws {
     pub places: Places,
     pub rules_text: Value,
     pub rules: Rules,
+    /// The tools of the session's role, where it has only some.
+    pub only: Only,
     pub hooks: Hooks,
     pub fence: Fence,
     /// The project's rules whose breach can be seen.
     pub signs: Signs,
     /// How hard the person wants models to think.
     pub effort: Option<Effort>,
-    /// Product settles what is wanted before anything is built, unless the project has it off.
-    pub is_product_first: bool,
+    /// The project has it off that product settles what is wanted before anything is built.
+    pub skips_product: bool,
+    /// The person has agreed to what the project brings along.
+    pub is_trusted: bool,
+    pub auto: Auto,
+    /// The commands in a skill's text are not run.
+    pub skips_commands: bool,
 }
 
 pub struct Gate {
@@ -96,6 +111,12 @@ pub struct Gate {
     /// The person agreed to what the project brings along: the settings are to be read again.
     is_stale: AtomicBool,
     asker: Option<Asker>,
+    start: Fixed,
+    pub kept: AllKept,
+}
+
+/// What the laws are made from beside the settings, the same for the whole session.
+struct Fixed {
     home: Home,
     env: Env,
     program: PathBuf,
@@ -138,28 +159,24 @@ impl Gate {
             &boot.places.root,
             parts.events,
         );
-        let laws = laws(
-            boot,
-            &parts.home,
-            &parts.env,
-            &parts.program,
-            parts.contained,
-            &parts.who,
-            &parts.shell_env,
-        );
-        Self {
-            laws: RwLock::new(Arc::new(laws)),
-            mode: Mutex::new(mode),
-            grants,
-            halted: Mutex::default(),
-            is_stale: AtomicBool::new(false),
-            asker: parts.asker,
+        let start = Fixed {
             home: parts.home,
             env: parts.env,
             program: parts.program,
             contained: parts.contained,
             who: parts.who,
             shell_env: parts.shell_env,
+        };
+        let kept: Vec<Kept> = parts.role.into_iter().collect();
+        Self {
+            laws: RwLock::new(Arc::new(start.laws(boot, &kept))),
+            mode: Mutex::new(mode),
+            grants,
+            halted: Mutex::default(),
+            is_stale: AtomicBool::new(false),
+            asker: parts.asker,
+            start,
+            kept: AllKept::new(kept),
         }
     }
 
@@ -175,13 +192,18 @@ impl Gate {
                     config: cwd.to_owned(),
                     login_file: cwd.to_owned(),
                     home: cwd.to_owned(),
+                    added: vec![],
                 },
                 rules_text: Value::Null,
                 rules: Rules::default(),
+                only: Only::default(),
                 hooks: Hooks::default(),
                 fence: Fence::none(),
                 effort: None,
-                is_product_first: false,
+                skips_product: true,
+                is_trusted: true,
+                skips_commands: false,
+                auto: Auto::default(),
                 signs: Signs::default(),
             })),
             mode: Mutex::new(Mode::Bypass),
@@ -189,12 +211,15 @@ impl Gate {
             halted: Mutex::default(),
             is_stale: AtomicBool::new(false),
             asker: None,
-            home: Home::at(cwd),
-            env: Env::from_pairs([]),
-            program: PathBuf::new(),
-            contained: false,
-            who: Who::default(),
-            shell_env: Arc::default(),
+            start: Fixed {
+                home: Home::at(cwd),
+                env: Env::from_pairs([]),
+                program: PathBuf::new(),
+                contained: false,
+                who: Who::default(),
+                shell_env: Arc::default(),
+            },
+            kept: AllKept::default(),
         }
     }
 
@@ -211,16 +236,16 @@ impl Gate {
 
     /// Go by the settings as `boot` has read them.
     pub fn renew(&self, boot: &Boot) {
-        let laws = laws(
-            boot,
-            &self.home,
-            &self.env,
-            &self.program,
-            self.contained,
-            &self.who,
-            &self.shell_env,
-        );
+        let kept = self.kept.all();
+        let laws = self.start.laws(boot, &kept);
         *self.laws.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(laws);
+    }
+
+    /// Go by the hooks of a skill from the next request on.
+    pub fn keep(&self, kept: Kept) {
+        if self.kept.add(kept) {
+            self.outdate();
+        }
     }
 
     #[must_use]
@@ -360,42 +385,67 @@ impl Gate {
     }
 }
 
-fn laws(
-    boot: &Boot,
-    home: &Home,
-    env: &Env,
-    program: &Path,
-    contained: bool,
-    who: &Who,
-    shell_env: &Arc<ShellEnv>,
-) -> Laws {
-    let places = &boot.places;
-    let log = home.sessions().join(&who.id).join("log.jsonl");
-    let lists = ["allow", "ask", "deny"].map(|name| {
-        let rules = boot.settings.names(&format!("/permissions/{name}"));
-        (name.to_owned(), json!(rules))
-    });
-    let mut fence = Fence::new(places, &boot.settings, home, env, program, contained);
-    if who.parent.is_some() {
-        // One writer of the project's history: whoever started it.
-        fence.shut(&places.root.join(".git"));
+impl Fixed {
+    fn laws(&self, boot: &Boot, kept: &[Kept]) -> Laws {
+        let (places, settings) = (&boot.places, &boot.settings);
+        let lists = ["allow", "ask", "deny"].map(|name| {
+            let rules = settings.names(&format!("/permissions/{name}"));
+            (name.to_owned(), json!(rules))
+        });
+        let role = kept.iter().find(|one| one.is_role);
+        Laws {
+            places: places.clone(),
+            rules_text: Value::Object(lists.into_iter().collect()),
+            rules: Rules::of(settings, places),
+            only: role
+                .map(|role| Only::of(&role.form, places))
+                .unwrap_or_default(),
+            hooks: self.hooks(boot, kept),
+            fence: self.fence(boot, kept),
+            signs: Signs::of(&boot.taught),
+            effort: settings.effort(),
+            skips_product: gates::bans::is_disabled(&places.own(), PRODUCT),
+            is_trusted: settings.trusted,
+            auto: Auto::of(settings),
+            skips_commands: settings.is_on("/disableSkillShellExecution"),
+        }
     }
-    Laws {
-        places: places.clone(),
-        rules_text: Value::Object(lists.into_iter().collect()),
-        rules: Rules::of(&boot.settings, places),
-        hooks: Hooks::read(
+
+    fn hooks(&self, boot: &Boot, kept: &[Kept]) -> Hooks {
+        let log = self.home.sessions().join(&self.who.id).join("log.jsonl");
+        let env = Arc::clone(&self.shell_env);
+        let mut hooks = Hooks::read(
             &boot.settings,
             &boot.plugins,
-            places,
-            who,
+            &boot.places,
+            &self.who,
             log,
-            Arc::clone(shell_env),
-        ),
-        fence,
-        signs: Signs::of(&boot.taught),
-        effort: boot.settings.effort(),
-        is_product_first: !gates::bans::is_disabled(&boot.places.own(), PRODUCT),
+            env,
+        );
+        let more = kept
+            .iter()
+            .filter_map(|one| Some((one.form.hooks.as_ref()?, &one.root)));
+        more.for_each(|(file, root)| hooks.add(file, &By::Plugin(root.clone())));
+        hooks
+    }
+
+    fn fence(&self, boot: &Boot, kept: &[Kept]) -> Fence {
+        let mut places = boot.places.clone();
+        let notes = kept.iter().filter_map(|one| one.notes.clone());
+        places.added.extend(notes);
+        let mut fence = Fence::new(
+            &places,
+            &boot.settings,
+            &self.home,
+            &self.env,
+            &self.program,
+            self.contained,
+        );
+        if self.who.parent.is_some() {
+            // One writer of the project's history: whoever started it.
+            fence.shut(&places.root.join(".git"));
+        }
+        fence
     }
 }
 

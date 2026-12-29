@@ -34,6 +34,7 @@ mod product;
 mod question;
 mod seen;
 mod servers;
+mod skills;
 mod stall;
 mod strong;
 mod task;
@@ -134,7 +135,10 @@ fn written(dir: &Path, files: &[(&str, &Value)]) {
     for (name, text) in files {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text.to_string()).unwrap();
+        let text = text
+            .as_str()
+            .map_or_else(|| text.to_string(), str::to_owned);
+        std::fs::write(path, text).unwrap();
     }
 }
 

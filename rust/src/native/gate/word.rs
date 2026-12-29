@@ -58,16 +58,21 @@ impl Case<'_> {
             Kind::Read(path) | Kind::Write(path) if self.laws.fence.hides(path) => {
                 Some("logins are kept there".to_owned())
             }
-            _ => match self.laws.rules.say(act) {
+            _ => match self.says(act) {
                 Says::Deny(rule) => Some(refused_by(&rule)),
-                _ => None,
+                _ => self.laws.only.refuses(act),
             },
         }
     }
 
+    /// The rules of the settings, and those that a skill has lent for this turn.
+    fn says(&self, act: &Act) -> Says {
+        self.laws.rules.say(act).min(self.cx.lent.say(act))
+    }
+
     /// The word on an act by the settings, what the hooks said and the mode.
     pub(super) fn word(&self, act: &Act, heard: Heard, mode: Mode) -> Word {
-        let says = self.laws.rules.say(act);
+        let says = self.says(act);
         match (&says, heard.decision) {
             (Says::Deny(rule), _) => Word::No(refused_by(rule)),
             (Says::Ask(rule), _) => Word::Person {
@@ -117,6 +122,7 @@ impl Case<'_> {
             "cwd": self.cx.cwd,
             "trusted_directories": self.laws.fence.named(),
             "rules": self.laws.rules_text,
+            "person_says": self.laws.auto.text,
         });
         let acts: Vec<&Act> = open.iter().map(|one| &one.act).collect();
         let outcome = match self.cx.blocking(|cx| cx.journal.events()).await {
@@ -145,6 +151,9 @@ fn to_run(
     match (outside, laws.fence.missing()) {
         (None, _) if only_reads(command) => Ok(None),
         _ if mode == Mode::Plan => Err(PLANNING),
+        (None, _) if mode == Mode::Auto && laws.auto.checks_all => {
+            Ok(Some("the settings have every command checked".to_owned()))
+        }
         (None, Some(missing)) if !allowed => Ok(Some(format!(
             "nothing holds commands inside the project: {missing}"
         ))),

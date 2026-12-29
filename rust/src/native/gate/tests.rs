@@ -45,6 +45,7 @@ impl Rig {
                 shell_env,
                 asker,
                 events: &[],
+                role: None,
             },
             &boot,
         );
@@ -53,7 +54,7 @@ impl Rig {
             .ok()
             .unwrap();
         laws.fence.only_named();
-        laws.is_product_first = false;
+        laws.skips_product = true;
         cx.gate = Arc::new(Gate {
             laws: RwLock::new(Arc::new(laws)),
             ..gate
@@ -265,6 +266,29 @@ async fn auto_mode_asks_a_model_and_the_person_when_none_answers() {
     let rig = Rig::new(&json!({}), Mode::Auto, None);
     rig.answer(allow(0));
     assert_eq!(rig.call("shell", outside).await.how, RunEnd::Ok);
+    assert_eq!(rig.asks(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_mode_has_every_command_checked_when_the_person_wants_that() {
+    let settings = json!({
+        "permissions": { "allow": ["Bash(touch *)"] },
+        "autoMode": { "classifyAllShell": true, "hard_deny": ["$defaults", "Never touch b"] },
+    });
+    let rig = Rig::new(&settings, Mode::Auto, None);
+    let auto = &rig.cx.gate.laws().auto;
+    assert_eq!(auto.text, json!({ "hard_deny": ["Never touch b"] }));
+    rig.answer(allow(0));
+    let touch = json!({ "run": "touch a" });
+    assert_eq!(rig.call("shell", touch.clone()).await.how, RunEnd::Ok);
+    assert_eq!(rig.asks(), 1, "no model is there, so the person is asked");
+    assert_eq!(
+        rig.call("shell", json!({ "run": "ls" })).await.how,
+        RunEnd::Ok
+    );
+    assert_eq!(rig.asks(), 1);
+    rig.cx.gate.set_mode(Mode::Edits);
+    assert_eq!(rig.call("shell", touch).await.how, RunEnd::Ok);
     assert_eq!(rig.asks(), 1);
 }
 

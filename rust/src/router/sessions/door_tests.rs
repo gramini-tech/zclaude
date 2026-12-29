@@ -134,6 +134,7 @@ impl Machine {
             paths: vec![],
             kind: None,
             role: None,
+            notes: None,
             up_to: None,
         };
         let open = Open {

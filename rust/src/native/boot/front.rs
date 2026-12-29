@@ -1,11 +1,13 @@
-//! The head of a Markdown file: `key: value` lines between two `---`. Only the forms that skills,
-//! commands and rules use are read; a line that is none of them is passed over.
+//! The head of a Markdown file, between two `---`, as skills, commands, roles and rules have one.
 
-use std::collections::BTreeMap;
+use serde_json::Value;
+
+use super::yaml;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Page {
-    fields: BTreeMap<String, Vec<String>>,
+    /// All that the head says; null for a page without one.
+    pub head: Value,
     pub body: String,
 }
 
@@ -14,7 +16,7 @@ impl Page {
     pub fn of(text: &str) -> Self {
         let text = text.trim_start_matches('\u{feff}');
         let whole = || Self {
-            fields: BTreeMap::new(),
+            head: Value::Null,
             body: text.to_owned(),
         };
         let mut lines = text.split_inclusive('\n');
@@ -34,7 +36,7 @@ impl Page {
             return whole();
         }
         Self {
-            fields: fields(&head),
+            head: yaml::read(&head.join("\n")),
             body: lines
                 .collect::<String>()
                 .trim_start_matches('\n')
@@ -45,19 +47,33 @@ impl Page {
     /// A field in one line.
     #[must_use]
     pub fn text(&self, key: &str) -> Option<String> {
-        let text = self.fields.get(key)?.join(" ");
-        (!text.is_empty()).then_some(text)
+        let lines = self.entries(key);
+        let lines: Vec<&str> = lines.iter().flat_map(|entry| entry.lines()).collect();
+        (!lines.is_empty()).then(|| lines.join(" "))
     }
 
     /// A field's entries, whether it is a list or words between commas.
     #[must_use]
     pub fn list(&self, key: &str) -> Vec<String> {
-        let entries = self.fields.get(key).map(Vec::as_slice).unwrap_or_default();
-        entries
-            .iter()
-            .flat_map(|entry| split_outside(entry))
-            .map(|e| unquoted(e.trim()).to_owned())
-            .filter(|e| !e.is_empty())
+        let entries = self.entries(key);
+        let parts = entries.iter();
+        let parts = parts.flat_map(|entry| split_outside(entry, BRACES, |c| c == ','));
+        parts.map(str::to_owned).collect()
+    }
+
+    fn entries(&self, key: &str) -> Vec<String> {
+        let word = |value: &Value| match value {
+            Value::Null | Value::Array(_) | Value::Object(_) => None,
+            Value::String(text) => Some(text.clone()),
+            other => Some(other.to_string()),
+        };
+        let field = self.head.get(key);
+        let list = field.and_then(Value::as_array);
+        let one = field.filter(|_| list.is_none());
+        list.into_iter()
+            .flatten()
+            .chain(one)
+            .filter_map(word)
             .collect()
     }
 
@@ -67,65 +83,21 @@ impl Page {
     }
 }
 
-/// At commas, but not at those inside braces, as in `*.{ts,tsx}`.
-fn split_outside(text: &str) -> Vec<&str> {
+/// What a glob has several endings in.
+pub const BRACES: [char; 2] = ['{', '}'];
+
+/// The parts of `text` between ends that are not inside brackets, as the comma in `*.{ts,tsx}` is.
+pub fn split_outside(
+    text: &str,
+    [open, close]: [char; 2],
+    is_end: fn(char) -> bool,
+) -> impl Iterator<Item = &str> {
     let mut depth = 0_i32;
-    text.split(|c| {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            _ => {}
-        }
-        c == ',' && depth <= 0
-    })
-    .collect()
-}
-
-fn unquoted(text: &str) -> &str {
-    for quote in ['"', '\''] {
-        if let Some(inner) = text.strip_prefix(quote).and_then(|t| t.strip_suffix(quote)) {
-            return inner;
-        }
-    }
-    text
-}
-
-fn fields(head: &[&str]) -> BTreeMap<String, Vec<String>> {
-    let mut fields: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut open: Option<String> = None;
-    for line in head {
-        let is_deeper = line.starts_with([' ', '\t', '-']);
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if is_deeper {
-            if let Some(entries) = open.as_ref().and_then(|key| fields.get_mut(key)) {
-                let entry = trimmed.strip_prefix("- ").unwrap_or(trimmed);
-                entries.push(unquoted(entry).to_owned());
-            }
-            continue;
-        }
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        // `|` and `>` say that the text is in the lines that follow.
-        let is_block = matches!(value, "" | "|" | ">" | "|-" | ">-" | "|+" | ">+");
-        let entries = if is_block {
-            vec![]
-        } else if let Some(list) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
-            split_outside(list)
-                .into_iter()
-                .map(|e| unquoted(e.trim()).to_owned())
-                .collect()
-        } else {
-            vec![unquoted(value).to_owned()]
-        };
-        fields.insert(key.trim().to_owned(), entries);
-        open = Some(key.trim().to_owned());
-    }
-    fields
+    let parts = text.split(move |c| {
+        depth += i32::from(c == open) - i32::from(c == close);
+        is_end(c) && depth <= 0
+    });
+    parts.map(str::trim).filter(|part| !part.is_empty())
 }
 
 #[cfg(test)]

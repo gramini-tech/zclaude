@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{At, diff, export, fork, memory, reports};
+use super::{At, diff, export, folders, fork, memory, reports};
 use crate::session::block::Block;
 use crate::session::options::{EFFORT, MODE, TIER};
 
@@ -57,7 +57,7 @@ impl Row {
     }
 }
 
-pub static ROWS: [Row; 26] = [
+pub static ROWS: [Row; 28] = [
     row("help", "", "What you can call up here", Does::Show(reports::help)).or(&["commands"]),
     row(
         "btw",
@@ -132,6 +132,18 @@ pub static ROWS: [Row; 26] = [
         Does::Show(fork::fork),
     )
     .or(&["branch"]),
+    row(
+        "cd",
+        "<folder>",
+        "Go on with the conversation in another folder, as a session of its own",
+        Does::Show(fork::cd),
+    ),
+    row(
+        "add-dir",
+        "[folder]",
+        "Let this session read and write in another folder too, and use the skills and roles there",
+        Does::Show(folders::add),
+    ),
     row("rename", "<name>", "Give this session a name", Does::Rename).or(&["title"]),
     row(
         "export",

@@ -9,11 +9,12 @@ use serde_json::Value;
 
 use super::act::{Act, Kind};
 use crate::native::boot::Places;
+use crate::native::boot::form::Form;
 use crate::native::boot::settings::{Level, Settings};
 use crate::native::command::{only_reads, parts, plain};
 
-/// What the rules say of something; the text is the rule's own.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the rules say of something, the strictest first; the text is the rule's own.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Says {
     Deny(String),
     Ask(String),
@@ -23,7 +24,7 @@ pub enum Says {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
-    text: String,
+    pub text: String,
     tool: String,
     spec: Option<String>,
     /// What a path that begins with one slash starts from.
@@ -66,6 +67,14 @@ impl Rules {
         }
     }
 
+    /// Go by what a skill lends too.
+    pub fn add(&mut self, form: &Form, places: &Places) {
+        self.cwd.clone_from(&places.cwd);
+        self.deny.extend(all(&form.without, &places.root));
+        let lent = form.tools.as_deref().unwrap_or_default();
+        self.allow.extend(all(lent, &places.root));
+    }
+
     /// The rules as they are written: what is refused, asked about and allowed.
     #[must_use]
     pub fn texts(&self) -> [Vec<String>; 3] {
@@ -76,10 +85,8 @@ impl Rules {
     #[must_use]
     pub fn say(&self, act: &Act) -> Says {
         let hit = |rules: &[Rule], loosens: bool| {
-            let mut rules = rules.iter().filter(|r| r.is_about(&act.tool));
-            rules
-                .find(|r| r.matches(act, loosens, &self.cwd))
-                .map(|r| r.text.clone())
+            let rule = rules.iter().find(|rule| rule.fits(act, loosens, &self.cwd));
+            rule.map(|rule| rule.text.clone())
         };
         if let Some(rule) = hit(&self.deny, false) {
             return Says::Deny(rule);
@@ -111,6 +118,11 @@ impl Rules {
     }
 }
 
+/// The rules in a list of texts, whose paths begin at `base`.
+pub fn all(texts: &[String], base: &Path) -> Vec<Rule> {
+    texts.iter().map(|text| Rule::read(text, base)).collect()
+}
+
 impl Rule {
     pub fn read(text: &str, base: &Path) -> Self {
         let text = text.trim();
@@ -126,9 +138,9 @@ impl Rule {
         }
     }
 
-    /// Whether it describes `act`, read as a refusal would be.
-    pub fn fits(&self, act: &Act, cwd: &Path) -> bool {
-        self.is_about(&act.tool) && self.matches(act, false, cwd)
+    /// Whether it describes `act`: read narrowly where it loosens, and widely where it refuses.
+    pub fn fits(&self, act: &Act, loosens: bool, cwd: &Path) -> bool {
+        self.is_about(&act.tool) && self.matches(act, loosens, cwd)
     }
 
     fn is_about(&self, tool: &str) -> bool {
@@ -307,6 +319,7 @@ mod tests {
                 config: whole("/me/.claude").into(),
                 login_file: PathBuf::new(),
                 home: PathBuf::new(),
+                added: vec![],
             },
         )
     }

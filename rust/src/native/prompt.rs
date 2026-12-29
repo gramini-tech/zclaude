@@ -13,9 +13,10 @@ use crate::session::event::Body;
 use crate::session::ids::ItemId;
 
 mod called;
+mod printed;
 
-pub use self::called::begun;
 use self::called::called_up;
+pub use self::called::{around, begun};
 
 /// A file that is pointed at is given whole up to this size, else its first part.
 const FILE_MAX: usize = 16 * 1024;
@@ -123,6 +124,7 @@ mod tests {
             about: String::new(),
             path,
             offered: false,
+            ..Skill::default()
         };
         let told = async |text: &str| -> Vec<(String, String)> {
             let said = [Block::text(text)];

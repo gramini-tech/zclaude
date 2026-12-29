@@ -15,6 +15,10 @@ use serde::Deserialize as _;
 use serde_json::Value;
 use tokio::sync::SetOnce;
 
+#[cfg(any(target_os = "linux", test))]
+use quiet::named_caches;
+use quiet::quiet;
+
 use super::boot::Places;
 use super::boot::settings::Settings;
 use super::gate::act::real;
@@ -24,6 +28,7 @@ use crate::model::proc::{self, Ran};
 
 #[cfg(target_os = "linux")]
 mod landlock;
+mod quiet;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt;
 
@@ -31,51 +36,6 @@ mod seatbelt;
 pub const MARK: &str = "AI_RULES_FENCED";
 /// How long the person's own fence may take to say which folders it leaves open.
 const LIMIT: Duration = Duration::from_secs(3);
-/// What Claude Code keeps in its folder and hooks write to.
-const STATE: [&str; 5] = [
-    "projects",
-    "plans",
-    "hooks/state",
-    "shell-snapshots",
-    "session-env",
-];
-/// What tools keep for themselves, from the home folder.
-const CACHES: [&str; 20] = [
-    ".cache",
-    ".npm",
-    ".bun/install/cache",
-    ".yarn",
-    ".config/configstore",
-    ".local/share/pnpm",
-    ".local/share/uv",
-    ".local/state",
-    ".cargo/registry",
-    ".cargo/git",
-    ".cargo/.package-cache",
-    ".cargo/.package-cache-mutate",
-    ".cargo/.global-cache",
-    "go/pkg",
-    ".gradle",
-    ".m2",
-    ".ssh/known_hosts",
-    "Library/Caches",
-    "Library/pnpm",
-    "Library/Developer/Xcode/DerivedData",
-];
-
-/// Variables by which the person says where a tool keeps what it can fetch or build again.
-const NAMED_CACHES: [&str; 10] = [
-    "XDG_CACHE_HOME",
-    "UV_CACHE_DIR",
-    "PIP_CACHE_DIR",
-    "npm_config_cache",
-    "YARN_CACHE_FOLDER",
-    "GOCACHE",
-    "GOMODCACHE",
-    "CARGO_TARGET_DIR",
-    "CCACHE_DIR",
-    "SCCACHE_DIR",
-];
 /// Folders that a tool makes at its first run. Landlock opens only what is there already.
 #[cfg(any(target_os = "linux", test))]
 const FIRST_FOLDERS: [(&str, &str); 10] = [
@@ -182,7 +142,7 @@ impl Fence {
             Some(rest) => own.join(rest),
             None => places.root.join(path),
         };
-        let mut named = vec![places.root.clone(), places.cwd.clone()];
+        let mut named = [&[places.root.clone(), places.cwd.clone()], &*places.added].concat();
         for key in [
             "/permissions/additionalDirectories",
             "/sandbox/filesystem/allowWrite",
@@ -197,22 +157,11 @@ impl Fence {
                 )
             }));
         }
-        let mut quiet: Vec<PathBuf> = temporary();
-        quiet.extend(STATE.iter().map(|name| places.config.join(name)));
-        quiet.extend(CACHES.iter().map(|name| own.join(name)));
         let kept = [own.as_path(), home.root()];
-        quiet.extend(named_caches(env, &kept));
+        let quiet = quiet(places, env, kept);
         let mut hidden = logins(home, places);
         let denied = settings.names("/sandbox/filesystem/denyRead").into_iter();
         hidden.extend(denied.map(|p| user(&p)));
-        let whole = |mut paths: Vec<PathBuf>| {
-            for path in &mut paths {
-                *path = real(path);
-            }
-            paths.sort();
-            paths.dedup();
-            paths
-        };
         let how = if contained || std::env::var_os(MARK).is_some() {
             How::Around
         } else {
@@ -358,25 +307,13 @@ fn found() -> How {
     return How::Missing("there is none for this system");
 }
 
-fn temporary() -> Vec<PathBuf> {
-    let mut all = vec![std::env::temp_dir()];
-    if cfg!(unix) {
-        all.extend(["/tmp", "/var/tmp", "/dev"].map(PathBuf::from));
+fn whole(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    for path in &mut paths {
+        *path = real(path);
     }
-    if cfg!(target_os = "macos") {
-        all.push("/private/var/folders".into());
-    }
-    all
-}
-
-/// The caches that the person's variables name. One that would open all of a folder in `kept` is
-/// not a cache.
-fn named_caches(env: &Env, kept: &[&Path]) -> Vec<PathBuf> {
-    let named = NAMED_CACHES.iter().filter_map(|name| env.get(name));
-    let named = named.map(PathBuf::from).filter(|p| p.is_absolute());
-    named
-        .filter(|path| !kept.iter().any(|kept| real(kept).starts_with(real(path))))
-        .collect()
+    paths.sort();
+    paths.dedup();
+    paths
 }
 
 /// Make what the tools of this machine would make at their first run, and could not within the

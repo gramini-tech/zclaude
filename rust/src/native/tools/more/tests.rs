@@ -15,6 +15,7 @@ fn shelf(dir: &std::path::Path) -> Shelf {
         about: "Writes a plan. Long.".into(),
         path: dir.join("SKILL.md"),
         offered: true,
+        ..Skill::default()
     };
     std::fs::write(&skill.path, "---\nname: plan\n---\nThink first.").unwrap();
     let way = Way {

@@ -11,6 +11,11 @@ The program, its folder, its variables, its services and its extension are calle
   list changes, or whose session ended, is taken up again.
 - Native wakes itself in a rhythm: every five minutes, or by a crontab line in your local time, for a month and also after a restart. `/loop` is
   built on it. It can follow a command and hear each line that it prints, and send a line to your phone. A prompt may call up several skills at once.
+- Skills and roles have in Native all that their heads ask for: tools that need no leave or are refused, model and effort, named arguments, hooks, a
+  child that does the work, commands whose output goes into the text; for a role also skills to begin with, servers, a number of replies and notes that it keeps.
+  Until now Native read the text and passed over the rest. `$0` is the first argument, as in Claude Code; it had been `$1`.
+- `/add-dir` and `cdeck run --add-dir` give a session another folder with its skills and roles; `/cd` goes on with a conversation elsewhere. `agent`,
+  `autoMode`, `attribution`, `disableSkillShellExecution` and `maxTurns` count in Native.
 - `cdeck setup mcp list|add|remove|login|logout` and `/mcp login|logout|reconnect|enable|disable` manage them, without Claude Code.
 - Plan mode in Native is the plan skill: it begins by itself and holds the agent to its phases. Each plan needs a thesis on why it
   works, with the most that it can bring worked out from real figures, and a fresh reader who tries to bring the whole plan down. One that falls is

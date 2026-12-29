@@ -20,7 +20,7 @@ pub const RULE: &str = "Each new problem goes to product first, however small. I
 #[must_use]
 pub fn is_due(cx: &Cx) -> bool {
     !cx.past.is_off()
-        && cx.gate.laws().is_product_first
+        && !cx.gate.laws().skips_product
         && cx.journal.opened().parent.is_none()
         && cx.gate.mode() != Mode::Plan
         && cx.journal.list(|list| list.frame().is_none())

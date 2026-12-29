@@ -33,7 +33,7 @@ impl Loop {
             return Ok(());
         }
         let text = match self.plan_skill() {
-            Some(skill) => begun(&skill, "", &self.cx).await,
+            Some(skill) => begun(&skill, None, &self.cx).await,
             None => Err("it is not there".to_owned()),
         };
         let text = text.unwrap_or_else(|why| {

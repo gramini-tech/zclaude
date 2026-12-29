@@ -117,6 +117,7 @@ fn the_short_name_follows_the_skill_that_won() {
         about: "theirs".into(),
         path: "p".into(),
         offered: true,
+        ..Skill::default()
     };
     let mut found = BTreeMap::from([(theirs.name.clone(), theirs)]);
     alias(&mut found);

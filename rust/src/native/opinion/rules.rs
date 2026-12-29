@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::signs::{LEFT_OUT, UNTOLD};
 use super::{builtin, command_of, edited, words};
 use crate::native::boot::Places;
+use crate::native::boot::front::{BRACES, split_outside};
 use crate::native::boot::taught::Taught;
 use crate::native::command::parts;
 use crate::session::event::{Body, Call};
@@ -30,7 +31,7 @@ impl When {
         let mut when = Self::default();
         for side in line.split('|') {
             let (kind, list) = side.trim().split_once(' ')?;
-            let entries = split(list);
+            let entries = split_outside(list, BRACES, |c| c == ',').map(str::to_owned);
             match kind {
                 "edit" => when.globs.extend(entries),
                 "command" => when.words.extend(entries),
@@ -67,22 +68,6 @@ impl When {
             })
         })
     }
-}
-
-/// At commas outside braces.
-fn split(list: &str) -> Vec<String> {
-    let mut depth = 0_i32;
-    list.split(|c| {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            _ => {}
-        }
-        c == ',' && depth <= 0
-    })
-    .map(|e| e.trim().to_owned())
-    .filter(|e| !e.is_empty())
-    .collect()
 }
 
 /// A glob without a slash is about a file's name wherever it is.

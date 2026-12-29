@@ -27,9 +27,11 @@ use crate::session::ids::PileId;
 use crate::session::options::Limit;
 
 pub mod list;
+mod role;
 mod start;
 mod used;
 
+use role::OwnRole;
 use used::{Room, Time};
 
 /// A server's own words, and those of one instruction file that changed: at most this much.
@@ -69,7 +71,11 @@ impl Sources {
     pub fn read(boot: &Boot) -> Self {
         let plugins = skills::plugins(&boot.places, &boot.settings);
         Self {
-            instructions: Instructions::read(&boot.places, std::env::home_dir()),
+            instructions: if boot.is_uninstructed {
+                Instructions::default()
+            } else {
+                Instructions::read(&boot.places, std::env::home_dir())
+            },
             taught: if boot.settings.trusted {
                 Taught::read(&boot.places.own())
             } else {
@@ -94,8 +100,8 @@ pub trait Fact: Sync {
     }
 }
 
-static ALL: [&dyn Fact; 11] = [
-    &Place, &Date, &Git, &Model, &Leave, &Room, &Time, &Follow, &Skills, &Roles, &Servers,
+static ALL: [&dyn Fact; 12] = [
+    &OwnRole, &Place, &Date, &Git, &Model, &Leave, &Room, &Time, &Follow, &Skills, &Roles, &Servers,
 ];
 
 /// The events that tell what is new against `told`, the last values of this window.

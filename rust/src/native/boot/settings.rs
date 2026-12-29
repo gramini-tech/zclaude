@@ -36,6 +36,20 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The person's own value at `pointer`, for what no project may set.
+    #[must_use]
+    pub fn persons(&self, pointer: &str) -> Option<&Value> {
+        let own = self.layers.iter().find(|l| l.level == Level::Person)?;
+        own.value.pointer(pointer)
+    }
+
+    #[must_use]
+    pub fn is_on(&self, pointer: &str) -> bool {
+        self.get(pointer) == Some(&Value::Bool(true))
+    }
+}
+
+impl Settings {
     /// A file that is not JSON stops the start: its hooks are guards, and running without them
     /// would be silent.
     pub fn read(at: &Places) -> Result<Self, Fault> {

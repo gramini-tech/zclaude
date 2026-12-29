@@ -211,6 +211,30 @@ belong to the repository, since they are what shows which person asked for what,
 the plan is committed by itself before the first change. A child of a session that plans reads and answers, and follows no
 phases.
 
+### What a skill asks for
+
+A skill is a folder with a `SKILL.md`, or a Markdown file in `commands/`: yours, the project's, a plugin's, or one in a folder that you
+added to the session. Its text is filled in before a model reads it:
+
+| In the text | Becomes |
+| --- | --- |
+| `$ARGUMENTS`, `$ARGUMENTS[0]`, `$0` | what was written after its name: all of it, or one word (what is in quotes is one). `\$0` stays as it is, and so does a price such as `$10` |
+| `$name` | the word at the place that `arguments: [name, …]` in the head gives it |
+| `${CLAUDE_SKILL_DIR}`, `_PROJECT_DIR`, `_SESSION_ID`, `_EFFORT`, `_PLUGIN_ROOT`, `_PLUGIN_DATA` | where its files, the project and the plugin's own data are, the session, and how hard it thinks |
+| `` !`command` ``, or a block fenced with `` ```! `` | what the command prints. It is judged like a command of the model's, and has two minutes |
+
+| In the head | What Native does with it |
+| --- | --- |
+| `allowed-tools`, `disallowed-tools` | rules, written as in the settings, that allow or refuse until the turn is over. A rule of yours that refuses or asks still counts |
+| `model`, `effort` | another model, or another effort, until the turn is over. A model is taken by its class |
+| `context: fork`, `agent` | a child does it, in that role. It may change files unless the role only looks |
+| `hooks` | run beside yours from then on, for the session |
+| `paths`, `when_to_use` | told to the model with what the skill is for |
+| `disable-model-invocation`, `user-invocable: false` | only you call it; only the model does |
+
+What a project's skill allows, and its commands and hooks, count once you trust the project. `disableSkillShellExecution` in the
+settings leaves every command in a skill's text unrun.
+
 ### The phases of a skill
 
 A skill with a `playbook.json` beside its `SKILL.md` goes by phases. The text of the next one is handed over when the exits of
@@ -399,6 +423,10 @@ what was run and what came of it, and not what the session's model says of itsel
 times before a person has to say something. `/fork` makes a session of its own out of the log up to here. An unknown
 name is answered with that; a path is a prompt.
 
+`/add-dir <folder>` lets the session read and write in another folder from its next request on, and offers the skills and roles in
+it; so do `cdeck run --add-dir` and `permissions.additionalDirectories` in the settings (which offers no skills). `/cd <folder>` goes on
+with the conversation in another folder. That is a session of its own, since instructions, rules and trust belong to a folder.
+
 ### Servers of tools (MCP)
 
 Native reads the `mcpServers` of Claude Code (`.claude.json`, for everything and for the project), of plugins, of the project's
@@ -438,6 +466,12 @@ Lists that change while it runs are learned anew. A server cannot ask for a mode
 `grep` in a command of Native's is a function of bash that leaves out `.git`, `.venv` and `node_modules`, unless the
 search names one of them or says itself what to leave out.
 
+### Auto mode
+
+A small model looks at each call that goes further than the project, and is told what you have asked for. `autoMode` in your own settings
+adds to what it goes by, in words: `environment` (what you trust), `allow`, `soft_deny` (unless you asked for it) and `hard_deny`. With
+`classifyAllShell` it also sees every command that a rule allows and that does more than read. A project's settings cannot say any of this.
+
 ### In doubt
 
 Native's text tells the model to look up what changes outside the project before it goes by what it remembers, and to run
@@ -460,12 +494,25 @@ child is told whose it was. A permission and anything secret are the user's alon
 its answer is refused. What a child does after such an answer reaches the parent too, even when the child had ended.
 
 A child works on the account of its kind of work. `kind` in its brief is one of the sixteen of [tasks.md](tasks.md#kinds-of-work), and each
-belongs to a role that an account holds; `roles.json` may say another. `role` names a role that you wrote yourself. In
+belongs to a role that an account holds; `roles.json` may say another. `role` names a role that you wrote yourself, in `agents/`. In
 balance mode its requests go to the accounts that hold the role, by the same order as a subagent of Claude Code, and
 stay with the one that has its cache. Where nobody holds the role, in failover mode and for `T1` work it uses its
 parent's account. An account paid by the token takes a child only where the session was started on it. Once roles are
 given out, a profile without `master` serves no session of its own accord. `account` beside `opened` is the account that
 answered the session's last request.
+
+| In the head of a role | What a child with it has |
+| --- | --- |
+| `tools`, `disallowedTools` | these tools and no others, also where nothing is asked about; cdeck's own means, such as the list, stay |
+| `model`, `effort`, `maxTurns` | the model's class and the effort where the lead names none; so many replies, the last of them for its answer |
+| `skills` | their texts in its brief |
+| `memory: user`, `project` or `local` | a folder of its own notes, from one session to the next. The first 200 lines of `MEMORY.md` there are in its brief |
+| `mcpServers`, `hooks` | servers and hooks beside those of the session, a project's only once you trust it |
+| `permissionMode` | a tighter mode than its lead's; never a looser one |
+| `omitClaudeMd` | a start without your instructions and the project's |
+
+`Explore`, `Plan` and `general-purpose`, which skills name, mean a child without a role. `agent` in the settings gives a role to each
+session that you start yourself.
 
 A child starts no children of its own, changes only the `paths` of its brief and never writes the project's git
 repository. Rewinding the parent undoes what its children changed since then. No two children at work have a path in
@@ -565,7 +612,7 @@ whoever takes over again has what was written meanwhile stored anew. That is dea
 
 ## `cdeck run`
 
-`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
+`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--add-dir <folder>] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
 events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
 and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it

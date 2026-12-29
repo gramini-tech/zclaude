@@ -5,16 +5,21 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::Places;
+use super::form::Form;
 use super::front::Page;
 use super::settings::{Settings, json_file};
 use crate::native::opinion::builtin;
+
+pub mod fill;
+
+use fill::{Around, with_arguments};
 
 /// For all of them together in the frozen prefix.
 const LISTED: usize = 6000;
 /// The least that is said about one, before the list has only names.
 const ABOUT_MIN: usize = 40;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Skill {
     pub name: String,
     /// When to use it, in its own words.
@@ -22,6 +27,10 @@ pub struct Skill {
     pub path: PathBuf,
     /// Whether the model may choose it; otherwise only the person does.
     pub offered: bool,
+    /// Only the model chooses it: the person is not shown it among their commands.
+    pub is_hidden: bool,
+    /// What the person may write after its name.
+    pub takes: String,
 }
 
 /// An installed plugin that is switched on.
@@ -39,19 +48,26 @@ pub fn read(at: &Places, plugins: &[Plugin]) -> Vec<Skill> {
     for plugin in plugins {
         folder(&plugin.at, &format!("{}:", plugin.name), &mut found);
     }
-    let mut folders: Vec<&Path> = at
-        .cwd
-        .ancestors()
-        .take_while(|f| f.starts_with(&at.root))
-        .collect();
-    folders.reverse();
-    for inner in folders {
+    for inner in at.folders() {
         folder(&inner.join(".agents"), "", &mut found);
         folder(&inner.join(".claude"), "", &mut found);
     }
     folder(&at.config, "", &mut found);
     builtin::alias(&mut found);
     found.into_values().collect()
+}
+
+/// What it is for, when, and for which files.
+fn about(page: &Page) -> Option<String> {
+    let mut about = page.text("description")?;
+    if let Some(when) = page.text("when_to_use") {
+        about = format!("{} {when}", about.trim_end());
+    }
+    let paths = page.list("paths");
+    if !paths.is_empty() {
+        about = format!("For {}: {about}", paths.join(", "));
+    }
+    Some(about)
 }
 
 /// `skills/*/SKILL.md` and `commands/**/*.md` below `at`.
@@ -70,11 +86,13 @@ fn folder(at: &Path, prefix: &str, found: &mut BTreeMap<String, Skill>) {
         };
         let skill = Skill {
             name: format!("{prefix}{name}"),
-            about: page
-                .text("description")
-                .unwrap_or_else(|| first(&page.body)),
+            about: about(&page).unwrap_or_else(|| first(&page.body)),
             path,
             offered: !page.is_on("disable-model-invocation"),
+            is_hidden: page
+                .text("user-invocable")
+                .is_some_and(|word| word == "false"),
+            takes: page.text("argument-hint").unwrap_or_default(),
         };
         found.insert(skill.name.clone(), skill);
     };
@@ -126,28 +144,50 @@ pub fn plugins(at: &Places, settings: &Settings) -> Vec<Plugin> {
 }
 
 impl Skill {
-    /// What is told to the model when it is used, with what was written after its name.
-    pub fn text(&self, arguments: &str) -> std::io::Result<String> {
-        let body = Page::of(&std::fs::read_to_string(&self.path)?).body;
+    fn page(&self) -> std::io::Result<Page> {
+        Ok(Page::of(&std::fs::read_to_string(&self.path)?))
+    }
+
+    /// What it asks for beside its text.
+    pub fn form(&self) -> std::io::Result<Form> {
+        Ok(Form::of(&self.page()?))
+    }
+
+    /// What is told to the model when it is used in `around`, with what was written after its name.
+    pub fn text(&self, arguments: &str, around: &Around) -> std::io::Result<String> {
+        let page = self.page()?;
         let base = self.path.parent().unwrap_or(&self.path);
-        let body = body
-            .replace("${CLAUDE_SKILL_DIR}", &base.to_string_lossy())
-            .replace(
-                "${CLAUDE_PLUGIN_ROOT}",
-                &plugin_root(&self.path).to_string_lossy(),
-            );
-        let (body, placed) = with_arguments(&body, arguments);
+        let names = Form::of(&page).names;
+        let (mut body, has_any) = with_arguments(&page.body, arguments, &names);
+        let plugin = self.name.split_once(':').map_or("", |(plugin, _)| plugin);
+        let data = around.config.join("plugins/data").join(plugin);
+        for (name, value) in [
+            ("SKILL_DIR", base.to_string_lossy()),
+            ("PLUGIN_ROOT", plugin_root(&self.path).to_string_lossy()),
+            ("PLUGIN_DATA", data.to_string_lossy()),
+            ("PROJECT_DIR", around.root.to_string_lossy()),
+            ("SESSION_ID", around.session.as_str().into()),
+            ("EFFORT", around.effort.as_str().into()),
+        ] {
+            body = body.replace(&format!("${{CLAUDE_{name}}}"), &value);
+        }
         let mut text = format!(
             "The skill {}. Files it names are in {}.\n\n{}",
             self.name,
             base.display(),
             body.trim()
         );
-        if !placed && !arguments.trim().is_empty() {
+        if !has_any && !arguments.trim().is_empty() {
             text.push_str("\n\nARGUMENTS: ");
             text.push_str(arguments.trim());
         }
         Ok(text)
+    }
+
+    /// The folder that its files are in, where a plugin or a person's folder is one whole.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        plugin_root(&self.path)
     }
 }
 
@@ -160,41 +200,6 @@ fn plugin_root(path: &Path) -> &Path {
         })
         .and_then(Path::parent)
         .unwrap_or(path)
-}
-
-/// Fill in `$ARGUMENTS` and `$1` to `$9`; whether there was any.
-fn with_arguments(body: &str, arguments: &str) -> (String, bool) {
-    let mut out = String::with_capacity(body.len());
-    let mut placed = false;
-    let words: Vec<&str> = arguments.split_whitespace().collect();
-    let mut rest = body;
-    while let Some((before, after)) = rest.split_once('$') {
-        out.push_str(before);
-        let digit = after
-            .chars()
-            .next()
-            .filter(|_| {
-                !after
-                    .get(1..2)
-                    .is_some_and(|c| c.starts_with(|c: char| c.is_ascii_digit() || c == '.'))
-            })
-            .and_then(|c| c.to_digit(10))
-            .filter(|d| *d > 0);
-        if let Some(after) = after.strip_prefix("ARGUMENTS") {
-            out.push_str(arguments.trim());
-            placed = true;
-            rest = after;
-        } else if let Some(n) = digit {
-            out.push_str(words.get(n as usize - 1).unwrap_or(&""));
-            placed = true;
-            rest = after.get(1..).unwrap_or_default();
-        } else {
-            out.push('$');
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    (out, placed)
 }
 
 /// The first sentence, at most `max` bytes of it.
@@ -259,7 +264,7 @@ mod tests {
             ".claude/skills/plan/SKILL.md",
             "---\ndescription: theirs\n---\nx",
         );
-        at.work(".claude/commands/db/up.md", "Migrate $1 now.");
+        at.work(".claude/commands/db/up.md", "Migrate $0 now.");
         at.config("skills/plan/SKILL.md", "---\ndescription: mine\n---\nx");
         at.config(
             "skills/quiet/SKILL.md",
@@ -278,7 +283,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                ("db:up", "Migrate $1 now."),
+                ("db:up", "Migrate $0 now."),
                 ("kit:go", "Goes. Far."),
                 ("plan", "mine"),
                 ("quiet", "q")
@@ -286,27 +291,27 @@ mod tests {
         );
         assert_eq!(
             listed(&skills, Opens::ByTool),
-            "- db:up: Migrate $1 now.\n- kit:go: Goes.\n- plan: mine\n"
+            "- db:up: Migrate $0 now.\n- kit:go: Goes.\n- plan: mine\n"
         );
         let for_an_agent = listed(&skills, Opens::ByFile);
         let up = [".claude", "commands", "db", "up.md"];
         let up = up
             .into_iter()
             .fold(at.places.root.clone(), |at, one| at.join(one));
-        let up = format!("- db:up ({}): Migrate $1 now.", up.display());
+        let up = format!("- db:up ({}): Migrate $0 now.", up.display());
         assert_eq!(for_an_agent.lines().next(), Some(&*up));
-        let text = skills.first().unwrap().text("users fast").unwrap();
+        let text = skills
+            .first()
+            .unwrap()
+            .text("users fast", &Around::default())
+            .unwrap();
         assert!(text.ends_with("Migrate users now."), "{text}");
-        let text = skills.get(2).unwrap().text("a b").unwrap();
+        let text = skills
+            .get(2)
+            .unwrap()
+            .text("a b", &Around::default())
+            .unwrap();
         assert!(text.ends_with("x\n\nARGUMENTS: a b"), "{text}");
-    }
-
-    #[test]
-    fn a_price_is_no_argument() {
-        assert_eq!(
-            with_arguments("costs $10 or $1.50", "a"),
-            ("costs $10 or $1.50".into(), false)
-        );
     }
 
     #[test]
@@ -315,8 +320,8 @@ mod tests {
             .map(|n| Skill {
                 name: format!("skill-{n}"),
                 about: "word ".repeat(80),
-                path: PathBuf::new(),
                 offered: true,
+                ..Skill::default()
             })
             .collect();
         let text = listed(&skills, Opens::ByTool);

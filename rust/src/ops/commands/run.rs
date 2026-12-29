@@ -3,6 +3,7 @@
 //! afterwards.
 
 use std::io::{IsTerminal as _, Write as _};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -13,11 +14,12 @@ use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::spelling::real;
 use crate::session::ask::{Ask, Stops};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Fault, Part, RunEnd, TurnEnd};
 use crate::session::ids::{AskId, ItemId};
-use crate::session::options::{EFFORT, MODE, TIER, WITHIN};
+use crate::session::options::{EFFORT, FOLDERS, MODE, TIER, WITHIN, folders_in};
 use crate::session::reading::{Glance, Reading as _};
 use crate::session::talk::Talk;
 
@@ -42,9 +44,10 @@ struct Asked {
     tier: Option<String>,
     effort: Option<String>,
     mode: Option<String>,
-    /// The tier that finishes.
     /// The minutes it may take.
     within: Option<u32>,
+    /// Folders beside this one that it may work in.
+    folders: Vec<PathBuf>,
     profile: Option<String>,
     resume: Option<String>,
     /// The machine to open it on: its name, or `any` for the one with the most room.
@@ -75,6 +78,7 @@ fn parse(args: &[String]) -> Result<Asked, CliError> {
     let mut asked = Asked::default();
     let mut words: Vec<&str> = Vec::new();
     let mut within = None;
+    let mut folder = None;
     let mut rest = args.iter().map(String::as_str);
     while let Some(arg) = rest.next() {
         let (name, inline) = split(arg);
@@ -88,6 +92,7 @@ fn parse(args: &[String]) -> Result<Asked, CliError> {
                 continue;
             }
             "--within" => &mut within,
+            "--add-dir" => &mut folder,
             flag if flag.starts_with("--") => asked.option(flag)?,
             word => {
                 words.push(word);
@@ -97,6 +102,7 @@ fn parse(args: &[String]) -> Result<Asked, CliError> {
         let value = inline.or_else(|| rest.next()).filter(|v| !v.is_empty());
         let value = value.ok_or_else(|| CliError::usage(format!("{name} needs a value.")))?;
         *into = Some(value.to_owned());
+        asked.folders.extend(folder.take().map(PathBuf::from));
     }
     asked.prompt = words.join(" ");
     asked.within = within.as_deref().map(minutes).transpose()?;
@@ -209,15 +215,33 @@ impl Asked {
         })
     }
 
+    /// On this machine a folder is named as anywhere else in a terminal; on another by its whole path.
+    fn whole_folders(&self) -> Result<Vec<PathBuf>, CliError> {
+        let is_here = self.at.is_none();
+        let whole = |folder: &PathBuf| {
+            let folder = if is_here {
+                real(folder).ok().filter(|folder| folder.is_dir())
+            } else {
+                Some(folder.clone()).filter(|folder| folder.is_absolute())
+            };
+            folder.ok_or_else(|| {
+                CliError::usage("--add-dir takes a folder that is there.")
+                    .with_hint("On another machine it is named by its whole path.")
+            })
+        };
+        self.folders.iter().map(whole).collect()
+    }
+
     /// The options that were given, beside the tier.
-    fn set(&self) -> Map<String, Value> {
+    fn set(&self) -> Result<Map<String, Value>, CliError> {
         let all = [
             (EFFORT, json!(self.effort)),
             (MODE, json!(self.mode)),
             (WITHIN, json!(self.within)),
+            (FOLDERS, json!(folders_in(&self.whole_folders()?))),
         ];
         let given = all.into_iter().filter(|(_, value)| !value.is_null());
-        given.map(|(key, value)| (key.to_owned(), value)).collect()
+        Ok(given.map(|(key, value)| (key.to_owned(), value)).collect())
     }
 }
 
@@ -231,7 +255,7 @@ fn session(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
         let (_, id) = super::session_at(Client::connect(home)?, word)?;
         let machine = word.split_once('/').map(|(machine, _)| machine.trim());
         let talk = Talk::resume(home, AT, machine, id)?;
-        let mut values = asked.set();
+        let mut values = asked.set()?;
         values.extend(asked.tier.iter().map(|tier| (TIER.to_owned(), json!(tier))));
         if !values.is_empty() {
             talk.set(&Value::Object(values))?;
@@ -241,9 +265,9 @@ fn session(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
     let cwd = std::env::current_dir()?;
     let open = json!({
         "cwd": cwd, "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
-        "at": asked.at, "image": asked.image, "set": asked.set(),
+        "at": asked.at, "image": asked.image, "set": asked.set()?,
     });
-    Ok(Talk::open(home, AT, open)?)
+    Talk::open(home, AT, open).map_err(CliError::from)
 }
 
 /// Ctrl-C ends the turn and lets its end be read; a second one leaves at once, and so does the
@@ -441,6 +465,20 @@ mod tests {
         assert_eq!(piped(&b""[..], soon).unwrap(), Some(String::new()));
         assert_eq!(piped(&b"all"[..], None).unwrap(), Some("all".to_owned()));
         assert!(piped(&b"\xff"[..], None).is_err());
+    }
+
+    #[test]
+    fn a_folder_is_named_from_here_and_on_another_machine_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = real(dir.path()).unwrap();
+        let there = here.to_string_lossy();
+        let folders = |all: &[&str]| parse(&args(all)).unwrap().whole_folders();
+        assert_eq!(folders(&["--add-dir", &there, "go"]).unwrap(), [&*here]);
+        assert_eq!(folders(&["--add-dir=src", "go"]).unwrap().len(), 1);
+        assert!(folders(&["--add-dir", "no/such", "go"]).is_err());
+        assert!(folders(&["--at", "box", "--add-dir", "src", "go"]).is_err());
+        let far = ["--at", "box", "--add-dir", &there, "--add-dir", &there];
+        assert_eq!(folders(&far).unwrap().len(), 2);
     }
 
     #[test]

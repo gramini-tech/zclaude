@@ -29,6 +29,7 @@ use crate::session::reading::{TITLE, live};
 mod aside;
 mod diff;
 mod export;
+mod folders;
 mod fork;
 mod mcp;
 mod memory;

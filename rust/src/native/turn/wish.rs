@@ -15,9 +15,12 @@ impl Loop {
     pub(super) fn wish(&self) -> Wish {
         let own = || (self.lead().is_none() && self.guide().is_light()).then_some(STRONG);
         let unsaid = || self.boot.settings.effort().or_else(own);
-        let effort = self.chosen.effort.clone();
+        // A skill may name a model for the turn that it is used in.
+        let lent = &self.cx.lent;
+        let effort = lent.effort().map(|effort| effort.to_string());
+        let effort = effort.or_else(|| self.chosen.effort.clone());
         Wish {
-            tier: self.tier().to_owned(),
+            tier: (lent.tier()).map_or_else(|| self.tier().to_owned(), |tier| tier.to_string()),
             effort: effort.or_else(|| unsaid().map(|effort| effort.to_string())),
         }
     }

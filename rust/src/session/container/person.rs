@@ -171,6 +171,7 @@ mod tests {
             root: person.join("work/shop"),
             login_file: person.join(".claude.json"),
             home: person.join(".cdeck"),
+            added: vec![],
             config,
         };
         let given = of_the_person(&at, Some(&person));

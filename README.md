@@ -907,10 +907,14 @@ Claude Code gives them. A few that change how you work:
 | `/btw <question>` | asks on the side while the work goes on; nothing of it stays in the conversation |
 | `/goal <what is to be so>` | works on until the commands that were run show it; `/goal check <command>` leaves that to a command |
 | `/fork [name]` | copies the conversation into a session of its own, to try something else |
+| `/add-dir <folder>`, `/cd <folder>` | works in another folder too; goes on with the conversation in another folder |
 | `/context`, `/usage` | what fills the window; what the session and its children have used, and what for |
 | `/list [item]` | all that is to be done, by the session and its children, in order; or everything that happened to one item |
 | `/loop [5m] <what to do>` | does it again and again: at that interval, by a crontab line, or when it sees fit; it goes on after a restart |
 | `/agents`, `/tasks`, `/diff` | the children and how they stand; what runs in the background; every file changed |
+
+**Skills, commands and roles** are those of Claude Code, with what their heads ask for: tools, model, effort, arguments, hooks, commands
+whose output goes into the text, a child to do it, and notes that a role keeps. [More](docs/harness.md#what-a-skill-asks-for).
 
 **MCP servers** are those that Claude Code has here, those of the project, and any that you add for Native alone. Claude Code is not needed for
 any of it:

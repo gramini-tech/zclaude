@@ -11,7 +11,7 @@ use crate::native::boot::Boot;
 use crate::native::boot::roles::Role;
 use crate::native::boot::skills::Skill;
 use crate::native::mcp::{Card, Server};
-use crate::native::opinion::playbook;
+use crate::native::prompt::begun;
 use crate::session::block::Block;
 
 /// What is there now, and is read anew while a session runs.
@@ -43,6 +43,16 @@ pub struct Shelf {
     pub servers: Held<Vec<Arc<Slot>>>,
     /// How to start one; none for a shelf that stays empty.
     way: Option<Arc<Way>>,
+}
+
+/// The skill that `asked` begins with, and what follows its name.
+fn named<'a>(asked: &'a str, skills: &'a [Skill]) -> Option<(&'a Skill, Option<&'a str>)> {
+    let is = |name: &str| skills.iter().find(|skill| skill.name == name);
+    let whole = is(asked).map(|skill| (skill, None));
+    whole.or_else(|| {
+        let (name, given) = asked.split_once(char::is_whitespace)?;
+        Some((is(name)?, Some(given.trim())))
+    })
 }
 
 impl Shelf {
@@ -116,21 +126,17 @@ impl Shelf {
             .cloned()
     }
 
-    /// Open a skill.
-    pub async fn open(&self, name: &str, cx: &Cx) -> Done {
+    /// Open a skill; what follows its name is given to it.
+    pub async fn open(&self, asked: &str, cx: &Cx) -> Done {
         let skills = self.skills.get();
-        let name = name.trim().trim_start_matches('/');
-        let Some(skill) = skills.iter().find(|s| s.name == name) else {
+        let asked = asked.trim().trim_start_matches('/');
+        let Some((skill, given)) = named(asked, &skills) else {
             return Done::failed(format!(
-                "There is no skill {name:?}. There is: {}.",
+                "There is no skill {asked:?}. There is: {}.",
                 names(skills.iter().filter(|s| s.offered).map(|s| &*s.name))
             ));
         };
-        let whole = || {
-            let text = skill.text("");
-            text.map_err(|error| format!("{}: {error}", skill.path.display()))
-        };
-        match playbook::open(skill, None, cx).await.unwrap_or_else(whole) {
+        match begun(skill, given, cx).await {
             Ok(text) => Done::ok(vec![Block::text(text)]),
             Err(why) => Done::failed(why),
         }

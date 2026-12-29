@@ -790,11 +790,9 @@ src/native/facts.rs VIOLATION logic + calls  in Git::first
 src/native/facts.rs VIOLATION logic + calls  in Roles::changed
 src/native/facts.rs VIOLATION logic + calls  in Sources::read
 src/native/fence/landlock.rs restrict: nexits = 6.0
-src/native/fence/mod.rs Fence: nom = 23.0
-src/native/fence/mod.rs Fence: wmc = 42.0
-src/native/fence/mod.rs Fence::new: halstead.effort = 94958.6
+src/native/fence/mod.rs Fence::new: halstead.effort = 66039.9
 src/native/fence/mod.rs Fence::new: nargs = 6.0
-src/native/fence/mod.rs SRP_MODULE lines = 415.0
+src/native/fence/mod.rs SRP_MODULE lines = 358.0
 src/native/files.rs Files: nom = 23.0
 src/native/files.rs VIOLATION logic + calls  in differs
 src/native/files.rs VIOLATION logic + calls  in folder_of
@@ -814,8 +812,6 @@ src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::run
 src/native/gate/hooks.rs VIOLATION logic + calls  in said
 src/native/gate/hooks.rs said: abc = 48.1
 src/native/gate/hooks.rs said: halstead.effort = 79533.8
-src/native/gate/mod.rs VIOLATION logic + calls  in laws
-src/native/gate/mod.rs laws: nargs = 7.0
 src/native/gate/mode.rs REPEATED_MATCH Self
 src/native/gate/mode.rs REPEATED_MATCH Self
 src/native/gate/mode.rs VIOLATION logic + calls  in Mode::at_start
@@ -845,8 +841,8 @@ src/native/mod.rs VIOLATION logic + calls  in begin
 src/native/mod.rs VIOLATION logic + calls  in prepare
 src/native/mod.rs begin: abc = 41.5
 src/native/mod.rs begin: halstead.effort = 50101.8
-src/native/mod.rs prepare: abc = 61.6
-src/native/mod.rs prepare: halstead.effort = 89280.3
+src/native/mod.rs prepare: abc = 57.5
+src/native/mod.rs prepare: halstead.effort = 65714.6
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
@@ -888,7 +884,7 @@ src/native/opinion/mod.rs shows: abc = 64.7
 src/native/opinion/mod.rs shows: cyclomatic = 54.0
 src/native/opinion/mod.rs shows: halstead.effort = 147716.0
 src/native/opinion/playbook.rs Playbook: nom = 23.0
-src/native/opinion/playbook.rs next: halstead.effort = 62861.0
+src/native/opinion/playbook.rs next: halstead.effort = 51299.5
 src/native/opinion/rules.rs Area::read: halstead.effort = 56331.4
 src/native/opinion/rules.rs Book: nom = 21.0
 src/native/opinion/rules.rs Book::told: halstead.effort = 52522.5
@@ -932,8 +928,8 @@ src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
-src/native/turn.rs Loop: nom = 36.0
-src/native/turn.rs Loop: wmc = 90.0
+src/native/turn.rs Loop: nom = 30.0
+src/native/turn.rs Loop: wmc = 78.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
 src/native/turn.rs Loop::turn: nexits = 6.0

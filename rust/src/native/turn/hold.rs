@@ -1,0 +1,90 @@
+//! What comes before a request: whatever was said or set meanwhile is taken in, and there may be a
+//! reason for none.
+
+use std::sync::Arc;
+
+use super::{Loop, Mind};
+use crate::model::pool::blocking;
+use crate::native::boot::Boot;
+use crate::native::cancel::Cancel;
+use crate::native::opinion::rules::Book;
+use crate::session::event::{Fault, TurnEnd};
+use crate::session::log::LogError;
+
+pub(super) fn halted(why: &str) -> TurnEnd {
+    TurnEnd::Failed(Fault::new(format!("A hook ended the turn: {why}")))
+}
+
+impl Loop {
+    /// Read the settings, and everything else that a session starts from, again.
+    pub(super) async fn reread(&mut self) {
+        let places = self.boot.places.clone().with(&self.chosen.folders);
+        let env = self.env.clone();
+        let role = self.cx.gate.kept.role();
+        let read = blocking(move || {
+            let mut now = Boot::read(places, &env)?;
+            if let Some(role) = role {
+                now.take_role(&role, &env);
+            }
+            let book = Book::read(&now.places).with(&now.taught);
+            Ok::<_, Fault>((now, book))
+        });
+        match read.await {
+            Ok((now, book)) => {
+                self.cx.gate.renew(&now);
+                self.cx.more.set_servers(now.servers.clone());
+                self.book = book;
+                self.boot = Arc::new(now);
+            }
+            Err(fault) => tracing::warn!(%fault, "the settings stay as they were"),
+        }
+    }
+
+    /// Read what has come, and have the hooks and the list know that work goes on; `false` where it
+    /// was stopped meanwhile.
+    async fn wakes_up(&mut self, cancel: &Cancel) -> Result<bool, LogError> {
+        self.catch_up().await?;
+        if self.cx.gate.take_stale() || self.boot.places.added != self.chosen.folders {
+            self.reread().await;
+        }
+        self.begin_once().await?;
+        if !self.unread.is_empty() {
+            self.tries_again()?;
+        }
+        self.stand_still(cancel).await
+    }
+
+    /// Whatever comes before a request; the turn's end where there is to be none.
+    pub(super) async fn is_held(
+        &mut self,
+        cancel: &Cancel,
+        mind: &Mind,
+    ) -> Result<Option<TurnEnd>, LogError> {
+        if cancel.is_cancelled() || !self.wakes_up(cancel).await? {
+            return Ok(Some(TurnEnd::Stopped));
+        }
+        let is_over = self.has_no_reply_left(mind)?;
+        self.catch_up().await?;
+        let refused = self.submit().await?.or(is_over);
+        Ok(refused.or_else(|| self.cx.gate.take_halt().map(|why| halted(&why))))
+    }
+
+    /// Whether the session was given a number of replies and has had them; before the last one it is
+    /// told so.
+    fn has_no_reply_left(&self, mind: &Mind) -> Result<Option<TurnEnd>, LogError> {
+        let Some(most) = self.chosen.turns else {
+            return Ok(None);
+        };
+        if mind.replies >= most {
+            let why = format!("It was stopped after {most} replies, all that it was given.");
+            return Ok(Some(TurnEnd::Failed(Fault::new(why))));
+        }
+        if mind.replies > 0 && mind.replies + 1 == most {
+            self.tell(
+                "turns",
+                "This is the last reply that you have: call nothing more, and say what you have done and found and what is left.",
+            )?;
+        }
+        Ok(None)
+    }
+}

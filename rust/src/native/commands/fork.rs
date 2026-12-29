@@ -2,10 +2,11 @@
 //! goes on without the other. The files in the folder are the same for both.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::At;
+use super::{At, folders};
 use crate::native::recover::in_background;
 use crate::native::{facts, wake};
 use crate::session::block::{Block, Cell, Column, Ref};
@@ -34,40 +35,64 @@ pub fn fork(at: &At, name: &str) -> Result<Vec<Block>, String> {
                 .to_owned(),
         );
     }
-    let journal = &at.cx.journal;
-    let events = finished(at.events()?, journal);
-    if !live(&events)
-        .iter()
-        .any(|event| matches!(event.body, Body::Replied { .. }))
-    {
-        return Err("There is nothing to copy yet: no turn has ended here.".to_owned());
-    }
     let title = if name.is_empty() {
-        format!("{} (copy)", journal.now().title)
+        format!("{} (copy)", at.cx.journal.now().title)
     } else {
         name.to_owned()
     };
-    let id = copy(journal, events, &title).map_err(|error| error.to_string())?;
-    let column = |label: &str| Column {
-        label: label.to_owned(),
-        unit: None,
-    };
-    let link = Ref::Session {
-        session: id.clone(),
-    };
+    let id = copied(at, &title, None)?;
+    let said = format!(
+        "Copied as \"{title}\". This session stays as it is; the copy goes on when you write in it (`cdeck attach {id}`). Both work on the same files."
+    );
+    Ok(vec![Block::text(said), link("the copy", title, id)])
+}
+
+/// Go on in another folder: what a session has read, may do and is taught belongs to its folder, so
+/// that is a session of its own.
+pub fn cd(at: &At, name: &str) -> Result<Vec<Block>, String> {
+    if name.is_empty() {
+        return Err(format!(
+            "This session works in {}. To go on in another folder: /cd <folder>",
+            at.cx.cwd.display()
+        ));
+    }
+    let folder = folders::named(at, name)?;
+    let title = at.cx.journal.now().title;
+    let id = copied(at, &title, Some(&folder))?;
+    let said = format!(
+        "The conversation goes on in {} when you write in the session below (`cdeck attach {id}`). This one stays as it is.",
+        folder.display()
+    );
     Ok(vec![
-        Block::text(format!(
-            "Copied as \"{title}\". This session stays as it is; the copy goes on when you write in it (`cdeck attach {id}`). Both work on the same files."
-        )),
-        Block::Table {
-            columns: vec![column("the copy")],
-            rows: vec![vec![Cell::Link { text: title, link }]],
-        },
+        Block::text(said),
+        link("the session there", title, id),
     ])
 }
 
+fn link(label: &str, text: String, session: SessionId) -> Block {
+    let column = Column {
+        label: label.to_owned(),
+        unit: None,
+    };
+    let link = Ref::Session { session };
+    Block::Table {
+        columns: vec![column],
+        rows: vec![vec![Cell::Link { text, link }]],
+    }
+}
+
+fn copied(at: &At, title: &str, folder: Option<&Path>) -> Result<SessionId, String> {
+    let journal = &at.cx.journal;
+    let events = finished(at.events()?, journal);
+    let has_reply = |event: &&Event| matches!(event.body, Body::Replied { .. });
+    if !live(&events).iter().any(has_reply) {
+        return Err("There is nothing to copy yet: no turn has ended here.".to_owned());
+    }
+    copy(journal, events, title, folder).map_err(|error| error.to_string())
+}
+
 /// The events as those of a session of its own.
-fn made_over(mut events: Vec<Event>, id: &SessionId) -> Vec<Event> {
+fn made_over(mut events: Vec<Event>, id: &SessionId, folder: Option<&Path>) -> Vec<Event> {
     for event in &mut events {
         match &mut event.body {
             Body::Opened(opened) => {
@@ -77,6 +102,7 @@ fn made_over(mut events: Vec<Event>, id: &SessionId) -> Vec<Event> {
                     parent: None,
                     // It takes nothing over: the original is still there.
                     moved_from: None,
+                    cwd: folder.unwrap_or(&opened.cwd).to_owned(),
                     ..opened.clone()
                 }
             }
@@ -89,7 +115,7 @@ fn made_over(mut events: Vec<Event>, id: &SessionId) -> Vec<Event> {
 }
 
 /// What the copy is told of the session that it was made from.
-fn parting(from: &SessionId, jobs: &[PileId], title: &str) -> Vec<Body> {
+fn parting(from: &SessionId, jobs: &[PileId], title: &str, folder: Option<&Path>) -> Vec<Body> {
     let gone = |pile: &PileId| {
         let text = format!(
             "The background command #{pile} belongs to the conversation that this one was copied from: you hear no more of it here."
@@ -100,20 +126,34 @@ fn parting(from: &SessionId, jobs: &[PileId], title: &str) -> Vec<Body> {
     told.push(Body::Set {
         values: BTreeMap::from([(TITLE.to_owned(), json!(title))]),
     });
-    let text = "The user has copied the conversation up to here into a session of its own, which this is. The other goes on in the same folder, so files may change under you; its children are not yours: start new ones.";
-    told.push(facts::tell("forked", json!(from), text.to_owned(), None));
+    let where_to = match folder {
+        Some(folder) => format!(
+            "You work in {} from here on; what was said about files before is about the folder of the other session.",
+            folder.display()
+        ),
+        None => "The other goes on in the same folder, so files may change under you.".to_owned(),
+    };
+    let text = format!(
+        "The user has copied the conversation up to here into a session of its own, which this is. {where_to} The children of the other are not yours: start new ones."
+    );
+    told.push(facts::tell("forked", json!(from), text, None));
     told
 }
 
-fn copy(journal: &Journal, events: Vec<Event>, title: &str) -> Result<SessionId, LogError> {
+fn copy(
+    journal: &Journal,
+    events: Vec<Event>,
+    title: &str,
+    folder: Option<&Path>,
+) -> Result<SessionId, LogError> {
     let id = SessionId::fresh();
     let jobs = in_background(&live(&events));
-    let events = made_over(events, &id);
+    let events = made_over(events, &id, folder);
     copy::write(journal.home(), &id, &events, journal.piles())?;
     let copy = Journal::resume(journal.home(), &id)?;
     copy.void_all()?;
     wake::call_off(&copy, |_| true, "The conversation was copied")?;
-    let told = parting(&journal.opened().id, &jobs, title);
+    let told = parting(&journal.opened().id, &jobs, title, folder);
     told.into_iter()
         .try_for_each(|body| copy.append(body).map(|_| ()))?;
     Ok(id)

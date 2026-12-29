@@ -82,7 +82,7 @@ async fn what_only_begins_like_a_command_goes_to_the_model_and_a_command_of_ones
     rig.say("/loop 5m look at the queue").await;
     let words = rig.last_words();
     assert!(
-        words.contains("Do it once now") && words.contains("5m look at the queue"),
+        words.contains("do it once now") && words.contains("5m look at the queue"),
         "{words}"
     );
 }
@@ -290,4 +290,23 @@ async fn a_goal_in_words_is_judged_by_what_was_run() {
     assert_eq!(rig.last_shown(), "The goal is reached.");
     let is_title = |body: &Body| matches!(body, Body::Set { values } if values.contains_key(TITLE));
     assert!(!rig.bodies().iter().any(is_title));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_goes_on_in_another_folder_as_a_session_of_its_own() {
+    let mut rig = Rig::new(vec![Says::Words("The key is 7.")]);
+    let other = rig.work.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    rig.say("the key?").await;
+    assert!(rig.call("/cd").await.contains("This session works in"));
+    let said = rig.call("/cd other").await;
+    assert!(said.contains("The conversation goes on in"), "{said}");
+    let copy = copy_of(&rig);
+    assert_eq!(copy.opened().cwd, other);
+    assert_ne!(rig.journal.opened().cwd, other);
+    let events = copy.events().unwrap();
+    let told = events.iter().any(
+        |event| matches!(&event.body, Body::Told { text, .. } if text.contains("from here on")),
+    );
+    assert!(told);
 }

@@ -1,7 +1,7 @@
 //! Native: the harness made here. The loop, its tools and what the model is told; the model
 //! itself is reached through the daemon's router, whichever account that chooses.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -62,7 +62,7 @@ use cancel::Cancel;
 use commands::{Commands, Left};
 use drive::{Asker, Drive};
 use gate::mode::Mode;
-use gate::{Gate, hooks};
+use gate::{Gate, Kept, hooks};
 use opinion::{Past, builtin, gates};
 use serde_json::{Value, json};
 use team::{Brief, Team};
@@ -108,7 +108,8 @@ impl Harness for Native {
 
     fn options(&self, _: Place) -> Vec<Field> {
         let mut all = options::fields();
-        all.push(options::within());
+        all.extend(options::limits());
+        all.push(options::folders());
         all
     }
 
@@ -123,24 +124,16 @@ impl Harness for Native {
             about: about.to_owned(),
             takes: takes.to_owned(),
         });
-        let theirs = skills.iter().map(|skill| Command {
+        let theirs = skills.iter().filter(|skill| !skill.is_hidden);
+        let theirs = theirs.map(|skill| Command {
             about: boot::skills::first_sentence(&skill.about, ABOUT_MAX),
             name: skill.name.clone(),
-            takes: String::new(),
+            takes: skill.takes.clone(),
         });
-        let cache = boot::servers::cache(&places);
         let servers = boot::servers::read(&places, &settings, &plugins, env);
-        let cards = servers.map(|(servers, _)| servers).unwrap_or_default();
-        let cards = cards.into_iter().filter_map(|server| {
-            let card = tools::more::remembered(&server, &cache)?;
-            Some((server.name, card))
-        });
-        let prepared = tools::more::prompts_of(cards).into_iter();
-        let prepared = prepared.map(|(name, prompt)| Command {
-            name,
-            about: boot::skills::first_sentence(&prompt.about, ABOUT_MAX),
-            takes: prompt.takes.join(" "),
-        });
+        let servers = servers.map(|(servers, _)| servers).unwrap_or_default();
+        let cache = boot::servers::cache(&places);
+        let prepared = from_servers(servers, &cache);
         ours.chain(theirs).chain(prepared).collect()
     }
 
@@ -191,23 +184,63 @@ fn models(start: &Start, brief: Option<&Brief>) -> Models {
     }
 }
 
-/// Read what a session starts from, and make what its tools need.
-pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, tools::Cx), Fault> {
-    let opened = start.journal.opened();
-    if !opened.cwd.is_dir() {
-        return Err(Fault::new(format!(
-            "The folder {} is not there.",
-            opened.cwd.display()
-        )));
-    }
-    let places = boot::Places::of(&opened.cwd, start.journal.home(), &start.env);
+/// What servers have ready to be called up, as far as they have said it before.
+fn from_servers(servers: Vec<mcp::Server>, cache: &Path) -> impl Iterator<Item = Command> {
+    let cards = servers.into_iter().filter_map(|server| {
+        let card = tools::more::remembered(&server, cache)?;
+        Some((server.name, card))
+    });
+    let prepared = tools::more::prompts_of(cards).into_iter();
+    prepared.map(|(name, prompt)| Command {
+        name,
+        about: boot::skills::first_sentence(&prompt.about, ABOUT_MAX),
+        takes: prompt.takes.join(" "),
+    })
+}
+
+/// The role that a session has: a child's is in its brief, and the settings may name one for the
+/// others.
+fn role_of(boot: &mut Boot, brief: Option<&Brief>, start: &Start) -> Option<Kept> {
+    let named = brief.and_then(|brief| brief.role.as_deref());
+    let role = match named {
+        Some(name) => boot.roles.iter().find(|role| role.name == name).cloned(),
+        None if start.journal.opened().parent.is_none() => {
+            boot::roles::named(&boot.settings, &boot.roles)
+        }
+        None => None,
+    }?;
+    let (form, _) = role.read(&boot.places, boot.settings.trusted).ok()?;
+    let notes = boot::roles::notes(&role.name, &form, &boot.places);
+    boot.take_role(&form, &start.env);
+    Some(Kept {
+        form: Arc::new(form),
+        root: role.path.parent()?.to_owned(),
+        notes,
+        is_role: true,
+    })
+}
+
+/// What a session starts from, with the folders that were added to it.
+fn booted(start: &Start, folders: &[PathBuf]) -> Result<Boot, Fault> {
+    let cwd = &start.journal.opened().cwd;
+    let gone = || Fault::new(format!("The folder {} is not there.", cwd.display()));
+    cwd.is_dir().then_some(()).ok_or_else(gone)?;
+    let places = boot::Places::of(cwd, start.journal.home(), &start.env).with(folders);
     let unpacked = builtin::install(&places.home);
     let mut boot = Boot::read(places, &start.env)?;
     boot.notes.extend(unpacked.err());
-    let env = shell_env::find(&start.env, opened.terminal_path(), boot.settings.env());
+    Ok(boot)
+}
+
+/// Read what a session starts from, and make what its tools need.
+pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, tools::Cx), Fault> {
+    let opened = start.journal.opened();
     let events = start.journal.events().map_err(fault)?;
+    let mut boot = booted(start, &read::<Chosen>(&events).folders)?;
+    let env = shell_env::find(&start.env, opened.terminal_path(), boot.settings.env());
     let brief = Brief::of(&events);
     let models = models(start, brief.as_ref());
+    let role = role_of(&mut boot, brief.as_ref(), start);
     let asker = Asker::new(model::Model::new(models.clone()), reach(start, &env));
     let gate = Arc::new(Gate::new(
         gate::Parts {
@@ -220,6 +253,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
             shell_env: Arc::clone(&env),
             asker: Some(asker.clone()),
             events: &events,
+            role,
         },
         &boot,
     ));
@@ -240,6 +274,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         gate,
         team,
         cleared: tools::Cleared::default(),
+        lent: Arc::default(),
     };
     ask_and_tell(&boot, &cx).map_err(fault)?;
     Ok((boot, asker, cx))

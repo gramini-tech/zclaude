@@ -225,7 +225,7 @@ fn limit_of(hook: &Value) -> Duration {
 
 /// Whose a hook is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum By {
+pub(super) enum By {
     Settings,
     Plugin(PathBuf),
 }
@@ -247,6 +247,8 @@ pub struct Hooks {
     all: Vec<Hook>,
     /// What cannot be run here, a line each.
     pub notes: Vec<String>,
+    /// The person has them all off.
+    is_off: bool,
     who: Who,
     log: PathBuf,
     cwd: PathBuf,
@@ -274,9 +276,7 @@ impl Hooks {
             env,
             ..Self::default()
         };
-        if settings.get("/disableAllHooks").and_then(Value::as_bool) == Some(true) {
-            return hooks;
-        }
+        hooks.is_off = settings.is_on("/disableAllHooks");
         let mut files: Vec<(&Value, By)> = settings
             .counted()
             .map(|layer| (&layer.value, By::Settings))
@@ -307,7 +307,10 @@ impl Hooks {
         all.any(|h| names(&h.command) || h.args.iter().flatten().any(names))
     }
 
-    fn add(&mut self, file: &Value, by: &By) {
+    pub(super) fn add(&mut self, file: &Value, by: &By) {
+        if self.is_off {
+            return;
+        }
         let events = file.get("hooks").and_then(Value::as_object);
         for (event, groups) in events.into_iter().flatten() {
             for group in groups.as_array().into_iter().flatten() {
@@ -339,7 +342,7 @@ impl Hooks {
             .iter()
             .filter(|h| h.event == event && h.matcher.fits(subject))
             .filter(|h| match (&h.only, act) {
-                (Some(rule), Some(act)) => rule.fits(act, &self.cwd),
+                (Some(rule), Some(act)) => rule.fits(act, false, &self.cwd),
                 _ => true,
             })
             .collect()

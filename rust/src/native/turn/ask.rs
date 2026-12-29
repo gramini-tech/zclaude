@@ -94,6 +94,7 @@ impl Loop {
             return self.too_long(cancel, mind).await;
         }
         (mind.was_none, mind.has_rolled) = (false, false);
+        mind.replies += 1;
         let replied = asked.replied(parts.clone(), stop.clone(), reply.kept);
         self.journal.append_timed(replied, Some(ms))?;
         self.after(&parts, &stop, mind, cancel).await

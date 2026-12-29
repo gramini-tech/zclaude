@@ -24,7 +24,6 @@ use super::wake;
 use super::window::Window;
 use crate::harness::Live;
 use crate::model::env::Env;
-use crate::model::pool::blocking;
 use crate::session::account;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Call, Fault, Part, Stop, TurnEnd, calls};
@@ -61,6 +60,7 @@ mod beside;
 mod climb;
 mod end;
 mod goal;
+mod hold;
 mod list;
 mod news;
 mod plan;
@@ -148,6 +148,8 @@ struct Mind {
     track: list::Track,
     /// What it was last sent back to a plan for.
     phase: Option<String>,
+    /// How many replies it has had.
+    replies: u64,
 }
 
 impl Loop {
@@ -209,6 +211,7 @@ impl Loop {
         self.breaks_off(&how)?;
         let has_ended = self.closes(how.clone()).await?;
         if has_ended {
+            self.cx.lent.end();
             wake::settle(&self.journal, &how, mind.has_called)?;
         }
         Ok(has_ended)
@@ -260,25 +263,6 @@ impl Loop {
             self.journal.append(told)?;
         }
         Ok(())
-    }
-
-    /// Read the settings, and everything else that a session starts from, again.
-    async fn reread(&mut self) {
-        let (places, env) = (self.boot.places.clone(), self.env.clone());
-        let read = blocking(move || {
-            let now = Boot::read(places, &env)?;
-            let book = Book::read(&now.places).with(&now.taught);
-            Ok::<_, Fault>((now, book))
-        });
-        match read.await {
-            Ok((now, book)) => {
-                self.cx.gate.renew(&now);
-                self.cx.more.set_servers(now.servers.clone());
-                self.book = book;
-                self.boot = Arc::new(now);
-            }
-            Err(fault) => tracing::warn!(%fault, "the settings stay as they were"),
-        }
     }
 
     /// Between turns: a command that ended in the background is said to the model, which then has
@@ -342,37 +326,13 @@ impl Loop {
         Ok(None)
     }
 
-    /// Read what has come, and have the hooks and the list know that work goes on; `false` where it
-    /// was stopped meanwhile.
-    async fn wakes_up(&mut self, cancel: &Cancel) -> Result<bool, LogError> {
-        if self.cx.gate.take_stale() {
-            self.reread().await;
-        }
-        self.catch_up().await?;
-        self.begin_once().await?;
-        if !self.unread.is_empty() {
-            self.tries_again()?;
-        }
-        self.stand_still(cancel).await
-    }
-
-    /// Whatever comes before a request; the turn's end where there is to be none.
-    async fn is_held(&mut self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {
-        if cancel.is_cancelled() || !self.wakes_up(cancel).await? {
-            return Ok(Some(TurnEnd::Stopped));
-        }
-        self.catch_up().await?;
-        let refused = self.submit().await?;
-        Ok(refused.or_else(|| self.cx.gate.take_halt().map(|why| halted(&why))))
-    }
-
     /// One request and what follows from its reply; the turn's end when there is one.
     async fn step(
         &mut self,
         cancel: &Cancel,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
-        if let Some(end) = self.is_held(cancel).await? {
+        if let Some(end) = self.is_held(cancel, mind).await? {
             return Ok(Some(end));
         }
         self.sets_out().await?;
@@ -533,10 +493,6 @@ impl Loop {
             })
             .map(|_| ())
     }
-}
-
-fn halted(why: &str) -> TurnEnd {
-    TurnEnd::Failed(Fault::new(format!("A hook ended the turn: {why}")))
 }
 
 /// The words of a reply; `None` when it has none.

@@ -9,7 +9,10 @@ use serde_json::{Value, json};
 
 use super::list::item_of;
 use super::{Cx, Done, Tool, Touch};
+use crate::model::kinds::Kind;
 use crate::model::tiers::Tier;
+use crate::native::boot::form::Form;
+use crate::native::boot::skills::{Skill, first_sentence};
 use crate::native::crew;
 use crate::native::gate::act::Act;
 use crate::native::team::{self, Start};
@@ -19,7 +22,11 @@ use crate::session::list::{Added, Item, down};
 use crate::session::reading::OUTCOME;
 
 mod brief;
+mod role;
 use brief::prepared;
+
+/// As much is said of what a skill is for.
+const ABOUT: usize = 200;
 
 pub struct Task;
 
@@ -134,6 +141,38 @@ async fn led(input: &Value, cx: &Cx) -> Result<String, String> {
         Ok(Input::Answer { question, text }) => answer(&question, &text, cx).await,
         Ok(Input::Stop(id)) => stop(&id, cx).await,
         Err(error) => Err(format!("Give `start`, `tell`, `answer` or `stop`: {error}")),
+    }
+}
+
+/// Have a child do what a skill says, which asks for that in its head; what to tell of it. Where no
+/// child can be started the session does it itself.
+pub async fn of_skill(skill: &Skill, form: &Form, text: String, cx: &Cx) -> String {
+    let role = form.role.as_deref();
+    let only_looks = role.is_some_and(team::is_looker) || form.only_looks();
+    let (paths, kind) = if only_looks {
+        (vec![], Kind::Exploration)
+    } else {
+        (vec![".".to_owned()], Kind::Operations)
+    };
+    let child = Child {
+        outcome: format!("{}: {}", skill.name, first_sentence(&skill.about, ABOUT)),
+        evidence: "what the skill itself asks for".to_owned(),
+        brief: text.clone(),
+        tier: form.tier.map(|tier| tier.to_string()),
+        paths,
+        kind: Some(kind.as_str().to_owned()),
+        role: form.role.clone(),
+        check: None,
+        item: None,
+        within: None,
+        effort: form.effort.map(|effort| effort.to_string()),
+    };
+    match start(child, cx).await {
+        Ok(said) => format!(
+            "{said} It does what the skill {} says; its answer comes by itself.",
+            skill.name
+        ),
+        Err(why) => format!("{text}\n\n(A child was to do this. {why} Do it yourself.)"),
     }
 }
 

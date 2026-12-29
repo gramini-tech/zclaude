@@ -3,6 +3,7 @@
 //! its own beside these.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
@@ -17,6 +18,10 @@ pub const EFFORT: &str = "effort";
 pub const MODE: &str = "mode";
 /// The minutes that the work asked for may take, from when it is set to the end of the turn.
 pub const WITHIN: &str = "within";
+/// How many replies one request may take.
+pub const TURNS: &str = "turns";
+/// Folders beside its own that it may read and write, one a line.
+pub const FOLDERS: &str = "folders";
 /// Before the name of a setting: the request to a program, and what the log says of its refusal.
 pub const SET: &str = "set.";
 
@@ -88,12 +93,24 @@ pub fn fields() -> Vec<Field> {
     ]
 }
 
-/// How long the work may take, for a harness that can keep to it.
+/// What a harness can be held to that keeps count of its own work.
 #[must_use]
-pub fn within() -> Field {
-    Field {
-        key: WITHIN.to_owned(),
-        label: "Time limit in minutes".to_owned(),
+pub fn limits() -> [Field; 2] {
+    [
+        (
+            WITHIN,
+            "Time limit in minutes",
+            "For what is asked next. It is told how much is left, and leaves what works before the end.",
+        ),
+        (
+            TURNS,
+            "Replies at most",
+            "For each request, from now on. The last one is for its answer.",
+        ),
+    ]
+    .map(|(key, label, help)| Field {
+        key: key.to_owned(),
+        label: label.to_owned(),
         is: FieldKind::Number {
             min: Some(1.0),
             max: None,
@@ -101,8 +118,28 @@ pub fn within() -> Field {
         },
         required: false,
         now: None,
-        help: "For what is asked next. It is told how much is left, and leaves what works before the end.".to_owned(),
+        help: help.to_owned(),
+    })
+}
+
+/// Which folders one can be given beside its own.
+#[must_use]
+pub fn folders() -> Field {
+    Field {
+        key: FOLDERS.to_owned(),
+        label: "More folders".to_owned(),
+        is: FieldKind::Text { lines: 3 },
+        required: false,
+        now: None,
+        help: "Whole paths, one a line. It may read and write there too, and uses the skills and roles in them.".to_owned(),
     }
+}
+
+/// `folders` as the setting has them; `None` for none.
+#[must_use]
+pub fn folders_in(folders: &[PathBuf]) -> Option<Value> {
+    let lines: Vec<_> = folders.iter().map(|at| at.to_string_lossy()).collect();
+    (!lines.is_empty()).then(|| json!(lines.join("\n")))
 }
 
 /// Whether `values` can be set where `offered` is all there is; the error says what is wrong. One
@@ -157,6 +194,9 @@ pub struct Chosen {
     pub effort: Option<String>,
     pub mode: Option<String>,
     pub within: Option<Limit>,
+    /// The replies that one request may take.
+    pub turns: Option<u64>,
+    pub folders: Vec<PathBuf>,
     /// What each was before it was set last: a harness that refuses goes on with that.
     before: BTreeMap<&'static str, Option<String>>,
 }
@@ -201,6 +241,12 @@ impl Chosen {
         if let Some(min) = values.get(WITHIN).and_then(Value::as_u64) {
             let from_ms = at_ms;
             self.within = (min > 0).then_some(Limit { min, from_ms });
+        }
+        let turns = values.get(TURNS).and_then(Value::as_u64);
+        self.turns = turns.or(self.turns);
+        if let Some(lines) = values.get(FOLDERS).and_then(Value::as_str) {
+            let paths = lines.lines().map(|line| PathBuf::from(line.trim()));
+            self.folders = paths.filter(|path| path.is_absolute()).collect();
         }
     }
 

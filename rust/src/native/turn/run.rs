@@ -2,7 +2,8 @@
 
 use serde_json::Value;
 
-use super::{Loop, Mind, beside, halted};
+use super::hold::halted;
+use super::{Loop, Mind, beside};
 use crate::native::command::{only_reads, parts};
 use crate::native::opinion::{command_of, is_check};
 use crate::native::tools::list::product::{is_due, is_settled_by};

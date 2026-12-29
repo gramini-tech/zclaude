@@ -88,6 +88,7 @@ pub(super) fn brief(paths: &[&str], role: Option<&str>) -> Brief {
         paths: paths.iter().map(|&p| p.to_owned()).collect(),
         kind: None,
         role: role.map(str::to_owned),
+        notes: None,
         up_to: None,
     }
 }
@@ -344,7 +345,7 @@ async fn the_fence_keeps_a_childs_scripts_out_of_the_repository() {
     rig.say("go").await;
     let said = rig.results().remove(0);
     assert!(
-        said.contains("not permitted") && said.contains("\"x\""),
+        said.contains("not permitted") && said.contains("\nx\n"),
         "{said}"
     );
     assert!(rig.work.join("a.txt").exists());
