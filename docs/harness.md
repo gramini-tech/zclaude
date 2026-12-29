@@ -428,7 +428,7 @@ and is made beside its place until it is whole. It uses the git sign-in of the m
 machine. A project without a remote stays where it is.
 
 A machine lets a team start when it has 4 GB of memory for each that is at work, a tenth of its memory is free and
-fewer than two others are starting. The only team always may, and so may the children of one that is at work. The rest
+fewer others are starting than half its processors, two at least. A start is over once its worker says what it does. The only team always may, and so may the children of one that is at work. The rest
 are `queued`, first come first served, with what they were told in their logs, so a restart loses none; `stop` takes one
 out of the queue. `room` counts by the same rule, and by the load: one team for every two idle processors.
 
@@ -589,7 +589,8 @@ that it does not hold up the commands of a session; `initializationOptions` in t
 ### PDFs and notebooks
 
 `look` reads a PDF by its pages, 20 at a time, where `pdftotext` is on the machine; `from` and `to` are pages. Without it a PDF of at most 4 MB goes
-to the model whole, which Claude's models can read; a provider that takes no PDFs gets its name only.
+to the model whole, which Claude's models can read; a provider that takes no PDFs gets its name only. On a Claude plan its program takes no file as
+what came of a call, so it is stopped once it has the results and gets the file as its next message.
 
 A notebook reads as its cells, each under a line `# %% [code] <id>`, with its outputs as lines that begin with `#> `. `edit` changes that text and writes a
 notebook again: a cell that changed loses its outputs, and all others stay as they were.
@@ -629,6 +630,10 @@ page names elsewhere:
 | `MCP_TOOL_TIMEOUT` in `env` | the same for a tool of a server | yes |
 | `deniedMcpServers`, `allowedMcpServers` | servers that are never started, or the only ones that are, by name, command or address | yes |
 | `askUserQuestionTimeout` | after how long without an answer the work goes on with its own choice, such as `5m`; without it a question waits | no |
+
+A refusal of `Read(...)` in `permissions.deny` holds for `look`, whose searches pass over those files without a word, and for a command that prints one by its name,
+such as `cat .env` or `grep key .env`. It is no wall: a program that opens files itself is held by the fence alone. What one session was given (`--deny`,
+`--settings`, `--mcp`) holds for its children too, but for its role and `--say`.
 
 ### Searches
 
@@ -786,7 +791,7 @@ whoever takes over again has what was written meanwhile stored anew. That is dea
 
 ## `cdeck run`
 
-`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--add-dir <folder>] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--continue] [--in <image>] [--role R] [--say <text>] [--allow <rule>] [--deny <rule>] [--settings <json>] [--mcp <json>] [--turns N] [--result] [--schema <json>] [--json] [prompt]`. A piped input
+`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--add-dir <folder>] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--continue] [--in <image>] [--role R] [--say <text>] [--allow <rule>] [--deny <rule>] [--settings <json>] [--mcp <json>] [--trust] [--turns N] [--result] [--schema <json>] [--json] [prompt]`. A piped input
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
 events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
 and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it
@@ -794,7 +799,8 @@ started at (event 1 for a new session); without it, the model's text.
 
 `--continue` takes the session of this folder in which something happened last. `--allow`, `--deny`, `--say`, `--role`, `--settings` and `--mcp` become settings of
 that session alone, above your files and below the machine's. With `--schema` the prompt asks for JSON of that form; an answer that does not fit is
-asked for again, twice, with what is wrong, and then the run fails. `--result` prints one object at the end: `session`, `end`, `answer`,
+asked for again, twice, with what is wrong, and then the run fails. `--trust` lets what the project brings along (hooks, leaves, servers, notes) work in
+that session, as if you had said yes to it; without it a run in a project that nobody has agreed to goes without them and says so on standard error. `--result` prints one object at the end: `session`, `end`, `answer`,
 `seconds`, and `value` with a schema.
 
 | Exit | Meaning                                                              |

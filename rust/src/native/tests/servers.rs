@@ -96,6 +96,9 @@ async fn a_server_is_signed_in_to_called_up_pointed_at_and_switched_off() {
         out.contains("Signed out. shop: it needs a sign-in"),
         "{out}"
     );
+    rig.say("What is the weather?").await;
+    let words = rig.last_words();
+    assert!(words.contains("Say so to the user only where"), "{words}");
     for (line, holds) in [
         ("/mcp login", "/mcp takes"),
         ("/mcp login nobody", "There is no server nobody"),

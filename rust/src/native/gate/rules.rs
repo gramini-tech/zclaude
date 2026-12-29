@@ -4,7 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-use ignore::gitignore::GitignoreBuilder;
 use serde_json::Value;
 
 use super::act::{Act, Kind};
@@ -12,6 +11,8 @@ use crate::native::boot::Places;
 use crate::native::boot::form::Form;
 use crate::native::boot::settings::{Level, Settings, managed};
 use crate::native::command::{only_reads, parts, plain};
+
+mod files;
 
 /// What the rules say of something, the strictest first; the text is the rule's own.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -141,7 +142,8 @@ impl Rule {
 
     /// Whether it describes `act`: read narrowly where it loosens, and widely where it refuses.
     pub fn fits(&self, act: &Act, loosens: bool, cwd: &Path) -> bool {
-        self.is_about(&act.tool) && self.matches(act, loosens, cwd)
+        (self.is_about(&act.tool) && self.matches(act, loosens, cwd))
+            || (!loosens && self.is_shown_by(act, cwd))
     }
 
     fn is_about(&self, tool: &str) -> bool {
@@ -179,7 +181,7 @@ impl Rule {
                         .iter()
                         .any(|part| is_like(spec, part) || is_like(spec, bare(part)))
             }
-            Kind::Read(path) | Kind::Write(path) => self.covers(spec, path, cwd),
+            Kind::Read(path) | Kind::Write(path) => self.covers(path, cwd),
             Kind::Reach(url) => match spec.strip_prefix("domain:") {
                 Some(domain) => {
                     let host = url::Url::parse(url).ok();
@@ -196,46 +198,6 @@ impl Rule {
                 .any(|v| v.as_str().is_some_and(|v| is_glob(spec, v))),
         }
     }
-
-    /// Whether a pattern in the way of `.gitignore` covers a path.
-    fn covers(&self, spec: &str, path: &Path, cwd: &Path) -> bool {
-        let home = std::env::home_dir().unwrap_or_default();
-        let (base, pattern) = if let Some(rest) = spec.strip_prefix("//") {
-            let (base, rest) = from_the_top(rest, path);
-            (base, format!("/{rest}"))
-        } else if let Some(rest) = spec.strip_prefix("~/") {
-            (home, format!("/{rest}"))
-        } else if spec.starts_with('/') {
-            (self.base.clone(), spec.to_owned())
-        } else {
-            let spec = spec.strip_prefix("./").unwrap_or(spec);
-            (cwd.to_owned(), spec.to_owned())
-        };
-        let base = crate::model::spelling::real(&base).unwrap_or(base);
-        if !path.starts_with(&base) {
-            return false;
-        }
-        let mut builder = GitignoreBuilder::new(&base);
-        if builder.add_line(None, &pattern).is_err() {
-            return false;
-        }
-        builder
-            .build()
-            .is_ok_and(|all| all.matched_path_or_any_parents(path, false).is_ignore())
-    }
-}
-
-/// Where a `//` pattern begins, and what is left of it. On Windows it names the drive first, as
-/// Claude Code reads it (`//c/Users/**`), or means the drive that the file is on.
-fn from_the_top<'a>(rest: &'a str, path: &Path) -> (PathBuf, &'a str) {
-    if cfg!(windows) {
-        let (drive, below) = rest.split_once('/').unwrap_or((rest, ""));
-        if drive.len() == 1 && drive.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            return (format!("{}:\\", drive.to_ascii_uppercase()).into(), below);
-        }
-    }
-    let top = path.ancestors().last().unwrap_or(path);
-    (top.to_owned(), rest)
 }
 
 /// A command without what only wraps it: a refusal must not be got round by `FOO=1` or `nohup`.
@@ -399,6 +361,36 @@ mod tests {
             Says::Allow
         );
         assert_eq!(rules.say(&Act::write(&whole("/work/b.rs"))), Says::Nothing);
+    }
+
+    #[test]
+    fn a_file_that_is_not_to_be_read_is_not_printed_by_a_command_either() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = crate::native::gate::act::real(dir.path());
+        let mut rules = rules(
+            true,
+            &json!({}),
+            &json!({ "deny": ["Read(.env)", "Read(kept/**)"] }),
+        );
+        rules.cwd.clone_from(&work);
+        for command in [
+            "cat .env",
+            "cd x; head -3 ./.env",
+            "FOO=1 /bin/cat 'a.txt' .env | wc",
+            "grep -r key kept/deep/x",
+            "sed -n 1,3p kept/a",
+        ] {
+            assert!(
+                matches!(rules.say(&run(command)), Says::Deny(_)),
+                "{command}"
+            );
+        }
+        for command in ["cat env", "grep .env notes", "ls kept", "echo .env"] {
+            assert_eq!(rules.say(&run(command)), Says::Nothing, "{command}");
+        }
+        let unread = rules.unread(&work);
+        assert!(unread.has(&work.join("deep/.env")) && unread.has(&work.join("kept/a/b")));
+        assert!(!unread.has(&work.join("env")));
     }
 
     #[test]

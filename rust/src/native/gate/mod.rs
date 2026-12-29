@@ -3,9 +3,7 @@
 //! a time ([`act`]), so nothing here knows a tool.
 
 use std::collections::BTreeSet;
-#[cfg(test)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
@@ -105,6 +103,14 @@ pub struct Laws {
     pub waits: Waits,
     /// The endings of the files that a language server knows about.
     pub code: BTreeSet<String>,
+}
+
+impl Laws {
+    /// Tells of a path, with links resolved, whether nobody here reads it. `near`: where one looks.
+    pub fn hidden(self: Arc<Self>, near: &Path) -> impl Fn(&Path) -> bool + Send + Sync + 'static {
+        let unread = self.rules.unread(near);
+        move |path| self.fence.hides(path) || unread.has(path)
+    }
 }
 
 pub struct Gate {

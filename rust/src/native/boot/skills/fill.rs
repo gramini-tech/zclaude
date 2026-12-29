@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::native::command::words;
+
 /// The session that a skill is used in, as its text can name it.
 #[derive(Debug, Clone, Default)]
 pub struct Around {
@@ -110,28 +112,6 @@ impl Given<'_> {
         let at = self.names.iter().position(|known| known == name)?;
         Some((self.word(at), rest))
     }
-}
-
-/// The words of a line as a shell splits it: what is in quotes is one.
-fn words(line: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quote = None;
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (None, '"' | '\'') => {
-                quote = Some(c);
-                word.get_or_insert_default();
-            }
-            (None, c) if c.is_whitespace() => words.extend(word.take()),
-            (None | Some('"'), '\\') => word.get_or_insert_default().extend(chars.next()),
-            _ => word.get_or_insert_default().push(c),
-        }
-    }
-    words.extend(word);
-    words
 }
 
 #[cfg(test)]

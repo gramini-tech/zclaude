@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::model::cli::CliError;
+use crate::native::gate::trust::TRUSTS;
 
 /// Each option as it was written, as often as it was given.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub(super) struct Given {
     say: Vec<String>,
     role: Vec<String>,
     turns: Vec<String>,
+    /// What the project brings along may work, for this session.
+    pub(super) trusts: bool,
 }
 
 impl Given {
@@ -58,6 +61,9 @@ impl Given {
         }
         if let Some(role) = self.role.last() {
             join(&mut all, json!({ "agent": role }));
+        }
+        if self.trusts {
+            join(&mut all, json!({ TRUSTS: true }));
         }
         Ok((all != json!({})).then(|| all.to_string()))
     }
@@ -117,6 +123,7 @@ mod tests {
         put("--say", "Be brief.");
         put("--say", "Use metres.");
         put("--turns", "7");
+        given.trusts = true;
         let settings: Value = serde_json::from_str(&given.settings().unwrap().unwrap()).unwrap();
         assert_eq!(
             settings["permissions"]["allow"],
@@ -127,6 +134,7 @@ mod tests {
             settings["mcpServers"]["docs"]["url"],
             "https://docs.example"
         );
+        assert_eq!(settings[TRUSTS], true);
         assert_eq!(given.turns().unwrap(), Some(7));
         given.option("--mcp").unwrap().push("[]".to_owned());
         assert!(given.settings().is_err());

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::Source;
 use super::look::{self, Finding, Kind as Found};
+use super::said::standing_in;
 use super::write::{self, Note, Origin, is_name};
 use crate::model::spelling::slug;
 use crate::native::boot::taught::Entry;
@@ -87,35 +88,6 @@ pub struct Proposal {
     pub clashes: Option<String>,
     /// The person's own words, kept privately until this rule says the same.
     pub instead_of: Option<String>,
-}
-
-/// The sentences that say a standing thing: they begin with the word, or say "from now on".
-#[must_use]
-pub fn standing_in(text: &str) -> Vec<String> {
-    // A dot inside a word, as in a file's name, ends no sentence.
-    text.split_inclusive(char::is_whitespace)
-        .fold(vec![String::new()], |mut all, word| {
-            let ends = word.trim_end().ends_with(['.', '!', '?']) || word.ends_with('\n');
-            if let Some(last) = all.last_mut() {
-                last.push_str(word);
-            }
-            if ends {
-                all.push(String::new());
-            }
-            all
-        })
-        .iter()
-        .map(|s| s.trim().trim_end_matches(['.', '!', '?']))
-        .filter(|s| {
-            let lower = s.to_lowercase();
-            let start = lower.strip_prefix("please ").unwrap_or(&lower);
-            start.starts_with("always ")
-                || start.starts_with("never ")
-                || lower.contains("from now on")
-        })
-        .take(3)
-        .map(str::to_owned)
-        .collect()
 }
 
 /// Half the words of the shorter are in the other.

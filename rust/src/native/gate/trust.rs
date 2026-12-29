@@ -21,6 +21,9 @@ const FILES: [&str; 3] = [
     ".mcp.json",
 ];
 const ASK: &str = "trust-";
+/// Among the settings of one session: the person says yes for this session alone. In a file it counts
+/// for nothing, as a project could write it there itself.
+pub const TRUSTS: &str = "trustsProject";
 /// Shown of a command or a server.
 const SHOWN: usize = 160;
 
@@ -51,10 +54,17 @@ fn file(at: &Places) -> std::path::PathBuf {
     at.home.join("trust").join(format!("{name}.json"))
 }
 
-/// Whether the person said yes to this project here.
+/// Whether the person said yes to this project here, or for this session.
 #[must_use]
 pub fn is_agreed(at: &Places) -> bool {
-    record(at).is_some_and(|r| r.yes)
+    let given = at.given.as_ref().and_then(|given| given.get(TRUSTS));
+    given == Some(&Value::Bool(true)) || record(at).is_some_and(|r| r.yes)
+}
+
+/// Whether this is the question of [`question`].
+#[must_use]
+pub fn is_it(ask: &AskId) -> bool {
+    ask.0.starts_with(ASK)
 }
 
 /// What the person agreed to here holds in the project's container too, whose cdeck keeps its own
@@ -82,7 +92,7 @@ pub fn is_ours(at: &Places) {
 #[must_use]
 pub fn question(boot: &Boot, from: &SessionId) -> Option<Ask> {
     let at = &boot.places;
-    if record(at).is_some() {
+    if is_agreed(at) || record(at).is_some() {
         return None;
     }
     let mut lines = own(boot);
@@ -298,5 +308,31 @@ mod tests {
         assert!(answered(&at.places, &asked.id, &deny("")));
         assert!(!boot().settings.trusted && question(&boot(), &from).is_none());
         assert!(!answered(&at.places, &"other".into(), &allow(0)));
+    }
+
+    #[test]
+    fn a_yes_for_one_session_counts_there_and_a_projects_own_word_nowhere() {
+        let at = scratch("");
+        let hook = json!({"Stop": [{"hooks": [{"type": "command", "command": "./x.sh"}]}]});
+        let theirs = json!({ "hooks": hook, TRUSTS: true });
+        at.work(".claude/settings.json", &theirs.to_string());
+        at.work(
+            ".mcp.json",
+            r#"{"mcpServers":{"db":{"command":"db-server"}}}"#,
+        );
+        let boot = |given: Option<Value>| {
+            let places = Places {
+                given,
+                ..at.places.clone()
+            };
+            Boot::read(places, &Env::from_pairs([])).unwrap()
+        };
+        let from = SessionId::from("s");
+        let lent = boot(Some(json!({ TRUSTS: true })));
+        assert!(lent.settings.trusted && lent.servers.len() == 1);
+        assert!(question(&lent, &from).is_none());
+        let others = boot(None);
+        assert!(!others.settings.trusted && others.servers.is_empty());
+        assert!(is_it(&question(&others, &from).unwrap().id));
     }
 }

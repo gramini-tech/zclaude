@@ -182,6 +182,9 @@ async fn a_batch_loses_only_what_is_refused_and_a_change_goes_as_a_whole() {
         said.contains("words") && said.contains("Refused") && !said.contains("hidden"),
         "{said}"
     );
+    let find = json!({ "ops": [{ "find": { "pattern": "words|hidden" } }] });
+    let said = say_all(&rig.call("look", find).await.shown);
+    assert!(said.contains("words") && !said.contains("secret"), "{said}");
     let both =
         json!({ "changes": [{ "path": "a", "create": "x" }, { "path": "kept/b", "create": "x" }] });
     let done = rig.call("edit", both).await;

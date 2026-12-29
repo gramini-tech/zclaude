@@ -1,7 +1,7 @@
 //! A reply of a plan's program while it comes. It may take several messages: one that reached its
 //! limit is gone on with, and one that a safeguard flagged is answered by another model.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::{PlanProgram, failed, plain_name, refusal, text};
@@ -47,12 +47,25 @@ impl PlanProgram {
         })
     }
 
+    /// It is to stop what it does; it ends once it is dropped.
+    pub(super) fn interrupt(&self) {
+        self.program.say(&json!({
+            "type": "control_request",
+            "request_id": "stop",
+            "request": { "subtype": "interrupt" },
+        }));
+    }
+
     /// What a line of its means for the reply that is coming; how that ended, if it did.
     pub(super) fn read(
         &mut self,
         mut told: Value,
         coming: &mut Coming,
     ) -> Option<Result<Reply, NoReply>> {
+        if self.hands_over(&told) {
+            coming.alive = Instant::now();
+            return None;
+        }
         let is_ours = told.get("parent_tool_use_id").is_none_or(Value::is_null);
         match text(&told, "type") {
             "control_request" => self.asks(&told),

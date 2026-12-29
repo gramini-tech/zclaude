@@ -140,7 +140,13 @@ fn an_item_is_done_only_by_a_call_that_shows_it_and_is_newer_than_the_change() {
         false,
         &["older than the last change to src/a.rs"],
     );
-    says(&done(&cx, "i1", "green"), false, &["i1 is verified"]);
+    says(
+        &done(&cx, "i1", "green"),
+        true,
+        &["i1 is verified already."],
+    );
+    let verdict = json!({"verify": {"item": "i1", "ok": true, "shown": "it"}});
+    says(&list(&cx, &verdict), true, &["i1 is verified already."]);
     let run = json!({ "run": "cargo test dates" });
     ran(&cx, ("a", "shell", run), true, &[], "7");
     says(&done(&cx, "i2", "#9"), false, &["No command", "#7 `"]);

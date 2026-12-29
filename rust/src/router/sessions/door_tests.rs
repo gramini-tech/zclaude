@@ -10,6 +10,7 @@ use crate::model::pool::blocking;
 use crate::native::team::Brief;
 use crate::session::event::{Author, Body};
 use crate::session::list::Added;
+use crate::session::worker::Feed;
 
 #[allow(clippy::unnecessary_wraps)] // as the machine tells it
 const fn memory(total: u64, free: u64) -> Option<Memory> {
@@ -34,7 +35,7 @@ fn a_team_starts_where_there_is_memory_and_the_only_one_always() {
         (40, 2, None, false),
     ] {
         assert_eq!(
-            has_place(at_work, starting, memory),
+            has_place(at_work, starting, 2, memory),
             may,
             "{at_work} {starting} {memory:?}"
         );
@@ -103,6 +104,10 @@ struct Machine {
 impl Machine {
     /// One with memory for a single team.
     fn small() -> Self {
+        Self::with(|| memory(4, 3))
+    }
+
+    fn with(memory: fn() -> Option<Memory>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let workers = Arc::new(Workers::default());
         let theirs = Arc::clone(&workers);
@@ -119,7 +124,7 @@ impl Machine {
             }),
             Box::new(|_| {}),
         );
-        sessions.memory = || memory(4, 3);
+        sessions.memory = memory;
         Self {
             dir,
             sessions: Arc::new(sessions),
@@ -260,4 +265,29 @@ async fn one_team_too_many_waits_with_what_it_was_told_and_starts_when_there_is_
     assert!(machine.workers.has("d", SOON));
     assert!(!machine.workers.has("b", Duration::ZERO), "it was stopped");
     machine.workers.leaves("d");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_is_over_once_its_worker_says_what_it_does() {
+    let machine = Machine::with(|| memory(4096, 4096));
+    let ids: Vec<String> = (0..=at_once()).map(|n| format!("s{n}")).collect();
+    for id in &ids {
+        machine.open(id, None);
+        machine.starts(id);
+    }
+    let last = ids.last().unwrap();
+    let has_first = machine.workers.has("s0", SOON);
+    let is_early = machine.workers.has(last, Duration::from_millis(500));
+    let feed = Feed {
+        state: Some("working".into()),
+        ..Feed::default()
+    };
+    machine.sessions.feed(&"s0".into(), feed);
+    // Long before a start that says nothing counts no more.
+    let is_let_in = machine.workers.has(last, Duration::from_secs(2));
+    // Before anything can fail: the end waits for the workers.
+    for id in ids.iter().cycle().take(ids.len() * 2) {
+        machine.workers.leaves(id);
+    }
+    assert_eq!((has_first, is_early, is_let_in), (true, false, true));
 }

@@ -19,6 +19,13 @@ The program, its folder, its variables, its services and its extension are calle
 - Native searches the web on a Claude plan too: the plan's own program makes the search. Until now a search failed where no other account could make it.
 - Where Anthropic's safeguards flag a request in Native on a Claude plan, the model that Anthropic names for it goes on, as in Claude Code, and the session says so.
   Until now the turn ended there. `switchModelsOnFlag: false` in your settings keeps it so.
+- What `permissions.deny` keeps from being read is now also passed over by Native's searches, and a command that prints such a file (`cat`, `head`, `grep` and
+  others) is refused. Until now only reading it was. `--deny`, `--settings` and `--mcp` of a `cdeck run` hold for the children of that session as well.
+- `cdeck run --trust` lets the hooks, leaves, servers and notes that a project brings along work in that session. Without it, a run in a project that you have
+  not agreed to says that it goes without them; it had said nothing.
+- Say "remember that ..." in Native and it is kept at once. It had taken until ten minutes after the last word.
+- Many sessions opened together start within a second or two: half as many at a time as the machine has processors, where it had been two every five seconds.
+- A PDF reaches a Claude model on a plan whole, also where the machine has no `pdftotext`.
 - Native looks packages up in one short call (`web` with `packages`): the newest version, its licence and known faults, for npm, PyPI, crates.io, Go, Maven,
   NuGet and RubyGems. A dependency that it writes down from memory is held up with that call.
 - The checks that Native makes with a small model (of commands in `auto` mode, of claims, of a goal in words, and questions of your hooks) got no answer from GLM, from

@@ -19,7 +19,8 @@ use crate::session::journal::Journal;
 use crate::session::list::Failure;
 use crate::session::worker::{Dial, dialled};
 
-/// How often it is looked whether the next one may start.
+/// How soon it is looked whether the next one may start, and how rarely while nobody may.
+const SOON: Duration = Duration::from_millis(50);
 const AT_THE_DOOR: Duration = Duration::from_secs(1);
 /// Starts in a row that added nothing to the log before a session is given up.
 const STARTS: u32 = 3;
@@ -99,10 +100,14 @@ impl Sessions {
 
     /// Let in whoever is next, until nobody waits.
     pub(super) async fn stay_at_the_door(self: Arc<Self>) {
-        let mut is_open = true;
-        while is_open {
-            tokio::time::sleep(AT_THE_DOOR).await;
-            is_open = self.beside(Self::mind_the_door).await;
+        let mut pause = SOON;
+        loop {
+            tokio::time::sleep(pause).await;
+            pause = match self.beside(Self::mind_the_door).await {
+                None => return,
+                Some(true) => SOON,
+                Some(false) => (pause * 2).min(AT_THE_DOOR),
+            };
         }
     }
 

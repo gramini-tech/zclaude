@@ -246,12 +246,8 @@ fn two_notes_at_once_are_both_kept_and_a_private_one_leaves_the_project() {
     assert_eq!(read(&at, ".cdeck/memory/ask-ada-first.md"), "");
     assert!(at.places.memory().join("ask-ada-first.md").is_file());
     assert!(house.remember("  ", &rig).is_err());
-    assert!(
-        house
-            .heard("Fix the form, please.", &rig)
-            .unwrap()
-            .is_none()
-    );
+    let none = said::hear(&house, "Fix the form, please.", &rig).unwrap();
+    assert_eq!(none.len(), 0);
 }
 
 #[tokio::test]
@@ -318,16 +314,55 @@ fn a_file_name_does_not_end_the_sentence_that_stands() {
     let said =
         "Fix it with `a.py`. Always run python3 check.py after a change. Thanks!\nnever push; ok?";
     assert_eq!(
-        learn::standing_in(said),
+        said::standing_in(said),
         [
             "Always run python3 check.py after a change",
             "never push; ok"
         ]
     );
     assert_eq!(
-        learn::standing_in("Do it now. It always failed."),
+        said::standing_in("Do it now. It always failed."),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn a_fact_that_the_person_says_to_remember_is_kept_at_once_and_a_step_of_the_work_is_not() {
+    for (said, kept) in [
+        (
+            "For later sessions here remember: the lamp is on port 4711. Say ok.",
+            "the lamp is on port 4711",
+        ),
+        (
+            "Remember that exports run at 02:00.",
+            "exports run at 02:00",
+        ),
+        (
+            "Fix it, and remember that exports run at 02:00",
+            "exports run at 02:00",
+        ),
+        ("please remember the lamp is blue", "the lamp is blue"),
+    ] {
+        assert_eq!(said::facts_in(said), [kept], "{said}");
+    }
+    for said in [
+        "Remember to run the tests.",
+        "Do you remember that exports run at 02:00?",
+        "I remember that it was blue.",
+        "I don't remember: was it blue",
+        "It has to remember that the list is empty.",
+        "Remember when it broke.",
+        "The cache should remember the last page.",
+        "Remember:",
+    ] {
+        assert_eq!(said::facts_in(said), Vec::<String>::new(), "{said}");
+    }
+    let (at, house, _home) = project();
+    let said = "Never push. Remember that exports run nightly. Remember that you never sort.";
+    let kept = said::hear(&house, said, &rig(&[])).unwrap();
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert_ne!(read(&at, ".cdeck/memory/exports-run-nightly.md"), "");
+    assert_ne!(read(&at, ".cdeck/rules/never-push.md"), "");
 }
 
 #[tokio::test]
@@ -335,7 +370,7 @@ async fn a_long_standing_word_is_said_in_other_words_before_it_is_committed() {
     let (at, house, _home) = project();
     let said = "Always run python3 check.py after you change a file.";
     let sources = [source("s", &[owner(said), proof()])];
-    let heard = house.heard(said, &rig(&[])).unwrap().unwrap();
+    let heard = said::hear(&house, said, &rig(&[])).unwrap().remove(0);
     assert!(heard.what.starts_with("kept privately"), "{}", heard.what);
     let private = at.places.memory().join("always-run-python3-check-py.md");
     assert!(private.is_file());

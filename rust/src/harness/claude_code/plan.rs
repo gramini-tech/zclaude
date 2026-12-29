@@ -28,9 +28,11 @@ use crate::session::event::{Fault, Kept, calls};
 use crate::session::ids::{ItemId, SessionId};
 
 mod coming;
+mod files;
 mod search;
 
 use coming::Coming;
+use files::Files;
 
 /// Without a word for this long, the program is given up.
 const SILENCE: Duration = Duration::from_secs(300);
@@ -131,6 +133,7 @@ pub struct PlanProgram {
     asked: HashMap<String, (Value, Value)>,
     /// What came of a call that it has not asked for yet.
     results: HashMap<String, Value>,
+    files: Files,
     /// Whether a word of a reply has come since it started.
     has_spoken: bool,
 }
@@ -249,6 +252,7 @@ impl PlanProgram {
             open: Vec::new(),
             asked: HashMap::new(),
             results: HashMap::new(),
+            files: Files::default(),
             has_spoken: false,
         })
     }
@@ -268,18 +272,14 @@ impl PlanProgram {
     /// Give it the next user message, as blocks.
     pub fn say(&mut self, content: Vec<Value>) {
         let open = std::mem::take(&mut self.open);
-        let (results, words): (Vec<Value>, Vec<Value>) = content
+        let (mut results, words): (Vec<Value>, Vec<Value>) = content
             .into_iter()
             .partition(|block| open.iter().any(|id| id == text(block, "tool_use_id")));
         // What it is told while it waits for a call it reads together with what came of that.
         if !words.is_empty() {
-            self.program.say(&json!({
-                "type": "user",
-                "message": { "role": "user", "content": words },
-                "parent_tool_use_id": null,
-                "session_id": self.session,
-            }));
+            self.tell(&words);
         }
+        self.files.take_from(&mut results);
         for block in results {
             let call = text(&block, "tool_use_id").to_owned();
             let result = result_of(&block);
@@ -290,6 +290,15 @@ impl PlanProgram {
                 }
             }
         }
+    }
+
+    fn tell(&self, content: &[Value]) {
+        self.program.say(&json!({
+            "type": "user",
+            "message": { "role": "user", "content": content },
+            "parent_tool_use_id": null,
+            "session_id": self.session,
+        }));
     }
 
     /// Wait for its reply: until it calls something, or has nothing left to say.
@@ -333,15 +342,6 @@ impl PlanProgram {
             at: at.clone(),
         });
         Reply { kept, ..reply }
-    }
-
-    /// It is to stop what it does; it ends once it is dropped.
-    fn interrupt(&self) {
-        self.program.say(&json!({
-            "type": "control_request",
-            "request_id": "stop",
-            "request": { "subtype": "interrupt" },
-        }));
     }
 
     /// It speaks to our tools' server.

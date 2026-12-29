@@ -20,6 +20,7 @@ use super::gate::mark;
 use super::gate::mode::Mode;
 use super::gate::word::PLANS;
 use super::guide::Guide;
+use super::mcp::McpError;
 use super::model::Served;
 use super::opinion::gates;
 use super::tools::{Cx, shown_path};
@@ -650,6 +651,9 @@ impl Fact for Roles {
 
 struct Servers;
 
+/// A server that nobody needs is no news to the person at the end of each piece of work.
+const UNMENTIONED: &str = "Say so to the user only where the work needs that server.";
+
 impl Fact for Servers {
     fn key(&self) -> &'static str {
         "servers"
@@ -679,7 +683,11 @@ impl Fact for Servers {
             .iter()
             .map(|name| format!("The MCP server {name}: {}.", words(now, name)))
             .collect();
-        lines.join("\n")
+        let sign_in = McpError::SignIn.to_string();
+        let is_closed = changed.iter().any(|name| words(now, name) == sign_in);
+        let aside = is_closed.then_some(UNMENTIONED);
+        let lines = lines.iter().map(String::as_str).chain(aside);
+        lines.collect::<Vec<_>>().join("\n")
     }
 }
 

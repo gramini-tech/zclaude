@@ -20,7 +20,7 @@ while IFS= read -r line; do
   case $line in
     *'"type":"user"'*) [ $waits = 0 ] || continue;;
     *'"isError"'*) waits=$((waits - 1)); [ $waits = 0 ] || continue;;
-    *'"subtype":"interrupt"'*) exit 1;;
+    *'"subtype":"interrupt"'*) [ -f stops ] && cat stops && continue; exit 1;;
     *) continue;;
   esac
   if [ -z "$knows" ]; then
@@ -357,6 +357,45 @@ async fn a_search_on_a_plan_is_made_by_its_own_program() {
         answer.contains("It is 2.0.") && answer.contains("https://a.example"),
         "{answer}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pdf_that_a_call_read_is_the_next_message_of_a_plans_program() {
+    let read = json!({ "ops": [{ "read": { "path": "code.pdf" } }] });
+    let mut rig = rig(
+        vec![Says::Program("max")],
+        &[
+            Says::Call("look", read),
+            Says::Words("void"),
+            Says::Words("7741"),
+        ],
+    );
+    let line = |value: Value| value.to_string() + "\n";
+    let taken = json!({ "type": "user", "message": { "content": [
+        { "type": "tool_result", "tool_use_id": "toolu_1" },
+    ] } });
+    let begun = json!({ "type": "message_start", "message": { "id": "v", "model": "x" } });
+    let void = json!({ "type": "stream_event", "event": begun });
+    let dir = rig.dir.path().to_owned();
+    std::fs::write(dir.join("reply-2"), line(taken) + &line(void)).unwrap();
+    let stopped =
+        json!({ "type": "result", "is_error": true, "subtype": "error_during_execution" });
+    std::fs::write(dir.join("stops"), line(stopped)).unwrap();
+    std::fs::write(rig.work.join("code.pdf"), "%PDF-1.4 the code").unwrap();
+    say(&mut rig, "what is the code in code.pdf?").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    let replies = rig.bodies().into_iter().filter_map(|body| match body {
+        Body::Replied { parts, .. } => turn::text_of(&parts),
+        _ => None,
+    });
+    assert_eq!(replies.collect::<Vec<_>>(), ["7741"]);
+    let lines = lines(&rig, "told");
+    let result = lines.iter().find(|l| l.contains("isError")).unwrap();
+    assert!(result.contains("comes in the next message") && !result.contains("document"));
+    let told = told(&rig);
+    let newest = told.last().unwrap();
+    assert!(newest.contains("\"document\"") && newest.contains("application/pdf"));
+    assert!(newest.contains("nobody interrupted you"));
 }
 
 /// What the program puts out where the safeguards of a model flag a request in mid-reply.

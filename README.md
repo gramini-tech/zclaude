@@ -997,7 +997,7 @@ nothing else: no account, setting or login. A machine that nobody can dial, behi
 **A new team goes where there is room.** Choose a machine, or leave the choice to cdeck. The project is cloned there from
 its remote when it is missing, to the same place under the home folder, with that machine's own git sign-in; you are
 told what you have not pushed, since the team works without it. No machine is overrun: it takes one team for every 4 GB
-of memory, starts two at a time, and the rest wait in line with what you told them. Whole test suites and full builds
+of memory, starts a few at a time, and the rest wait in line with what you told them. Whole test suites and full builds
 run one at a time on a machine; name more such commands with `heavy = ["make release"]` in `.cdeck/project.toml`.
 
 **A question seldom stops the work.** Native says what it recommends. What can be undone it does at once, marked as

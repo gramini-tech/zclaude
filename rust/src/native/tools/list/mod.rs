@@ -24,6 +24,7 @@ use crate::session::list::{How, Item, List as Items, Rank, Stage};
 use crate::session::log::LogError;
 
 mod add;
+mod again;
 mod change;
 mod done;
 pub mod evidence;
@@ -140,8 +141,8 @@ async fn taken(step: Step, cx: &Cx) -> Said {
     match step {
         Step::Set(set) => change::set(*set, cx).await,
         Step::Start(item) => change::start(&item, cx).await,
-        Step::Verify(verdict) => change::verify(verdict, cx).await,
-        Step::Done(claim) => done::done(claim, cx).await,
+        Step::Verify(verdict) => again::verify(verdict, cx).await,
+        Step::Done(claim) => again::done(claim, cx).await,
         Step::Limit(minutes) => change::limit(minutes, cx),
         Step::Note(note) => change::noted(note, cx),
     }

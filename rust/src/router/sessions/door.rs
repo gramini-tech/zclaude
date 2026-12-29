@@ -23,9 +23,7 @@ use crate::session::order::{Order, Refused, What};
 const TEAM: u64 = 4 << 30;
 /// Processors one team at work is reckoned to keep busy.
 const CORES: f64 = 2.0;
-/// Teams that start at the same time: each reads its project and runs its hooks just then.
-const STARTING: usize = 2;
-/// How long a start counts as one.
+/// How long a start counts as one that says nothing of itself.
 const START: Duration = Duration::from_secs(5);
 
 /// Who waits, by the folder of the machine's sessions, the next one first. There is an entry as
@@ -50,6 +48,17 @@ struct Busy {
     starting: usize,
 }
 
+impl Busy {
+    fn leaves_place(&self, memory: Option<Memory>) -> bool {
+        has_place(self.teams.len(), self.starting, at_once(), memory)
+    }
+}
+
+/// Whether a worker that runs was started just now and has not said what it does.
+fn is_silent(began: Began, state: &str) -> bool {
+    state.is_empty() && began.is_some_and(|at| at.elapsed() < START)
+}
+
 /// How many teams at work the memory is enough for.
 fn most(memory: Memory) -> u64 {
     (memory.total / TEAM).max(1)
@@ -60,12 +69,18 @@ const fn kept_free(memory: Memory) -> u64 {
     memory.total / 10
 }
 
+/// Teams that start at the same time: each reads its project and runs its hooks just then.
+fn at_once() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    (cores / 2).max(2)
+}
+
 /// Whether one more team may start. The only one always may: waiting would not make room.
-fn has_place(at_work: usize, starting: usize, memory: Option<Memory>) -> bool {
+fn has_place(at_work: usize, starting: usize, at_once: usize, memory: Option<Memory>) -> bool {
     if at_work == 0 {
         return true;
     }
-    starting < STARTING
+    starting < at_once
         && memory.is_none_or(|memory| {
             (at_work as u64) < most(memory) && memory.free >= kept_free(memory)
         })
@@ -131,7 +146,7 @@ impl Sessions {
             .is_none_or(|next| next == id);
         let busy = self.busy_but(id);
         let may = root.as_ref().is_some_and(|root| busy.teams.contains(root))
-            || (is_next && has_place(busy.teams.len(), busy.starting, memory));
+            || (is_next && busy.leaves_place(memory));
         if may {
             if let Some(queue) = queues.get_mut(&all) {
                 queue.retain(|one| one != id);
@@ -174,9 +189,10 @@ impl Sessions {
             let starts = locked(&line.starts);
             let (running, began) = (starts.running, starts.began);
             drop(starts);
-            let is_starting = running && began.is_some_and(|at| at.elapsed() < START);
+            let state = locked(&line.told).0.clone();
+            let is_starting = running && is_silent(began, &state);
             // One that has said nothing since its start is about to.
-            let is_working = match locked(&line.told).0.as_str() {
+            let is_working = match state.as_str() {
                 "working" => true,
                 "" => running,
                 _ => false,
@@ -230,14 +246,15 @@ impl Sessions {
         (self.changed)(json!({ "kind": "session", "id": id }));
     }
 
-    /// Let in whoever is next, if there is a place. Whether anybody waited.
-    pub(super) fn mind_the_door(self: &Arc<Self>) -> bool {
+    /// Let in whoever is next, if there is a place, and say whether that is out of the way. `None`:
+    /// nobody waits.
+    pub(super) fn mind_the_door(self: &Arc<Self>) -> Option<bool> {
         let all = self.home.sessions();
         let next = {
             let mut queues = locked(&QUEUES);
             let Some(next) = queues.get(&all).and_then(VecDeque::front).cloned() else {
                 queues.remove(&all);
-                return false;
+                return None;
             };
             next
         };
@@ -251,7 +268,8 @@ impl Sessions {
         } else {
             self.ensure_worker(&next, &line);
         }
-        true
+        let queues = locked(&QUEUES);
+        Some(queues.get(&all).and_then(VecDeque::front) != Some(&next))
     }
 }
 

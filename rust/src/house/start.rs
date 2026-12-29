@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{HARNESS, House, IDLE_MS, Mind, Rig, sources};
+use super::{HARNESS, House, IDLE_MS, Mind, Rig, said, sources};
 use crate::harness::Place;
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -259,14 +259,14 @@ pub fn command(line: &str, at: &Places, env: &Env) -> Option<Result<String, Stri
     Some(answer.map_err(|fault| fault.what))
 }
 
-/// What the person says in a session: a standing word in it is remembered at once. What starts
+/// What the person says in a session: a standing word in it, or a fact to keep, is remembered at once. What starts
 /// with `/` is a command and never comes here. Blocking.
 pub fn hear(text: &str, at: &Places, env: &Env) {
-    if percent(at).is_none() || super::learn::standing_in(text).is_empty() {
+    if percent(at).is_none() || said::to_keep(text).is_empty() {
         return;
     }
     let house = House::new(at.clone(), Home::at(&at.home));
-    if let Err(fault) = house.heard(text, &Rig::here((), at, env)) {
+    if let Err(fault) = said::hear(&house, text, &Rig::here((), at, env)) {
         tracing::warn!(why = fault.what, "a standing word was not remembered");
     }
 }

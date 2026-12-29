@@ -121,6 +121,8 @@ const RUN: &str = r#"Give a prompt to a session of its own
       --allow <rule>, --deny <rule>
                                 what it may do without asking, or not at all, written as in
                                   `permissions` of a settings file: "Bash(git *)"; may be given again
+      --trust                   let the hooks, leaves, servers and notes that the project brings
+                                  along work in this session; without it they wait for your yes
       --settings <file or JSON> settings for this session alone, over those of your files
       --mcp <file or JSON>      servers of tools for this session: { "mcpServers": { ... } }
       --turns N                 how many replies it may take; the last one is for its answer

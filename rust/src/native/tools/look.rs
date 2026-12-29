@@ -208,13 +208,13 @@ pub fn is_as_small(tier: &str) -> bool {
 
 /// A walk that leaves out what git ignores and git's own folder, but not other hidden files.
 fn walk(root: &Path, glob: Option<&str>, cx: &Cx) -> Result<WalkBuilder, String> {
-    let mut walk = WalkBuilder::new(root);
-    let (laws, base, at) = (cx.gate.laws(), root.to_owned(), act::real(root));
+    let (mut walk, base, at) = (WalkBuilder::new(root), root.to_owned(), act::real(root));
+    let is_hidden = cx.gate.laws().hidden(&at);
     walk.hidden(false)
         .require_git(false)
         .filter_entry(move |entry| {
             let within = entry.path().strip_prefix(&base).unwrap_or(entry.path());
-            entry.file_name() != ".git" && !laws.fence.hides(&at.join(within))
+            entry.file_name() != ".git" && !is_hidden(&at.join(within))
         });
     if let Some(glob) = glob {
         let mut only = OverrideBuilder::new(root);

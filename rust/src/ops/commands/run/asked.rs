@@ -93,6 +93,7 @@ impl Asked {
             "--json" => Some(&mut self.json),
             "--continue" => Some(&mut self.goes_on),
             "--result" => Some(&mut self.result),
+            "--trust" => Some(&mut self.given.trusts),
             _ => None,
         }
     }

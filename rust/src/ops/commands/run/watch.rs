@@ -7,11 +7,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 use crate::model::cli;
+use crate::native::gate::trust;
 use crate::session::ask::{Ask, Stops};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Part, RunEnd, TurnEnd};
 use crate::session::ids::{AskId, ItemId};
 use crate::session::reading::{Glance, Reading as _};
+
+/// Said once where the project has something that waits for a yes.
+const UNTRUSTED: &str = "The hooks, leaves, servers and notes that this project brings along do not work here: nobody has said yes to them. `--trust` says yes for this session, `cdeck open` for good.";
 
 /// What goes to standard output meanwhile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +133,7 @@ impl Watch {
     }
 
     fn asked(&mut self, ask: Ask) {
+        tell_untrusted(&ask);
         match ask.stops {
             Stops::Nothing => {}
             Stops::Item(_) => self.open.push((ask.id, ask.title)),
@@ -151,6 +156,12 @@ impl Watch {
                 cli::info(&step(&call.name, &call.input));
             }
         }
+    }
+}
+
+fn tell_untrusted(ask: &Ask) {
+    if trust::is_it(&ask.id) {
+        cli::warn(UNTRUSTED);
     }
 }
 

@@ -6,6 +6,7 @@
 pub mod learn;
 pub mod look;
 mod run;
+pub mod said;
 pub mod sort;
 pub mod start;
 pub mod write;
@@ -441,7 +442,7 @@ impl House {
             let touched = write::to_memory(&memory, &note, why, &piles).map_err(fault)?;
             (kept_privately(why, &note), touched)
         } else {
-            let is_rule = !learn::standing_in(text).is_empty();
+            let is_rule = !said::standing_in(text).is_empty();
             trust::is_ours(&self.places);
             let seat = self.seat();
             let folder = seat.folder().join(if is_rule { "rules" } else { "memory" });
@@ -491,15 +492,6 @@ impl House {
              its line in the index and stays on disk; `house` lists it.",
             pile.notes.len()
         ))
-    }
-
-    /// A message of the person's: its standing sentences are remembered at once.
-    pub fn heard<M: Mind>(&self, text: &str, rig: &Rig<M>) -> Result<Option<Change>, Fault> {
-        let standing = learn::standing_in(text).join(". ");
-        if standing.is_empty() {
-            return Ok(None);
-        }
-        self.remember(&standing, rig).map(Some)
     }
 
     fn log_events(&self) -> Result<Vec<Event>, Fault> {

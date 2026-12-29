@@ -476,10 +476,10 @@ src/house/look.rs names: cognitive = 21.0
 src/house/look.rs told: cyclomatic = 16.0
 src/house/look.rs told: halstead.effort = 78720.0
 src/house/mod.rs ARCHITECTURE layer house ↛ router via crate::router::ledger: layer import rule
-src/house/mod.rs House: nom = 25.0
-src/house/mod.rs House: wmc = 60.0
+src/house/mod.rs House: nom = 24.0
+src/house/mod.rs House: wmc = 58.0
 src/house/mod.rs House::remember: abc = 47.0
-src/house/mod.rs House::remember: halstead.effort = 69503.5
+src/house/mod.rs House::remember: halstead.effort = 68873.5
 src/house/mod.rs House::undo: abc = 46.5
 src/house/mod.rs House::undo: cognitive = 17.0
 src/house/mod.rs House::undo: halstead.effort = 112807.5
@@ -783,7 +783,6 @@ src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::fire
 src/native/gate/mode.rs REPEATED_MATCH Self
 src/native/gate/mode.rs REPEATED_MATCH Self
 src/native/gate/mode.rs VIOLATION logic + calls  in Mode::at_start
-src/native/gate/rules.rs Rule: wmc = 43.0
 src/native/gate/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/heavy.rs turn: nexits = 6.0
 src/native/house.rs ARCHITECTURE layer native ↛ house via crate::house: layer import rule
@@ -1246,8 +1245,8 @@ src/router/server.rs state_of: abc = 42.1
 src/router/server.rs state_of: halstead.effort = 88245.1
 src/router/sessions/door.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Facts: layer import rule
 src/router/sessions/door.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
-src/router/sessions/door.rs Sessions: wmc = 46.0
-src/router/sessions/door.rs Sessions::ensure_worker: halstead.effort = 57137.2
+src/router/sessions/door.rs Sessions: wmc = 45.0
+src/router/sessions/door.rs Sessions::ensure_worker: halstead.effort = 55465.2
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::busy_but
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::ensure_worker
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door

@@ -78,6 +78,11 @@ const SEARCHES: [&str; 4] = ["egrep", "fgrep", "grep", "rg"];
 const FILTERS: [&str; 4] = ["awk", "column", "sed", "uniq"];
 /// What only reads, and whose end is the whole of what it says.
 const JUDGES: [&str; 5] = ["[", "cmp", "diff", "false", "test"];
+/// What puts out what is in the files it is given.
+const SHOWS: [&str; 20] = [
+    "awk", "base64", "bat", "cat", "cut", "diff", "head", "jq", "less", "more", "nl", "od", "sed",
+    "sort", "strings", "tac", "tail", "uniq", "xxd", "hexdump",
+];
 /// The end of a program that wrote to one that had read enough, as `head` has.
 const CLOSED: i32 = 141;
 
@@ -242,6 +247,47 @@ fn scan(command: &str) -> (Vec<Vec<String>>, bool) {
 fn is_nowhere(rest: &str) -> bool {
     rest.strip_prefix("/dev/null")
         .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || "/._-".contains(c)))
+}
+
+/// The arguments of a single command that may be files whose text it puts out.
+#[must_use]
+pub fn shown_by(part: &str) -> Vec<String> {
+    let mut words = words(part);
+    if words.is_empty() {
+        return words;
+    }
+    let program = words.remove(0);
+    let program = program.rsplit('/').next().unwrap_or_default();
+    let searches = SEARCHES.contains(&program);
+    if !searches && !SHOWS.contains(&program) {
+        return vec![];
+    }
+    words.retain(|word| !word.starts_with('-'));
+    // The first is what it looks for.
+    words.split_off(usize::from(searches).min(words.len()))
+}
+
+/// The words of a line as a shell splits it: what is in quotes is one.
+#[must_use]
+pub fn words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            (None | Some('"'), '\\') => word.get_or_insert_default().extend(chars.next()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
 }
 
 /// Whether a command can be known to change nothing.

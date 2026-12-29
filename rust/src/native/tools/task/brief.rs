@@ -16,7 +16,7 @@ use crate::session::event::Event;
 use crate::session::handoff::{last_within, numbered, said_until};
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::list::{Added, How, List, Rank};
-use crate::session::options::{EFFORT, FOLDERS, MODE, TURNS, folders_in};
+use crate::session::options::{EFFORT, FOLDERS, MODE, SETTINGS, TURNS, folders_in};
 use crate::session::reading::live;
 
 /// How much of the person's words goes along with a child's brief, in bytes.
@@ -60,8 +60,18 @@ fn set_to(item: &Added, role: &Taken, cx: &Cx) -> Map<String, Value> {
     let turns = role.turns.map(|turns| (TURNS.to_owned(), json!(turns)));
     let folders = folders_in(&cx.gate.laws().places.added);
     let folders = folders.map(|folders| (FOLDERS.to_owned(), folders));
+    let settings = lent(cx.gate.laws().places.given.as_ref());
+    let settings = settings.map(|settings| (SETTINGS.to_owned(), json!(settings)));
     let set = [mode].into_iter().chain(effort);
-    set.chain(turns).chain(folders).collect()
+    set.chain(turns).chain(folders).chain(settings).collect()
+}
+
+/// Of the settings that the person gave this session, those that hold for its children too: what it may
+/// do and with what, but not who it is.
+fn lent(given: Option<&Value>) -> Option<String> {
+    let mut given = given?.as_object()?.clone();
+    given.retain(|key, _| !["agent", "appendSystemPrompt"].contains(&key.as_str()));
+    (!given.is_empty()).then(|| Value::Object(given).to_string())
 }
 
 /// Whether something else is so urgent that nothing is started, or product is still to settle what is
@@ -227,6 +237,16 @@ fn emergency(cx: &Cx) -> Option<ItemId> {
 mod tests {
     use super::*;
     use crate::model::effort::Effort;
+
+    #[test]
+    fn a_child_is_held_to_what_the_person_gave_the_session_that_starts_it() {
+        let given = json!({ "permissions": { "deny": ["Read(a)"] }, "agent": "x",
+            "appendSystemPrompt": "Be brief.", "trustsProject": true });
+        let theirs: Value = serde_json::from_str(&lent(Some(&given)).unwrap()).unwrap();
+        let held = json!({ "permissions": { "deny": ["Read(a)"] }, "trustsProject": true });
+        assert_eq!(theirs, held);
+        assert_eq!(lent(Some(&json!({ "agent": "x" }))), None);
+    }
 
     #[test]
     fn a_child_thinks_as_hard_as_its_kind_wants_unless_its_lead_says_how_hard() {

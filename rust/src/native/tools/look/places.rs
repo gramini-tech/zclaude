@@ -83,7 +83,7 @@ impl Quoted {
     /// The lines of a file that a call may read; what is behind the fence is as good as not there.
     fn of(path: PathBuf, cx: &Cx) -> Option<Self> {
         let at = real(&path);
-        if cx.gate.laws().fence.hides(&at) {
+        if cx.gate.laws().hidden(&at)(&at) {
             return None;
         }
         let meta = std::fs::metadata(&at).ok()?;

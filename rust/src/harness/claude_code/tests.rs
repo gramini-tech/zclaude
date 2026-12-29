@@ -269,8 +269,11 @@ async fn what_is_set_goes_to_the_program_that_runs_and_to_every_later_one() {
             if key == "set.mode" && text == "mode was not set: not here")
         })
     };
-    until(&journal, refused).await;
-    let told = std::fs::read_to_string(world.dir.path().join("set")).unwrap();
+    let set = world.dir.path().join("set");
+    let told = || std::fs::read_to_string(&set).unwrap_or_default();
+    // The no may come before the program has written down what it was told after that.
+    until(&journal, |j| refused(j) && told().lines().count() == 3).await;
+    let told = told();
     for part in [
         r#""subtype":"set_model","model":"fable""#,
         r#""subtype":"apply_flag_settings","settings":{"effortLevel":"max"}"#,
