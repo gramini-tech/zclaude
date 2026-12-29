@@ -102,6 +102,35 @@ impl UsageCache {
         store::write_json_atomic(path, &self.to_value(), 0o600)
     }
 
+    /// The machine's readings, as they hold at `now_ms`.
+    #[must_use]
+    pub fn now(home: &Home, now_ms: f64) -> Self {
+        Self::read(&home.usage()).held_at(now_ms)
+    }
+
+    /// The readings as they hold at `now_ms`. A window that has reset since it was read is empty and
+    /// not running: an account with its week used up is not asked again before that week ends, so
+    /// its last five-hour figure outlives the five hours by days.
+    #[must_use]
+    fn held_at(mut self, now_ms: f64) -> Self {
+        for entry in self.accounts.values_mut().filter_map(Value::as_object_mut) {
+            for name in ["fiveHour", "weekly"] {
+                if let Some(window) = entry.get_mut(name) {
+                    empty_if_reset(window, now_ms);
+                }
+            }
+            for scoped in entry
+                .get_mut("scoped")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                empty_if_reset(scoped, now_ms);
+            }
+        }
+        self
+    }
+
     /// The window an entry holds (`fiveHour` or `weekly`), if any.
     #[must_use]
     pub fn window(&self, key: &str, which: &str) -> Option<Window> {
@@ -116,6 +145,21 @@ impl UsageCache {
     #[must_use]
     pub fn state(&self, key: &str) -> Option<&str> {
         self.accounts.get(key)?.get("state").and_then(Value::as_str)
+    }
+}
+
+/// Empties a window whose reset has passed: nothing used, no reset ahead, and neither the
+/// provider's word for it nor its warning, which spoke of the window that ended.
+fn empty_if_reset(window: &mut Value, now_ms: f64) {
+    let resets = window.get("resetsAt").and_then(Value::as_f64);
+    if resets.is_none_or(|at| at > now_ms) {
+        return;
+    }
+    if let Some(window) = window.as_object_mut() {
+        window.insert("pct".into(), 0.into());
+        window.insert("resetsAt".into(), Value::Null);
+        window.remove("status");
+        window.remove("severity");
     }
 }
 
@@ -282,6 +326,39 @@ mod tests {
             std::fs::write(home.usage(), text).unwrap();
         }
         (dir, home)
+    }
+
+    /// An account whose week is used up is not read again before the week ends, so its five-hour
+    /// window ends long before the next reading.
+    #[test]
+    fn a_window_that_has_reset_since_it_was_read_is_empty_and_the_others_stay() {
+        let mut cache = UsageCache::default();
+        let running = json!({"pct": 100, "resetsAt": 9_000, "status": "rejected"});
+        cache.accounts.insert(
+            "zai:work".into(),
+            json!({
+                "state": "ok", "fetchedAt": 1_000, "weekly": running,
+                "fiveHour": {"pct": 51, "resetsAt": 5_000, "status": "rejected"},
+                "scoped": [
+                    {"name": "Opus", "pct": 80, "resetsAt": 5_000, "severity": "critical"},
+                    {"name": "Fable", "pct": 30, "resetsAt": null},
+                ],
+            }),
+        );
+        let before = cache.clone().held_at(4_999.0);
+        assert_eq!(before.accounts, cache.accounts, "nothing has reset yet");
+        let after = cache.held_at(5_000.0);
+        assert_eq!(
+            after.accounts["zai:work"],
+            json!({
+                "state": "ok", "fetchedAt": 1_000, "weekly": running,
+                "fiveHour": {"pct": 0, "resetsAt": null},
+                "scoped": [
+                    {"name": "Opus", "pct": 0, "resetsAt": null},
+                    {"name": "Fable", "pct": 30, "resetsAt": null},
+                ],
+            })
+        );
     }
 
     #[test]

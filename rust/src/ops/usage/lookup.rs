@@ -335,7 +335,7 @@ fn claim_lookups(
     let Ok(_lock) = Lock::acquire(&home.usage_lock(), Policy::USAGE) else {
         return refuse("another cdeck holds the usage cache");
     };
-    let mut cache = UsageCache::read(&home.usage());
+    let mut cache = UsageCache::now(home, now);
     let mut changed = false;
     let mut verdicts = Vec::new();
     for (key, endpoint) in wanted {
@@ -364,7 +364,7 @@ fn claim_lookups(
 /// Merge settled results into the cache and write it once, under the lock
 /// (every caller does read-modify-write on one shared file). A write that
 /// cannot take the lock is skipped: a cache not written costs a re-fetch.
-fn persist(home: &Home, settled: &[Settled], now: f64) {
+fn persist(home: &Home, settled: &[&Settled], now: f64) {
     if settled.is_empty() {
         return;
     }
@@ -482,6 +482,18 @@ fn usage_for(
     (with_account(settled.returned.clone()), Some(settled))
 }
 
+/// The records of each account under its key, in the order the accounts first appear.
+fn by_account<'a>(keyed: &[(String, &'a Record)]) -> Vec<(String, Vec<&'a Record>)> {
+    let mut accounts: Vec<(String, Vec<&Record>)> = Vec::new();
+    for (key, record) in keyed {
+        match accounts.iter_mut().find(|(k, _)| k == key) {
+            Some((_, names)) => names.push(record),
+            None => accounts.push((key.clone(), vec![record])),
+        }
+    }
+    accounts
+}
+
 /// Usage for several records at once: `(name, reading)` in the records' order.
 /// Two names on one account (the default login and a profile) are one quota,
 /// so one lookup answers both.
@@ -493,15 +505,9 @@ pub fn for_all(
     now: f64,
     force: bool,
 ) -> Vec<(String, Value)> {
-    let cache = UsageCache::read(&home.usage());
+    let cache = UsageCache::now(home, now);
     let keyed: Vec<(String, &Record)> = records.iter().map(|r| (r.key(), r)).collect();
-    let mut unique: Vec<(String, Vec<&Record>)> = Vec::new();
-    for (key, record) in &keyed {
-        match unique.iter_mut().find(|(k, _)| k == key) {
-            Some((_, names)) => names.push(record),
-            None => unique.push((key.clone(), vec![record])),
-        }
-    }
+    let unique = by_account(&keyed);
     // Every account that is not fresh in the cache is claimed at once, under one take of the lock.
     let due: Vec<(String, &'static str)> = unique
         .iter()
@@ -532,32 +538,20 @@ pub fn for_all(
     });
     // One write for the whole fan-out: one write per profile let whoever finished
     // last quietly revert what the others had recorded in between.
-    let settled: Vec<Settled> = outcomes
-        .iter()
-        .filter_map(|(_, s)| s.as_ref())
-        .map(clone_settled)
-        .collect();
+    let settled: Vec<&Settled> = outcomes.iter().filter_map(|(_, s)| s.as_ref()).collect();
     persist(home, &settled, now);
     keyed
         .iter()
         .map(|(key, record)| {
-            let at = unique.iter().position(|(k, _)| k == key);
-            let entry = at
-                .and_then(|i| outcomes.get(i))
-                .map(|(e, _)| e.clone())
+            let entry = unique
+                .iter()
+                .zip(&outcomes)
+                .find(|((k, _), _)| k == key)
+                .map(|(_, (entry, _))| entry.clone())
                 .unwrap_or_default();
             (record.name.clone(), Value::Object(entry))
         })
         .collect()
-}
-
-fn clone_settled(s: &Settled) -> Settled {
-    Settled {
-        key: s.key.clone(),
-        entry: s.entry.clone(),
-        backoff_until: s.backoff_until,
-        returned: s.returned.clone(),
-    }
 }
 
 #[cfg(test)]

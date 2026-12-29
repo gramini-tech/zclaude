@@ -1031,11 +1031,9 @@ src/ops/table.rs REPEATED_MATCH (unknown)
 src/ops/table.rs lay_row: halstead.effort = 60881.1
 src/ops/table.rs lay_row: nargs = 6.0
 src/ops/table.rs layout: halstead.effort = 61765.1
-src/ops/usage/lookup.rs SRP_MODULE lines = 473.0
-src/ops/usage/lookup.rs VIOLATION logic + calls  in claim_lookups
-src/ops/usage/lookup.rs VIOLATION logic + calls  in for_all
+src/ops/usage/lookup.rs SRP_MODULE lines = 466.0
 src/ops/usage/lookup.rs VIOLATION logic + calls  in persist
-src/ops/usage/lookup.rs for_all: halstead.effort = 131619.8
+src/ops/usage/lookup.rs for_all: halstead.effort = 82984.5
 src/ops/usage/lookup.rs usage_for: nargs = 7.0
 src/ops/usage/tests.rs DUPLICATE similar  in a_signed_out_slot_says_so_and_one_without_a_file_is_unauthorized
 src/ops/usage/tests.rs DUPLICATE similar  in an_expired_token_is_reported_not_refreshed
@@ -1274,8 +1272,8 @@ src/router/machine.rs Machine: nom = 38.0
 src/router/machine.rs Machine: nom = 76.0
 src/router/machine.rs Machine: wmc = 102.0
 src/router/machine.rs Machine: wmc = 52.0
-src/router/machine.rs Machine::accounts: abc = 67.4
-src/router/machine.rs Machine::accounts: halstead.effort = 187271.8
+src/router/machine.rs Machine::accounts: abc = 66.4
+src/router/machine.rs Machine::accounts: halstead.effort = 186994.3
 src/router/machine.rs Machine::other_account: halstead.effort = 54903.9
 src/router/machine.rs Machine::other_account: nargs = 6.0
 src/router/machine.rs Machine::read_token: nexits = 6.0

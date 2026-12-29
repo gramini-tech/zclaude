@@ -21,6 +21,8 @@ The program, its folder, its variables, its services and its extension are calle
   places; code shows their lines with the imports and 15 lines around. In a trial on 24 public tasks it named 78% of the places that the
   published solution changes, for 1.6 cents and in 42 seconds each. What it misses, Native still has to search for.
 - A wake whose turn only looked is asked once for a command that can look in its place, at the same interval and without a model.
+- A usage window that has reset since it was last read shows as empty in the terminal, the console and VS Code. An account whose week is used up
+  is not asked again before the week ends, and went on showing the last five-hour figure of days ago. The ranking had this right.
 - A window that you set for a model in `modelSettings` holds for that model and its dated ids only. That of `claude-opus-5` was taken for
   every later version too, and stood above the window that a project asked for.
 - The check of a final message's claims is asked of a model only where something in the turn was not shown by a command.

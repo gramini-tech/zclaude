@@ -71,7 +71,7 @@ pub fn inventory(
     security: &impl Security,
     now: Now,
 ) -> Vec<Account> {
-    let usage = UsageCache::read(&home.usage());
+    let usage = UsageCache::now(home, crate::model::time::js(now.ms));
     let renew = crate::model::renew_state::RenewState::read(home);
     let sessions = crate::model::sessions::read_sessions(home);
     let pace = crate::router::pace::Pace::load(&crate::router::pace::file(home));

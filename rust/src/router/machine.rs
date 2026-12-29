@@ -529,9 +529,9 @@ impl Machine {
     /// from its store, any other account from the readings usage.json holds for it.
     #[must_use]
     pub fn accounts(&self) -> Vec<AccountState> {
-        let usage = UsageCache::read(&self.home.usage());
-        let renew = crate::model::renew_state::RenewState::read(&self.home);
         let now = crate::model::time::now_js();
+        let usage = UsageCache::now(&self.home, now);
+        let renew = crate::model::renew_state::RenewState::read(&self.home);
         let sessions = crate::model::sessions::read_sessions(&self.home);
         let settings = crate::model::roles::Settings::read(&crate::model::roles::file(&self.home));
         let mut out = Vec::new();
