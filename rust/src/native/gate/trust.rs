@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::native::boot::Boot;
 use crate::native::boot::Places;
 use crate::native::boot::settings::json_file;
+use crate::native::code;
 use crate::session::ask::{Ask, Grant, Scope, Stops, Want};
 use crate::session::block::Block;
 use crate::session::ids::{AskId, SessionId};
@@ -84,22 +85,7 @@ pub fn question(boot: &Boot, from: &SessionId) -> Option<Ask> {
     if record(at).is_some() {
         return None;
     }
-    let mut lines = Vec::new();
-    if !boot.settings.trusted {
-        for layer in boot
-            .settings
-            .layers
-            .iter()
-            .filter(|l| !l.level.is_persons())
-        {
-            lines.extend(brought(&layer.value));
-        }
-        for folder in ["rules", "memory"] {
-            if at.root.join(".cdeck").join(folder).is_dir() {
-                lines.push(format!("notes for the model in .cdeck/{folder}"));
-            }
-        }
-    }
+    let mut lines = own(boot);
     let servers = json_file(&at.root.join(".mcp.json")).ok().flatten();
     for name in &boot.waiting {
         let of = servers
@@ -145,6 +131,33 @@ pub fn question(boot: &Boot, from: &SessionId) -> Option<Ask> {
         stops: Stops::Nothing,
         until_ms: None,
     })
+}
+
+/// What the project has beside servers that would work once it is trusted, a line each.
+fn own(boot: &Boot) -> Vec<String> {
+    let (at, mut lines) = (&boot.places, Vec::new());
+    if boot.settings.trusted {
+        return lines;
+    }
+    for layer in boot
+        .settings
+        .layers
+        .iter()
+        .filter(|l| !l.level.is_persons())
+    {
+        lines.extend(brought(&layer.value));
+    }
+    for folder in ["rules", "memory"] {
+        if at.root.join(".cdeck").join(folder).is_dir() {
+            lines.push(format!("notes for the model in .cdeck/{folder}"));
+        }
+    }
+    for program in code::wanted(&boot.plugins, &at.root) {
+        lines.push(format!(
+                "the language server {program} of a plugin, which reads it and may run what its files name"
+            ));
+    }
+    lines
 }
 
 /// What a settings file would do, a line each.
@@ -230,7 +243,28 @@ mod tests {
     use super::*;
     use crate::model::env::Env;
     use crate::native::boot::testkit::scratch;
+    use crate::native::plugins::in_folder;
     use crate::session::ask::{allow, deny};
+
+    #[test]
+    fn a_language_server_is_a_reason_to_ask_where_the_project_has_its_language() {
+        let at = scratch("");
+        let mut boot = Boot::read(at.places.clone(), &Env::from_pairs([])).unwrap();
+        let plugin = at.places.home.join("p");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let entry =
+            json!({ "gopls": { "command": "gopls", "extensionToLanguage": { ".go": "go" } } });
+        std::fs::write(plugin.join(".lsp.json"), entry.to_string()).unwrap();
+        boot.plugins = vec![in_folder("p", plugin.clone(), plugin)];
+        let from = SessionId::from("s");
+        assert!(question(&boot, &from).is_none());
+        at.work("a.go", "package a");
+        let asked = question(&boot, &from).unwrap();
+        let why = crate::session::block::say_all(&asked.why);
+        assert!(why.contains("the language server gopls"), "{why}");
+        assert!(answered(&at.places, &asked.id, &allow(0)));
+        assert!(question(&boot, &from).is_none() && at.places.is_trusted());
+    }
 
     #[test]
     fn a_yes_is_for_what_was_seen_and_a_no_is_not_asked_twice() {

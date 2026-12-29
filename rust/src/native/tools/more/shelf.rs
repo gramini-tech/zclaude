@@ -1,6 +1,6 @@
 //! Everything a session can reach through `more`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use super::search::{Known, names};
@@ -36,7 +36,7 @@ impl<T> Held<T> {
 #[derive(Default)]
 pub struct Shelf {
     /// Servers used for the first time, whose own words are to be passed on.
-    pub met: Mutex<Vec<String>>,
+    pub met: Mutex<BTreeSet<String>>,
     pub skills: Held<Vec<Skill>>,
     /// What a child can be.
     pub roles: Held<Vec<Role>>,

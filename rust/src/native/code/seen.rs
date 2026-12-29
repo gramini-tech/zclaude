@@ -11,6 +11,7 @@ use url::Url;
 
 /// In a larger project a server knows as much as it finds out itself.
 const FILES: usize = 50_000;
+const FIRST: usize = 10_000;
 
 /// When a file changed last, and how long it is.
 pub type Stamp = (Option<SystemTime>, u64);
@@ -41,6 +42,15 @@ pub fn look(root: &Path, endings: &[String]) -> Seen {
         .take(FILES)
         .filter_map(|path| Some((path.clone(), stamp(&path)?)))
         .collect()
+}
+
+/// Whether there is such a file among the first of `root`: a folder may hold a whole machine.
+/// Blocking.
+#[must_use]
+pub fn has(root: &Path, endings: &[String]) -> bool {
+    let all = WalkBuilder::new(root).require_git(false).build().flatten();
+    all.take(FIRST)
+        .any(|entry| ending(entry.path()).is_some_and(|its| endings.contains(&its)))
 }
 
 /// What is to be told, as the protocol has it: 1 is new, 2 is changed, 3 is gone.

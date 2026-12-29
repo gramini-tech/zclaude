@@ -575,7 +575,7 @@ where it is missing, `/plugin` says so. With one, Native tells the model two thi
 
 Nobody waits for a server: a search gives it 300 ms and an edit 2.5 seconds, and one that starts, still reads the project or takes longer is passed over. The daemon runs one server
 for each project and language, for all sessions of the machine, and ends it after ten minutes without a question. In a large Rust project one took
-1.6 GB. It starts only in a project that you trust, and inside the fence that commands have. rust-analyzer runs without build scripts, macros of other crates and `cargo check`, so
+1.6 GB. It starts only in a project that you trust (the first session there asks, if you have not said so in Claude Code), and inside the fence that commands have. rust-analyzer runs without build scripts, macros of other crates and `cargo check`, so
 that it does not hold up the commands of a session; `initializationOptions` in the plugin's entry changes that.
 
 ### PDFs and notebooks

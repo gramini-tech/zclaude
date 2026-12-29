@@ -36,6 +36,15 @@ pub use seen::ending;
 use start::Project;
 use talk::locked;
 
+/// The programs that would read the project at `root`, of those that `plugins` name: they start once
+/// the person trusts it. Blocking.
+#[must_use]
+pub fn wanted(plugins: &[Arc<Plugin>], root: &Path) -> Vec<String> {
+    let all = known::of(plugins.iter().map(|plugin| &**plugin)).into_iter();
+    let here = all.filter(|known| seen::has(root, &known.endings()));
+    here.map(|known| known.command).collect()
+}
+
 /// So long a look waits for names, and an edit for errors. Whoever asks for them over the daemon adds
 /// what the way there takes.
 pub const NAMES: Duration = Duration::from_millis(300);

@@ -82,34 +82,33 @@ impl Asker {
     ) -> Result<Reply, NoReply> {
         let (item, id, nobody) = (ItemId::fresh(), RequestId::fresh(), Live::default());
         let model = self.model.clone().for_a(why);
-        let asked = model.ask(body.to_string(), &item, &id, &nobody, cancel);
-        let plan = match asked.await {
-            Err(NoReply::Program(plan)) => plan,
-            told => return told,
-        };
+        let asked = model.ask(streamed(body), &item, &id, &nobody, cancel);
+        match asked.await {
+            Err(NoReply::Program(plan)) => {
+                let mut program = self.start(self.wanted(plan, why, body)).await?;
+                program.say(said_in(body));
+                program.reply(&item, &nobody, cancel).await
+            }
+            told => told,
+        }
+    }
+
+    /// The program of `plan` for the question in `body`.
+    fn wanted(&self, plan: String, why: &str, body: &Value) -> Wanted {
         let part = |name: &str| body.get(name).map(Value::to_string).unwrap_or_default();
         let word = |at: &str| body.pointer(at).and_then(Value::as_str).map(str::to_owned);
-        let mut program = self
-            .start(Wanted {
-                plan,
-                wish: Wish {
-                    tier: word("/model").unwrap_or_default(),
-                    effort: word("/output_config/effort"),
-                },
-                system: part("system"),
-                tools: part("tools"),
-                from: None,
-                why: Some(why.to_owned()),
-                agent: self.model.agent().cloned(),
-            })
-            .await?;
-        let said = body.pointer("/messages/0/content").cloned();
-        program.say(match said {
-            Some(Value::Array(blocks)) => blocks,
-            Some(Value::String(text)) => vec![json!({ "type": "text", "text": text })],
-            _ => vec![],
-        });
-        program.reply(&item, &nobody, cancel).await
+        Wanted {
+            plan,
+            wish: Wish {
+                tier: word("/model").unwrap_or_default(),
+                effort: word("/output_config/effort"),
+            },
+            system: part("system"),
+            tools: part("tools"),
+            from: None,
+            why: Some(why.to_owned()),
+            agent: self.model.agent().cloned(),
+        }
     }
 
     async fn start(&self, wanted: Wanted) -> Result<PlanProgram, NoReply> {
@@ -124,6 +123,24 @@ impl Asker {
         PlanProgram::start(reach, wanted)
             .await
             .map_err(NoReply::Failed)
+    }
+}
+
+/// The request as one whose reply comes in parts: one in one piece is read as one that broke off.
+fn streamed(body: &Value) -> String {
+    let mut body = body.clone();
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert("stream".to_owned(), json!(true));
+    }
+    body.to_string()
+}
+
+/// What the one message of a question says.
+fn said_in(body: &Value) -> Vec<Value> {
+    match body.pointer("/messages/0/content") {
+        Some(Value::Array(blocks)) => blocks.clone(),
+        Some(Value::String(text)) => vec![json!({ "type": "text", "text": text })],
+        _ => vec![],
     }
 }
 

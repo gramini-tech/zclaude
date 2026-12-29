@@ -766,7 +766,6 @@ src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::pl
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::Wanted: layer import rule
 src/native/drive.rs Drive::ask: cognitive = 16.0
 src/native/drive.rs Drive::ask: halstead.effort = 75895.3
-src/native/drive.rs VIOLATION logic + calls  in Asker::once
 src/native/drive.rs content: abc = 42.8
 src/native/drive.rs content: cognitive = 17.0
 src/native/drive.rs content: cyclomatic = 16.0
@@ -792,7 +791,6 @@ src/native/gate/mode.rs REPEATED_MATCH Self
 src/native/gate/mode.rs VIOLATION logic + calls  in Mode::at_start
 src/native/gate/rules.rs Rule: wmc = 43.0
 src/native/gate/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
-src/native/gate/trust.rs question: halstead.effort = 59080.8
 src/native/heavy.rs turn: nexits = 6.0
 src/native/house.rs ARCHITECTURE layer native ↛ house via crate::house: layer import rule
 src/native/keep.rs VIOLATION logic + calls  in keep

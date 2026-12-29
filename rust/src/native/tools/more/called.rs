@@ -33,7 +33,7 @@ async fn called(slot: &Arc<Slot>, tool: &str, input: &Value, cx: &Cx) -> Done {
     let said = slot
         .call(tool, input.unwrap_or(&none), &cx.cancel, &person)
         .await;
-    locked(&cx.more.met).push(name.clone());
+    locked(&cx.more.met).insert(name.clone());
     match said {
         Ok(result) => cx.blocking(move |cx| shown(&result, cx)).await,
         Err(error) => failed(tool, slot, error),

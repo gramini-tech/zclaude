@@ -62,6 +62,9 @@ async fn a_new_server_is_learned_once_and_used_when_wanted() {
     assert_ne!(how, RunEnd::Ok);
     let again = run(json!({"use": "fake.echo", "input": {"a": 1}})).await;
     assert!(echoed(again), "it is started again");
+    // Three calls, and what the server says of itself is passed on once.
+    let met = cx.more.met();
+    assert_eq!(met.len(), 1, "{met:?}");
     let (_, skill) = run(json!({"skill": "plan"})).await;
     assert!(skill.ends_with("Think first."), "{skill}");
     // The next session knows what it offers without starting it.

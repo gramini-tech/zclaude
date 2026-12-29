@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::session::ask::Ask;
+use crate::session::event::Part;
 
 /// The model that checks claims finds this one.
 fn claims(claim: &str, missing: &str) -> Says {
@@ -100,6 +101,32 @@ async fn what_commands_have_shown_is_not_asked_of_a_model() {
     assert_eq!((rig.end(), asked(&rig)), (TurnEnd::Done, 0));
     rig.say("make another").await;
     assert_eq!((rig.end(), asked(&rig)), (TurnEnd::Done, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_of_the_harness_is_answered_by_a_server_that_streams_only_when_asked() {
+    let (base, seen) = http_server(|request| {
+        let body: Value = serde_json::from_str(&request.body).unwrap();
+        if body.get("stream") == Some(&json!(true)) {
+            stream(&Says::Words("yes"))
+        } else {
+            Answer::ok(
+                &json!({ "type": "message", "content": [{ "type": "text", "text": "yes" }] }),
+            )
+        }
+    });
+    let asker = drive::Asker::new(
+        model::Model::new(Models {
+            base,
+            ..Models::default()
+        }),
+        None,
+    );
+    let body = json!({ "model": "T4", "messages": [] });
+    let reply = asker.once("claim check", &body, &Cancel::default()).await;
+    let text = "yes".to_owned();
+    assert_eq!(reply.unwrap().parts, [Part::Text { text }]);
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
