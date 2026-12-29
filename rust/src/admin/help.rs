@@ -406,6 +406,9 @@ const SETUP: &str = r"Connect cdeck to this machine
   cdeck setup renewal           a job that renews logins while the daemon is down
   cdeck setup mcp list          the MCP servers that Native has in this folder: Claude Code's, the
                                   project's (.mcp.json) and those on its own list
+  cdeck setup mcp add           lists the servers that cdeck knows by name: a browser, the desktop,
+                                  documentation (AWS, Cloudflare, Microsoft, OpenAI), trackers
+                                  (Atlassian, GitLab, Linear, Sentry), Notion
   cdeck setup mcp add browser   fetches a browser for Native (agent-browser, an open program) and puts
                                   it on that list; `chrome` is your own Chrome with your sign-ins,
                                   `desktop` the programs on this screen (cua-driver). `remove` takes

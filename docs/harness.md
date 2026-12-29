@@ -515,9 +515,9 @@ that only you open. Its prompts are commands, `/mcp__server__prompt`. `@server:a
 server shows there, and the model lists and reads such things as tools of that server. A sound or a file in a result is kept with the session.
 Lists that change while it runs are learned anew. A server cannot ask for a model's answer (`sampling`).
 
-**Servers that Native knows by name.** `/mcp add browser` in a session, or `cdeck setup mcp add browser`, fetches a program into
-`~/.cdeck/programs`, compares it with the checksum that this version of cdeck carries, and puts the server on Native's own list. Nothing is fetched
-unless a person asks for it by name. `/mcp remove <name>` takes the server and the program away. An agent that looks for such a tool and has none is told
+**Servers that Native knows by name.** `/mcp add` in a session, or `cdeck setup mcp add`, lists them, and with a name puts that one on Native's own
+list. Where it is a program, that is fetched into `~/.cdeck/programs` and compared with the checksum that this version of cdeck carries. Nothing is fetched or
+asked unless a person adds it. `/mcp remove <name>` takes the server and the program away. An agent that looks for such a tool and has none is told
 what you can add. The list is `rust/assets/programs.json`.
 
 | Name | What it gives | Program |
@@ -525,6 +525,12 @@ what you can add. The list is `rust/assets/programs.json`.
 | `browser` | a browser without a window: pages, console, network, pictures; each session has its own | agent-browser, Apache-2.0 |
 | `chrome` | the same in the Chrome that you have open, with every page that you are signed in to | agent-browser |
 | `desktop` | the windows of this machine: see, click, type; its counting of users is switched off | cua-driver, MIT |
+| `microsoft-docs`, `aws-docs`, `cloudflare-docs`, `openai-docs` | the documentation of each, searched by its maker | none; no sign-in |
+| `deepwiki` | questions about a public repository on GitHub | none; no sign-in |
+| `linear`, `sentry`, `atlassian`, `gitlab`, `notion` | your issues, errors and pages there | none; `/mcp login <name>` |
+
+What a session asks such a service leaves the machine and goes to its maker. For GitHub there is none on the list: `gh` does the same work, and a session
+pays for no tool descriptions with it.
 
 `chrome` does not ask for each site: whoever adds it lets the agent act as you wherever you are signed in. `desktop` needs, on macOS, Accessibility and
 Screen Recording, which only you can allow. The skills `/ios` and `/android` drive a simulator, an emulator or a phone with what Xcode and Android's own tools

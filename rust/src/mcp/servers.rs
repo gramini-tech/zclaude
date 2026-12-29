@@ -14,12 +14,16 @@ use crate::native::boot::Places;
 use crate::native::boot::servers::of;
 use crate::native::mcp::{How, Server, kit, own};
 
-pub const USAGE: &str = "cdeck setup mcp list | add browser | add chrome | add desktop | add <name> <address> | add <name> -- <command> | remove <name> | login <name> | logout <name>";
+pub const USAGE: &str = "cdeck setup mcp list | add (lists what cdeck knows by name) | add <known name> | add <name> <address> | add <name> -- <command> | remove <name> | login <name> | logout <name>";
 
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     let name = parsed.arg(1).map(str::trim).filter(|name| !name.is_empty());
     match (parsed.arg(0), name) {
         (Some("list"), None) => list(parsed, env),
+        (Some("add"), None) => {
+            addable();
+            Ok(exit::OK)
+        }
         (Some("add"), Some(name)) => add(name, parsed, env),
         (Some("remove"), Some(name)) => remove(name, parsed, env),
         (Some("login"), Some(name)) => login(name, parsed, env),
@@ -89,6 +93,14 @@ fn file(parsed: &Parsed, env: &Env) -> Result<PathBuf, CliError> {
     })
 }
 
+/// The servers that cdeck knows by name.
+fn addable() {
+    for (name, known) in kit::known() {
+        cli::out(&format!("{name}  {}", known.about));
+    }
+    cli::info("`cdeck setup mcp add <name>` puts one of them on Native's list.");
+}
+
 fn add(name: &str, parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.arg(2).is_none() && parsed.passthrough.is_empty() && kit::known().contains_key(name) {
         return add_known(name, env);
@@ -117,10 +129,10 @@ pub(super) fn runtime() -> Result<tokio::runtime::Runtime, CliError> {
         .map_err(|e| CliError::internal(e.to_string()))
 }
 
-/// One that cdeck knows by its name: its program is fetched.
+/// One that cdeck knows by its name: a program of its own is fetched.
 fn add_known(name: &str, env: &Env) -> Outcome {
     let home = places(env)?.home;
-    cli::info(&format!("Fetching {name} ..."));
+    cli::info(&format!("Adding {name} ..."));
     let said = runtime()?.block_on(kit::add(&home, name));
     cli::success(&said.map_err(CliError::internal)?);
     Ok(exit::OK)

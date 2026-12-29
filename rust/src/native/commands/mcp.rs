@@ -14,7 +14,7 @@ use crate::native::tools::more::Slot;
 use crate::session::block::Block;
 use crate::session::ids::ItemId;
 
-const TAKES: &str = "/mcp takes: add <name> <address>, add browser (or chrome, desktop), remove <name>, login <name>, logout <name>, reconnect <name>, enable <name>, disable <name>.";
+const TAKES: &str = "/mcp takes: add <name> <address>, add <a name that cdeck knows> (/mcp add lists them), remove <name>, login <name>, logout <name>, reconnect <name>, enable <name>, disable <name>.";
 /// How often a sign-in is looked at.
 const LOOK: Duration = Duration::from_millis(400);
 /// A service that has not said by then where one signs in is not going to.
@@ -22,11 +22,14 @@ const ADDRESS: Duration = Duration::from_secs(60);
 
 pub async fn does(at: &At, line: &Line) -> Shown {
     let mut words = line.rest.split_whitespace();
-    let (Some(what), name) = (words.next(), words.next()) else {
-        return Ok(all(at));
-    };
-    let said = one(at, line, what, name.ok_or(TAKES)?, words.next()).await?;
-    Ok(vec![Block::text(said)])
+    match (words.next(), words.next()) {
+        (None, _) => Ok(all(at)),
+        (Some("add"), None) => Ok(vec![addable()]),
+        (Some(what), name) => {
+            let said = one(at, line, what, name.ok_or(TAKES)?, words.next()).await?;
+            Ok(vec![Block::text(said)])
+        }
+    }
 }
 
 /// Do `what` about the server `name`; what to say of it.
@@ -55,11 +58,18 @@ async fn one(
     }
 }
 
+/// The servers that cdeck knows by name.
+fn addable() -> Block {
+    let rows = kit::known().iter();
+    let rows = rows.map(|(name, known)| (format!("/mcp add {name}"), known.about.clone()));
+    reports::pairs("Servers that cdeck knows by name", "", rows)
+}
+
 fn all(at: &At) -> Vec<Block> {
     let slots = at.cx.more.servers.get();
     if slots.is_empty() {
         return vec![Block::text(
-            "No MCP server is set up here. Native reads those of Claude Code and of the project (.mcp.json). /mcp add <name> <address> puts one on its own list, and /mcp add browser fetches a browser (chrome: your own; desktop: the programs here).",
+            "No MCP server is set up here. Native reads those of Claude Code and of the project (.mcp.json). /mcp add <name> <address> puts one on its own list, and /mcp add lists those that cdeck knows by name: a browser, documentation, trackers.",
         )];
     }
     let rows = slots.iter().map(|slot| {

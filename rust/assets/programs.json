@@ -110,6 +110,66 @@
     "macos": "macOS lets it in once you have switched on Accessibility and Screen Recording for CuaDriver: `{run} permissions grant` shows you where.",
     "linux": "On GNOME it needs the helper beside it too: `wayland-helper/install.sh` in the program's folder, then sign out and in once."
    }
+  },
+  "microsoft-docs": {
+   "about": "the documentation of Microsoft: .NET, Azure, Windows, Microsoft 365; search, pages, code samples",
+   "url": "https://learn.microsoft.com/api/mcp",
+   "then": {}
+  },
+  "aws-docs": {
+   "about": "the documentation of AWS: search, pages, what is offered in which region",
+   "url": "https://knowledge-mcp.global.api.aws",
+   "then": {}
+  },
+  "cloudflare-docs": {
+   "about": "the documentation of Cloudflare: search",
+   "url": "https://docs.mcp.cloudflare.com/mcp",
+   "then": {}
+  },
+  "openai-docs": {
+   "about": "the documentation of OpenAI for developers: search, pages",
+   "url": "https://developers.openai.com/mcp",
+   "then": {}
+  },
+  "deepwiki": {
+   "about": "questions about a public repository on GitHub, answered from its code",
+   "url": "https://mcp.deepwiki.com/mcp",
+   "then": {}
+  },
+  "linear": {
+   "about": "issues and projects in Linear",
+   "url": "https://mcp.linear.app/mcp",
+   "then": {
+    "any": "Sign in to it: `/mcp login linear` in a session, or `cdeck setup mcp login linear`."
+   }
+  },
+  "sentry": {
+   "about": "errors and traces in Sentry",
+   "url": "https://mcp.sentry.dev/mcp",
+   "then": {
+    "any": "Sign in to it: `/mcp login sentry` in a session, or `cdeck setup mcp login sentry`."
+   }
+  },
+  "atlassian": {
+   "about": "issues in Jira and pages in Confluence",
+   "url": "https://mcp.atlassian.com/v2/mcp",
+   "then": {
+    "any": "Sign in to it: `/mcp login atlassian` in a session, or `cdeck setup mcp login atlassian`."
+   }
+  },
+  "gitlab": {
+   "about": "issues, merge requests and pipelines on gitlab.com",
+   "url": "https://gitlab.com/api/v4/mcp",
+   "then": {
+    "any": "Sign in to it: `/mcp login gitlab` in a session, or `cdeck setup mcp login gitlab`. A GitLab of your own goes on the list by its address: https://<host>/api/v4/mcp."
+   }
+  },
+  "notion": {
+   "about": "pages and databases in Notion",
+   "url": "https://mcp.notion.com/mcp",
+   "then": {
+    "any": "Sign in to it: `/mcp login notion` in a session, or `cdeck setup mcp login notion`."
+   }
   }
  }
 }

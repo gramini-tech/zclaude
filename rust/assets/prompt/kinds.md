@@ -19,7 +19,7 @@ Use what the project has: its components, colours and spacing. Think of empty, w
 Build what is asked and nothing beside it. Whoever uses this code today must get the new behaviour from where they already call it. Write for every input that the request allows; the example is one of them. A test that was there is a requirement: when it fails, your change is wrong unless the request says otherwise. If requirements contradict each other, `fail` with the two sentences; do not build around it.
 
 ## debugging
-See it fail first, by a command. If it does not fail, report what you tried and change nothing. Follow it to its cause: no special case for the input that failed, no silenced error. Look for the same fault in the code beside it. The same command then passes. After two repairs that did not work, `fail` with what you know.
+See it fail first, by a command. If it does not fail, report what you tried and change nothing. Follow it to its cause: no special case for the input that failed, no silenced error. If reading does not show it, look at the values in a debugger (`shell` with `screen`). Look for the same fault in the code beside it. The same command then passes. After two repairs that did not work, `fail` with what you know.
 
 ## refactoring
 Behaviour stays as it is. Where no test holds it, write one that passes before you begin. Move every caller and delete the old way. A fault that you find on the way becomes an item of its own.

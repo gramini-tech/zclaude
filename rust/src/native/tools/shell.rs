@@ -64,7 +64,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails it. `from` gives it a kept output (#12). One that runs longer than `seconds` (120) goes on in the background, as does one with `background`: you are told when it ends, so do not poll. With `lines` each line also reaches you as it is printed: for a command that prints only what you would act on. With `screen` it has a terminal and you see its screen, for a program that draws or asks. `job`, its number, with `wait` waits up to that many seconds, with `stop` ends it, with `keys` types to its screen: `:wq<enter>`, `<esc>`, `<c-c>`. All end with this session; what is to stay up needs `setsid` or a service. To write outside the folders you were told of, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails it. `from` gives it a kept output (#12). One that runs longer than `seconds` (120) goes on in the background, as does one with `background`: you are told when it ends, so do not poll. With `lines` each line also reaches you as it is printed: for a command that prints only what you would act on. With `screen` it has a terminal whose screen you see, for a program that draws or asks. `job`, its number, with `wait` waits up to that many seconds, with `stop` ends it, with `keys` types to its screen: `:wq<enter>`, `<esc>`, `<c-c>`. All end with this session; what is to stay up needs `setsid` or a service. To write outside your folders, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless named."
     }
 
     fn input(&self) -> Value {

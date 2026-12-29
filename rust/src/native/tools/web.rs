@@ -1,5 +1,5 @@
 //! `web`: a page as text, or a search. The search is done by whichever account's provider offers
-//! one; the pages it finds are read with `fetch`.
+//! one; the pages it finds are read with `fetch`. Or what the registries have of packages.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -22,6 +22,7 @@ const SHOWN: usize = 24 * 1024;
 const PAGE_MAX: usize = 10 * 1024 * 1024;
 const LIMIT: Duration = Duration::from_secs(60);
 
+mod packages;
 mod search;
 
 use search::search;
@@ -85,6 +86,8 @@ impl Net {
 struct Input {
     fetch: Option<String>,
     search: Option<String>,
+    #[serde(default)]
+    packages: Vec<String>,
 }
 
 impl Tool for Web {
@@ -93,7 +96,7 @@ impl Tool for Web {
     }
 
     fn about(&self) -> &'static str {
-        "The web: `fetch` gives the page at an address as text, `search` gives results with their addresses. Never put anything private into either."
+        "`fetch` gives a web page as text, `search` results with their addresses, `packages` (`npm:name`, `cargo:name@1.2`) the newest version of each and its known faults. Never put anything private into it."
     }
 
     fn input(&self) -> Value {
@@ -101,7 +104,8 @@ impl Tool for Web {
             "type": "object",
             "properties": {
                 "fetch": { "type": "string" },
-                "search": { "type": "string" }
+                "search": { "type": "string" },
+                "packages": { "type": "array", "items": { "type": "string" } }
             }
         })
     }
@@ -117,7 +121,12 @@ impl Tool for Web {
             (None, Some(query)) => {
                 vec![Act::harmless("WebSearch", json!({ "query": query }))]
             }
-            _ => vec![],
+            _ => {
+                let packages = input.get("packages").cloned().unwrap_or_default();
+                let packages: Vec<String> = serde_json::from_value(packages).unwrap_or_default();
+                let reached = packages::addresses(&packages);
+                reached.iter().map(|url| Act::reach(url)).collect()
+            }
         }
     }
 
@@ -136,12 +145,22 @@ async fn found(input: &Value, cx: &Cx) -> Result<Done, String> {
         Ok(Input {
             fetch: Some(at),
             search: None,
-        }) => fetch(&at, cx).await,
+            packages,
+        }) if packages.is_empty() => fetch(&at, cx).await,
         Ok(Input {
             fetch: None,
             search: Some(query),
-        }) => search(&query, cx).await,
-        Ok(_) => Err("Give `fetch` or `search`, one of them.".to_owned()),
+            packages,
+        }) if packages.is_empty() => search(&query, cx).await,
+        Ok(Input {
+            fetch: None,
+            search: None,
+            packages,
+        }) => {
+            let known = packages::known(cx.net.client()?, packages::FROM, &packages).await?;
+            Ok(Done::ok(vec![Block::text(known)]))
+        }
+        Ok(_) => Err("Give `fetch`, `search` or `packages`, one of them.".to_owned()),
         Err(error) => Err(error.to_string()),
     }
 }

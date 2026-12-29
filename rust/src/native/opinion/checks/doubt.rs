@@ -66,20 +66,20 @@ pub(super) fn again(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
     })
 }
 
-/// Files that name what a project depends on.
-fn names_dependencies(path: &str) -> bool {
+/// The registry of the packages that a file names, if it is one that says what a project depends on.
+fn registry(path: &str) -> Option<&'static str> {
     let name = path.rsplit('/').next().unwrap_or_default();
-    let names = [
-        "Cargo.toml",
-        "Gemfile",
-        "go.mod",
-        "package.json",
-        "pyproject.toml",
-    ];
     let is_list = std::path::Path::new(name)
         .extension()
         .is_some_and(|e| e == "txt");
-    names.contains(&name) || (name.starts_with("requirements") && is_list)
+    match name {
+        "Cargo.toml" => Some("cargo"),
+        "Gemfile" => Some("rubygems"),
+        "go.mod" => Some("go"),
+        "package.json" => Some("npm"),
+        "pyproject.toml" => Some("pypi"),
+        _ => (name.starts_with("requirements") && is_list).then_some("pypi"),
+    }
 }
 
 /// The package that a line of such a file asks for at a version; its own version is none.
@@ -112,34 +112,38 @@ fn pinned(line: &str) -> Option<&str> {
 
 /// A dependency was written down at a version that nothing in this session has shown.
 pub(super) fn remembered(work: &Work<'_>, now: &Step<'_>) -> Option<Note> {
-    let is_about = now.touched.iter().any(|t| names_dependencies(&t.path));
+    let is_about = now.touched.iter().any(|t| registry(&t.path).is_some());
     if now.name != "edit" || !is_about {
         return None;
     }
-    let mut changes = work.changes(now);
-    changes.retain(|change| names_dependencies(&change.path));
-    let added: Vec<&str> = changes.iter().flat_map(versions).collect();
+    let changes = work.changes(now);
+    let added: Vec<(&str, &str)> = changes.iter().flat_map(versions).collect();
     if added.is_empty() {
         return None;
     }
     // A file of this project that names it says what is used here, not what there is today; but it
     // is no memory, and one version in all of a project is right.
     let seen: Vec<String> = work.steps().iter().map(Step::said).collect();
-    let is_unseen = |name: &&str| !seen.iter().any(|said| said.contains(*name));
-    let unseen: BTreeSet<&str> = added.into_iter().filter(is_unseen).collect();
+    let is_unseen = |(_, name): &(&str, &str)| !seen.iter().any(|said| said.contains(*name));
+    let unseen: BTreeSet<(&str, &str)> = added.into_iter().filter(is_unseen).collect();
     if unseen.is_empty() {
         return None;
     }
-    let names: Vec<String> = unseen.into_iter().take(SHOWN).map(str::to_owned).collect();
+    let unseen = unseen.into_iter().take(SHOWN);
+    let names: Vec<String> = unseen.map(|(of, name)| format!("{of}:{name}")).collect();
     let text = format!(
-        "{} stands there at a version that nothing in this session has shown. A remembered version is a guess: ask the registry or the maker's page (`web`) for the newest stable one before you build on it.",
-        names.join(", ")
+        "{} stands there at a version that nothing in this session has shown. A remembered version is a guess, and a remembered name may be of nothing: ask for the newest stable one, `web` {}, before you build on it.",
+        names.join(", "),
+        serde_json::json!({ "packages": names })
     );
     Some(Note::new(VERSION, Wants::Change, names, text))
 }
 
-fn versions(change: &Change) -> impl Iterator<Item = &str> {
-    change.added.iter().filter_map(|(_, line)| pinned(line))
+/// The packages that a change asks for at a version, each with its registry.
+fn versions(change: &Change) -> impl Iterator<Item = (&'static str, &str)> {
+    let registry = registry(&change.path);
+    let added = change.added.iter();
+    added.filter_map(move |(_, line)| Some((registry?, pinned(line)?)))
 }
 
 /// The addresses and exact versions in a text.

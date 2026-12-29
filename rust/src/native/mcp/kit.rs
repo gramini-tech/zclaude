@@ -1,6 +1,6 @@
-//! Open programs that cdeck knows as MCP servers: a browser, the person's own Chrome, the desktop.
-//! None ships with it. One is fetched when a person asks for it by name: the release that is named
-//! in `assets/programs.json`, checked against the sum there.
+//! The MCP servers that cdeck knows by name, from `assets/programs.json`. Open programs, such as a
+//! browser: none ships with it, and one is fetched when a person asks for it, the release that is
+//! named there, checked against the sum there. And services at an address, such as documentation.
 
 use std::collections::BTreeMap;
 use std::env::consts::{ARCH, OS};
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::own;
 use crate::model::pool;
@@ -48,13 +48,25 @@ struct File {
 /// A server that is added by its name alone.
 #[derive(Debug, Deserialize)]
 pub struct Known {
-    program: String,
     /// What it is for, in a line.
     pub about: String,
-    args: Vec<String>,
-    env: BTreeMap<String, String>,
+    #[serde(flatten)]
+    is: Is,
     /// What the person has to know or do, by system.
     then: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Is {
+    /// A service at this address.
+    There { url: String },
+    /// A program, by its name in the list.
+    Here {
+        program: String,
+        args: Vec<String>,
+        env: BTreeMap<String, String>,
+    },
 }
 
 /// Those that there are, by name.
@@ -71,19 +83,29 @@ fn made_for_here(name: &str) -> Result<(&'static Program, &'static File), String
 }
 
 impl Known {
-    /// The entry that a list of servers has of it when its program is at `run`, and what the person
-    /// does next.
-    fn at(&self, run: &Path) -> (Value, String) {
-        let entry = json!({ "type": "stdio", "command": run, "args": self.args, "env": self.env });
+    /// What the person does next, when its program is at `run`.
+    fn next(&self, run: &Path) -> String {
         let next = self.then.get(OS).or_else(|| self.then.get("any"));
         let run = format!("\"{}\"", run.display());
-        let next = next.map(|text| text.replace("{run}", &run));
-        (entry, next.unwrap_or_default())
+        next.map(|text| text.replace("{run}", &run))
+            .unwrap_or_default()
     }
 }
 
-/// Fetch the program of the server `name`, unless it is here, and put the server on the list for
-/// everything; what to tell the person.
+/// Fetch `program`, unless it is here; where it is, and what it is called.
+async fn fetched(home: &Path, program: &str) -> Result<(PathBuf, String), String> {
+    let (about, file) = made_for_here(program)?;
+    let dir = home.join(FOLDER).join(program);
+    let run = dir.join(file.run.as_ref().unwrap_or(&file.name));
+    let place = dir.clone();
+    if !pool::blocking(move || whole(&place, about).is_current()).await {
+        installed(about, file, &dir).await?;
+    }
+    Ok((run, format!("{program} {}", about.version)))
+}
+
+/// Put the server `name` on the list for everything, with its program fetched where it is one that
+/// is not here; what to tell the person.
 ///
 /// # Errors
 ///
@@ -96,19 +118,22 @@ pub async fn add(home: &Path, name: &str) -> Result<String, String> {
             names.join(", ")
         )
     })?;
-    let (program, file) = made_for_here(&known.program)?;
-    let dir = home.join(FOLDER).join(&known.program);
-    let run = dir.join(file.run.as_ref().unwrap_or(&file.name));
-    let place = dir.clone();
-    if !pool::blocking(move || whole(&place, program).is_current()).await {
-        installed(program, file, &dir).await?;
-    }
-    let (entry, next) = known.at(&run);
+    let (entry, run, is) = match &known.is {
+        Is::There { url } => {
+            let entry = json!({ "type": "http", "url": url });
+            (entry, PathBuf::new(), url.clone())
+        }
+        Is::Here { program, args, env } => {
+            let (run, is) = fetched(home, program).await?;
+            let entry = json!({ "type": "stdio", "command": run, "args": args, "env": env });
+            (entry, run, is)
+        }
+    };
     let (list, of) = (own::everywhere(home), name.to_owned());
     let had = pool::blocking(move || own::add(&list, &of, entry)).await?;
     let done = if had { "Renewed" } else { "Added" };
-    let (is, version) = (&known.program, &program.version);
-    Ok(format!("{done} {name} ({is} {version}). {next}")
+    let next = known.next(&run);
+    Ok(format!("{done} {name} ({is}). {next}")
         .trim_end()
         .to_owned())
 }
@@ -140,10 +165,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_known_server_has_a_program_with_a_sum_for_each_system() {
-        assert_eq!(known().len(), 3);
+    fn every_known_server_has_an_address_or_a_program_with_a_sum_for_each_system() {
         for (name, known) in known() {
-            let program = KIT.programs.get(&known.program).unwrap();
+            let program = match &known.is {
+                Is::There { url } => {
+                    assert!(url.starts_with("https://"), "{name}");
+                    continue;
+                }
+                Is::Here { program, .. } => KIT.programs.get(program).unwrap(),
+            };
             assert!(program.from.starts_with("https://github.com/"), "{name}");
             assert_eq!(program.files.len(), 5, "{name}");
             for file in program.files.values() {
@@ -153,8 +183,24 @@ mod tests {
                 assert_eq!(is_archive, file.run.is_some(), "{name}");
             }
         }
-        let (_, steps) = known()["browser"].at(Path::new("/p/run"));
+        let steps = known()["browser"].next(Path::new("/p/run"));
         assert!(steps.contains("`\"/p/run\" install`"), "{steps}");
+    }
+
+    #[tokio::test]
+    async fn a_service_goes_on_the_list_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = add(dir.path(), "linear").await.unwrap();
+        assert!(said.starts_with("Added linear (https://"), "{said}");
+        assert!(said.contains("/mcp login linear"), "{said}");
+        let list = std::fs::read_to_string(own::everywhere(dir.path())).unwrap();
+        assert!(list.contains("\"type\": \"http\""), "{list}");
+        assert!(
+            add(dir.path(), "nobody")
+                .await
+                .unwrap_err()
+                .contains("deepwiki")
+        );
     }
 
     #[test]
@@ -165,7 +211,7 @@ mod tests {
         let folder = home.join(FOLDER).join("agent-browser");
         std::fs::create_dir_all(&folder).unwrap();
         for name in ["browser", "chrome"] {
-            let (entry, _) = known()[name].at(&folder.join("run"));
+            let entry = json!({ "type": "stdio", "command": folder.join("run") });
             own::add(&list, name, entry).unwrap();
         }
         assert!(remove(home, &list, "browser").unwrap());
