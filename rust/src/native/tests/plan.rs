@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use super::*;
-use crate::session::event::Kept;
+use crate::session::event::{Kept, Stop};
 
 /// Writes down what it is started with and told, and says what the test has laid ready: a reply
 /// for each prompt, and for each set of calls whose results are all there.
@@ -12,6 +12,7 @@ const FAKE: &str = r#"#!/bin/bash
 cd "${0%/*}"
 echo "$*" >>args
 echo "$CDECK_SESSION for $CDECK_WHY." >>asks
+echo "stays: $CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK" >>stays
 waits=0
 while IFS= read -r line; do
   printf '%s\n' "$line" >>told
@@ -82,7 +83,10 @@ fn put_out(n: usize, says: &Says) -> String {
 
 /// A session whose router answers `router`, and whose plan's program says `program`.
 fn rig(router: Vec<Says>, program: &[Says]) -> Rig {
-    let rig = Rig::new(router);
+    laid(Rig::new(router), program)
+}
+
+fn laid(rig: Rig, program: &[Says]) -> Rig {
     let dir = rig.dir.path();
     for (at, says) in program.iter().enumerate() {
         std::fs::write(dir.join(format!("reply-{}", at + 1)), put_out(at + 1, says)).unwrap();
@@ -344,6 +348,55 @@ async fn a_search_on_a_plan_is_made_by_its_own_program() {
         answer.contains("It is 2.0.") && answer.contains("https://a.example"),
         "{answer}"
     );
+}
+
+/// What the program puts out where the safeguards of a model flag a request in mid-reply.
+fn flagged(then: &str) -> String {
+    let event = |event: Value| json!({ "type": "stream_event", "event": event });
+    let begun = [
+        event(json!({"type":"message_start","message":{"id":"r","model":"claude-w"}})),
+        event(
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"half"}}),
+        ),
+        json!({ "type": "system", "subtype": "model_refusal_fallback",
+            "original_model": "claude-w", "fallback_model": "claude-x" }),
+        event(json!({"type":"message_delta","delta":{"stop_reason":"refusal"}})),
+        event(json!({"type":"message_stop"})),
+    ];
+    let lines: Vec<String> = begun.iter().map(Value::to_string).collect();
+    format!("{}\n{then}", lines.join("\n"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn where_a_safeguard_flags_a_request_another_model_goes_on_and_it_is_said() {
+    let mut rig = rig(vec![Says::Program("max")], &[Says::Words("begun")]);
+    let words = put_out(1, &Says::Words("begun"));
+    std::fs::write(rig.dir.path().join("reply-1"), flagged(&words)).unwrap();
+    say(&mut rig, "solve it").await;
+    assert_eq!(rig.end(), TurnEnd::Done);
+    let bodies = rig.bodies();
+    let said = bodies.iter().find_map(|body| match body {
+        Body::Replied { parts, stop, .. } => Some((turn::text_of(parts), stop.clone())),
+        _ => None,
+    });
+    assert_eq!(said, Some((Some("begun".to_owned()), Stop::Done)));
+    let told = bodies.iter().find_map(|body| match body {
+        Body::Told { key, text, .. } if key == "notice" => Some(text.clone()),
+        _ => None,
+    });
+    let told = told.unwrap();
+    assert!(told.contains("claude-w") && told.contains("claude-x goes on"));
+    assert_eq!(lines(&rig, "stays"), ["stays: "]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_other_model_goes_on_where_the_person_does_not_want_it() {
+    let settings = json!({ "switchModelsOnFlag": false, "effortLevel": "medium" });
+    let files = [("claude/settings.json", &settings)];
+    let rig = Rig::with(&files, vec![Says::Program("max")]);
+    let mut rig = laid(rig, &[Says::Words("begun")]);
+    say(&mut rig, "solve it").await;
+    assert_eq!(lines(&rig, "stays"), ["stays: 1"]);
 }
 
 fn without_a_place() -> drive::Asker {

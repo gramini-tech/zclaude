@@ -133,6 +133,12 @@ impl Settings {
             .find_map(|layer| layer.value.pointer(pointer))
     }
 
+    /// Whether another model may go on where a model's safeguards flag a request.
+    #[must_use]
+    pub fn switches(&self) -> bool {
+        self.persons("/switchModelsOnFlag") != Some(&Value::Bool(false))
+    }
+
     #[must_use]
     pub fn is_on(&self, pointer: &str) -> bool {
         self.get(pointer) == Some(&Value::Bool(true))

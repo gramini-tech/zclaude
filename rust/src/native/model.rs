@@ -57,6 +57,8 @@ pub struct Served {
     pub output: Option<u64>,
     /// The tokens of this request and its reply.
     pub used: Option<u64>,
+    /// The model that was asked, where its safeguards flagged the request and this one went on.
+    pub instead_of: Option<String>,
 }
 
 /// Why there is no reply.

@@ -69,12 +69,25 @@ pub struct Asker {
     model: Model,
     /// Who starts a plan's program.
     reach: Option<Reach>,
+    /// The person wants no other model where a safeguard flags a request.
+    stays: bool,
 }
 
 impl Asker {
     #[must_use]
     pub const fn new(model: Model, reach: Option<Reach>) -> Self {
-        Self { model, reach }
+        Self {
+            model,
+            reach,
+            stays: false,
+        }
+    }
+
+    /// The same, where the person's `switchModelsOnFlag` is `is_wanted`.
+    #[must_use]
+    pub const fn switching(mut self, is_wanted: bool) -> Self {
+        self.stays = !is_wanted;
+        self
     }
 
     #[must_use]
@@ -135,6 +148,7 @@ impl Asker {
             why: Some(why.to_owned()),
             agent: self.model.agent().cloned(),
             searches: false,
+            stays: self.stays,
         }
     }
 
@@ -278,6 +292,7 @@ impl Drive {
                 why: request.why.map(str::to_owned),
                 agent: self.asker.model.agent().cloned(),
                 searches: false,
+                stays: self.asker.stays,
             };
             let program = self.asker.start(wanted).await?;
             let content = match &from {

@@ -261,6 +261,7 @@ mod tests {
             why: None,
             agent: None,
             searches: false,
+            stays: false,
         }
     }
 

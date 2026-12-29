@@ -5,7 +5,7 @@ use std::time::Instant;
 use super::{Loop, Mind, millis};
 use crate::native::cancel::Cancel;
 use crate::native::drive::Request;
-use crate::native::model::{NoReply, Reply};
+use crate::native::model::{NoReply, Reply, Served};
 use crate::session::event::{Body, Fault, Kept, Part, Stop, TurnEnd};
 use crate::session::ids::{ItemId, RequestId};
 use crate::session::log::LogError;
@@ -31,6 +31,15 @@ impl Asked {
             kept,
         }
     }
+}
+
+/// What is said when another model goes on.
+fn switched(served: &Served) -> Option<String> {
+    let from = served.instead_of.as_ref()?;
+    Some(format!(
+        "The safeguards of {from} flagged this conversation, as they sometimes do with ordinary work. {} goes on in its place.",
+        served.model
+    ))
 }
 
 fn no_program(plan: &str) -> TurnEnd {
@@ -85,6 +94,7 @@ impl Loop {
         mind: &mut Mind,
         cancel: &Cancel,
     ) -> Result<Option<TurnEnd>, LogError> {
+        let switched = switched(&reply.served);
         self.served = Some(reply.served);
         let (parts, stop, ms) = (reply.parts, reply.stop, asked.ms);
         if matches!(stop, Stop::Empty | Stop::Written) {
@@ -97,6 +107,9 @@ impl Loop {
         mind.replies += 1;
         let replied = asked.replied(parts.clone(), stop.clone(), reply.kept);
         self.journal.append_timed(replied, Some(ms))?;
+        if let Some(said) = switched {
+            self.tell("notice", &said)?;
+        }
         self.after(&parts, &stop, mind, cancel).await
     }
 

@@ -17,6 +17,8 @@ The program, its folder, its variables, its services and its extension are calle
   that VS Code carries; no Node is installed.
 - The checks of commands in Native's `auto` mode go to a Claude plan with room first, as Claude Code's own always have; a helper judges only where there is none.
 - Native searches the web on a Claude plan too: the plan's own program makes the search. Until now a search failed where no other account could make it.
+- Where Anthropic's safeguards flag a request in Native on a Claude plan, the model that Anthropic names for it goes on, as in Claude Code, and the session says so.
+  Until now the turn ended there. `switchModelsOnFlag: false` in your settings keeps it so.
 - Native looks packages up in one short call (`web` with `packages`): the newest version, its licence and known faults, for npm, PyPI, crates.io, Go, Maven,
   NuGet and RubyGems. A dependency that it writes down from memory is held up with that call.
 - The checks that Native makes with a small model (of commands in `auto` mode, of claims, of a goal in words, and questions of your hooks) got no answer from GLM, from

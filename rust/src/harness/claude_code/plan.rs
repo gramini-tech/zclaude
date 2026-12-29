@@ -11,32 +11,37 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use tokio::time::Instant;
 
 use super::program::{self, Program};
 use super::{text, word_of};
-use crate::harness::{Delta, DeltaOf, Live};
+use crate::harness::Live;
 use crate::launch::{AGENT, SESSION, WHY};
 use crate::model::paths::{Home, hex};
 use crate::native::cancel::Cancel;
 use crate::native::commands;
 use crate::native::drive::Wish;
-use crate::native::model::{Broken, NoReply, Reader, Reply, Step, words_only};
+use crate::native::model::{NoReply, Reply};
 use crate::native::shell_env;
 use crate::native::tools::shell::ShellEnv;
 use crate::session::container::wire::Wire;
-use crate::session::event::{Fault, Kept, Part, Stop, calls};
+use crate::session::event::{Fault, Kept, calls};
 use crate::session::ids::{ItemId, SessionId};
 
+mod coming;
 mod search;
+
+use coming::Coming;
 
 /// Without a word for this long, the program is given up.
 const SILENCE: Duration = Duration::from_secs(300);
 /// Our tools are one server to it, which speaks over the same lines; it puts this before a name.
 const SERVER: &str = "cdeck";
 const PREFIX: &str = "mcp__cdeck__";
+/// Where a model's safeguards flag a request, the program lets the model that its maker names for
+/// that go on. This keeps it from doing so, and the turn ends there.
+const STAYS: (&str, &str) = ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1");
 /// What it would add to our requests, or do beside them, and waits that are ours to end.
-const SET: [(&str, &str); 17] = [
+const SET: [(&str, &str); 16] = [
     ("CLAUDE_CODE_ENTRYPOINT", "cdeck"),
     ("ENABLE_TOOL_SEARCH", "false"),
     ("DISABLE_AUTO_COMPACT", "1"),
@@ -45,8 +50,7 @@ const SET: [(&str, &str); 17] = [
     ("CLAUDE_CODE_DISABLE_CURRENT_DATE", "1"),
     ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
     ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1"),
-    ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1"),
-    ("CLAUDE_CODE_NO_MODEL_FALLBACK", "1"),
+    ("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "1"),
     ("CLAUDE_CODE_DISABLE_MCP_TASK_BACKGROUND", "1"),
     ("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "1"),
     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
@@ -106,6 +110,9 @@ pub struct Wanted {
     /// It is to search the web, with the tool of its own for that.
     #[serde(default)]
     pub searches: bool,
+    /// No other model goes on where the safeguards of this one flag a request.
+    #[serde(default)]
+    pub stays: bool,
 }
 
 /// The program at work.
@@ -135,6 +142,14 @@ fn written(place: &Place, system: &str) -> std::io::Result<PathBuf> {
     let file = place.folder.join(format!("system-{name}.txt"));
     std::fs::write(&file, text)?;
     Ok(file)
+}
+
+/// What it is told beside its arguments.
+fn told_to(wanted: &Wanted) -> impl Iterator<Item = (&str, &str)> {
+    let why = wanted.why.iter().map(|why| (WHY, why.as_str()));
+    let agent = wanted.agent.iter().map(|agent| (AGENT, agent.as_str()));
+    let stays = wanted.stays.then_some(STAYS);
+    SET.into_iter().chain(stays).chain(why).chain(agent)
 }
 
 /// The conversation that it opens, or goes on with.
@@ -199,10 +214,8 @@ pub(crate) async fn command_for(
         .current_dir(&place.cwd)
         .env_clear()
         .envs(vars.iter().map(|(name, value)| (name, value)))
-        .envs(SET)
-        .env(SESSION, place.id.as_str())
-        .envs(wanted.why.iter().map(|why| (WHY, why)))
-        .envs(wanted.agent.iter().map(|agent| (AGENT, agent)));
+        .envs(told_to(wanted))
+        .env(SESSION, place.id.as_str());
     Ok(command)
 }
 
@@ -286,83 +299,17 @@ impl PlanProgram {
         live: &Live,
         cancel: &Cancel,
     ) -> Result<Reply, NoReply> {
-        let mut whole: Option<Reply> = None;
-        let mut reader = Reader::default();
-        let mut until = Instant::now() + SILENCE;
-        let tell = |of| {
-            live.send(Delta {
-                item: item.clone(),
-                of,
-            });
-        };
+        let mut coming = Coming::new(item, live);
         loop {
-            let heard = tokio::select! {
-                heard = tokio::time::timeout_at(until, self.program.heard.recv()) => heard,
-                () = cancel.cancelled() => {
-                    self.interrupt();
-                    let mut parts = words_only(whole.map(|r| r.parts).unwrap_or_default());
-                    parts.extend(reader.so_far());
-                    return Err(NoReply::Cancelled(parts));
-                }
+            let heard = match self.hear(coming.alive + SILENCE, cancel).await {
+                Err(NoReply::Cancelled(_)) => return Err(NoReply::Cancelled(coming.so_far())),
+                heard => heard?,
             };
-            let Ok(heard) = heard else {
-                return Err(failed("Claude Code said nothing for five minutes."));
-            };
-            let Some(heard) = heard else {
-                let words = self.program.last_words();
-                return Err(failed(&format!("Claude Code ended. {words}")));
-            };
-            let Ok(mut told) = serde_json::from_str::<Value>(&heard) else {
+            let Ok(told) = serde_json::from_str(&heard) else {
                 continue;
             };
-            let is_ours = told.get("parent_tool_use_id").is_none_or(Value::is_null);
-            match text(&told, "type") {
-                "control_request" => self.asks(&told),
-                "assistant" if is_ours => self.at = Some(text(&told, "uuid").to_owned()),
-                "stream_event" if is_ours => {
-                    let mut event = told.get_mut("event").map(Value::take).unwrap_or_default();
-                    plain_name(&mut event);
-                    if text(&event, "type") == "message_start" {
-                        if reader.has_begun() {
-                            tell(DeltaOf::Again("the reply broke off".to_owned()));
-                        }
-                        reader = Reader::default();
-                        self.has_spoken = true;
-                    }
-                    match reader.take(&event) {
-                        Ok(Step::Nothing) => continue,
-                        Ok(Step::Content(of)) => of.into_iter().for_each(tell),
-                        Ok(Step::End(reply)) => {
-                            reader = Reader::default();
-                            let reply = after(whole.take(), reply);
-                            if reply.stop == Stop::Calls {
-                                return Ok(self.kept(reply));
-                            }
-                            whole = Some(reply);
-                        }
-                        // It asks again by itself.
-                        Err(Broken::Cut(why) | Broken::Away(why)) => {
-                            reader = Reader::default();
-                            tell(DeltaOf::Again(why));
-                        }
-                        Err(Broken::Full(fault)) => return Err(NoReply::Failed(fault)),
-                        Err(Broken::For(why)) => return Err(why),
-                    }
-                    until = Instant::now() + SILENCE;
-                }
-                "result" => {
-                    if told.get("queued_turn_count").and_then(Value::as_u64) > Some(0) {
-                        continue;
-                    }
-                    let is_error = told.get("is_error").and_then(Value::as_bool) == Some(true);
-                    return match whole {
-                        Some(reply) if !is_error || reply.stop == Stop::Refused => {
-                            Ok(self.kept(reply))
-                        }
-                        _ => Err(refusal(&told)),
-                    };
-                }
-                _ => {}
+            if let Some(end) = self.read(told, &mut coming) {
+                return end.map(|reply| self.kept(reply));
             }
         }
     }
@@ -489,16 +436,6 @@ fn result_of(block: &Value) -> Value {
         _ => vec![],
     };
     json!({ "content": content, "isError": block.get("is_error").and_then(Value::as_bool) })
-}
-
-/// It goes on by itself where a reply reached its limit: both are one reply.
-fn after(before: Option<Reply>, reply: Reply) -> Reply {
-    let Some(before) = before else { return reply };
-    // A call that was cut there was not made.
-    let mut parts = before.parts;
-    parts.retain(|part| !matches!(part, Part::Call(_)));
-    parts.extend(reply.parts);
-    Reply { parts, ..reply }
 }
 
 /// What a turn that ended in an error means.

@@ -365,15 +365,9 @@ src/harness/claude_code/mod.rs VIOLATION logic + calls  in Team::start
 src/harness/claude_code/plan.rs ARCHITECTURE layer harness ↛ launch via crate::launch::AGENT: layer import rule
 src/harness/claude_code/plan.rs ARCHITECTURE layer harness ↛ launch via crate::launch::SESSION: layer import rule
 src/harness/claude_code/plan.rs ARCHITECTURE layer harness ↛ launch via crate::launch::WHY: layer import rule
-src/harness/claude_code/plan.rs PlanProgram: wmc = 59.0
-src/harness/claude_code/plan.rs PlanProgram::reply: abc = 59.4
-src/harness/claude_code/plan.rs PlanProgram::reply: cognitive = 30.0
-src/harness/claude_code/plan.rs PlanProgram::reply: cyclomatic = 24.0
-src/harness/claude_code/plan.rs PlanProgram::reply: halstead.effort = 132743.9
-src/harness/claude_code/plan.rs PlanProgram::reply: nexits = 6.0
+src/harness/claude_code/plan.rs PlanProgram: wmc = 41.0
 src/harness/claude_code/plan.rs VIOLATION logic + calls  in PlanProgram::reply
 src/harness/claude_code/plan.rs VIOLATION logic + calls  in PlanProgram::start
-src/harness/claude_code/plan.rs command_for: abc = 41.2
 src/harness/claude_code/screen.rs box_of: halstead.effort = 53771.6
 src/harness/claude_code/seat/clerk.rs Clerk::hear: nexits = 6.0
 src/harness/claude_code/seat/clerk.rs work: nargs = 6.0
@@ -810,8 +804,8 @@ src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan
 src/native/mod.rs VIOLATION logic + calls  in begin
 src/native/mod.rs VIOLATION logic + calls  in prepare
 src/native/mod.rs begin: abc = 40.5
-src/native/mod.rs prepare: abc = 56.5
-src/native/mod.rs prepare: halstead.effort = 65495.9
+src/native/mod.rs prepare: abc = 54.6
+src/native/mod.rs prepare: halstead.effort = 65236.0
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule

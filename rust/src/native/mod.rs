@@ -171,6 +171,11 @@ fn reach(start: &Start, env: &Arc<tools::shell::ShellEnv>) -> Option<plan::Reach
     }))
 }
 
+/// Who asks the models for the session.
+fn asker(start: &Start, at: Models, env: &Arc<tools::shell::ShellEnv>, boot: &Boot) -> Asker {
+    Asker::new(model::Model::new(at), reach(start, env)).switching(boot.settings.switches())
+}
+
 /// The session as hooks are told of it.
 fn who(opened: &crate::session::event::Opened, brief: Option<&Brief>) -> hooks::Who {
     hooks::Who {
@@ -248,7 +253,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     let brief = Brief::of(&events);
     let models = models(start, brief.as_ref());
     let role = role_of(&mut boot, brief.as_ref(), start);
-    let asker = Asker::new(model::Model::new(models), reach(start, &env));
+    let asker = asker(start, models, &env, &boot);
     let gate = Arc::new(Gate::new(
         gate::Parts {
             home: start.journal.home().clone(),
