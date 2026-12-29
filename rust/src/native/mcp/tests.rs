@@ -26,7 +26,7 @@ esac; done"#;
         how: How::Program {
             command: "bash".into(),
             args: vec!["-c".into(), script.replace("MODERN", &modern.to_string())],
-            env: [("WHO".to_owned(), "it".to_owned())].into(),
+            env: [("WHO".to_owned(), format!("it, in {SESSION},"))].into(),
         },
         limit: None,
     }
@@ -41,6 +41,10 @@ pub fn here() -> Arc<dyn Host> {
 }
 
 impl Host for Here {
+    fn session(&self) -> &'static str {
+        "s1"
+    }
+
     fn folder(&self) -> &Path {
         Path::new("/work/shop")
     }
@@ -110,7 +114,7 @@ async fn a_server_of_either_kind_says_what_it_offers_and_is_called() {
         assert_eq!(names, ["echo", "hang"]);
         let (no, stop, person) = (Cancel::default(), Cancel::default(), yes());
         let said = client.call("echo", &json!({}), &no, &person).await.unwrap();
-        assert_eq!(said["content"][0]["text"], "it said it");
+        assert_eq!(said["content"][0]["text"], "it, in s1, said it");
         stop.cancel();
         let stopped = client.call("hang", &json!({}), &stop, &person).await;
         assert_eq!(stopped, Err(McpError::Stopped));

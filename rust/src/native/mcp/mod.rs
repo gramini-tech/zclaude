@@ -14,6 +14,7 @@ use serde_json::Value;
 mod card;
 mod client;
 mod inbox;
+pub mod kit;
 mod login;
 pub mod own;
 mod pipes;
@@ -29,7 +30,7 @@ mod who;
 
 pub use card::{Card, Offer, Prompt};
 pub use client::Client;
-pub use server::{How, Http, Server, mark};
+pub use server::{How, Http, SESSION, Server, mark};
 pub use who::{Challenge, Given, Need};
 
 const MODERN: &str = "2026-07-28";
@@ -68,6 +69,8 @@ pub enum McpError {
 pub trait Host: Send + Sync {
     /// The project's folder.
     fn folder(&self) -> &Path;
+    /// The session that it is for.
+    fn session(&self) -> &str;
     /// The command that runs a program, which ends with this process.
     fn command<'a>(&'a self, program: &'a str, args: &'a [String]) -> BoxFuture<'a, Command>;
     /// The token of the person's login to a server; `None` when they have to sign in.

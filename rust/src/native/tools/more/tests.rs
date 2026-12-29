@@ -48,19 +48,21 @@ async fn a_new_server_is_learned_once_and_used_when_wanted() {
         "{found}"
     );
     let (_, all) = run(json!({"find": ""})).await;
-    assert_eq!(all, "fake: echo, hang\nskills: plan\n");
     assert_eq!(
-        run(json!({"use": "fake.echo"})).await,
-        (RunEnd::Ok, "it said it".into())
+        all,
+        "fake: echo, hang\nskills: plan\nthe user can add with `/mcp add <name>`: browser, chrome, desktop\n"
     );
+    let (_, found) = run(json!({"find": "browser screenshot"})).await;
+    assert!(found.contains("`/mcp add browser`"), "{found}");
+    let echoed = |(how, said): (RunEnd, String)| {
+        // It knows the session that it runs for.
+        how == RunEnd::Ok && said.starts_with("it, in ") && !said.contains("${")
+    };
+    assert!(echoed(run(json!({"use": "fake.echo"})).await));
     let (how, _) = run(json!({"use": "fake.die"})).await;
     assert_ne!(how, RunEnd::Ok);
     let again = run(json!({"use": "fake.echo", "input": {"a": 1}})).await;
-    assert_eq!(
-        again,
-        (RunEnd::Ok, "it said it".into()),
-        "it is started again"
-    );
+    assert!(echoed(again), "it is started again");
     let (_, skill) = run(json!({"skill": "plan"})).await;
     assert!(skill.ends_with("Think first."), "{skill}");
     // The next session knows what it offers without starting it.

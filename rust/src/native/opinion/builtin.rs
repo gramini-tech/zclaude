@@ -7,13 +7,12 @@ use std::path::{Component, Path};
 
 use sha2::{Digest as _, Sha256};
 
+use crate::model::folder::Whole;
 use crate::model::paths::hex;
 use crate::native::boot::skills::Skill;
 
 /// The folder below the cdeck home. cdeck writes it whole: nobody else keeps anything there.
 pub const FOLDER: &str = "skills";
-/// Which pack is unpacked there.
-const VERSION: &str = ".version";
 const MAGIC: &[u8] = b"CDSK1\n";
 /// No pack of ours comes near this; a larger one is damaged.
 const UNPACKED_MAX: usize = 32 * 1024 * 1024;
@@ -36,7 +35,7 @@ pub enum Made {
     Ours(&'static str),
 }
 
-pub const COMMANDS: [(&str, Made); 10] = [
+pub const COMMANDS: [(&str, Made); 12] = [
     ("plan", Made::Packed),
     ("review", Made::Alias("arch-review")),
     ("finish", Made::Ours(FINISH)),
@@ -47,7 +46,18 @@ pub const COMMANDS: [(&str, Made); 10] = [
     ("where", Made::Alias("distributed_caps")),
     ("loop", Made::Ours(LOOP)),
     ("code-review", Made::Ours(REVIEW)),
+    ("ios", Made::Ours(IOS)),
+    ("android", Made::Ours(ANDROID)),
 ];
+
+const IOS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/commands/ios.md"
+));
+const ANDROID: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/commands/android.md"
+));
 
 const FINISH: &str = "---
 description: Close the batch in hand with evidence, before anything is called done.
@@ -248,38 +258,12 @@ fn install_from(pack: &[u8], home: &Path) -> Result<(), String> {
         }
     }
     let version = hex(&hash.finalize());
-    let dir = home.join(FOLDER);
-    let is_current = || std::fs::read_to_string(dir.join(VERSION)).is_ok_and(|v| v == version);
-    if is_current() {
-        return Ok(());
-    }
-    let beside = |what: &str| home.join(format!("{FOLDER}.{what}-{}", std::process::id()));
-    let (new, old) = (beside("new"), beside("old"));
-    let failed = |error: std::io::Error| format!("{}: {error}", dir.display());
-    let swap = || -> Result<(), String> {
-        std::fs::create_dir_all(&new).map_err(failed)?;
-        unpack(pack, &new)?;
-        std::fs::write(new.join(VERSION), &version).map_err(failed)?;
-        if dir.exists() {
-            std::fs::rename(&dir, &old).map_err(failed)?;
-        }
-        let kept = old.join(ENVIRONMENT);
-        let place = new.join(ENVIRONMENT);
-        if kept.exists() && place.parent().is_some_and(Path::exists) {
-            std::fs::rename(kept, place).map_err(failed)?;
-        }
-        std::fs::rename(&new, &dir).map_err(failed)
+    let whole = Whole {
+        dir: &home.join(FOLDER),
+        version: &version,
+        keeps: Some(ENVIRONMENT),
     };
-    let done = swap();
-    if done.is_err() && !dir.exists() {
-        // As it was before.
-        let _ = std::fs::rename(&old, &dir);
-    }
-    for gone in [&new, &old] {
-        let _ = std::fs::remove_dir_all(gone);
-    }
-    // Another cdeck may have been first.
-    done.or_else(|error| if is_current() { Ok(()) } else { Err(error) })
+    whole.put(|new| unpack(pack, new))
 }
 
 /// The short names, after everybody's skills are in: `/review` runs whichever `arch-review` won.

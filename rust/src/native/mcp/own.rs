@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use super::Server;
 use crate::model::store::{self, Read};
 
 const SERVERS: &str = "mcpServers";
@@ -52,6 +53,22 @@ fn part<'a>(
     part.as_object_mut().ok_or(is_known)
 }
 
+/// Whether an entry can stand on a list under this name.
+///
+/// # Errors
+///
+/// What is wrong with it, for the person who wrote it.
+pub fn may_be(name: &str, entry: &Value) -> Result<(), String> {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
+    if !name.chars().all(is_name) {
+        return Err("A server's name has letters, digits, - and _ only.".to_owned());
+    }
+    let known = Server::of(name, entry, &|_| None);
+    known
+        .map(|_| ())
+        .ok_or_else(|| "An address begins with https:// or http://.".to_owned())
+}
+
 /// Put a server on the list; whether there was one of this name.
 ///
 /// # Errors
@@ -76,6 +93,22 @@ pub fn remove(file: &Path, name: &str) -> Result<bool, String> {
     }
     write(file, all)?;
     Ok(true)
+}
+
+/// The programs that the servers of a list run.
+///
+/// # Errors
+///
+/// The list is not read.
+pub fn commands(file: &Path) -> Result<Vec<PathBuf>, String> {
+    let all = read(file)?;
+    let servers = all.get(SERVERS).and_then(Value::as_object);
+    let run = |entry: &Value| entry.get("command")?.as_str().map(PathBuf::from);
+    Ok(servers
+        .into_iter()
+        .flat_map(Map::values)
+        .filter_map(run)
+        .collect())
 }
 
 /// Switch a server on or off for the project at `root`.

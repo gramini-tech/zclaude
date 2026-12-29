@@ -114,6 +114,10 @@ impl Host for Way {
         &self.root
     }
 
+    fn session(&self) -> &str {
+        self.own.as_str()
+    }
+
     fn command<'a>(&'a self, program: &'a str, args: &'a [String]) -> BoxFuture<'a, Command> {
         let mut command = match &self.keeper {
             Keeper::Program(cdeck) => {

@@ -191,8 +191,8 @@ pub static ROWS: [Row; 28] = [
     ),
     row(
         "mcp",
-        "[login | logout | reconnect | enable | disable <name>]",
-        "The MCP servers, and how each stands; sign in to one, or switch it here",
+        "[add | remove | login | logout | reconnect | enable | disable <name>]",
+        "The MCP servers, and how each stands; add one, sign in to it, or switch it here",
         Does::Servers,
     ),
     row(

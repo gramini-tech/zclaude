@@ -16,6 +16,8 @@ pub struct Known<'a> {
     pub cards: BTreeMap<String, Card>,
     /// The servers of which nobody knows what they offer, and why.
     pub unknown: BTreeMap<String, String>,
+    /// The servers that the person can add by name, and what each is for.
+    pub addable: Vec<(&'a str, &'a str)>,
 }
 
 impl Known<'_> {
@@ -38,6 +40,14 @@ impl Known<'_> {
         }
         for (name, stand) in &self.unknown {
             let _ = writeln!(out, "{name}: {stand}");
+        }
+        for (name, about) in &self.addable {
+            if score(&words, name, about) > 0 {
+                let _ = writeln!(
+                    out,
+                    "{name}: not set up here. {about}. The user adds it with `/mcp add {name}`."
+                );
+            }
         }
         if out.is_empty() {
             return format!("Nothing matches. {}", self.list());
@@ -80,6 +90,10 @@ impl Known<'_> {
         }
         let skills = names(self.skills.iter().map(|s| &*s.name));
         let _ = writeln!(out, "skills: {skills}");
+        if !self.addable.is_empty() {
+            let addable = names(self.addable.iter().map(|(name, _)| *name));
+            let _ = writeln!(out, "the user can add with `/mcp add <name>`: {addable}");
+        }
         out
     }
 }

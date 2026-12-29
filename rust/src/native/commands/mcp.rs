@@ -9,14 +9,12 @@ use serde_json::{Value, json};
 use super::{At, Line, Shown, reports};
 use crate::model::pool::blocking;
 use crate::native::boot::servers;
-use crate::native::mcp::own;
-use crate::native::mcp::{How, Http};
+use crate::native::mcp::{How, Http, kit, own};
 use crate::native::tools::more::Slot;
 use crate::session::block::Block;
 use crate::session::ids::ItemId;
 
-const TAKES: &str =
-    "/mcp takes: login <name>, logout <name>, reconnect <name>, enable <name>, disable <name>.";
+const TAKES: &str = "/mcp takes: add <name> <address>, add browser (or chrome, desktop), remove <name>, login <name>, logout <name>, reconnect <name>, enable <name>, disable <name>.";
 /// How often a sign-in is looked at.
 const LOOK: Duration = Duration::from_millis(400);
 /// A service that has not said by then where one signs in is not going to.
@@ -40,6 +38,8 @@ async fn one(
     address: Option<&str>,
 ) -> Result<String, String> {
     match what {
+        "add" => return add(at, name, address).await,
+        "remove" => return remove(at, name).await,
         "enable" => return switch(at, name, true).await,
         "disable" => return switch(at, name, false).await,
         _ => {}
@@ -59,7 +59,7 @@ fn all(at: &At) -> Vec<Block> {
     let slots = at.cx.more.servers.get();
     if slots.is_empty() {
         return vec![Block::text(
-            "No MCP server is set up here. Native reads those of Claude Code and of the project (.mcp.json); `cdeck setup mcp add` puts one on its own list.",
+            "No MCP server is set up here. Native reads those of Claude Code and of the project (.mcp.json). /mcp add <name> <address> puts one on its own list, and /mcp add browser fetches a browser (chrome: your own; desktop: the programs here).",
         )];
     }
     let rows = slots.iter().map(|slot| {
@@ -82,16 +82,49 @@ async fn again(slot: &Arc<Slot>) -> String {
     }
 }
 
-async fn switch(at: &At, name: &str, is_on: bool) -> Result<String, String> {
-    let (places, env, of) = (at.places(), at.env.clone(), name.to_owned());
-    let now = blocking(move || {
-        own::switch(&places.home, &places.root, &of, is_on)?;
-        servers::of(&places, &env).map_err(|fault| fault.to_string())
-    });
-    let (servers, _) = now.await?;
+/// Read the servers again, after one was changed; whether `name` is one of them.
+async fn renewed(at: &At, name: &str) -> Result<bool, String> {
+    let (places, env) = (at.places(), at.env.clone());
+    let read = blocking(move || servers::of(&places, &env)).await;
+    let (servers, _) = read.map_err(|fault| fault.to_string())?;
     let is_there = servers.iter().any(|server| server.name == name);
     at.cx.more.set_servers(servers);
     at.cx.gate.outdate();
+    Ok(is_there)
+}
+
+/// Put a server on cdeck's own list: one at an address, or one that cdeck knows by its name.
+async fn add(at: &At, name: &str, address: Option<&str>) -> Result<String, String> {
+    let home = at.places().home;
+    let said = if let Some(url) = address {
+        let entry = json!({ "type": "http", "url": url });
+        own::may_be(name, &entry)?;
+        let of = name.to_owned();
+        blocking(move || own::add(&own::everywhere(&home), &of, entry)).await?;
+        format!("Added {name}. If it wants a sign-in: /mcp login {name}.")
+    } else {
+        kit::add(&home, name).await?
+    };
+    renewed(at, name).await?;
+    Ok(said)
+}
+
+async fn remove(at: &At, name: &str) -> Result<String, String> {
+    let (home, of) = (at.places().home, name.to_owned());
+    let had = blocking(move || kit::remove(&home, &own::everywhere(&home), &of)).await?;
+    if !had {
+        return Err(format!(
+            "cdeck's own list has no {name}. /mcp disable {name} switches off one of Claude Code or of the project."
+        ));
+    }
+    renewed(at, name).await?;
+    Ok(format!("Removed {name}."))
+}
+
+async fn switch(at: &At, name: &str, is_on: bool) -> Result<String, String> {
+    let (places, of) = (at.places(), name.to_owned());
+    blocking(move || own::switch(&places.home, &places.root, &of, is_on)).await?;
+    let is_there = renewed(at, name).await?;
     Ok(match (is_on, is_there) {
         (true, true) => format!("{name} is there in this project from now on."),
         (true, false) => {

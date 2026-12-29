@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use super::card::RESOURCE;
 use super::inbox::{Inbox, Said};
 use super::pipes::Pipes;
-use super::server::{How, Server};
+use super::server::{How, SESSION, Server};
 use super::web::{Headers, Web, plain};
 use super::{Host, LEGACY, MODERN, McpError, Person, locked};
 use crate::native::cancel::Cancel;
@@ -51,7 +51,8 @@ impl Talk {
         let wire = match &server.how {
             How::Program { command, args, env } => {
                 let mut program = host.command(command, args).await;
-                program.envs(env);
+                let filled = |text: &String| text.replace(SESSION, host.session());
+                program.envs(env.iter().map(|(name, text)| (name, filled(text))));
                 Wire::Pipes(Pipes::open(program, Arc::clone(&inbox))?)
             }
             How::Http(http) => {

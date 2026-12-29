@@ -7,6 +7,10 @@ use serde_json::Value;
 
 use super::Given;
 
+/// How an entry names the session that a server runs for. It is filled in when it starts, so that
+/// what the server offers is remembered for all sessions.
+pub const SESSION: &str = "${CLAUDE_SESSION_ID}";
+
 /// A server, as a settings file names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {

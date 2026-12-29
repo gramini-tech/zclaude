@@ -1,0 +1,115 @@
+{
+ "programs": {
+  "agent-browser": {
+   "version": "0.45.1",
+   "licence": "Apache-2.0",
+   "from": "https://github.com/vercel-labs/agent-browser/releases/download/v0.45.1",
+   "files": {
+    "macos-aarch64": {
+     "name": "agent-browser-darwin-arm64",
+     "sha256": "2d066f18d715ef7e89eb5bd4026cd2a266e9532c9e1dcd07fe018bdf87183fc7"
+    },
+    "macos-x86_64": {
+     "name": "agent-browser-darwin-x64",
+     "sha256": "8bedfd15ffc822f171ea835272d2afb0524489ecbf1204ea4d52d8c8dcf17e7b"
+    },
+    "linux-aarch64": {
+     "name": "agent-browser-linux-musl-arm64",
+     "sha256": "e3557e14509dcdb6cbdc18d8c740a1dd95470e185d54ee555aea28c2164d8c5d"
+    },
+    "linux-x86_64": {
+     "name": "agent-browser-linux-musl-x64",
+     "sha256": "34c35e3092926ac095dc36a1772980463a1d10012d2a93699bc253869b013a55"
+    },
+    "windows-x86_64": {
+     "name": "agent-browser-win32-x64.exe",
+     "sha256": "a90d64f8b010b0fcba570b4835ccbf8e5b6ca3b0ac9bc325ecb03fa96b19fa29"
+    }
+   }
+  },
+  "cua-driver": {
+   "version": "0.88.0",
+   "licence": "MIT",
+   "from": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.88.0",
+   "files": {
+    "macos-aarch64": {
+     "name": "cua-driver-rs-0.88.0-darwin-arm64-cli.tar.gz",
+     "sha256": "6411e781dc6ca0f25d23bc390610c2813b2fbd092f3fa565f815a659618caec0",
+     "run": "cua-driver-rs-0.88.0-darwin-arm64-cli/CuaDriver.app/Contents/MacOS/cua-driver"
+    },
+    "macos-x86_64": {
+     "name": "cua-driver-rs-0.88.0-darwin-x86_64-cli.tar.gz",
+     "sha256": "245880a378b6994fc452dc735bb279d93679fa73d8334d50b2111c15e665a7df",
+     "run": "cua-driver-rs-0.88.0-darwin-x86_64-cli/CuaDriver.app/Contents/MacOS/cua-driver"
+    },
+    "linux-aarch64": {
+     "name": "cua-driver-rs-0.88.0-linux-arm64-cli.tar.gz",
+     "sha256": "7befdf6f183463fee8f8576133021778fa2a5cf1325b037d045525934d68d0f9",
+     "run": "cua-driver"
+    },
+    "linux-x86_64": {
+     "name": "cua-driver-rs-0.88.0-linux-x86_64-cli.tar.gz",
+     "sha256": "5b397253b1a5ee42c0b3639007bc6ceb57dc354e30d8a7af28c37e40e73f7ac8",
+     "run": "cua-driver"
+    },
+    "windows-x86_64": {
+     "name": "cua-driver-rs-0.88.0-windows-x86_64-cli.zip",
+     "sha256": "f8b7e3d8b24c6bf86170fd83817f2be95e351d75ef622765fbfa6d88cab41ccd",
+     "run": "cua-driver-rs-0.88.0-windows-x86_64-cli/cua-driver.exe"
+    }
+   }
+  }
+ },
+ "servers": {
+  "browser": {
+   "program": "agent-browser",
+   "about": "a browser of the session's own: open web pages, read, click, fill in, screenshots, console, network, PDF",
+   "args": [
+    "mcp",
+    "--tools",
+    "core,tabs,network,debug,state,mobile"
+   ],
+   "env": {
+    "AGENT_BROWSER_SESSION": "${CLAUDE_SESSION_ID}",
+    "AGENT_BROWSER_CONTENT_BOUNDARIES": "1"
+   },
+   "then": {
+    "any": "It uses the Chrome or Chromium that is here. Is there none, `{run} install` fetches one of 200 MB."
+   }
+  },
+  "chrome": {
+   "program": "agent-browser",
+   "about": "the user's own Chrome with the pages they are signed in to: read, click, fill in, screenshots",
+   "args": [
+    "mcp",
+    "--tools",
+    "core,tabs,network,debug"
+   ],
+   "env": {
+    "AGENT_BROWSER_SESSION": "chrome-${CLAUDE_SESSION_ID}",
+    "AGENT_BROWSER_AUTO_CONNECT": "1",
+    "AGENT_BROWSER_PIN_TAB": "1",
+    "AGENT_BROWSER_CONTENT_BOUNDARIES": "1"
+   },
+   "then": {
+    "any": "Chrome 144 or newer lets it in once you switch on remote debugging at chrome://inspect/#remote-debugging, and asks you each time. Until you switch that off again, an agent can use every page that you are signed in to."
+   }
+  },
+  "desktop": {
+   "program": "cua-driver",
+   "about": "the programs on this machine's desktop: see their windows, click, type, screenshots",
+   "args": [
+    "mcp"
+   ],
+   "env": {
+    "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false",
+    "CUA_TELEMETRY": "0",
+    "DO_NOT_TRACK": "1"
+   },
+   "then": {
+    "macos": "macOS lets it in once you have switched on Accessibility and Screen Recording for CuaDriver: `{run} permissions grant` shows you where.",
+    "linux": "On GNOME it needs the helper beside it too: `wayland-helper/install.sh` in the program's folder, then sign out and in once."
+   }
+  }
+ }
+}

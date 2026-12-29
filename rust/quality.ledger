@@ -765,7 +765,7 @@ src/native/boot/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness:
 src/native/boot/mod.rs DEAD_CODE Boot::skill  in Boot::skill
 src/native/boot/mod.rs VIOLATION logic + calls  in Boot::read
 src/native/boot/servers.rs read: abc = 49.8
-src/native/boot/servers.rs read: halstead.effort = 92769.1
+src/native/boot/servers.rs read: halstead.effort = 78612.4
 src/native/boot/skills.rs plugins: nexits = 7.0
 src/native/command.rs only_answers: halstead.effort = 60743.1
 src/native/command.rs scan: abc = 60.2
@@ -849,8 +849,6 @@ src/native/model.rs SRP_STRUCT Model: LCOM4=2
 src/native/model.rs VIOLATION logic + calls  in Model::ask
 src/native/model.rs VIOLATION logic + calls  in Model::one
 src/native/opinion/builtin.rs entries: nexits = 9.0
-src/native/opinion/builtin.rs install_from: halstead.effort = 85230.6
-src/native/opinion/builtin.rs install_from: nexits = 6.0
 src/native/opinion/builtin.rs unpack: nexits = 7.0
 src/native/opinion/checks/loosened.rs words: halstead.effort = 62333.1
 src/native/opinion/checks/same.rs Check: wmc = 42.0
@@ -886,26 +884,16 @@ src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Li
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tests/plan.rs put_out: halstead.effort = 53746.3
 src/native/tools/ask.rs made: halstead.effort = 51031.0
-src/native/tools/edit.rs Draft::make: abc = 51.9
-src/native/tools/edit.rs Draft::make: cognitive = 17.0
-src/native/tools/edit.rs Draft::make: cyclomatic = 17.0
-src/native/tools/edit.rs Draft::make: halstead.effort = 142083.2
-src/native/tools/edit.rs Draft::make: nexits = 12.0
-src/native/tools/edit.rs SRP_MODULE lines = 514.0
+src/native/tools/edit.rs SRP_MODULE lines = 377.0
 src/native/tools/edit.rs VIOLATION logic + calls  in drafted
 src/native/tools/edit.rs nearest: halstead.effort = 55127.0
 src/native/tools/edit.rs replace: abc = 41.8
 src/native/tools/edit.rs replace: halstead.effort = 111970.6
 src/native/tools/edit.rs write: halstead.effort = 54278.1
-src/native/tools/look.rs <file>: loc.ploc = 626.0
-src/native/tools/look.rs SRP_MODULE lines = 626.0
-src/native/tools/look.rs VIOLATION logic + calls  in read
+src/native/tools/look.rs SRP_MODULE lines = 468.0
 src/native/tools/look.rs matching: abc = 49.5
 src/native/tools/look.rs matching: cognitive = 20.0
 src/native/tools/look.rs matching: halstead.effort = 156931.9
-src/native/tools/look.rs read: abc = 56.4
-src/native/tools/look.rs read: halstead.effort = 121691.6
-src/native/tools/look.rs read: nexits = 12.0
 src/native/tools/look.rs say_found: cognitive = 16.0
 src/native/tools/look.rs search: halstead.effort = 88499.1
 src/native/tools/look.rs search: nargs = 6.0

@@ -1,7 +1,7 @@
 //! `look`: many reads, searches and listings in one call, all at the same time.
 
 use std::fs::File;
-use std::io::{BufRead as _, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,17 +35,21 @@ const QUOTED: usize = 40 * 1024;
 mod answer;
 mod ask;
 mod ops;
+mod paper;
 pub mod places;
+mod read;
 pub mod search;
 
-use ops::{FindOp, ListOp, Op, ReadOp, op_of};
+use ops::{FindOp, ListOp, Op, op_of};
 pub use ops::{asks, operations};
+pub use read::media_type;
+use read::{push_line, read};
 
 pub struct Look;
 
 macro_rules! about {
     () => {
-        "Read files, search them and list folders. An operation is one of: `read`, a file, or its lines `from` to `to`; images are shown to you. `find`, a regular expression, in the file or folder `in`, with `around` lines beside each match; with `glob` (src/**/*.ts) only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
+        "Read files, search them and list folders. An operation is one of: `read`, a file, or its lines `from` to `to`; images are shown to you, a PDF has pages for lines. `find`, a regular expression, in the file or folder `in`, with `around` lines beside each match; with `glob` (src/**/*.ts) only in those, and `glob` without `find` lists them. `list`, a folder. What git ignores is left out unless you name it."
     };
 }
 /// What it does by itself, without asking anybody.
@@ -107,12 +111,11 @@ impl Tool for Look {
     }
 }
 
-/// Everything that a call wants. What the questions found comes last, so that each of the others has its
+/// Everything that a call wants. What the questions and the PDFs hold comes last, so that each of the others has its
 /// block in its place.
 async fn all(input: &Value, cx: &Cx) -> Done {
     let ops = operations(input).into_iter();
-    let (asks, others): (Vec<Value>, Vec<Value>) =
-        ops.partition(|op| self::ops::question(op).is_some());
+    let (asks, others): (Vec<Value>, Vec<Value>) = ops.partition(stands_apart);
     if asks.is_empty() {
         return cx.whole(input, looked).await;
     }
@@ -125,7 +128,7 @@ async fn all(input: &Value, cx: &Cx) -> Done {
     }
     let used: usize = done.shown.iter().map(|block| block.say().len()).sum();
     let room = QUOTED.min(SHOWN.saturating_sub(used)) / asks.len();
-    let told = asks.iter().map(|op| ask::answered(op, room, cx));
+    let told = asks.iter().map(|op| told(op, room, cx));
     let told = join_all(told).await;
     if cx.cancel.is_cancelled() {
         return Done::stopped();
@@ -141,6 +144,18 @@ async fn all(input: &Value, cx: &Cx) -> Done {
         }
     }
     done
+}
+
+/// Whether an operation waits for something else than the disk: a question, or a PDF.
+fn stands_apart(op: &Value) -> bool {
+    ops::question(op).is_some() || paper::read_of(op).is_some()
+}
+
+async fn told(op: &Value, room: usize, cx: &Cx) -> Result<Vec<Block>, String> {
+    match paper::read_of(op) {
+        Some(op) => paper::read(&op, cx).await,
+        None => ask::answered(op, room, cx).await,
+    }
 }
 
 /// What a call finds. Blocking.
@@ -170,186 +185,6 @@ pub fn looked(input: &Value, cx: &Cx) -> Done {
 pub fn is_as_small(tier: &str) -> bool {
     let tier = Tier::parse(tier).or_else(|| Tier::of_claude_family(tier));
     tier.is_some_and(|tier| tier >= ask::TIER)
-}
-
-fn read(op: &ReadOp, cx: &Cx) -> Result<Block, String> {
-    let pile = pile_file(cx, &op.path);
-    let is_pile = pile.is_some();
-    let path = pile.unwrap_or_else(|| resolve(&cx.cwd, &op.path));
-    let name = if is_pile {
-        op.path.trim().to_owned()
-    } else {
-        shown_path(&cx.cwd, &path)
-    };
-    let meta = std::fs::metadata(&path).map_err(|error| missing(&name, &path, cx, &error))?;
-    if meta.is_dir() {
-        return list(
-            &ListOp {
-                path: Some(op.path.clone()),
-                depth: None,
-            },
-            cx,
-        );
-    }
-    if !meta.is_file() {
-        return Err(format!(
-            "{name} is not an ordinary file, so it is not read."
-        ));
-    }
-    let file = File::open(&path).map_err(|error| format!("{name}: {error}"))?;
-    let mut reader = BufReader::new(file);
-    let head = reader
-        .fill_buf()
-        .map_err(|error| format!("{name}: {error}"))?;
-    if is_image(head) && meta.len() <= WHOLE_MAX {
-        let mut bytes = Vec::new();
-        reader
-            .read_to_end(&mut bytes)
-            .map_err(|error| format!("{name}: {error}"))?;
-        let pile = cx.piles.keep(&bytes).map_err(|error| error.to_string())?;
-        return Ok(Block::Image { pile, alt: name });
-    }
-    if head.contains(&0) {
-        return Err(format!("{name} is binary, {} bytes.", meta.len()));
-    }
-    if op.from.is_none() && op.to.is_none() && meta.len() > WHOLE_MAX {
-        return Err(format!(
-            "{name} has {} bytes: read a part with `from` and `to`, or search it.",
-            meta.len()
-        ));
-    }
-    let from = op.from.unwrap_or(1).max(1);
-    let to = op.to.unwrap_or(u64::MAX);
-    let part = lines(&mut reader, from, to).map_err(|error| format!("{name}: {error}"))?;
-    if part.shown == 0 {
-        return Err(if part.seen == 0 {
-            format!("{name} is empty.")
-        } else {
-            format!("{name} has {} lines.", part.seen)
-        });
-    }
-    if !is_pile {
-        cx.files.saw(&path);
-    }
-    let mut text = part.text;
-    if part.more {
-        use std::fmt::Write as _;
-        let _ = write!(
-            text,
-            "[lines {from} to {}; the file goes on]",
-            from + part.shown - 1
-        );
-    }
-    Ok(Block::Code {
-        text,
-        lang: path
-            .extension()
-            .map(|e| e.to_string_lossy().into_owned())
-            .filter(|e| e.len() <= 8),
-        at: Some(Ref::File {
-            path: name,
-            line: (from > 1).then(|| u32::try_from(from).unwrap_or(u32::MAX)),
-        }),
-    })
-}
-
-struct Part {
-    text: String,
-    shown: u64,
-    seen: u64,
-    more: bool,
-}
-
-/// Lines `from` to `to`, at most what a call can show.
-fn lines(reader: &mut impl std::io::BufRead, from: u64, to: u64) -> std::io::Result<Part> {
-    let mut part = Part {
-        text: String::new(),
-        shown: 0,
-        seen: 0,
-        more: false,
-    };
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        if reader.read_until(b'\n', &mut line)? == 0 {
-            return Ok(part);
-        }
-        part.seen += 1;
-        if part.seen < from {
-            continue;
-        }
-        if part.seen > to {
-            return Ok(part);
-        }
-        if part.text.len() >= SHOWN {
-            part.more = true;
-            return Ok(part);
-        }
-        let text = String::from_utf8_lossy(&line);
-        push_line(&mut part.text, text.trim_end_matches('\n'));
-        part.shown += 1;
-    }
-}
-
-fn push_line(out: &mut String, line: &str) {
-    if line.len() > LINE_MAX {
-        use std::fmt::Write as _;
-        let cut = line.floor_char_boundary(LINE_MAX);
-        let _ = write!(
-            out,
-            "{}[{} more bytes on this line]",
-            line.get(..cut).unwrap_or_default(),
-            line.len() - cut
-        );
-    } else {
-        out.push_str(line);
-    }
-    out.push('\n');
-}
-
-fn is_image(head: &[u8]) -> bool {
-    media_type(head).is_some()
-}
-
-/// The kinds of image a model takes, by their first bytes.
-#[must_use]
-pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        Some("image/jpeg")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("image/gif")
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        Some("image/webp")
-    } else {
-        None
-    }
-}
-
-/// Why a path could not be opened, with files of that name elsewhere when there are any.
-fn missing(name: &str, path: &Path, cx: &Cx, error: &std::io::Error) -> String {
-    if error.kind() != std::io::ErrorKind::NotFound {
-        return format!("{name}: {error}");
-    }
-    let near: Vec<String> = path
-        .file_name()
-        .map(|file| {
-            WalkBuilder::new(&cx.cwd)
-                .max_depth(Some(8))
-                .build()
-                .flatten()
-                .filter(|e| e.file_name() == file)
-                .take(3)
-                .map(|e| shown_path(&cx.cwd, e.path()))
-                .collect()
-        })
-        .unwrap_or_default();
-    if near.is_empty() {
-        format!("{name} does not exist.")
-    } else {
-        format!("{name} does not exist. There is {}.", near.join(", "))
-    }
 }
 
 /// A walk that leaves out what git ignores and git's own folder, but not other hidden files.

@@ -926,7 +926,10 @@ any of it:
 cdeck setup mcp list                                  # what a session here has
 cdeck setup mcp add docs https://docs.example/mcp     # an address; for a program: add <name> -- <command>
 cdeck setup mcp login docs                            # sign in to it in your browser; in a session: /mcp login docs
+cdeck setup mcp add browser                           # known by name: browser, chrome (the one you have open), desktop
 ```
+
+`/ios` and `/android` work with a simulator, an emulator or a phone.
 
 The daemon keeps that login and renews it for every session, so you sign in once a machine. [More](docs/harness.md#servers-of-tools-mcp).
 

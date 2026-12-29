@@ -492,6 +492,29 @@ that only you open. Its prompts are commands, `/mcp__server__prompt`. `@server:a
 server shows there, and the model lists and reads such things as tools of that server. A sound or a file in a result is kept with the session.
 Lists that change while it runs are learned anew. A server cannot ask for a model's answer (`sampling`).
 
+**Servers that Native knows by name.** `/mcp add browser` in a session, or `cdeck setup mcp add browser`, fetches a program into
+`~/.cdeck/programs`, compares it with the checksum that this version of cdeck carries, and puts the server on Native's own list. Nothing is fetched
+unless a person asks for it by name. `/mcp remove <name>` takes the server and the program away. An agent that looks for such a tool and has none is told
+what you can add. The list is `rust/assets/programs.json`.
+
+| Name | What it gives | Program |
+| --- | --- | --- |
+| `browser` | a browser without a window: pages, console, network, pictures; each session has its own | agent-browser, Apache-2.0 |
+| `chrome` | the same in the Chrome that you have open, with every page that you are signed in to | agent-browser |
+| `desktop` | the windows of this machine: see, click, type; its counting of users is switched off | cua-driver, MIT |
+
+`chrome` does not ask for each site: whoever adds it lets the agent act as you wherever you are signed in. `desktop` needs, on macOS, Accessibility and
+Screen Recording, which only you can allow. The skills `/ios` and `/android` drive a simulator, an emulator or a phone with what Xcode and Android's own tools
+bring.
+
+### PDFs and notebooks
+
+`look` reads a PDF by its pages, 20 at a time, where `pdftotext` is on the machine; `from` and `to` are pages. Without it a PDF of at most 4 MB goes
+to the model whole, which Claude's models can read; a provider that takes no PDFs gets its name only.
+
+A notebook reads as its cells, each under a line `# %% [code] <id>`, with its outputs as lines that begin with `#> `. `edit` changes that text and writes a
+notebook again: a cell that changed loses its outputs, and all others stay as they were.
+
 ### Searches
 
 `grep` in a command of Native's is a function of bash that leaves out `.git`, `.venv` and `node_modules`, unless the

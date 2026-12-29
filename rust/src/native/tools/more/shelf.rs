@@ -10,7 +10,7 @@ use super::{Cx, Done, locked};
 use crate::native::boot::Boot;
 use crate::native::boot::roles::Role;
 use crate::native::boot::skills::Skill;
-use crate::native::mcp::{Card, Server};
+use crate::native::mcp::{Card, Server, kit};
 use crate::native::prompt::begun;
 use crate::session::block::Block;
 
@@ -162,6 +162,11 @@ impl Shelf {
             skills: skills.iter().filter(|s| s.offered).collect(),
             cards,
             unknown,
+            addable: kit::known()
+                .iter()
+                .filter(|(name, _)| self.slot(name).is_none())
+                .map(|(name, known)| (name.as_str(), known.about.as_str()))
+                .collect(),
         };
         known.find(words)
     }

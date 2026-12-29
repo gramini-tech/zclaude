@@ -1,6 +1,5 @@
 //! `edit`: many changes in one call, all of them or none, and a command that checks them.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -8,14 +7,15 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cx, Done, Tool, Touch, look, resolve, shell, shown_path};
-use crate::model::logger::{MASK, redact_shown};
-use crate::native::files::{self, LARGE, Since, Text};
-use crate::native::gate::act::{self, Act, real};
+use super::{Cx, Done, Tool, Touch, look, shell};
+use crate::native::files::{self, Since};
+use crate::native::gate::act::{self, Act};
 use crate::session::block::{Block, Ref};
 use crate::session::event::{Touched, Was};
 
+mod draft;
 mod given;
+use draft::Draft;
 use given::{is_again, listed, refused};
 
 pub struct Edit;
@@ -165,18 +165,7 @@ fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<Value>), Stri
             format!("{which}{why}\nNothing was changed.")
         })?;
     }
-    let changed: Vec<Changed> = draft
-        .files
-        .into_iter()
-        .map(|(path, file)| Changed {
-            name: shown_path(&cx.cwd, &path),
-            path,
-            was: file.was,
-            now: file.now.map(|t| t.bytes()),
-            news: file.news,
-        })
-        .filter(|one| one.was != one.now)
-        .collect();
+    let changed = draft.changed(cx)?;
     // A command that was to follow is still wanted.
     let then = input.then.filter(|then| !then.trim().is_empty());
     let check = then.map(|then| json!({ "run": then, "seconds": input.seconds }));
@@ -184,125 +173,6 @@ fn drafted(input: &Value, cx: &Cx) -> Result<(Vec<Changed>, Option<Value>), Stri
         return Err("The file already is as you want it.\nNothing was changed.".to_owned());
     }
     Ok((changed, check))
-}
-
-/// A file as this call will leave it.
-#[derive(Debug)]
-struct Draft1 {
-    /// `None`: it was not there.
-    was: Option<Vec<u8>>,
-    /// `None`: it will not be there.
-    now: Option<Text>,
-    /// What this call wrote into it so far.
-    written: Vec<Range<usize>>,
-    /// Lines that somebody else had changed.
-    news: Option<String>,
-}
-
-#[derive(Debug, Default)]
-struct Draft {
-    files: BTreeMap<PathBuf, Draft1>,
-}
-
-impl Draft {
-    fn open(&mut self, path: &Path, name: &str, cx: &Cx) -> Result<&mut Draft1, String> {
-        if !self.files.contains_key(path) {
-            let was = read(path, name)?;
-            let now = match &was {
-                None => None,
-                Some(bytes) => Some(Text::of(bytes).ok_or_else(|| {
-                    format!("{name} is not UTF-8 text: change it with a command.")
-                })?),
-            };
-            let news = match cx.files.since(path) {
-                Since::Changed(lines) => Some(lines.unwrap_or_default()),
-                Since::NeverSeen | Since::Same => None,
-            };
-            self.files.insert(
-                path.to_owned(),
-                Draft1 {
-                    was,
-                    now,
-                    written: vec![],
-                    news,
-                },
-            );
-        }
-        self.files
-            .get_mut(path)
-            .ok_or_else(|| format!("{name} is gone."))
-    }
-
-    fn make(&mut self, change: &Change, cx: &Cx) -> Result<(), String> {
-        let path = real(&resolve(&cx.cwd, &change.path));
-        let name = shown_path(&cx.cwd, &path);
-        let kinds = [
-            change.old.is_some() || change.new.is_some(),
-            change.create.is_some(),
-            change.delete,
-            change.move_to.is_some(),
-        ];
-        if kinds.iter().filter(|k| **k).count() != 1 {
-            return Err(format!(
-                "{name}: a change has `old` and `new`, or `create`, or `delete`, or `move_to`."
-            ));
-        }
-        let seen = cx.files.since(&path);
-        let file = self.open(&path, &name, cx)?;
-        let written = change.create.iter().chain(&change.old).chain(&change.new);
-        if let Some(there) = &file.now
-            && written.into_iter().any(|text| text.contains(MASK))
-            && !there.text.contains(MASK)
-            && redact_shown(&there.text) != there.text
-        {
-            return Err(format!(
-                "{name}: `{MASK}` stands for a secret in it that is not shown, and would be written as stars. Change the lines around it alone, or change it with a command."
-            ));
-        }
-        if let Some(text) = &change.create {
-            if let Some(there) = &mut file.now {
-                match (&file.news, seen) {
-                    (Some(lines), _) => {
-                        return Err(format!(
-                            "{name} was changed since you read it:\n{lines}Read it again before you replace it."
-                        ));
-                    }
-                    (None, Since::NeverSeen) if file.written.is_empty() => {
-                        return Err(format!("{name} exists: read it before you replace it."));
-                    }
-                    _ => {}
-                }
-                there.text.clone_from(text);
-            } else {
-                file.now = Text::of(text.as_bytes());
-            }
-            file.written = std::iter::once(0..text.len()).collect();
-            return Ok(());
-        }
-        let Some(there) = &mut file.now else {
-            return Err(format!("{name} does not exist."));
-        };
-        if change.delete {
-            file.now = None;
-            return Ok(());
-        }
-        if let Some(to) = &change.move_to {
-            let text = file.now.take();
-            let to = real(&resolve(&cx.cwd, to));
-            let to_name = shown_path(&cx.cwd, &to);
-            let target = self.open(&to, &to_name, cx)?;
-            if target.now.is_some() {
-                return Err(format!("{to_name} exists already."));
-            }
-            target.now = text;
-            return Ok(());
-        }
-        let (Some(old), Some(new)) = (&change.old, &change.new) else {
-            return Err(format!("{name}: `old` and `new` go together."));
-        };
-        replace(&mut there.text, &mut file.written, old, new, change.all)
-            .map_err(|why| cx.files.missed(&path, &name, &why))
-    }
 }
 
 /// A file that a call changes.
@@ -390,24 +260,6 @@ fn write(changed: Vec<Changed>, cx: &Cx) -> Result<Done, String> {
         }
     }
     Ok(done)
-}
-
-/// A file's bytes, or `None` when there is none.
-fn read(path: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
-    let meta = match std::fs::metadata(path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("{name}: {error}")),
-    };
-    if !meta.is_file() {
-        return Err(format!("{name} is not an ordinary file."));
-    }
-    if meta.len() > LARGE {
-        return Err(format!("{name} is over 10 MB: change it with a command."));
-    }
-    std::fs::read(path)
-        .map(Some)
-        .map_err(|error| format!("{name}: {error}"))
 }
 
 /// Why `old` could not be replaced.
@@ -628,6 +480,23 @@ mod tests {
             (text(&cx, "a").as_str(), text(&cx, "d").as_str()),
             ("-", "1\n2\n")
         );
+    }
+
+    #[test]
+    fn a_notebook_is_changed_by_its_cells() {
+        let (_dir, cx) = cx();
+        let book = r#"{"cells":[{"cell_type":"code","metadata":{},"source":["x = 1"],"outputs":[]}],"nbformat":4,"nbformat_minor":2}"#;
+        std::fs::write(cx.cwd.join("a.ipynb"), book).unwrap();
+        let input = json!({ "changes": [
+            { "path": "a.ipynb", "old": "x = 1", "new": "x = 2\ny = 3" },
+            { "path": "a.ipynb", "move_to": "b.ipynb" }
+        ] });
+        let (how, said) = edit(&cx, &input);
+        assert_eq!(how, RunEnd::Ok, "{said}");
+        let new: Value = serde_json::from_str(&text(&cx, "b.ipynb")).unwrap();
+        assert_eq!(new["cells"][0]["source"], json!(["x = 2\n", "y = 3"]));
+        assert_eq!(new["nbformat_minor"], 2);
+        assert!(!cx.cwd.join("a.ipynb").exists());
     }
 
     #[test]

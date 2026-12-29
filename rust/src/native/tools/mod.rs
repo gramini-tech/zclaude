@@ -35,6 +35,7 @@ pub mod later;
 pub mod list;
 pub mod look;
 pub mod more;
+pub mod notebook;
 pub mod shell;
 pub mod task;
 pub mod web;

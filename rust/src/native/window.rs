@@ -429,10 +429,10 @@ impl Window {
             return None;
         };
         let bytes = self.bytes(pile)?;
-        let media = media_type(&bytes)?;
+        let (kind, media) = kind_of(&bytes)?;
         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
         Some(
-            json!({ "type": "image", "source": { "type": "base64", "media_type": media, "data": data } })
+            json!({ "type": kind, "source": { "type": "base64", "media_type": media, "data": data } })
                 .to_string(),
         )
     }
@@ -440,6 +440,17 @@ impl Window {
     fn bytes(&self, pile: &PileId) -> Option<Vec<u8>> {
         std::fs::read(self.piles.path(pile)?).ok()
     }
+}
+
+/// What a PDF begins with.
+const PDF: &[u8] = b"%PDF-";
+
+/// What kind of block a model takes these bytes as, and what they are.
+fn kind_of(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.starts_with(PDF) {
+        return Some(("document", "application/pdf"));
+    }
+    Some(("image", media_type(bytes)?))
 }
 
 /// What the model is told of a command that ran when its worker ended.

@@ -10,6 +10,7 @@ pub mod credentials;
 pub mod door;
 pub mod effort;
 pub mod env;
+pub mod folder;
 pub mod hook_files;
 pub mod js;
 pub mod jsonc;

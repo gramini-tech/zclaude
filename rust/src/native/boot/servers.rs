@@ -10,8 +10,8 @@ use super::Places;
 use super::settings::{Settings, json_file};
 use super::skills::Plugin;
 use crate::model::env::Env;
-use crate::native::mcp::Server;
 use crate::native::mcp::own;
+use crate::native::mcp::{SESSION, Server};
 use crate::session::event::Fault;
 
 /// Where what servers offer is remembered.
@@ -27,6 +27,16 @@ pub fn of(at: &Places, env: &Env) -> Result<(Vec<Server>, Vec<String>), Fault> {
     read(at, &settings, &plugins, env)
 }
 
+/// A variable that an entry names, in the project at `root`.
+fn variable(name: &str, root: &str, env: &Env) -> Option<String> {
+    let known = match name {
+        "CLAUDE_PROJECT_DIR" => root,
+        "CLAUDE_SESSION_ID" => SESSION,
+        name => env.get(name)?,
+    };
+    Some(known.to_owned())
+}
+
 /// All of them by name, and those of the project that wait for a yes.
 pub fn read(
     at: &Places,
@@ -35,10 +45,7 @@ pub fn read(
     env: &Env,
 ) -> Result<(Vec<Server>, Vec<String>), Fault> {
     let root = at.root.to_string_lossy().into_owned();
-    let var = |name: &str| match name {
-        "CLAUDE_PROJECT_DIR" => Some(root.clone()),
-        name => env.get(name).map(str::to_owned),
-    };
+    let var = |name: &str| variable(name, &root, env);
     let logins = json_file(&at.login_file)?.unwrap_or_default();
     let mine = logins.get("projects").and_then(|p| p.get(&root));
     let listed = |key: &str| -> Vec<String> {

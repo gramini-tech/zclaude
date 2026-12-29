@@ -3,6 +3,7 @@
 //! that uses it) in Claude Code's config.
 
 mod entry;
+mod logins;
 pub(crate) mod register;
 mod server;
 mod servers;
