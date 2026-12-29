@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 
 use super::boot::instructions::imports;
 use super::boot::skills::Skill;
-use super::commands::untold;
 use super::facts::tell;
 use super::tools::{Cx, more};
 use crate::session::block::{Block, say_all};
@@ -31,10 +30,7 @@ pub fn key_of(item: &ItemId) -> String {
 
 /// What these prompts bring along, one after the other.
 pub async fn attached_to_all(all: &[(ItemId, Vec<Block>)], skills: &[Skill], cx: &Cx) -> Vec<Body> {
-    let mut given = match all {
-        [] => Vec::new(),
-        _ => untold(cx).await,
-    };
+    let mut given = Vec::new();
     for (item, said) in all {
         given.extend(attached(item, said, skills, cx).await);
     }

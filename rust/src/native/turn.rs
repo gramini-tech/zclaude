@@ -119,6 +119,8 @@ pub struct Loop {
     wake: Arc<Notify>,
     /// What was said and may bring something along that is not told yet.
     unread: BTreeMap<u64, news::Unread>,
+    /// The person has run something that the model has not heard of.
+    has_run: bool,
     /// Who answered last.
     served: Option<Served>,
     /// The tokens of the last request and its reply, and what the window weighed then.
@@ -175,6 +177,7 @@ impl Loop {
             wake: parts.wake,
             tail,
             unread: BTreeMap::new(),
+            has_run: false,
             served: None,
             full: None,
             ran: false,

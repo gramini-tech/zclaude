@@ -44,6 +44,8 @@ pub struct Job {
     pub(super) is_fenced: bool,
     /// Whether the model has been told how it ended.
     pub(super) told: AtomicBool,
+    /// How many wait for it here: they tell how it ended.
+    waiting: AtomicU64,
     /// Where the model hears of each line as it comes: how much of the output it has heard of.
     pub(super) heard: Option<AtomicU64>,
     has_screen: bool,
@@ -53,7 +55,25 @@ pub struct Job {
     end: watch::Sender<Option<(End, Duration)>>,
 }
 
+/// Somebody waits for a command, for as long as this is held.
+pub(super) struct Waits<'a>(&'a AtomicU64);
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl Job {
+    pub(super) fn waits(&self) -> Waits<'_> {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        Waits(&self.waiting)
+    }
+
+    pub(super) fn is_waited_for(&self) -> bool {
+        self.waiting.load(Ordering::SeqCst) > 0
+    }
+
     /// One that has just been started.
     pub(super) fn new(
         pile: PileId,
@@ -67,6 +87,7 @@ impl Job {
             began: Instant::now(),
             is_fenced,
             told: AtomicBool::new(false),
+            waiting: AtomicU64::new(0),
             heard: (kind == Kind::Followed).then(AtomicU64::default),
             has_screen: kind == Kind::Screen,
             hold: Mutex::new(hold.map(held)),

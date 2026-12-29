@@ -42,7 +42,7 @@ mod table;
 mod tests;
 
 pub use self::aside::WHY as ASIDE;
-pub use self::runs::untold;
+pub use self::runs::{is_persons_run, untold};
 pub use self::table::listed;
 
 /// What an answer consists of, or why there is none.

@@ -62,6 +62,7 @@ impl Jobs {
     /// from here on.
     pub fn news(&self, piles: &Piles) -> Vec<News> {
         let jobs: Vec<Arc<Job>> = locked(&self.all).values().cloned().collect();
-        jobs.iter().filter_map(|job| news_of(job, piles)).collect()
+        let alone = jobs.iter().filter(|job| !job.is_waited_for());
+        alone.filter_map(|job| news_of(job, piles)).collect()
     }
 }

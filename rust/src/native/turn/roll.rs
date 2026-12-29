@@ -9,7 +9,7 @@ use crate::native::cancel::Cancel;
 use crate::native::compact;
 use crate::native::opinion::signs;
 use crate::native::window::Window;
-use crate::native::{prompt, tools};
+use crate::native::{commands, prompt, tools};
 use crate::session::event::{Author, Body, Event, Fault, TurnEnd};
 use crate::session::log::{LogError, Tail};
 use crate::session::reading::{Reading as _, live};
@@ -59,6 +59,7 @@ impl Loop {
                 };
                 self.unread.insert(event.seq, unread);
             }
+            Body::Shown { id, .. } => self.has_run |= commands::is_persons_run(id),
             Body::Told { key, .. } => self
                 .unread
                 .retain(|_, unread| *key != prompt::key_of(&unread.prompt.0)),

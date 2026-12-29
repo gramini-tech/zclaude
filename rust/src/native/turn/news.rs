@@ -10,7 +10,7 @@ use crate::model::pool::begin;
 use crate::native::boot::Boot;
 use crate::native::facts::{self, Here, Sources};
 use crate::native::tools::Cx;
-use crate::native::{house, prompt, team};
+use crate::native::{commands, house, prompt, team};
 use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
@@ -69,9 +69,19 @@ impl Loop {
             tracing::error!(%error, "what is new was not told");
             vec![]
         });
+        self.tell_run().await?;
         self.says_all(news.into_iter().chain(given).chain(unheard))?;
         self.begins_plan(&unread).await?;
         self.catch_up().await
+    }
+
+    /// Tell what the person has run themselves since the last request.
+    async fn tell_run(&mut self) -> Result<(), LogError> {
+        if !std::mem::take(&mut self.has_run) {
+            return Ok(());
+        }
+        let run = commands::untold(&self.cx).await;
+        self.says_all(run.into_iter())
     }
 
     fn says_all(&self, news: impl Iterator<Item = Body>) -> Result<(), LogError> {

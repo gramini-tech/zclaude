@@ -28,6 +28,12 @@ pub(super) fn shown_as(order: &Order) -> ItemId {
     ItemId(format!("{RAN}{}", order.id.0))
 }
 
+/// Whether an answer is the output of a command that the person ran.
+#[must_use]
+pub fn is_persons_run(id: &ItemId) -> bool {
+    id.0.starts_with(RAN)
+}
+
 /// Whether the person wants to hear what the model says of it.
 async fn is_answered(at: &At) -> bool {
     let places = at.places();
@@ -71,7 +77,7 @@ fn untold_in(events: &[&Event]) -> Vec<Body> {
     });
     let told: BTreeSet<&str> = told.collect();
     let ran = events.iter().filter_map(|event| match &event.body {
-        Body::Shown { id, asked, blocks } if id.0.starts_with(RAN) => Some((id, asked, blocks)),
+        Body::Shown { id, asked, blocks } if is_persons_run(id) => Some((id, asked, blocks)),
         _ => None,
     });
     let new = ran.filter(|(id, ..)| !told.contains(id.0.as_str()));

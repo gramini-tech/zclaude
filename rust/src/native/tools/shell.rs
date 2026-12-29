@@ -260,7 +260,7 @@ async fn on_job(pile: &PileId, input: &Input, cx: &Cx) -> Done {
 
 /// Wait for a command, and end it when the turn is stopped.
 async fn follow(job: &Arc<Job>, limit: Duration, cx: &Cx) -> Done {
-    let is_stopped = job.attended(limit, &cx.cancel).await;
+    let (_waits, is_stopped) = (job.waits(), job.attended(limit, &cx.cancel).await);
     let mut done = finished(job, cx).await;
     if is_stopped {
         done.how = RunEnd::Stopped;
@@ -591,6 +591,22 @@ mod tests {
         }
         assert_eq!(rest.trim_end(), "two\nrest");
         assert_eq!(cx.jobs.news(&cx.piles).len(), 0);
+    }
+
+    #[test]
+    fn the_end_of_a_command_is_no_news_while_somebody_waits_for_it() {
+        let (_dir, cx) = cx();
+        shell(&cx, &json!({"run": "echo one", "background": true}));
+        let until = Instant::now() + Duration::from_secs(10);
+        while cx.jobs.is_busy() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let job = locked(&cx.jobs.all).values().next().cloned().unwrap();
+        let waits = job.waits();
+        assert_eq!(cx.jobs.news(&cx.piles), []);
+        drop(waits);
+        assert_eq!(cx.jobs.news(&cx.piles).len(), 1);
     }
 
     #[test]
