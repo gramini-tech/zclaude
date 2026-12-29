@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::{At, Line, Shown, reports};
 use crate::model::pool::blocking;
 use crate::native::boot::servers;
-use crate::native::mcp::{How, Http, kit, own};
+use crate::native::mcp::{How, Http, Server, kit, own};
 use crate::native::tools::more::Slot;
 use crate::session::block::Block;
 use crate::session::ids::ItemId;
@@ -82,15 +82,20 @@ async fn again(slot: &Arc<Slot>) -> String {
     }
 }
 
-/// Read the servers again, after one was changed; whether `name` is one of them.
+/// Whether `name` is one of the servers, after something was changed.
 async fn renewed(at: &At, name: &str) -> Result<bool, String> {
+    let servers = reread(at).await?;
+    Ok(servers.iter().any(|server| server.name == name))
+}
+
+/// Read the servers again, and the settings before the next request.
+pub(super) async fn reread(at: &At) -> Result<Vec<Server>, String> {
     let (places, env) = (at.places(), at.env.clone());
     let read = blocking(move || servers::of(&places, &env)).await;
     let (servers, _) = read.map_err(|fault| fault.to_string())?;
-    let is_there = servers.iter().any(|server| server.name == name);
-    at.cx.more.set_servers(servers);
+    at.cx.more.set_servers(servers.clone());
     at.cx.gate.outdate();
-    Ok(is_there)
+    Ok(servers)
 }
 
 /// Put a server on cdeck's own list: one at an address, or one that cdeck knows by its name.

@@ -186,6 +186,22 @@ fn way_in(home: &Home, dial: &Dial) -> Dial {
     dial
 }
 
+/// A folder or file that is inside where it is outside.
+fn same(at: PathBuf, write: bool) -> Mount {
+    Mount {
+        to: at.clone(),
+        at,
+        write,
+    }
+}
+
+/// How cdeck is set, what is known of the models, and its plugins.
+fn how_it_is_set(home: &Home, places: &Places) -> impl Iterator<Item = Mount> {
+    let set = SET.map(|name| home.root().join(name));
+    let all = set.into_iter().chain(places.of_plugins());
+    all.filter(|at| at.exists()).map(|at| same(at, false))
+}
+
 impl Rig<'_> {
     fn places(&self) -> Places {
         Places::of(&self.room.cwd, self.home, self.env)
@@ -286,11 +302,6 @@ impl Rig<'_> {
     /// Every folder and file that goes in: where it is, where it is inside, and how.
     fn folders(&self, id: Option<&SessionId>, tell: &dyn Fn(&str)) -> std::io::Result<Vec<Mount>> {
         let (places, own, person) = (self.places(), self.own(), self.person());
-        let same = |at: PathBuf, write| Mount {
-            to: at.clone(),
-            at,
-            write,
-        };
         for name in ["home", "cdeck"] {
             let at = own.join(name);
             crate::model::store::make_private_dir(&at)?;
@@ -317,13 +328,7 @@ impl Rig<'_> {
             std::fs::create_dir_all(places.kept())?;
             all.push(same(places.kept(), true));
         }
-        // How cdeck is set, and what is known of the models.
-        let set = SET.map(|name| self.home.root().join(name));
-        all.extend(
-            set.into_iter()
-                .filter(|at| at.is_file())
-                .map(|at| same(at, false)),
-        );
+        all.extend(how_it_is_set(self.home, &places));
         // Its heavy commands take turns with everybody else's here.
         let turn = self.home.root().join(crate::native::heavy::FILE);
         std::fs::File::options()

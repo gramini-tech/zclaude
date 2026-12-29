@@ -155,7 +155,7 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         "acp" => cdeck::acp::command(parsed, env),
         "sync" => cdeck::sync::command(parsed, env),
         "setup" if parsed.arg(0) == Some("shims") => cdeck::launch::command(parsed, env),
-        "setup" if parsed.arg(0) == Some("mcp") => cdeck::mcp::command(parsed, env),
+        "setup" if cdeck::mcp::is_asked(parsed) => cdeck::mcp::command(parsed, env),
         "setup" if parsed.arg(0) == Some("editor") && parsed.flag("acp") => {
             cdeck::acp::setup::command(parsed, env)
         }

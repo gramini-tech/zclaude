@@ -119,7 +119,8 @@ impl Run {
             .current_dir(&place.cwd)
             .env("CLAUDE_PROJECT_DIR", &place.root)
             .env("CLAUDE_CONFIG_DIR", &place.config)
-            .envs(self.hook.by.folders());
+            .envs(self.hook.by.folders())
+            .envs(self.hook.by.settings());
         if let Some(file) = place.sets_variables(&self.hook.event) {
             command.env("CLAUDE_ENV_FILE", file);
         }

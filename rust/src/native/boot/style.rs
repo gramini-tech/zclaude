@@ -1,12 +1,13 @@
 //! How the person wants a session to speak: in which language, in which style, and in words that they give one
 //! session alone.
 
-use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::Places;
 use super::front::Page;
 use super::settings::{Settings, managed};
-use super::skills::Plugin;
+use crate::native::plugins::Plugin;
 
 /// The styles that are there without a file.
 const OURS: [(&str, &str); 4] = [
@@ -29,16 +30,21 @@ const OURS: [(&str, &str); 4] = [
 ];
 
 /// The text of the style that is named like this: the person's own file, the project's, one of a plugin's or one of ours.
-fn style(name: &str, at: &Places, plugins: &[Plugin]) -> Option<String> {
+fn style(name: &str, at: &Places, plugins: &[Arc<Plugin>]) -> Option<String> {
     let project = at.root.join(".claude");
-    let own = [managed(), &at.config, &project].map(|folder| (String::new(), folder));
+    let own = [managed(), &at.config, &project].map(|folder| {
+        (
+            String::new(),
+            super::markdown_in(&folder.join("output-styles")),
+        )
+    });
     let theirs = plugins
         .iter()
-        .map(|plugin| (format!("{}:", plugin.name), plugin.at.as_path()));
-    let found = own.into_iter().chain(theirs).find_map(|(prefix, folder)| {
-        let plain = name.strip_prefix(&prefix)?;
-        of_folder(&folder.join("output-styles"), plain)
-    });
+        .map(|plugin| (format!("{}:", plugin.name), plugin.styles()));
+    let found = own
+        .into_iter()
+        .chain(theirs)
+        .find_map(|(prefix, pages)| of_pages(pages, name.strip_prefix(&prefix)?));
     let ours = || {
         let ours = OURS
             .iter()
@@ -48,8 +54,8 @@ fn style(name: &str, at: &Places, plugins: &[Plugin]) -> Option<String> {
     found.or_else(ours)
 }
 
-fn of_folder(folder: &Path, name: &str) -> Option<String> {
-    super::markdown_in(folder).into_iter().find_map(|path| {
+fn of_pages(pages: Vec<PathBuf>, name: &str) -> Option<String> {
+    pages.into_iter().find_map(|path| {
         let page = Page::of(&std::fs::read_to_string(&path).ok()?);
         let stem = path.file_stem()?.to_string_lossy();
         let is_it = page.text("name").as_deref() == Some(name) || stem == name;
@@ -58,7 +64,7 @@ fn of_folder(folder: &Path, name: &str) -> Option<String> {
 }
 
 /// All of it as the session is told.
-pub(super) fn manner(at: &Places, plugins: &[Plugin], settings: &Settings) -> String {
+pub(super) fn manner(at: &Places, plugins: &[Arc<Plugin>], settings: &Settings) -> String {
     let word = |key: &str| {
         settings
             .get(key)

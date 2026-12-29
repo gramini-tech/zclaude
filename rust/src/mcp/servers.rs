@@ -28,7 +28,7 @@ pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     }
 }
 
-fn places(env: &Env) -> Result<Places, CliError> {
+pub(super) fn places(env: &Env) -> Result<Places, CliError> {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     let cwd = std::env::current_dir().map_err(|e| CliError::internal(e.to_string()))?;
     Ok(Places::of(&cwd, &home, env))
@@ -108,16 +108,20 @@ fn add(name: &str, parsed: &Parsed, env: &Env) -> Outcome {
     Ok(exit::OK)
 }
 
+/// Where something is fetched.
+pub(super) fn runtime() -> Result<tokio::runtime::Runtime, CliError> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(|e| CliError::internal(e.to_string()))
+}
+
 /// One that cdeck knows by its name: its program is fetched.
 fn add_known(name: &str, env: &Env) -> Outcome {
     let home = places(env)?.home;
     cli::info(&format!("Fetching {name} ..."));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()
-        .map_err(|e| CliError::internal(e.to_string()))?;
-    let said = runtime.block_on(kit::add(&home, name));
+    let said = runtime()?.block_on(kit::add(&home, name));
     cli::success(&said.map_err(CliError::internal)?);
     Ok(exit::OK)
 }

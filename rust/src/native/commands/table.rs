@@ -18,8 +18,8 @@ pub enum Does {
     Used,
     /// A setting of the session: said without a word more it shows what there is.
     Set(&'static str),
-    /// The MCP servers, and what is to be done about one.
-    Servers,
+    /// What there is of a kind of thing, and what is to be done about one.
+    Things(Things),
     Rename,
     Compact,
     /// A model is asked, beside the conversation.
@@ -30,6 +30,13 @@ pub enum Does {
     Goal,
     /// The surface does it.
     There(&'static str),
+}
+
+/// What a person has here beside the session, and adds to.
+#[derive(Clone, Copy)]
+pub enum Things {
+    Servers,
+    Plugins,
 }
 
 pub struct Row {
@@ -59,7 +66,7 @@ impl Row {
     }
 }
 
-pub static ROWS: [Row; 30] = [
+pub static ROWS: [Row; 31] = [
     row("help", "", "What you can call up here", Does::Show(reports::help)).or(&["commands"]),
     row(
         "btw",
@@ -201,8 +208,15 @@ pub static ROWS: [Row; 30] = [
         "mcp",
         "[add | remove | login | logout | reconnect | enable | disable <name>]",
         "The MCP servers, and how each stands; add one, sign in to it, or switch it here",
-        Does::Servers,
+        Does::Things(Things::Servers),
     ),
+    row(
+        "plugin",
+        "[add | find | about | update | remove | enable | disable | set] <name>",
+        "What comes with skills, hooks and servers of its own: what is here, and more from a marketplace, a repository or a folder",
+        Does::Things(Things::Plugins),
+    )
+    .or(&["plugins"]),
     row(
         "remember",
         "<what>",

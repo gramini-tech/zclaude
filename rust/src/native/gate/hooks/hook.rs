@@ -1,6 +1,7 @@
 //! One hook as a settings file has it.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use regex::Regex;
@@ -9,6 +10,7 @@ use serde_json::Value;
 use super::super::rules::Rule;
 use super::moment::{BEFORE, END, INTERRUPT, PROMPT, SWITCH, SWITCHED};
 use super::way::Way;
+use crate::native::plugins::Plugin;
 
 /// How long one may take that says nothing of it.
 const LIMIT: Duration = Duration::from_mins(10);
@@ -54,11 +56,7 @@ impl Matcher {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native::gate) enum By {
     Settings,
-    /// The folder it came with, and where what it keeps is.
-    Plugin {
-        at: PathBuf,
-        data: PathBuf,
-    },
+    Plugin(Arc<Plugin>),
     /// A skill or a role, from this folder.
     Page(PathBuf),
 }
@@ -68,20 +66,33 @@ impl By {
     pub(super) fn folders(&self) -> Vec<(&'static str, &Path)> {
         match self {
             Self::Settings => vec![],
-            Self::Plugin { at, data } => {
-                vec![("CLAUDE_PLUGIN_ROOT", at), ("CLAUDE_PLUGIN_DATA", data)]
-            }
+            Self::Plugin(plugin) => vec![
+                ("CLAUDE_PLUGIN_ROOT", &plugin.at),
+                ("CLAUDE_PLUGIN_DATA", &plugin.data),
+            ],
             Self::Page(at) => vec![("CLAUDE_PLUGIN_ROOT", at), ("CLAUDE_SKILL_DIR", at)],
         }
     }
 
-    /// A text of the hook with the folders in it that it names.
+    /// What a plugin's hook knows of the person's settings of the plugin.
+    pub(super) fn settings(&self) -> Vec<(String, String)> {
+        match self {
+            Self::Plugin(plugin) => plugin.variables(),
+            _ => vec![],
+        }
+    }
+
+    /// A text of the hook with the folders and settings in it that it names.
     pub(super) fn placed(&self, text: &str, root: &Path) -> String {
         let folders = [("CLAUDE_PROJECT_DIR", root)];
         let folders = folders.into_iter().chain(self.folders());
-        folders.fold(text.to_owned(), |text, (name, at)| {
+        let text = folders.fold(text.to_owned(), |text, (name, at)| {
             text.replace(&format!("${{{name}}}"), &at.to_string_lossy())
-        })
+        });
+        match self {
+            Self::Plugin(plugin) => plugin.filled(&text),
+            _ => text,
+        }
     }
 }
 

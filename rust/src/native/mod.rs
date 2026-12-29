@@ -33,6 +33,7 @@ pub mod crew;
 pub mod drive;
 pub mod facts;
 pub mod fence;
+pub mod fetched;
 pub mod files;
 pub mod gate;
 pub mod goal;
@@ -44,6 +45,7 @@ pub mod keep;
 pub mod mcp;
 pub mod model;
 pub mod opinion;
+pub mod plugins;
 pub mod prompt;
 mod recover;
 mod rewind;
@@ -120,7 +122,7 @@ impl Harness for Native {
     fn commands(&self, cwd: &Path, home: &Home, env: &Env) -> Vec<Command> {
         let places = boot::Places::of(cwd, home, env);
         let settings = Settings::read(&places).unwrap_or_default();
-        let plugins = boot::skills::plugins(&places, &settings);
+        let plugins = plugins::on(&places, &settings);
         let skills = boot::skills::read(&places, &plugins, &settings);
         let taken = skills.iter().map(|skill| skill.name.clone()).collect();
         let ours = commands::listed(&taken).map(|[name, about, takes]| Command {

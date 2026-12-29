@@ -646,7 +646,6 @@ src/main.rs main: nexits = 10.0
 src/main.rs run: abc = 82.6
 src/main.rs run: halstead.effort = 186964.4
 src/main.rs run: nexits = 7.0
-src/main.rs run_command: abc = 40.8
 src/main.rs run_command: cyclomatic = 22.0
 src/mcp/mod.rs TQ_UNTESTED serve_stdio  in serve_stdio
 src/mcp/mod.rs serve_stdio: halstead.effort = 54810.7
@@ -760,7 +759,6 @@ src/native/boot/mod.rs ARCHITECTURE layer native ↛ accounts via crate::account
 src/native/boot/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::slug_of: layer import rule
 src/native/boot/mod.rs DEAD_CODE Boot::skill  in Boot::skill
 src/native/boot/mod.rs VIOLATION logic + calls  in Boot::read
-src/native/boot/skills.rs plugins: nexits = 7.0
 src/native/command.rs only_answers: halstead.effort = 60743.1
 src/native/command.rs scan: abc = 60.2
 src/native/command.rs scan: cognitive = 17.0
@@ -1288,9 +1286,7 @@ src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::open
 src/router/sessions/moving.rs Sessions::begin: nexits = 6.0
 src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::begin
 src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::opened_for
-src/router/sessions/projects.rs VIOLATION logic + calls  in clone
-src/router/sessions/projects.rs clone: abc = 43.5
-src/router/sessions/projects.rs clone: halstead.effort = 57243.1
+src/router/sessions/projects.rs clone: halstead.effort = 51212.0
 src/router/sessions/projects.rs clone: nexits = 8.0
 src/router/sessions/shelf.rs FRAGMENT stmts  in a_long_log_keeps_its_title_and_shows_its_end_until_it_was_read = 3.0
 src/router/sessions/shelf.rs FRAGMENT stmts  in one_session_is_read_to_its_end_at_once_however_long_it_is = 3.0
@@ -1452,12 +1448,12 @@ src/session/container/mod.rs ARCHITECTURE layer session ↛ harness via crate::h
 src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule
 src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::native::gate::trust: layer import rule
 src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::native::tools::shell::ShellEnv: layer import rule
-src/session/container/mod.rs Rig<'_>: nom = 25.0
-src/session/container/mod.rs Rig<'_>: wmc = 48.0
+src/session/container/mod.rs Rig<'_>: nom = 21.0
+src/session/container/mod.rs Rig<'_>: wmc = 44.0
 src/session/container/mod.rs Rig<'_>::arguments: abc = 48.4
 src/session/container/mod.rs Rig<'_>::arguments: halstead.effort = 73997.3
-src/session/container/mod.rs Rig<'_>::folders: abc = 56.7
-src/session/container/mod.rs Rig<'_>::folders: halstead.effort = 130636.0
+src/session/container/mod.rs Rig<'_>::folders: abc = 53.5
+src/session/container/mod.rs Rig<'_>::folders: halstead.effort = 108272.1
 src/session/container/mod.rs Rig<'_>::podman: halstead.effort = 54126.1
 src/session/container/mod.rs lead: halstead.effort = 63723.4
 src/session/container/person.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule

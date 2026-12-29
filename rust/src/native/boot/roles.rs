@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::Places;
 use super::form::Form;
 use super::front::Page;
 use super::settings::Settings;
-use super::skills::Plugin;
+use crate::native::plugins::Plugin;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Role {
@@ -16,6 +17,8 @@ pub struct Role {
     /// When to use it, in its own words.
     pub about: String,
     pub path: PathBuf,
+    /// The plugin that brought it.
+    pub plugin: Option<Arc<Plugin>>,
 }
 
 impl Role {
@@ -29,7 +32,18 @@ impl Role {
             form.memory = None;
             form.servers = serde_json::Value::Null;
         }
-        Ok((form, page.body.trim().to_owned()))
+        let body = page.body.trim();
+        let Some(plugin) = &self.plugin else {
+            return Ok((form, body.to_owned()));
+        };
+        // As Claude Code has it: a plugin's role brings no hooks and servers of its own, and no leave.
+        form.hooks = None;
+        form.servers = serde_json::Value::Null;
+        let folders = [("ROOT", &plugin.at), ("DATA", &plugin.data)];
+        let body = folders.iter().fold(plugin.told(body), |body, (name, at)| {
+            body.replace(&format!("${{CLAUDE_PLUGIN_{name}}}"), &at.to_string_lossy())
+        });
+        Ok((form, body))
     }
 }
 
@@ -54,20 +68,28 @@ pub fn named(settings: &Settings, roles: &[Role]) -> Option<Role> {
 
 /// Every role by name; of two with one name the person's own wins.
 #[must_use]
-pub fn read(at: &Places, plugins: &[Plugin]) -> Vec<Role> {
+pub fn read(at: &Places, plugins: &[Arc<Plugin>]) -> Vec<Role> {
     let mut found = BTreeMap::new();
     for plugin in plugins {
-        folder(&plugin.at, &format!("{}:", plugin.name), &mut found);
+        pages(plugin.agents(), Some(plugin), &mut found);
     }
     for inner in at.folders() {
-        folder(&inner.join(".claude"), "", &mut found);
+        folder(&inner.join(".claude"), &mut found);
     }
-    folder(&at.config, "", &mut found);
+    folder(&at.config, &mut found);
     found.into_values().collect()
 }
 
-fn folder(at: &Path, prefix: &str, found: &mut BTreeMap<String, Role>) {
-    for path in super::markdown_in(&at.join("agents")) {
+fn folder(at: &Path, found: &mut BTreeMap<String, Role>) {
+    pages(super::markdown_in(&at.join("agents")), None, found);
+}
+
+fn pages(all: Vec<PathBuf>, plugin: Option<&Arc<Plugin>>, found: &mut BTreeMap<String, Role>) {
+    let named = |name: String| match plugin {
+        Some(plugin) => format!("{}:{name}", plugin.name),
+        None => name,
+    };
+    for path in all {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -77,9 +99,10 @@ fn folder(at: &Path, prefix: &str, found: &mut BTreeMap<String, Role>) {
             continue;
         };
         let role = Role {
-            name: format!("{prefix}{name}"),
+            name: named(name),
             about,
             path,
+            plugin: plugin.cloned(),
         };
         found.insert(role.name.clone(), role);
     }

@@ -16,6 +16,7 @@ use crate::model::api::{ApiError, Reply};
 use crate::model::env::Env;
 use crate::model::proc::{Ran, run, side_by_side};
 use crate::model::router_state::hostname;
+use crate::native::fetched::{self, is_address};
 use crate::native::shell_env;
 
 /// How long a question to git may take, and a clone.
@@ -175,19 +176,6 @@ pub fn only_here(folder: &Path) -> Option<String> {
     (!both.is_empty()).then(|| both.join(" and "))
 }
 
-/// Whether git may be given this address: one of its own programs (`ext::`) or an option is none.
-fn is_address(url: &str) -> bool {
-    let scheme = url.split_once("://").map(|(scheme, _)| scheme);
-    let is_known = scheme.map_or_else(
-        || {
-            let host = url.split_once(':').map_or("", |(host, _)| host);
-            host.len() > 1 && !host.contains('/') && !url.contains("::")
-        },
-        |scheme| ["https", "http", "ssh", "git", "file"].contains(&scheme),
-    );
-    is_known && !url.starts_with('-') && !url.contains(char::is_control)
-}
-
 /// Clone a project to `to`. One at a time; two who ask for the same one get it once.
 pub fn clone(from: &Origin, to: &Path, env: &Env) -> Result<(), ApiError> {
     static ONE: Mutex<()> = Mutex::new(());
@@ -212,22 +200,12 @@ pub fn clone(from: &Origin, to: &Path, env: &Env) -> Result<(), ApiError> {
         std::fs::remove_dir_all(&part)?;
     }
     tracing::info!(to = %to.display(), "clones a project");
-    let mut git = Command::new("git");
-    if !cfg!(test) {
-        git.env_clear().envs(shell_env::whole_held(env));
-    }
+    let mut git = fetched::git(shell_env::whole_held(env));
     git.args(["clone", "--quiet"]);
     if let Some(branch) = branch {
         git.args(["--branch", branch]);
     }
-    git.arg("--")
-        .arg(&from.url)
-        .arg(&part)
-        .current_dir(parent)
-        .env("GIT_TERMINAL_PROMPT", "0");
-    if env.get("GIT_SSH_COMMAND").is_none() {
-        git.env("GIT_SSH_COMMAND", "ssh -oBatchMode=yes");
-    }
+    git.arg("--").arg(&from.url).arg(&part).current_dir(parent);
     let ran = run(&mut git, None, CLONE)?;
     if ran.ok {
         std::fs::rename(&part, to)?;

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -13,6 +14,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::native::gate::trust;
 use crate::native::guide::Guide;
+use crate::native::plugins::{self, Plugin};
 use crate::session::event::Fault;
 use crate::session::options::Chosen;
 
@@ -107,6 +109,13 @@ impl Places {
         self.added.iter().map(PathBuf::as_path).chain(inside)
     }
 
+    /// What of cdeck's own plugins a session elsewhere on this machine needs to have them.
+    #[must_use]
+    pub fn of_plugins(&self) -> [PathBuf; 2] {
+        use crate::native::plugins::list;
+        [list::file(&self.home), list::folder(&self.home)]
+    }
+
     /// Where notes about the project are kept, by either harness.
     #[must_use]
     pub fn memory(&self) -> PathBuf {
@@ -162,7 +171,7 @@ pub struct Boot {
     pub servers: Vec<crate::native::mcp::Server>,
     /// The project's own servers that nobody agreed to yet.
     pub waiting: Vec<String>,
-    pub plugins: Vec<skills::Plugin>,
+    pub plugins: Vec<Arc<Plugin>>,
     pub roles: Vec<Role>,
     /// What was left out and why, a line each.
     pub notes: Vec<String>,
@@ -185,7 +194,7 @@ impl Boot {
     pub fn read(places: Places, env: &Env) -> Result<Self, Fault> {
         crate::model::pool::holds_its_thread();
         let settings = Settings::read(&places)?;
-        let plugins = skills::plugins(&places, &settings);
+        let plugins = plugins::on(&places, &settings);
         let (at, plugged, settings_of) = (&places, &plugins, &settings);
         let (instructions, skills, servers) = std::thread::scope(|all| {
             let instructions = all.spawn(|| {

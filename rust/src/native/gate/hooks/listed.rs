@@ -20,7 +20,7 @@ fn whose(by: &By) -> String {
     };
     match by {
         By::Settings => "your settings".to_owned(),
-        By::Plugin { at, .. } => named("the plugin", at),
+        By::Plugin(plugin) => format!("the plugin {}", plugin.name),
         By::Page(at) => named("the skill or role in", at),
     }
 }

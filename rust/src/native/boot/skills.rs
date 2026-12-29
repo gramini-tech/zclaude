@@ -3,16 +3,20 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::Places;
 use super::form::Form;
 use super::front::Page;
-use super::settings::{Settings, json_file};
+use super::settings::Settings;
 use crate::native::opinion::builtin;
+use crate::native::plugins::Plugin;
 
 pub mod fill;
+pub mod pages;
 
 use fill::{Around, with_arguments};
+use pages::{commands_in, skills_in};
 
 /// For all of them together in the frozen prefix.
 const LISTED: usize = 6000;
@@ -31,41 +35,26 @@ pub struct Skill {
     pub is_hidden: bool,
     /// What the person may write after its name.
     pub takes: String,
-    /// Where the plugin that brought it keeps what it makes.
-    pub data: PathBuf,
-}
-
-/// An installed plugin that is switched on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plugin {
-    pub name: String,
-    pub at: PathBuf,
-    /// Where it keeps what it makes, from one version to the next.
-    pub data: PathBuf,
-}
-
-/// The folder of a plugin under `plugins/data`, by its whole name.
-fn folder_of(id: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c);
-    id.replace(|c| !plain(c), "-")
+    /// The plugin that brought it.
+    pub plugin: Option<Arc<Plugin>>,
 }
 
 /// Every skill and command by name; of two with one name the person's own wins.
 #[must_use]
-pub fn read(at: &Places, plugins: &[Plugin], settings: &Settings) -> Vec<Skill> {
+pub fn read(at: &Places, plugins: &[Arc<Plugin>], settings: &Settings) -> Vec<Skill> {
     let mut found = BTreeMap::new();
-    folder(&at.home, "", &mut found);
+    folder(&at.home, &mut found);
     for plugin in plugins {
-        let prefix = format!("{}:", plugin.name);
-        folder(&plugin.at, &prefix, &mut found);
-        let its = found.values_mut().filter(|s| s.name.starts_with(&prefix));
-        its.for_each(|skill| skill.data.clone_from(&plugin.data));
+        let pages = plugin.skills().into_iter().chain(plugin.commands());
+        for skill in pages.filter_map(|(name, path)| one(&name, path, Some(plugin))) {
+            found.insert(skill.name.clone(), skill);
+        }
     }
     for inner in at.folders() {
-        folder(&inner.join(".agents"), "", &mut found);
-        folder(&inner.join(".claude"), "", &mut found);
+        folder(&inner.join(".agents"), &mut found);
+        folder(&inner.join(".claude"), &mut found);
     }
-    folder(&at.config, "", &mut found);
+    folder(&at.config, &mut found);
     builtin::alias(&mut found);
     for (name, how) in settings.table("/skillOverrides") {
         shown_as(&name, how.as_str().unwrap_or_default(), &mut found);
@@ -101,79 +90,40 @@ fn about(page: &Page) -> Option<String> {
     Some(about)
 }
 
-/// `skills/*/SKILL.md` and `commands/**/*.md` below `at`.
-fn folder(at: &Path, prefix: &str, found: &mut BTreeMap<String, Skill>) {
-    let mut take = |name: String, path: PathBuf| {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return;
-        };
-        let page = Page::of(&text);
-        let first = |body: &str| {
-            body.lines()
-                .map(|l| l.trim_start_matches('#').trim())
-                .find(|l| !l.is_empty())
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let skill = Skill {
-            name: format!("{prefix}{name}"),
-            about: about(&page).unwrap_or_else(|| first(&page.body)),
-            path,
-            offered: !page.is_on("disable-model-invocation"),
-            is_hidden: page
-                .text("user-invocable")
-                .is_some_and(|word| word == "false"),
-            takes: page.text("argument-hint").unwrap_or_default(),
-            data: PathBuf::new(),
-        };
-        found.insert(skill.name.clone(), skill);
+/// The skill or command `name` on the page `path`.
+fn one(name: &str, path: PathBuf, plugin: Option<&Arc<Plugin>>) -> Option<Skill> {
+    let page = Page::of(&std::fs::read_to_string(&path).ok()?);
+    let first = |body: &str| {
+        body.lines()
+            .map(|l| l.trim_start_matches('#').trim())
+            .find(|l| !l.is_empty())
+            .unwrap_or_default()
+            .to_owned()
     };
-    for entry in std::fs::read_dir(at.join("skills"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let path = entry.path().join("SKILL.md");
-        if path.is_file() {
-            take(entry.file_name().to_string_lossy().into_owned(), path);
-        }
-    }
-    let commands = at.join("commands");
-    for path in super::markdown_in(&commands) {
-        let inside = path
-            .strip_prefix(&commands)
-            .unwrap_or(&path)
-            .with_extension("");
-        let names: Vec<_> = inside.iter().map(|p| p.to_string_lossy()).collect();
-        take(names.join(":"), path);
-    }
+    let name = plugin.map_or_else(
+        || name.to_owned(),
+        |plugin| format!("{}:{name}", plugin.name),
+    );
+    Some(Skill {
+        name,
+        about: about(&page).unwrap_or_else(|| first(&page.body)),
+        path,
+        offered: !page.is_on("disable-model-invocation"),
+        is_hidden: page
+            .text("user-invocable")
+            .is_some_and(|word| word == "false"),
+        takes: page.text("argument-hint").unwrap_or_default(),
+        plugin: plugin.cloned(),
+    })
 }
 
-/// The plugins that Claude Code has installed and the settings switch on.
-#[must_use]
-pub fn plugins(at: &Places, settings: &Settings) -> Vec<Plugin> {
-    let file = at.config.join("plugins/installed_plugins.json");
-    let Ok(Some(installed)) = json_file(&file) else {
-        return vec![];
-    };
-    let place = |id: &str| {
-        let entries = installed.get("plugins")?.get(id)?;
-        let entry = entries.as_array().map_or(Some(entries), |all| all.last())?;
-        let path = PathBuf::from(entry.get("installPath")?.as_str()?);
-        path.is_dir().then_some(path)
-    };
-    settings
-        .table("/enabledPlugins")
-        .into_iter()
-        .filter(|(_, on)| on.as_bool() == Some(true))
-        .filter_map(|(id, _)| {
-            Some(Plugin {
-                at: place(&id)?,
-                data: at.config.join("plugins/data").join(folder_of(&id)),
-                name: id.split_once('@').map_or(&*id, |(name, _)| name).to_owned(),
-            })
-        })
-        .collect()
+/// `skills/*/SKILL.md` and `commands/**/*.md` below `at`.
+fn folder(at: &Path, found: &mut BTreeMap<String, Skill>) {
+    let skills = skills_in(&at.join("skills")).into_iter();
+    let pages = skills.chain(commands_in(&at.join("commands")));
+    for skill in pages.filter_map(|(name, path)| one(&name, path, None)) {
+        found.insert(skill.name.clone(), skill);
+    }
 }
 
 impl Skill {
@@ -194,13 +144,16 @@ impl Skill {
         let (mut body, has_any) = with_arguments(&page.body, arguments, &names);
         for (name, value) in [
             ("SKILL_DIR", base.to_string_lossy()),
-            ("PLUGIN_ROOT", plugin_root(&self.path).to_string_lossy()),
-            ("PLUGIN_DATA", self.data.to_string_lossy()),
+            ("PLUGIN_ROOT", self.root().to_string_lossy()),
+            ("PLUGIN_DATA", self.data().to_string_lossy()),
             ("PROJECT_DIR", around.root.to_string_lossy()),
             ("SESSION_ID", around.session.as_str().into()),
             ("EFFORT", around.effort.as_str().into()),
         ] {
             body = body.replace(&format!("${{CLAUDE_{name}}}"), &value);
+        }
+        if let Some(plugin) = &self.plugin {
+            body = plugin.told(&body);
         }
         let mut text = format!(
             "The skill {}. Files it names are in {}.\n\n{}",
@@ -218,12 +171,19 @@ impl Skill {
     /// The folder that its files are in, where a plugin or a person's folder is one whole.
     #[must_use]
     pub fn root(&self) -> &Path {
-        plugin_root(&self.path)
+        let plugin = self.plugin.as_ref();
+        plugin.map_or_else(|| root_of(&self.path), |plugin| &plugin.at)
+    }
+
+    /// Where the plugin that brought it keeps what it makes.
+    fn data(&self) -> &Path {
+        let plugin = self.plugin.as_ref();
+        plugin.map_or(Path::new(""), |plugin| &plugin.data)
     }
 }
 
 /// The folder that holds `skills/` or `commands/`.
-fn plugin_root(path: &Path) -> &Path {
+fn root_of(path: &Path) -> &Path {
     path.ancestors()
         .find(|a| {
             a.file_name()
@@ -287,6 +247,7 @@ pub fn listed(skills: &[Skill], opens: Opens) -> String {
 mod tests {
     use super::super::testkit::scratch;
     use super::*;
+    use crate::native::plugins::in_folder;
 
     #[test]
     fn the_persons_own_wins_and_a_plugins_has_its_name_in_front() {
@@ -305,11 +266,7 @@ mod tests {
             "plug/skills/go/SKILL.md",
             "---\ndescription: Goes. Far.\n---\nx",
         );
-        let plugin = Plugin {
-            name: "kit".to_owned(),
-            at: at.places.config.join("plug"),
-            data: at.places.config.join("plugins/data/kit-shop"),
-        };
+        let plugin = in_folder("kit@shop", at.places.config.join("plug"), PathBuf::new());
         let skills = read(&at.places, &[plugin], &Settings::default());
         let names: Vec<(&str, &str)> = skills.iter().map(|s| (&*s.name, &*s.about)).collect();
         assert_eq!(

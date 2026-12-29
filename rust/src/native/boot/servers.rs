@@ -3,16 +3,17 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use super::Places;
 use super::settings::{Settings, json_file};
-use super::skills::Plugin;
 use crate::model::env::Env;
 use crate::native::mcp::own;
-use crate::native::mcp::{SESSION, Server};
+use crate::native::mcp::{How, SESSION, Server};
+use crate::native::plugins::{self, Plugin};
 use crate::session::event::Fault;
 use policy::Policy;
 
@@ -27,7 +28,7 @@ pub fn cache(at: &Places) -> PathBuf {
 /// The servers of a folder, for whoever needs nothing else of what a session starts from.
 pub fn of(at: &Places, env: &Env) -> Result<(Vec<Server>, Vec<String>), Fault> {
     let settings = Settings::read(at)?;
-    let plugins = super::skills::plugins(at, &settings);
+    let plugins = plugins::on(at, &settings);
     read(at, &settings, &plugins, env)
 }
 
@@ -110,7 +111,7 @@ fn of_project(
 pub fn read(
     at: &Places,
     settings: &Settings,
-    plugins: &[Plugin],
+    plugins: &[Arc<Plugin>],
     env: &Env,
 ) -> Result<(Vec<Server>, Vec<String>), Fault> {
     let root = at.root.to_string_lossy().into_owned();
@@ -161,24 +162,29 @@ fn known<'a>(entries: impl Iterator<Item = (&'a String, &'a Value)>, var: Var<'_
     entries.filter_map(server).collect()
 }
 
-/// The servers that a plugin brings along. Its broken file is its fault, and no reason to stand
-/// still.
+/// The servers that a plugin brings along.
 fn of_plugin(plugin: &Plugin, var: Var<'_>) -> Found {
-    let [root, data] = [&plugin.at, &plugin.data].map(|at| at.to_string_lossy().into_owned());
-    let var = |name: &str| match name {
-        "CLAUDE_PLUGIN_ROOT" => Some(root.clone()),
-        "CLAUDE_PLUGIN_DATA" => Some(data.clone()),
-        name => var(name),
+    let folders = [("ROOT", &plugin.at), ("DATA", &plugin.data)];
+    let folders = folders.map(|(name, at)| {
+        let name = format!("CLAUDE_PLUGIN_{name}");
+        (name, at.to_string_lossy().into_owned())
+    });
+    let var = |name: &str| {
+        let folder = folders.iter().find(|(known, _)| known == name);
+        let folder = folder.map(|(_, at)| at.clone());
+        folder
+            .or_else(|| plugin.setting(name))
+            .or_else(|| var(name))
     };
-    let read = |file| json_file(&plugin.at.join(file)).ok().flatten();
-    let files = [".mcp.json", ".claude-plugin/plugin.json"].map(read);
-    let entries = files.iter().flatten().flat_map(entries);
-    let named = entries.map(|(name, entry)| (format!("plugin_{}_{name}", plugin.name), entry));
-    let server = |(name, entry): (String, &Value)| {
-        let server = Server::of(&name, entry, &var)?;
+    let server = |(name, entry): (String, Value)| {
+        let name = format!("plugin_{}_{name}", plugin.name);
+        let mut server = Server::of(&name, &entry, &var)?;
+        if let How::Program { env, .. } = &mut server.how {
+            env.extend(folders.clone());
+        }
         Some((name, server))
     };
-    named.filter_map(server).collect()
+    plugin.servers().into_iter().filter_map(server).collect()
 }
 
 fn entries(file: &Value) -> impl Iterator<Item = (&String, &Value)> {
@@ -192,7 +198,6 @@ fn entries(file: &Value) -> impl Iterator<Item = (&String, &Value)> {
 mod tests {
     use super::super::testkit::scratch;
     use super::*;
-    use crate::native::mcp::How;
 
     #[test]
     fn a_projects_servers_wait_for_a_yes_and_the_persons_do_not() {
@@ -215,11 +220,7 @@ mod tests {
         });
         std::fs::write(&at.places.login_file, logins.to_string()).unwrap();
         let settings = Settings::read(&at.places).unwrap();
-        let plugin = Plugin {
-            name: "kit".to_owned(),
-            at: at.places.config.join("plug"),
-            data: at.places.config.join("plugins/data/kit-shop"),
-        };
+        let plugin = plugins::in_folder("kit@shop", at.places.config.join("plug"), PathBuf::new());
         let env = Env::from_pairs([]);
         let (servers, waiting) = read(&at.places, &settings, &[plugin], &env).unwrap();
         let names: Vec<&str> = servers.iter().map(|s| &*s.name).collect();

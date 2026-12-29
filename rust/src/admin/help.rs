@@ -418,6 +418,14 @@ const SETUP: &str = r"Connect cdeck to this machine
   cdeck setup mcp login <name>  signs you in to a server at an address, in your browser. The daemon
                                   keeps and renews the login, for every session here; `logout`
                                   ends it. In a session: /mcp login <name>
+  cdeck setup plugin            the plugins that Native has: Claude Code's, and those on its own
+                                  list. --json for programs. In a session: /plugin
+  cdeck setup plugin add <owner/repo | address | folder | npm:package | name@marketplace>
+                                fetches a marketplace or a plugin, and shows what it runs. `find
+                                  <words>` looks in the marketplaces, `about <name>` shows one,
+                                  `update [name]` fetches it anew; `enable`, `disable`, `remove`
+  cdeck setup plugin set <name> <setting> [value]
+                                what a plugin asks for; without the value it asks for it
   cdeck setup mcp               registers cdeck's own server, which hands research to Antigravity,
                                   in Claude Code
   cdeck setup phone [<address>] the deck on a phone, over https: Tailscale passes it on, or a proxy

@@ -939,6 +939,16 @@ cdeck setup mcp add browser                           # known by name: browser, 
 
 The daemon keeps that login and renews it for every session, so you sign in once a machine. [More](docs/harness.md#servers-of-tools-mcp).
 
+Plugins and marketplaces made for Claude Code work in Native, and it needs no Claude Code to fetch them:
+
+```sh
+cdeck setup plugin add owner/repository               # a marketplace or a plugin; in a session: /plugin add owner/repository
+cdeck setup plugin find review                        # look in the marketplaces that are here
+cdeck setup plugin add name@marketplace               # shows what it runs
+```
+
+[More about plugins](docs/harness.md#plugins).
+
 **One list holds the work.** Each point of your request becomes an item that quotes your words, with a priority from 0 to 9, a
 command that shows it is done, a time and the items it needs. 0 stops everything else, also at the children. A turn ends when every item
 is verified or cancelled, or says what is still open. The list is on the disk: a session whose process ended goes on from it.

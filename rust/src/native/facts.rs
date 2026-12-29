@@ -70,7 +70,7 @@ pub struct Sources {
 impl Sources {
     #[must_use]
     pub fn read(boot: &Boot) -> Self {
-        let plugins = skills::plugins(&boot.places, &boot.settings);
+        let plugins = super::plugins::on(&boot.places, &boot.settings);
         Self {
             instructions: if boot.is_uninstructed {
                 Instructions::default()

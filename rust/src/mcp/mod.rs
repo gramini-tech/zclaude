@@ -4,6 +4,7 @@
 
 mod entry;
 mod logins;
+mod plugins;
 pub(crate) mod register;
 mod server;
 mod servers;
@@ -14,6 +15,7 @@ use std::rc::Rc;
 
 use tokio::sync::mpsc::unbounded_channel;
 
+use crate::model::cli::{Outcome, Parsed};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 
@@ -71,10 +73,37 @@ pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-/// `cdeck setup mcp`.
-pub use register::command;
+/// Whether a `cdeck setup` is about something of these.
+#[must_use]
+pub fn is_asked(parsed: &Parsed) -> bool {
+    matches!(parsed.arg(0), Some("mcp" | "plugin"))
+}
+
+/// `cdeck setup mcp` and `cdeck setup plugin`.
+pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
+    if parsed.arg(0) == Some("plugin") {
+        plugins::command(parsed, env)
+    } else {
+        register::command(parsed, env)
+    }
+}
 
 // The agent that stands in for Antigravity is a shell script.
 #[cfg(unix)]
 #[cfg(test)]
 mod server_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setup_is_about_servers_or_plugins_by_its_first_word_alone() {
+        let asked = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            is_asked(&crate::model::cli::parse(&words).unwrap())
+        };
+        assert!(asked(&["setup", "mcp", "list"]) && asked(&["setup", "plugin"]));
+        assert!(!asked(&["setup", "wsl"]) && !asked(&["setup"]) && !asked(&["setup", "x", "mcp"]));
+    }
+}

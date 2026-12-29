@@ -457,7 +457,7 @@ name is answered with that; a path is a prompt.
 
 `/recap` has a small model say in a sentence or two what the session is about, how far it is and what comes next. `/compact <what to keep>`
 folds the conversation up and tells the summary what must stay in it. `/copy` puts the last reply on the clipboard of the terminal, `/copy 2`
-the one before it; a page served over plain http may not write to the clipboard and says so. Fifteen more are skills that come with
+the one before it; on the page you mark the text. Fifteen more are skills that come with
 Native, among them `/init` (writes the project's instruction file, with commands that it has tried), `/simplify`, `/security-review`,
 `/code-review` and `/loop`.
 
@@ -474,7 +474,7 @@ with the conversation in another folder. That is a session of its own, since ins
 
 ### Servers of tools (MCP)
 
-Native reads the `mcpServers` of Claude Code (`.claude.json`, for everything and for the project), of plugins, of the project's
+Native reads the `mcpServers` of Claude Code (`.claude.json`, for everything and for the project), of [plugins](#plugins), of the project's
 `.mcp.json` once you trust it, and of its own list, `~/.cdeck/mcp.json`, which `cdeck setup mcp add` writes. Files of other
 programs are never written. `off` in its own list names, by project folder, the servers that `/mcp disable` has switched off.
 
@@ -520,6 +520,32 @@ what you can add. The list is `rust/assets/programs.json`.
 `chrome` does not ask for each site: whoever adds it lets the agent act as you wherever you are signed in. `desktop` needs, on macOS, Accessibility and
 Screen Recording, which only you can allow. The skills `/ios` and `/android` drive a simulator, an emulator or a phone with what Xcode and Android's own tools
 bring.
+
+### Plugins
+
+A plugin brings skills, commands, roles, hooks, servers and output styles together, in the form that Claude Code gave them. Native has those that
+Claude Code installed, which it only reads, and those on its own list, `~/.cdeck/plugins/plugins.json`, which it fetches itself. What follows
+`/plugin` in a session is what follows `cdeck setup plugin` in a terminal.
+
+| You say | What happens |
+| --- | --- |
+| `add <owner/repo>` | the repository is fetched. A marketplace is put on the list, and its only plugin comes along; a plugin is there at once. `#name` after it takes a branch, a tag or a commit |
+| `add <address>`, `add npm:<package>`, `add <folder>` | the same with another repository, a `.zip`, the `.json` of a marketplace, a package or a folder of yours |
+| `add <name>@<marketplace>` | one plugin of a marketplace, with those that it needs from there |
+| `find <words>`, `about <name>` | looks in the marketplaces that are here; shows all that a plugin brings and which of it Native does not use |
+| `update [name]` | fetches it, or all, anew. Nothing is updated by itself |
+| `enable`, `disable`, `remove <name>` | for one of Claude Code's, `disable` counts for Native alone |
+| `set <name> <setting> <value>` | what the plugin asks for. In a terminal, without the value, it is asked for and a secret is not shown |
+
+When a plugin comes, you see each command and address that it runs, before anything of it has run. It counts from the next request on, in every session
+of the machine; sessions in a container get it to read. No code of a plugin runs while it is fetched, a package has to have the sum that its registry names, and a link that
+leads out of its folder is left behind.
+
+Whether one is on is said by the managed settings, then by you, then by `enabledPlugins` in the settings; one that you added is on unless it wants to begin off. `strictKnownMarketplaces`
+and `blockedMarketplaces` bound where they may come from. A project that switches on a plugin which is not here fetches nothing: `/plugin` names it.
+
+What you set is filled in for `${user_config.name}` in servers, skills and hooks with `args`; a hook that a shell runs reads it as `CLAUDE_PLUGIN_OPTION_NAME`. A
+secret is kept from the text that a model reads. Native has no use for a plugin's themes, workflows, monitors and channels.
 
 ### PDFs and notebooks
 

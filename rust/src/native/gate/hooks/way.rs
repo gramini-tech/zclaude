@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::model::hook_files;
 use crate::model::tiers::Tier;
 use crate::native::boot::form::tier_of;
+use crate::native::plugins::Plugin;
 
 /// How long a model has for its answer, and how long when it may look around first.
 const ASKED: Duration = Duration::from_secs(30);
@@ -53,7 +54,7 @@ impl Way {
         let text = |key: &str| hook.get(key).and_then(Value::as_str);
         let has = |key: &str| text(key).ok_or_else(|| format!("it has no `{key}`"));
         match text("type").unwrap_or("command") {
-            "command" => command(hook, placed(has("command")?), placed),
+            "command" => command(hook, has("command")?, placed),
             "http" => Ok(Self::Address(Address {
                 url: placed(has("url")?),
                 headers: headers(hook, placed),
@@ -100,8 +101,15 @@ impl Way {
     }
 }
 
-fn command(hook: &Value, run: String, placed: Placed<'_>) -> Result<Way, String> {
+fn command(hook: &Value, run: &str, placed: Placed<'_>) -> Result<Way, String> {
     let args = hook.get("args").and_then(Value::as_array);
+    if args.is_none() && Plugin::is_named_in(run) {
+        return Err(
+            "a shell would run what is in the setting; it has it as $CLAUDE_PLUGIN_OPTION_…"
+                .to_owned(),
+        );
+    }
+    let run = placed(run);
     if let Some(program) = hook_files::missing(&run, args.is_some()) {
         return Err(format!("{} is not there", program.display()));
     }

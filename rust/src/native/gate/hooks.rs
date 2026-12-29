@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::act::Act;
 use crate::native::boot::Places;
-use crate::native::boot::settings::{Settings, json_file};
-use crate::native::boot::skills::Plugin;
+use crate::native::boot::settings::Settings;
+use crate::native::plugins::Plugin;
 use crate::native::tools::Cx;
 use crate::native::tools::shell::ShellEnv;
 
@@ -131,7 +131,7 @@ impl Hooks {
     #[must_use]
     pub fn read(
         settings: &Settings,
-        plugins: &[Plugin],
+        plugins: &[Arc<Plugin>],
         at: &Places,
         (who, log): (&Who, PathBuf),
         kept: (Arc<ShellEnv>, Done),
@@ -150,14 +150,11 @@ impl Hooks {
         hooks
     }
 
-    fn add_plugin(&mut self, plugin: &Plugin) {
-        let by = By::Plugin {
-            at: plugin.at.clone(),
-            data: plugin.data.clone(),
-        };
-        for file in ["hooks/hooks.json", ".claude-plugin/plugin.json"] {
-            match json_file(&plugin.at.join(file)) {
-                Ok(file) => self.add(&file.unwrap_or_default(), &by),
+    fn add_plugin(&mut self, plugin: &Arc<Plugin>) {
+        let by = By::Plugin(Arc::clone(plugin));
+        for file in plugin.hooks() {
+            match file {
+                Ok(file) => self.add(&file, &by),
                 Err(fault) => self.notes.push(fault.what),
             }
         }

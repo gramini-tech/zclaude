@@ -33,6 +33,7 @@ mod folders;
 mod fork;
 mod mcp;
 mod memory;
+mod plugins;
 mod reports;
 mod runs;
 mod settings;
@@ -210,9 +211,9 @@ impl Commands {
             Does::There(how) => at.say(line, how),
             Does::Show(report) => self.show_later(line, report),
             Does::Used => self.ask_later(line, async move { reports::usage(&at).await }),
-            Does::Servers => {
+            Does::Things(things) => {
                 let line = line.clone();
-                self.ask_later(&line.clone(), async move { mcp::does(&at, &line).await });
+                self.ask_later(&line.clone(), async move { things.does(&at, &line).await });
             }
             Does::Aside => self.ask_later(line, async move { aside::ask(&at, &rest).await }),
             Does::Recap => self.ask_later(line, async move { aside::ask(&at, aside::RECAP).await }),
