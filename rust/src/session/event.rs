@@ -115,6 +115,9 @@ pub enum Body {
     /// The session wants the person to know this wherever they are. Nothing waits for them.
     Rang {
         text: String,
+        /// The files that go with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Block>,
     },
     /// The conversation goes on from just before event `to`; what came after it stays readable.
     Rewound {

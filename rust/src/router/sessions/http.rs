@@ -3,21 +3,21 @@
 
 use std::sync::Arc;
 
-use bytes::Bytes;
 use futures_util::StreamExt as _;
-use http::{HeaderMap, HeaderValue, Request, Response, StatusCode, header};
-use http_body_util::{BodyExt as _, Full, Limited, StreamBody};
+use http::{HeaderMap, HeaderValue, Request, Response, header};
+use http_body_util::{BodyExt as _, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 pub use super::asked::Asked;
 use super::looks::looked_up;
+use super::piles::opened;
 use super::{Given, Open, Sessions, answer_of};
 use crate::model::api::{ApiError, Reply};
 use crate::router::server::{Body, json_body, said};
 use crate::session::event::Author;
-use crate::session::ids::{PileId, SessionId};
+use crate::session::ids::SessionId;
 
 /// The largest image a session takes: providers refuse 5 MB of base64, and an image that is
 /// refused once is refused with every later request.
@@ -74,22 +74,7 @@ pub async fn answer(
             let after = last.unwrap_or_else(|| number(request.uri().query(), "after"));
             events(sessions, &id, after)
         }
-        Asked::Pile(id, pile) => {
-            let range = named(request.headers(), "range").map(str::to_owned);
-            let sessions = Arc::clone(sessions);
-            let Some(range) = range else {
-                return whole(sessions, id, pile).await;
-            };
-            piece(
-                off(move || {
-                    let len = sessions.pile_len(&id, &pile)?;
-                    let (from, max) = super::range(&range, len);
-                    let bytes = sessions.pile(&id, &pile, from, max)?;
-                    Ok((from, bytes, len))
-                })
-                .await,
-            )
-        }
+        Asked::Pile(id, pile) => opened(sessions, (id, pile), &request).await,
         _ => match json_body(request).await {
             Ok(body) => said(write(sessions, asked, body).await),
             Err(refused) => refused,
@@ -166,77 +151,5 @@ fn events(sessions: &Sessions, id: &SessionId, after: u64) -> Response<Body> {
         HeaderValue::from_static("text/event-stream"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-}
-
-/// All of a pile, read as it is taken: what it grows by meanwhile is asked for by its range.
-async fn whole(sessions: Arc<Sessions>, id: SessionId, pile: PileId) -> Response<Body> {
-    let (of, name) = (Arc::clone(&sessions), (id.clone(), pile.clone()));
-    let len = match off(move || of.pile_len(&name.0, &name.1)).await {
-        Ok(len) => len,
-        Err(error) => return said(Err(error)),
-    };
-    let pieces = futures_util::stream::try_unfold(0_u64, move |at| {
-        let (sessions, id, pile) = (Arc::clone(&sessions), id.clone(), pile.clone());
-        async move {
-            let left = usize::try_from(len - at).unwrap_or(usize::MAX);
-            if left == 0 {
-                return Ok(None);
-            }
-            let max = left.min(super::PILE_PIECE);
-            let bytes = off(move || sessions.pile(&id, &pile, at, max))
-                .await
-                .map_err(|error| std::io::Error::other(error.message))?;
-            if bytes.is_empty() {
-                return Err(std::io::Error::other("the output became shorter"));
-            }
-            let next = at + bytes.len() as u64;
-            Ok(Some((Frame::data(Bytes::from(bytes)), next)))
-        }
-    });
-    let mut response = Response::new(StreamBody::new(pieces).boxed_unsync());
-    let headers = response.headers_mut();
-    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
-    as_bytes(headers);
-    response
-}
-
-/// Whatever a command printed is shown as text and never run as a page.
-fn as_bytes(headers: &mut HeaderMap) {
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-}
-
-fn piece(read: Result<(u64, Vec<u8>, u64), ApiError>) -> Response<Body> {
-    let (from, bytes, len) = match read {
-        Ok(read) => read,
-        Err(error) => return said(Err(error)),
-    };
-    let whole = from == 0 && bytes.len() as u64 == len;
-    let shown = if bytes.is_empty() {
-        format!("bytes */{len}")
-    } else {
-        format!("bytes {from}-{}/{len}", from + bytes.len() as u64 - 1)
-    };
-    let mut response = Response::new(
-        Full::new(Bytes::from(bytes))
-            .map_err(|never| match never {})
-            .boxed_unsync(),
-    );
-    if !whole {
-        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
-    }
-    let headers = response.headers_mut();
-    as_bytes(headers);
-    if let Ok(value) = HeaderValue::from_str(&shown) {
-        headers.insert(header::CONTENT_RANGE, value);
-    }
     response
 }

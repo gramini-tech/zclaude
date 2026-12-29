@@ -71,6 +71,12 @@ pub enum Block {
         pile: PileId,
         alt: String,
     },
+    /// A file for the person, as it was when it was given to them.
+    File {
+        file: Ref,
+        pile: PileId,
+        len: u64,
+    },
     Group {
         title: String,
         blocks: Vec<Block>,
@@ -350,22 +356,13 @@ impl Block {
             Self::Output {
                 pile, len, exit, ..
             } => {
-                #[allow(clippy::cast_precision_loss)]
-                let size = Unit::Bytes.say(*len as f64);
-                match exit {
-                    None => format!("#{pile}: {size} so far"),
-                    Some(code) => format!("#{pile}: {size}, exit {code}"),
-                }
+                let end =
+                    exit.map_or_else(|| " so far".to_owned(), |code| format!(", exit {code}"));
+                format!("#{pile}: {}{end}", size(*len))
             }
             Self::Image { alt, pile } => format!("image #{pile}: {alt}"),
-            Self::Group { title, blocks, .. } => {
-                let inner = say_all(blocks);
-                if inner.is_empty() {
-                    title.clone()
-                } else {
-                    format!("{title}\n{inner}")
-                }
-            }
+            Self::File { file, len, .. } => format!("file {} ({})", file.say(), size(*len)),
+            Self::Group { title, blocks, .. } => say_group(title, blocks),
             Self::Other(unknown) => said_by(unknown),
         }
     }
@@ -375,6 +372,16 @@ impl Block {
 #[must_use]
 pub fn say_all(blocks: &[Block]) -> String {
     blocks.iter().map(Block::say).collect::<Vec<_>>().join("\n")
+}
+
+#[allow(clippy::cast_precision_loss)] // shown with one digit
+fn size(len: u64) -> String {
+    Unit::Bytes.say(len as f64)
+}
+
+fn say_group(title: &str, blocks: &[Block]) -> String {
+    let inner = Some(say_all(blocks)).filter(|inner| !inner.is_empty());
+    inner.map_or_else(|| title.to_owned(), |inner| format!("{title}\n{inner}"))
 }
 
 fn say_table(columns: &[Column], rows: &[Vec<Cell>]) -> String {
@@ -480,6 +487,14 @@ mod tests {
             Block::Image {
                 pile: "ff".into(),
                 alt: "a chart".into(),
+            },
+            Block::File {
+                file: Ref::File {
+                    path: "/w/report.html".into(),
+                    line: None,
+                },
+                pile: "fe".into(),
+                len: 2048,
             },
             Block::Group {
                 title: "g".into(),

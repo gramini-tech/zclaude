@@ -37,6 +37,7 @@ use crate::model::api::{ApiError, ErrorKind};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::router::server::{Body, Router, said};
+use crate::router::sessions::piles::Shows;
 use book::{Book, Peer};
 use key::{Own, Public};
 use line::Line;
@@ -166,9 +167,8 @@ impl Links {
             ))
             .with_hint("`cdeck machines` lists them.")));
         };
-        let query = request.uri().query();
-        let query = query.map_or_else(String::new, |q| format!("?{q}"));
-        let Ok(uri) = format!("http://cdeck/__cdeck/api/{rest}{query}").parse::<Uri>() else {
+        let shows = Shows::of(request.uri().query());
+        let Ok(uri) = there(rest, request.uri()) else {
             return said(Err(ApiError::invalid("that is not a path")));
         };
         let Some(line) = line else {
@@ -187,7 +187,7 @@ impl Links {
             Err(error) => Err(error.to_string()),
         };
         match answer {
-            Ok(answer) => handed_on(answer),
+            Ok(answer) => shows.dressed(handed_on(answer)),
             Err(why) => said(Err(ApiError::new(
                 ErrorKind::Upstream,
                 format!("{} does not answer: {why}.", peer.label),
@@ -197,6 +197,13 @@ impl Links {
             ))),
         }
     }
+}
+
+/// The same call as the other machine reads it.
+fn there(rest: &str, here: &Uri) -> Result<Uri, http::uri::InvalidUri> {
+    let query = here.query().map(|query| format!("?{query}"));
+    let query = query.unwrap_or_default();
+    format!("http://cdeck/__cdeck/api/{rest}{query}").parse()
 }
 
 /// Another machine's answer for a page of this one: its body as it comes, and nothing that a

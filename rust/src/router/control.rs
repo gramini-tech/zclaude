@@ -24,7 +24,7 @@ const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; conn
 /// The app's own page may be framed by the editor's webview (and the workbench that hosts it, which
 /// frame-ancestors checks too) and by nothing else. A frame is
 /// cross-site, so only a session minted for it (`ticket?embed=1`) has cookies a frame can send.
-const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; form-action 'none'; frame-ancestors vscode-webview: vscode-file:; base-uri 'none'";
+const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; frame-ancestors vscode-webview: vscode-file:; base-uri 'none'";
 
 /// Who is asking.
 #[derive(Debug, Clone, PartialEq, Eq)]

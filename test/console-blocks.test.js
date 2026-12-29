@@ -201,6 +201,29 @@ test("blocks: a command's output is read by ranges when opened, and a picture is
   return settled().then(() => assert.match(output.byTag("PRE")[0].textContent, /^line 0\nline 1/u));
 });
 
+test("blocks: a file that is given opens as a page that is locked in, as text or not at all", async () => {
+  const { api, reads } = apiOf({ m: "# Findings", p: "<h1>x</h1>" });
+  const given = (path, pile) => ({ kind: "file", file: { to: "file", path }, pile, len: 2048 });
+  const ctx = { session: "s", api: { ...api, base: "/__cdeck/api/at/far" }, copy: () => {} };
+  const all = [given("/w/a b.html", "p"), given("C:\\w\\notes.md", "m"), given("/w/app.zip", "z")];
+  const [page, notes, packed] = blocksNodes(all, ctx);
+  const at = "/__cdeck/api/at/far/sessions/s/piles";
+  const links = (node) => node.byTag("A").map((link) => link.getAttribute("href"));
+  assert.deepEqual(links(page), [`${at}/p?page`, `${at}/p?save=a%20b.html`]);
+  assert.deepEqual(links(packed), [`${at}/z?save=app.zip`]);
+  assert.match(read(page), /^a b\.html 2 KB/u);
+  assert.equal(page.byTag("IFRAME").length, 0, "nothing of it runs before it is opened");
+  opened(page.byTag("DETAILS")[0]);
+  const frame = page.byTag("IFRAME")[0];
+  assert.equal(frame.getAttribute("src"), `${at}/p?page`);
+  assert.ok(!frame.getAttribute("sandbox").includes("same-origin"));
+  opened(notes.byTag("DETAILS")[0]);
+  await settled();
+  assert.equal(notes.byTag("H1").length + notes.byTag("H3").length + notes.byTag("H2").length, 1);
+  assert.equal(packed.byTag("DETAILS").length, 0);
+  assert.equal(reads.length, 1);
+});
+
 test("blocks: a kind from a newer version shows its own words, and a ref opens what it names", () => {
   const { api } = apiOf({});
   const copied = [];

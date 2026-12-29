@@ -88,7 +88,6 @@ impl Act {
         self.with(&limit, &[("ms", "timeout")])
     }
 
-    #[cfg(test)]
     #[must_use]
     pub fn read(path: &str) -> Self {
         Self::new(

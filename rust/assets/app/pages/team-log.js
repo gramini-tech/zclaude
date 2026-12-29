@@ -269,7 +269,7 @@ export function createLog({ ctx, reading, hooks, foot = null }) {
     listed: (e) => listedLine(e, texts),
     shown: (e) =>
       line("note", "❯", el("p", { class: "muted small", text: e.asked }), ...blocksNodes(e.blocks, ctx)),
-    rang: (e) => line("note", "✆", words(`to your phone: ${e.text}`)),
+    rang: (e) => line("note", "✆", words(`to your phone: ${e.text}`), ...blocksNodes(e.files, ctx)),
     noted: (e) => line("note", "✎", words(`noted: ${e.text}`)),
     later: (e) => line("note", "⏲", words(`wakes at ${clock(e.due_ms)}: ${e.prompt}`)),
     woke: (e) => line("note", "⏲", words(`woke: ${String(e.result).replaceAll("_", " ")}`)),

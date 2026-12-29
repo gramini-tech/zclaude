@@ -19,6 +19,8 @@ use crate::session::ids::{AskId, CallId};
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
 
+mod give;
+
 pub struct Ask;
 
 /// The one field of the form a question is.
@@ -55,7 +57,7 @@ impl Tool for Ask {
     }
 
     fn about(&self) -> &'static str {
-        "Ask the user what only they can decide and neither the request's words nor today's callers do, with what they need to know for it in `why` and your own choice, an option's label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it at once and hear of it if they choose otherwise. If not, name in `stops` the one item that has to wait and work on the others; leave it out only when nothing can go on. `tell` alone sends a line to the user's phone and waits for nothing, as at the end of long work."
+        "Ask the user what only they can decide and neither the request's words nor today's callers do: what they need to know in `why`, your own choice, a label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it and hear if they choose otherwise. If not, name in `stops` the one item that waits and work on the others; without it everything waits. `tell` alone sends a line to their phone, as after long work. `give` hands them files, on any device; an .html opens as a page without network."
     }
 
     fn input(&self) -> Value {
@@ -68,11 +70,12 @@ impl Tool for Ask {
                     "type": "object", "required": ["label"],
                     "properties": { "label": { "type": "string" }, "help": { "type": "string" } }
                 } },
-                "many": { "type": "boolean", "description": "More than one may be chosen" },
+                "many": { "type": "boolean" },
                 "recommended": { "type": "string" },
                 "undoable": { "type": "boolean" },
                 "stops": { "type": "string" },
-                "tell": { "type": "string" }
+                "tell": { "type": "string" },
+                "give": { "type": "array", "items": { "type": "string" } }
             }
         })
     }
@@ -84,6 +87,7 @@ impl Tool for Ask {
 
     fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
         vec![match input.get("tell") {
+            _ if input.get("give").is_some() => return give::acts(input),
             Some(words) => Act::harmless("PushNotification", json!({ "message": words })),
             None => Act::harmless("AskUserQuestion", json!({ "questions": [input] })),
         }]
@@ -92,6 +96,7 @@ impl Tool for Ask {
     fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
         Box::pin(async move {
             match input.get("tell").and_then(Value::as_str) {
+                _ if input.get("give").is_some() => cx.whole(input, give::given).await,
                 Some(words) if input.get("question").is_none() => told(words, cx),
                 _ => asked(input, cx).await,
             }
@@ -104,7 +109,10 @@ fn told(words: &str, cx: &Cx) -> Done {
     if text.is_empty() {
         return Done::failed("`tell` is empty.");
     }
-    match cx.journal.append(Body::Rang { text }) {
+    match cx.journal.append(Body::Rang {
+        text,
+        files: vec![],
+    }) {
         Ok(_) => Done::ok(vec![Block::text(
             "It goes to the phones that are signed in to the deck, and stands in the session.",
         )]),

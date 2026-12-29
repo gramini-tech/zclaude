@@ -41,14 +41,19 @@ pub(super) struct View {
     plan: Vec<Value>,
 }
 
-/// An event that is a line of words, and nothing else.
-fn plain(body: &Body) -> Option<&str> {
+/// An event that stands for itself, whatever came before it.
+fn told(body: &Body, read: Read) -> Vec<Value> {
     match body {
-        Body::Rang { text } => Some(text),
-        Body::Rewound { .. } => Some(
+        Body::Shown { blocks, .. } => vec![note(&say_blocks(blocks))],
+        Body::Rang { text, files } => {
+            let files = files.iter().map(|file| content_of(file, false, read));
+            let files = files.map(|content| handed(&content));
+            std::iter::once(note(text)).chain(files).collect()
+        }
+        Body::Rewound { .. } => vec![note(
             "The conversation went back to before an earlier prompt: what came after it no longer counts.",
-        ),
-        _ => None,
+        )],
+        _ => vec![],
     }
 }
 
@@ -148,8 +153,7 @@ impl View {
                 })
                 .into_iter()
                 .collect(),
-            Body::Shown { blocks, .. } => vec![note(&say_blocks(blocks))],
-            body => plain(body).map(note).into_iter().collect(),
+            body => told(body, read),
         }
     }
 
@@ -375,6 +379,11 @@ pub(super) fn note(text: &str) -> Value {
     chunk("agent_message_chunk", &ItemId::fresh(), text)
 }
 
+/// A file that is given to the person.
+fn handed(content: &Value) -> Value {
+    json!({ "sessionUpdate": "agent_message_chunk", "messageId": ItemId::fresh(), "content": content })
+}
+
 /// The list as a plan: what this session does, and what its children do.
 fn entries(list: &List) -> Vec<(String, &'static str, &'static str)> {
     let items = list.items().iter();
@@ -427,6 +436,21 @@ fn kind_of(input: &Value) -> &'static str {
     }
 }
 
+/// Where a file is that was given to the person, for an editor on the same machine to open.
+fn link_of(block: &Block) -> Option<Value> {
+    let Block::File {
+        file: Ref::File { path, .. },
+        len,
+        ..
+    } = block
+    else {
+        return None;
+    };
+    let uri = url::Url::from_file_path(path).ok()?;
+    let name = Path::new(path).file_name()?.to_string_lossy();
+    Some(json!({ "type": "resource_link", "uri": uri.as_str(), "name": name, "size": len }))
+}
+
 /// A block as the protocol's content. What a command printed keeps its lines.
 pub(super) fn content_of(block: &Block, is_command: bool, read: Read) -> Value {
     if let Block::Image { pile, .. } = block
@@ -436,7 +460,8 @@ pub(super) fn content_of(block: &Block, is_command: bool, read: Read) -> Value {
         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
         return json!({ "type": "image", "mimeType": media, "data": data });
     }
-    json!({ "type": "text", "text": markdown(block, is_command) })
+    let words = || json!({ "type": "text", "text": markdown(block, is_command) });
+    link_of(block).unwrap_or_else(words)
 }
 
 /// A block as Markdown.

@@ -362,6 +362,51 @@ function imageBlock({ pile, alt }, ctx) {
   return image;
 }
 
+/** Text of a file that is given, at most, that is shown here. */
+const GIVEN = 512 * 1024;
+
+const nameOf = (path) => String(path ?? "file").split(/[/\\]/u).at(-1);
+
+/** What opens beneath a file, by its name; null for one that can only be saved. */
+function insideOf(name, at, pile, ctx) {
+  if (/\.html?$/iu.test(name)) {
+    // Its answer locks it in (router/sessions/shows.rs); the frame does so again.
+    return () => el("iframe", { class: "given", src: `${at}?page`, title: name, sandbox: "allow-scripts allow-popups" });
+  }
+  if (/\.(?:png|jpe?g|gif|webp)$/iu.test(name)) return () => imageBlock({ pile, alt: name }, ctx);
+  const isMarkdown = /\.(?:md|markdown)$/iu.test(name);
+  if (!isMarkdown && !/\.(?:txt|log|csv|tsv|json|ya?ml|toml|xml|patch|diff)$/iu.test(name)) return null;
+  return () => {
+    const body = el("div", {}, el("p", { class: "muted", text: "reading…" }));
+    ctx.api
+      .part(pilePath(ctx.session, pile), { end: GIVEN })
+      .then(({ text: words }) =>
+        body.replaceChildren(...(isMarkdown ? [el("div", { class: "md" }, ...markdown(words))] : [longText(words)])),
+      )
+      .catch((error) => body.replaceChildren(el("p", { class: "refused", text: error.message })));
+    return body;
+  };
+}
+
+/** A file that the agent gives to the person: opened here, in a tab of its own, or saved. */
+function fileBlock({ file, pile, len }, ctx) {
+  const name = nameOf(file?.path);
+  const at = `${ctx.api?.base ?? API}${pilePath(ctx.session, pile)}`;
+  const inside = insideOf(name, at, pile, ctx);
+  const isPage = /\.html?$/iu.test(name);
+  const links = el(
+    "span",
+    { class: "given-links" },
+    isPage ? el("a", { class: "link", href: `${at}?page`, target: "_blank", rel: "noopener", text: "open" }) : null,
+    el("a", { class: "link", href: `${at}?save=${enc(name)}`, download: name, text: "save" }),
+    refNode(file, ctx),
+  );
+  const title = el("span", { class: "path", text: name });
+  const size = el("span", { class: "muted", text: ` ${unitText("bytes", len)}` });
+  const shown = inside ? fold([title, size], inside, { cls: "fold file" }) : el("p", { class: "file" }, title, size);
+  return el("div", { class: "given-file" }, shown, links);
+}
+
 const DRAW = {
   text: (block) => el("div", { class: "md" }, ...markdown(block.text)),
   code: (block, ctx) =>
@@ -373,6 +418,7 @@ const DRAW = {
   steps: stepsBlock,
   output: (block, ctx) => outputBlock(block, ctx),
   image: imageBlock,
+  file: fileBlock,
   group: (block, ctx) =>
     fold(block.title, () => blocksNodes(block.blocks, ctx), { open: !block.folded, cls: "fold group" }),
 };

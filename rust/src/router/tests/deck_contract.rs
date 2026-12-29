@@ -963,6 +963,21 @@ async fn an_output_comes_whole_or_by_its_range() {
         "bytes 2999995-2999999/3000000"
     );
     assert_eq!(some.bytes().await.unwrap(), all[2_999_995..]);
+    // A file that is given to the person: a page that is locked in, or a file of its name.
+    let head = async |query: &str| {
+        let asked = machine.request("GET", &format!("{path}?{query}"), TOKEN);
+        asked.send().await.unwrap().headers().clone()
+    };
+    let page = head("page").await;
+    assert_eq!(page["content-type"], "text/html; charset=utf-8");
+    let policy = page["content-security-policy"].to_str().unwrap();
+    assert!(policy.starts_with("sandbox allow-scripts"), "{policy}");
+    let saved = head("save=a.csv").await;
+    assert_eq!(saved["content-type"], "application/octet-stream");
+    assert_eq!(
+        saved["content-disposition"],
+        "attachment; filename*=UTF-8''a.csv"
+    );
     let (status, why) = machine
         .call("GET", "sessions/p/piles/9", TOKEN, &Value::Null)
         .await;

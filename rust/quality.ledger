@@ -218,7 +218,7 @@ src/acp/setup.rs apply: halstead.effort = 84272.0
 src/acp/setup.rs apply: nexits = 7.0
 src/acp/updates.rs SRP_STRUCT View: LCOM4=2
 src/acp/updates.rs View: nom = 38.0
-src/acp/updates.rs View: wmc = 79.0
+src/acp/updates.rs View: wmc = 78.0
 src/admin/commands.rs <file>: loc.ploc = 778.0
 src/admin/commands.rs SRP_MODULE lines = 778.0
 src/admin/commands.rs put_back: cognitive = 16.0
@@ -621,7 +621,6 @@ src/link/keeper.rs SRP_STRUCTURAL SLM  in Links::look
 src/link/keeper.rs VIOLATION logic + calls  in get
 src/link/key.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::DeviceKey: layer import rule
 src/link/line.rs Line: nom = 26.0
-src/link/mod.rs Links::pass: halstead.effort = 54097.9
 src/link/mod.rs VIOLATION logic + calls  in Links::pass
 src/link/mod.rs VIOLATION logic + calls  in handed_on
 src/link/start.rs Links: nom = 21.0
@@ -1267,10 +1266,6 @@ src/router/sessions/door.rs Sessions::ensure_worker: halstead.effort = 57137.2
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::busy_but
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::ensure_worker
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door
-src/router/sessions/http.rs SRP_MODULE lines = 213.0
-src/router/sessions/http.rs VIOLATION logic + calls  in piece
-src/router/sessions/http.rs answer: halstead.effort = 55770.4
-src/router/sessions/http.rs whole: halstead.effort = 54431.2
 src/router/sessions/http.rs write: nexits = 8.0
 src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
 src/router/sessions/mod.rs Following::next: halstead.effort = 65656.5
@@ -1438,8 +1433,8 @@ src/service/wsl/usb.rs command: nexits = 13.0
 src/session/ask.rs Ask: wmc = 49.0
 src/session/ask.rs check_field: halstead.effort = 52259.4
 src/session/ask.rs check_field: nexits = 11.0
-src/session/block.rs Block::say: cyclomatic = 21.0
-src/session/block.rs Block::say: halstead.effort = 86105.8
+src/session/block.rs Block::say: cyclomatic = 19.0
+src/session/block.rs Block::say: halstead.effort = 76787.3
 src/session/block.rs REPEATED_MATCH Self
 src/session/container/gives.rs VIOLATION logic + calls  in hardware
 src/session/container/image.rs ready: halstead.effort = 60582.4
@@ -1676,7 +1671,7 @@ src/ui/banner.rs layout: cognitive = 30.0
 src/ui/banner.rs layout: halstead.effort = 104863.8
 src/ui/blocks.rs SRP_MODULE lines = 270.0
 src/ui/blocks.rs measure: halstead.effort = 87167.6
-src/ui/blocks.rs render: halstead.effort = 92285.3
+src/ui/blocks.rs render: halstead.effort = 72333.8
 src/ui/blocks.rs series: halstead.effort = 53246.2
 src/ui/browser.rs VIOLATION logic + calls  in open
 src/ui/goldens_tests.rs ARCHITECTURE layer ui ↛ ops via crate::ops::table::Counts: layer import rule

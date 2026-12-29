@@ -4,13 +4,18 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::session::block::Block;
 use crate::session::event::{Body, Touched, WakeResult};
 
 /// An event that is told in one line.
 pub(super) fn plain(body: &Body) -> Option<String> {
     Some(match body {
         Body::Noted { text, .. } => format!("noted: {text}"),
-        Body::Rang { text } => format!("to your phone: {text}"),
+        Body::Rang { text, files } => {
+            let lines = std::iter::once(format!("to your phone: {text}"));
+            let all: Vec<String> = lines.chain(files.iter().map(Block::say)).collect();
+            all.join("\n")
+        }
         Body::Later(later) => format!("will wake: {}", later.prompt),
         Body::Woke { result, .. } => format!("woke: {}", woken(*result)?),
         Body::Set { values } => set(values),

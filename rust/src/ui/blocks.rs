@@ -261,21 +261,15 @@ pub fn render(block: &Block, look: Look) -> Vec<String> {
         }
         Block::Table { columns, rows } => {
             let head: Vec<String> = columns.iter().map(|c| c.label.clone()).collect();
-            let rows: Vec<Vec<String>> = rows
-                .iter()
-                .map(|r| {
-                    r.iter()
-                        .enumerate()
-                        .map(|(at, cell)| cell_words(cell, columns.get(at)))
-                        .collect()
-                })
-                .collect();
+            let words = |(at, cell): (usize, &Cell)| cell_words(cell, columns.get(at));
+            let row = |row: &Vec<Cell>| row.iter().enumerate().map(words).collect();
+            let rows: Vec<Vec<String>> = rows.iter().map(row).collect();
             markdown::grid(look, &head, &rows)
         }
         Block::Measure { .. } => measure(block, look),
         Block::Series { .. } => series(block, look),
         Block::Steps { steps: all } => steps(all, look),
-        Block::Output { .. } | Block::Image { .. } => {
+        Block::Output { .. } | Block::Image { .. } | Block::File { .. } => {
             wrap(look, &[Span::dim(block.say())], "", "  ")
         }
         Block::Group {
@@ -283,15 +277,23 @@ pub fn render(block: &Block, look: Look) -> Vec<String> {
             blocks,
             folded: shut,
         } => {
-            if *shut {
-                let note = format!(" ({} inside)", blocks.len());
-                return vec![row(look, &[Span::new(title, BOLD), Span::dim(note)])];
-            }
-            let mut out = wrap(look, &[Span::new(title, BOLD)], "", "");
+            let inside = (!shut).then_some(blocks.as_slice());
+            group(title, inside.ok_or(blocks.len()), look)
+        }
+        Block::Other(_) => wrap(look, &[Span::plain(block.say())], "", ""),
+    }
+}
+
+/// A group, with what is in it or only how much that is.
+fn group(title: &str, inside: Result<&[Block], usize>, look: Look) -> Vec<String> {
+    let title = Span::new(title, BOLD);
+    match inside {
+        Err(many) => vec![row(look, &[title, Span::dim(format!(" ({many} inside)"))])],
+        Ok(blocks) => {
+            let mut out = wrap(look, &[title], "", "");
             out.extend(indent(render_all(blocks, look.indented(2)), 2));
             out
         }
-        Block::Other(_) => wrap(look, &[Span::plain(block.say())], "", ""),
     }
 }
 
@@ -347,7 +349,7 @@ pub(crate) mod tests {
                 at: Some(file.clone()),
             },
             Block::Diff {
-                file,
+                file: file.clone(),
                 before: None,
                 after: Some("ab".into()),
                 added: 12,
@@ -426,6 +428,11 @@ pub(crate) mod tests {
                 title: "shut".into(),
                 blocks: vec![Block::text("in")],
                 folded: true,
+            },
+            Block::File {
+                file,
+                pile: "fe".into(),
+                len: 2048,
             },
             serde_json::from_value(json!({"kind":"globe","say": long})).unwrap(),
         ]

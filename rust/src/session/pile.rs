@@ -13,6 +13,10 @@ use sha2::{Digest, Sha256};
 
 use super::ids::PileId;
 
+mod copied;
+
+pub use copied::keep_file;
+
 /// Content longer than this is a pile, and a range of one is read in pieces of it.
 pub const INLINE_MAX: usize = 16 * 1024;
 
@@ -54,12 +58,7 @@ impl Piles {
 
     /// Keep `bytes`, named by what they are: the same content twice is one pile.
     pub fn keep(&self, bytes: &[u8]) -> io::Result<PileId> {
-        let digest = Sha256::digest(bytes);
-        // Hash names start with a letter, numbers do not, so the two can never meet.
-        let name = format!(
-            "h{}",
-            crate::model::paths::hex(digest.get(..16).unwrap_or_default())
-        );
+        let name = named(&Sha256::digest(bytes));
         let path = self.dir.join(&name);
         if !path.exists() {
             fs::create_dir_all(&self.dir)?;
@@ -145,6 +144,12 @@ impl Piles {
         self.path(pile)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a pile's name"))
     }
+}
+
+/// Hash names start with a letter, numbers do not, so the two can never meet.
+fn named(digest: &[u8]) -> String {
+    let start = digest.get(..16).unwrap_or_default();
+    format!("h{}", crate::model::paths::hex(start))
 }
 
 /// A new file only its owner can read.

@@ -175,7 +175,7 @@ pub struct Rang {
 
 impl Rang {
     fn of(event: &Event) -> Option<Self> {
-        let Body::Rang { text } = &event.body else {
+        let Body::Rang { text, .. } = &event.body else {
             return None;
         };
         Some(Self {

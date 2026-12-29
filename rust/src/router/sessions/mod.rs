@@ -12,6 +12,7 @@ mod lists;
 mod login;
 mod looks;
 mod moving;
+pub mod piles;
 mod placed;
 pub mod projects;
 pub mod removal;

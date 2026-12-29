@@ -266,6 +266,34 @@ fn a_change_is_a_diff_and_a_command_keeps_its_lines() {
 }
 
 #[test]
+fn a_file_that_is_given_is_a_link_that_the_editor_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().join("a report.html");
+    let mut view = View::of(Path::new("/w"));
+    let file =
+        json!({ "kind": "file", "file": { "to": "file", "path": at }, "pile": "h1", "len": 12 });
+    let said = take(
+        &mut view,
+        1,
+        &json!({ "event": "rang", "text": "Read it.", "files": [file] }),
+    );
+    let [words, link] = said.as_slice() else {
+        panic!("{said:?}");
+    };
+    assert_eq!(words["content"]["text"], "Read it.");
+    let link = &link["content"];
+    assert_eq!(
+        (&link["type"], &link["name"]),
+        (&json!("resource_link"), &json!("a report.html"))
+    );
+    let uri = link["uri"].as_str().unwrap();
+    assert!(
+        uri.starts_with("file:///") && uri.ends_with("a%20report.html"),
+        "{uri}"
+    );
+}
+
+#[test]
 fn the_open_list_is_the_editor_s_plan() {
     let mut view = View::of(Path::new(&whole("/w")));
     let listed =
