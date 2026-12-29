@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 use self::case::{Case, Settled};
 use super::boot::{Boot, Places};
 use super::drive::Asker;
-use super::facts;
 use super::fence::Fence;
 use super::opinion::{gates, signs::Signs, tally::PRODUCT};
 use super::tools::input::as_meant;
@@ -32,18 +31,19 @@ mod case;
 mod check;
 mod fixed;
 mod grants;
+mod hear;
 pub mod hooks;
 pub mod lent;
 pub mod mode;
 mod only;
-mod person;
+pub mod person;
 mod rules;
 pub mod trust;
 pub mod word;
 
 use act::{Act, Kind, numbered};
 use grants::Grants;
-use hooks::{By, Heard, Hooks, Who};
+use hooks::{By, Hooks, Who};
 pub use lent::{AllKept, Kept};
 use mode::{Auto, Mode};
 use only::Only;
@@ -123,6 +123,8 @@ struct Fixed {
     contained: bool,
     who: Who,
     shell_env: Arc<ShellEnv>,
+    /// The hooks that run once and have.
+    done: hooks::Done,
 }
 
 /// Stands for a call made elsewhere: nothing here shows it, changes it or runs it.
@@ -166,6 +168,7 @@ impl Gate {
             contained: parts.contained,
             who: parts.who,
             shell_env: parts.shell_env,
+            done: hooks::Done::default(),
         };
         let kept: Vec<Kept> = parts.role.into_iter().collect();
         Self {
@@ -218,6 +221,7 @@ impl Gate {
                 contained: false,
                 who: Who::default(),
                 shell_env: Arc::default(),
+                done: hooks::Done::default(),
             },
             kept: AllKept::default(),
         }
@@ -264,28 +268,6 @@ impl Gate {
     /// Whether the settings have to be read again; asked once.
     pub fn take_stale(&self) -> bool {
         self.is_stale.swap(false, Ordering::SeqCst)
-    }
-
-    /// Why a hook wants the turn to end, once.
-    pub fn take_halt(&self) -> Option<String> {
-        let mut halted = self.halted.lock().unwrap_or_else(PoisonError::into_inner);
-        halted.take()
-    }
-
-    /// Run the hooks for a moment that is no call.
-    pub async fn moment(&self, event: &str, subject: &str, more: &Value) -> Heard {
-        let laws = self.laws();
-        let how = self.mode().theirs();
-        let heard = laws.hooks.fire(event, subject, None, how, more).await;
-        self.halt(&heard);
-        heard
-    }
-
-    fn halt(&self, heard: &Heard) {
-        if let Some(why) = &heard.halt {
-            let mut halted = self.halted.lock().unwrap_or_else(PoisonError::into_inner);
-            *halted = Some(why.clone());
-        }
     }
 
     /// Do a call, as far as it may be done.
@@ -341,7 +323,7 @@ impl Gate {
             ..cx.clone()
         };
         let mut done = tool.run(&input, &cleared).await;
-        case.after(&acts, &done).await;
+        case.after(&acts, &mut done).await;
         done.shown.extend(refused.into_iter().map(Block::text));
         done
     }
@@ -370,17 +352,6 @@ impl Gate {
             id,
             cx,
             only_once,
-        }
-    }
-
-    /// Tell the model and the person what hooks said besides their decision.
-    fn pass_on(&self, heard: &Heard, cx: &Cx) {
-        self.halt(heard);
-        for text in &heard.context {
-            let told = facts::tell("hook", Value::Null, text.clone(), None);
-            if let Err(error) = cx.journal.append(told) {
-                tracing::warn!(%error, "what a hook said is lost");
-            }
         }
     }
 }
@@ -418,14 +389,13 @@ impl Fixed {
             &boot.settings,
             &boot.plugins,
             &boot.places,
-            &self.who,
-            log,
-            env,
+            (&self.who, log),
+            (env, Arc::clone(&self.done)),
         );
         let more = kept
             .iter()
             .filter_map(|one| Some((one.form.hooks.as_ref()?, &one.root)));
-        more.for_each(|(file, root)| hooks.add(file, &By::Plugin(root.clone())));
+        more.for_each(|(file, root)| hooks.add(file, &By::Page(root.clone())));
         hooks
     }
 

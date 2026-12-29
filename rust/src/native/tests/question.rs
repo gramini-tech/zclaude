@@ -92,7 +92,7 @@ async fn a_question_without_an_answer_says_so_and_leaves_the_reading() {
     assert!(results[0].contains("a note"), "{results:?}");
     assert!(
         results[0].contains(
-            "The question got no answer: what came back named no places. Search for it yourself"
+            "The question got no answer: what came back was no answer. Search for it yourself"
         ),
         "{results:?}"
     );

@@ -78,7 +78,7 @@ impl Form {
 }
 
 /// The class of a model that is named by its family's word or its id.
-fn tier_of(model: &str) -> Option<Tier> {
+pub fn tier_of(model: &str) -> Option<Tier> {
     let mut words = model.split(['-', '[', '_', '.']);
     words.find_map(Tier::of_claude_family)
 }

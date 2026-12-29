@@ -1,5 +1,7 @@
 //! The hooks as a person reads them.
 
+use std::path::Path;
+
 use super::{By, Hook, Hooks, Matcher};
 use crate::model::logger::redact;
 
@@ -12,19 +14,15 @@ fn fits(matcher: &Matcher) -> String {
 }
 
 fn whose(by: &By) -> String {
+    let named = |what: &str, at: &Path| {
+        let name = at.file_name().unwrap_or(at.as_os_str());
+        format!("{what} {}", name.to_string_lossy())
+    };
     match by {
         By::Settings => "your settings".to_owned(),
-        By::Plugin(at) => {
-            let name = at.file_name().unwrap_or(at.as_os_str());
-            format!("the plugin {}", name.to_string_lossy())
-        }
+        By::Plugin { at, .. } => named("the plugin", at),
+        By::Page(at) => named("the skill or role in", at),
     }
-}
-
-fn runs(hook: &Hook) -> String {
-    let args = hook.args.iter().flatten().map(String::as_str);
-    let all: Vec<&str> = std::iter::once(hook.command.as_str()).chain(args).collect();
-    redact(&all.join(" "))
 }
 
 /// Each hook: its moment, what it is for, what it runs, and whose it is.
@@ -34,9 +32,9 @@ pub fn listed(hooks: &Hooks) -> Vec<[String; 4]> {
         [
             hook.event.clone(),
             fits(&hook.matcher),
-            runs(hook),
+            redact(&hook.way.words()),
             whose(&hook.by),
         ]
     };
-    hooks.all.iter().map(row).collect()
+    hooks.all.iter().map(|hook| row(hook)).collect()
 }

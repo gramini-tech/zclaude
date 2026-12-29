@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use futures_util::future::join_all;
 use serde_json::json;
 
-use super::places::Found;
 use super::{ABOUT, Cx, Done, Look, Tool as _, operations, ops};
 use crate::model::tiers::Tier;
 use crate::native::compact::tokens;
@@ -21,10 +20,6 @@ use crate::session::block::Block;
 use crate::session::event::{Author, Body, Call, Event, Stop, calls};
 use crate::session::ids::ItemId;
 
-/// Who searches: the smallest tier finds the places nearly as well as a large one, for a tenth.
-pub(super) const TIER: Tier = Tier::T4;
-/// What the ledger says that it is for.
-const WHY: &str = "question";
 /// How often it may look before it has to answer.
 const REPLIES: usize = 24;
 /// The tokens of one reply of it, its thoughts among them.
@@ -37,16 +32,37 @@ const ROUND: usize = 96 * 1024;
 /// When it has to answer.
 const SOON: Duration = Duration::from_secs(150);
 
-const SYSTEM: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/assets/prompt/question.md"
-));
 const ENOUGH: &str =
     "You have looked enough. Answer now, with the JSON alone, from what you have seen.";
 const TOO_MUCH: &str = "[The rest is left out: that was too much at once. Ask for fewer lines.]";
 const ONLY_JSON: &str = "That was not the JSON that your instructions ask for. Send it alone, whole, and without a word around it.";
 
-pub(super) struct Search {
+/// What a small model is to find out, and how.
+pub struct Question {
+    pub words: String,
+    /// How it goes about it, and the JSON that it answers with.
+    pub system: &'static str,
+    pub tier: Tier,
+    /// What the ledger says that it is for.
+    pub why: &'static str,
+}
+
+/// Have a model look around until it answers `question` with something that `read` can read.
+pub async fn looked_for<T>(
+    question: Question,
+    read: fn(&str) -> Option<T>,
+    cx: &Cx,
+) -> Result<T, String> {
+    let mut search = Search::begun(question, cx).await?;
+    loop {
+        if let Some(found) = search.step(read).await? {
+            return Ok(found);
+        }
+    }
+}
+
+struct Search {
+    question: Question,
     /// The session's, but what it reads counts as seen by nobody, and is not left out because the
     /// session has it already.
     cx: Cx,
@@ -60,10 +76,21 @@ pub(super) struct Search {
 
 impl Search {
     /// A conversation that begins with that `question`.
-    pub(super) async fn begun(question: String, cx: &Cx) -> Result<Self, String> {
+    async fn begun(question: Question, cx: &Cx) -> Result<Self, String> {
         let asker = cx.gate.asker().ok_or("no model can be reached from here")?;
-        let prefix = cx.blocking(prefix).await;
+        let prefix = {
+            let system = question.system;
+            cx.blocking(move |cx| prefix(system, cx)).await
+        };
+        let first = Body::Said {
+            id: ItemId::fresh(),
+            by: Author::Owner {
+                at: question.why.to_owned(),
+            },
+            content: vec![Block::text(&question.words)],
+        };
         let mut search = Self {
+            question,
             drive: Drive::new(asker.clone()),
             window: Window::new(cx.piles.clone()),
             cx: Cx {
@@ -75,11 +102,6 @@ impl Search {
             rounds: 0,
             is_warned: false,
         };
-        let first = Body::Said {
-            id: ItemId::fresh(),
-            by: Author::Owner { at: WHY.to_owned() },
-            content: vec![Block::text(question)],
-        };
         let begun = prefix.and_then(|prefix| {
             search.take(prefix)?;
             search.take(first)
@@ -88,8 +110,8 @@ impl Search {
         Ok(search)
     }
 
-    /// One reply of it: the places, when it names them, and otherwise what it wanted to see.
-    pub(super) async fn step(&mut self) -> Result<Option<Found>, String> {
+    /// One reply of it: the answer, when it gives one, and otherwise what it wanted to see.
+    async fn step<T>(&mut self, read: fn(&str) -> Option<T>) -> Result<Option<T>, String> {
         self.rounds += 1;
         let say = self.say();
         let reply = self.ask(say).await?;
@@ -99,10 +121,10 @@ impl Search {
             return looked.map(|()| None).map_err(said);
         }
         let words = text_of(&reply.parts).unwrap_or_default();
-        let found = Found::read(&words);
+        let found = read(&words);
         let had_a_chance = std::mem::replace(&mut self.is_warned, true);
         if found.is_none() && had_a_chance {
-            return Err("what came back named no places".to_owned());
+            return Err("what came back was no answer".to_owned());
         }
         Ok(found)
     }
@@ -130,14 +152,14 @@ impl Search {
 
     async fn ask(&mut self, say: Option<&str>) -> Result<Reply, String> {
         let wish = Wish {
-            tier: TIER.to_string(),
+            tier: self.question.tier.to_string(),
             effort: None,
         };
         let on_disk = self.cx.journal.settled().await.map_err(said)?;
         let size = tokens(self.window.weight());
         let request = Request {
             say,
-            why: Some(WHY),
+            why: Some(self.question.why),
             ..Request::new(&wish, size, REPLY, on_disk)
         };
         let cancel = &self.cx.cancel;
@@ -173,13 +195,13 @@ impl Search {
 }
 
 /// Its instructions, and `look` as it has it: it cannot ask in its turn.
-fn prefix(cx: &Cx) -> io::Result<Body> {
+fn prefix(system: &str, cx: &Cx) -> io::Result<Body> {
     let mut input = Look.input();
     let fields = input.pointer_mut("/properties/ops/items/properties");
     if let Some(fields) = fields.and_then(|fields| fields.as_object_mut()) {
         fields.remove("ask");
     }
-    let system = json!([{ "type": "text", "text": SYSTEM.trim_end() }]);
+    let system = json!([{ "type": "text", "text": system.trim_end() }]);
     let tools = json!([{ "name": Look.name(), "description": ABOUT, "input_schema": input }]);
     Ok(Body::Window {
         system: cx.piles.keep(system.to_string().as_bytes())?,

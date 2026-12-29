@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 mod bash;
 mod parse;
 pub use bash::{bash, command};
-use parse::{MARK, parse};
+pub use parse::{MARK, parse};
 
 use super::tools::shell::ShellEnv;
 use crate::model::env::Env;

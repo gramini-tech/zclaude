@@ -1,7 +1,5 @@
 //! The person is asked for what needs their leave, all of a call at once.
 
-use std::sync::Arc;
-
 use serde_json::{Value, json};
 
 use super::act::{Act, Kind};
@@ -9,7 +7,7 @@ use super::case::{Case, Judged, denied, said_of};
 use super::grants::Need;
 use super::hooks::{self, Decision};
 use super::word::Word;
-use crate::native::tools::{Answer, Done, hear};
+use crate::native::tools::{Answer, Cx, Done, hear};
 use crate::session::ask::{Ask, Stops, Verdict, Want};
 use crate::session::block::Block;
 use crate::session::ids::AskId;
@@ -24,7 +22,7 @@ impl Case<'_> {
         let (tool, given) = (self.tool, input.clone());
         let shown = self.cx.blocking(move |cx| tool.preview(&given, cx)).await;
         let ask = self.question(&open, shown.map_err(Done::failed)?);
-        self.notice(&ask.title);
+        notice("permission_prompt", ask.title.clone(), self.cx);
         match hear(ask.clone(), self.cx).await {
             Err(error) => Err(Done::failed(error.to_string())),
             Ok(Answer::Stopped) => Err(Done::stopped()),
@@ -99,21 +97,15 @@ impl Case<'_> {
             until_ms: None,
         }
     }
+}
 
-    /// Hooks that tell the person somewhere else are not waited for.
-    fn notice(&self, title: &str) {
-        if !self.laws.hooks.listen(hooks::NOTICE) {
-            return;
-        }
-        let kind = "permission_prompt";
-        let about = json!({ "message": title, "notification_type": kind });
-        let (laws, mode) = (Arc::clone(&self.laws), self.gate.mode().theirs());
-        tokio::spawn(async move {
-            laws.hooks
-                .fire(hooks::NOTICE, kind, None, mode, &about)
-                .await
-        });
-    }
+/// Have the hooks that tell the person somewhere else say `message` there. Nothing waits for them.
+pub fn notice(kind: &'static str, message: String, cx: &Cx) {
+    let cx = cx.clone();
+    tokio::spawn(async move {
+        let about = || json!({ "message": message, "notification_type": kind });
+        cx.gate.told(hooks::NOTICE, kind, about, &cx).await
+    });
 }
 
 /// What the person has to see whole before they agree.

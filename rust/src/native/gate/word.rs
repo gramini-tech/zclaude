@@ -9,7 +9,7 @@ use super::act::{self, Act, Kind};
 use super::case::{Case, Judged};
 use super::check;
 use super::grants::{Need, is_guard};
-use super::hooks::{Decision, Heard};
+use super::hooks::{self, Decision, Heard};
 use super::mode::Mode;
 use super::rules::Says;
 use crate::native::command::only_reads;
@@ -132,7 +132,23 @@ impl Case<'_> {
         for one in &mut open {
             let flags = outcome.as_ref().map(|flags| flags.get(&one.act.part));
             one.word.checked(flags);
+            self.was_refused(one).await;
         }
+    }
+
+    /// The hooks hear of an act that the check refused, and may have it tried again.
+    async fn was_refused(&self, one: &mut Judged) {
+        let Word::No(why) = &mut one.word else {
+            return;
+        };
+        let about = json!({
+            "tool_name": one.act.tool, "tool_input": one.act.input, "tool_use_id": self.id, "reason": why,
+        });
+        let heard = self.fire(hooks::REFUSED, &one.act, &about).await;
+        if heard.own("retry") == Some(&json!(true)) {
+            why.push_str(". A hook of the user's lets you try it again");
+        }
+        self.gate.pass_on(&heard, self.cx);
     }
 }
 

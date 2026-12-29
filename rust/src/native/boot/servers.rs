@@ -98,9 +98,10 @@ fn known<'a>(entries: impl Iterator<Item = (&'a String, &'a Value)>, var: Var<'_
 /// The servers that a plugin brings along. Its broken file is its fault, and no reason to stand
 /// still.
 fn of_plugin(plugin: &Plugin, var: Var<'_>) -> Found {
-    let root = plugin.at.to_string_lossy().into_owned();
+    let [root, data] = [&plugin.at, &plugin.data].map(|at| at.to_string_lossy().into_owned());
     let var = |name: &str| match name {
         "CLAUDE_PLUGIN_ROOT" => Some(root.clone()),
+        "CLAUDE_PLUGIN_DATA" => Some(data.clone()),
         name => var(name),
     };
     let read = |file| json_file(&plugin.at.join(file)).ok().flatten();
@@ -151,6 +152,7 @@ mod tests {
         let plugin = Plugin {
             name: "kit".to_owned(),
             at: at.places.config.join("plug"),
+            data: at.places.config.join("plugins/data/kit-shop"),
         };
         let env = Env::from_pairs([]);
         let (servers, waiting) = read(&at.places, &settings, &[plugin], &env).unwrap();

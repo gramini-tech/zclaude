@@ -8,16 +8,31 @@ use serde_json::Value;
 
 use super::Cx;
 use super::places::{self, Found};
-use super::search::Search;
+use super::search::{Question, looked_for};
+use crate::model::tiers::Tier;
 use crate::session::block::Block;
 
 /// When it is given up.
 const LIMIT: Duration = Duration::from_secs(240);
+/// Who searches: the smallest tier finds the places nearly as well as a large one, for a tenth.
+pub(super) const TIER: Tier = Tier::T4;
+/// What the ledger says that it is for.
+const WHY: &str = "question";
+
+const SYSTEM: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/prompt/question.md"
+));
 
 /// The places that answer `op`, and their lines, `room` bytes at most.
 pub(super) async fn answered(op: &Value, room: usize, cx: &Cx) -> Result<Vec<Block>, String> {
-    let asked = asked(op)?;
-    let found = tokio::time::timeout(LIMIT, looked_for(asked, cx)).await;
+    let question = Question {
+        words: asked(op)?,
+        system: SYSTEM,
+        tier: TIER,
+        why: WHY,
+    };
+    let found = tokio::time::timeout(LIMIT, looked_for(question, Found::read, cx)).await;
     let late = |_| Err(format!("it took longer than {} s", LIMIT.as_secs()));
     let found = found.unwrap_or_else(late).map_err(|why| unanswered(&why))?;
     Ok(places::quoted(found, room, cx).await)
@@ -39,14 +54,4 @@ fn unanswered(why: &str) -> String {
         "The question got no answer: {}. Search for it yourself with `find` and `read`.",
         why.trim_end_matches('.')
     )
-}
-
-/// Have the small model look until it answers.
-async fn looked_for(asked: String, cx: &Cx) -> Result<Found, String> {
-    let mut search = Search::begun(asked, cx).await?;
-    loop {
-        if let Some(found) = search.step().await? {
-            return Ok(found);
-        }
-    }
 }

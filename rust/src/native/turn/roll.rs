@@ -1,18 +1,13 @@
 //! The window of a turn: brought up to the log, opened, and rolled when the conversation is folded up.
 
 use std::collections::BTreeSet;
-use std::ops::ControlFlow;
 use std::sync::atomic::Ordering;
-
-use serde_json::json;
 
 use super::climb::Found;
 use super::news::Unread;
 use super::{Loop, Mind};
 use crate::native::cancel::Cancel;
 use crate::native::compact;
-use crate::native::drive::Request;
-use crate::native::gate::hooks;
 use crate::native::opinion::signs;
 use crate::native::window::Window;
 use crate::native::{prompt, tools};
@@ -22,8 +17,6 @@ use crate::session::reading::{Reading as _, live};
 
 /// The room that is kept free for a reply, before the window is rolled.
 const RESERVE: u64 = 20_000;
-/// What a summary may have.
-const SUMMARY: u64 = 12_000;
 
 impl Loop {
     /// Roll the window now, because the person said so.
@@ -119,48 +112,6 @@ impl Loop {
         Ok(())
     }
 
-    /// Fold the conversation up. `false`: it was stopped, and nothing has changed.
-    pub(super) async fn roll(&mut self, cancel: &Cancel, by: &str) -> Result<bool, LogError> {
-        self.journal.append(Body::Folding { off: false })?;
-        let _ = self
-            .moment(hooks::COMPACT, by, json!({ "trigger": by }))
-            .await;
-        let ControlFlow::Continue(summary) = self.summary(cancel).await? else {
-            self.journal.append(Body::Folding { off: true })?;
-            return Ok(false);
-        };
-        self.next_window(summary.as_deref()).await?;
-        Ok(true)
-    }
-
-    /// The conversation in the model's words, if it finds any; a break when it was stopped.
-    async fn summary(
-        &mut self,
-        cancel: &Cancel,
-    ) -> Result<ControlFlow<(), Option<String>>, LogError> {
-        let (wish, size) = (self.wish(), self.size());
-        let on_disk = self.journal.settled().await?;
-        let request = || Request {
-            say: Some(compact::ASK),
-            why: Some("summary"),
-            ..Request::new(&wish, size, SUMMARY, on_disk)
-        };
-        let (drive, window) = (&mut self.drive, &mut self.window);
-        Ok(compact::summary(drive, window, request, cancel).await)
-    }
-
-    /// Start a window with what the last one leaves it.
-    async fn next_window(&mut self, summary: Option<&str>) -> Result<(), LogError> {
-        if let Some(summary) = summary {
-            let summary = summary.to_owned();
-            self.journal.append(Body::Folded { summary })?;
-        }
-        let events = self.journal.history().await?;
-        let carried = carried(&events, &mut self.window, summary);
-        self.goes_on_in(carried).await?;
-        self.begin("compact").await
-    }
-
     /// Whoever goes on from here has the request, the item with what is wrong, and the files, in a window
     /// of its own.
     pub(super) async fn starts_afresh(
@@ -174,7 +125,7 @@ impl Loop {
         self.goes_on_in(carried).await
     }
 
-    async fn goes_on_in(&mut self, carried: String) -> Result<(), LogError> {
+    pub(super) async fn goes_on_in(&mut self, carried: String) -> Result<(), LogError> {
         let upto = self.window.seq();
         // The next window starts from the files as they are now.
         self.reread().await;
@@ -209,12 +160,4 @@ impl Loop {
         }
         self.rolled(cancel).await
     }
-}
-
-/// What the next window has of this one.
-fn carried(events: &[Event], window: &mut Window, summary: Option<&str>) -> String {
-    let mut counted = live(events);
-    let upto = window.seq();
-    counted.retain(|event| event.seq <= upto);
-    compact::carried(&counted, window.messages(), summary)
 }

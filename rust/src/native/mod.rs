@@ -19,7 +19,7 @@ use crate::session::container::wire;
 use crate::session::event::{Author, Body, Fault, Later};
 use crate::session::ids::{AskId, OrderId};
 use crate::session::log::LogError;
-use crate::session::options::{self, Chosen, MODE};
+use crate::session::options::{self, Chosen, MODE, TIER};
 use crate::session::order::{Order, Refused, What};
 use crate::session::reading::{State, read};
 
@@ -275,6 +275,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         team,
         cleared: tools::Cleared::default(),
         lent: Arc::default(),
+        is_a_hooks: false,
     };
     ask_and_tell(&boot, &cx).map_err(fault)?;
     Ok((boot, asker, cx))
@@ -412,7 +413,49 @@ impl AtWork {
         let all = |_: &Later| true;
         wake::call_off(&self.cx.journal, all, "The user stopped the work")
             .map_err(|error| Refused::Invalid(error.to_string()))?;
+        let cx = self.cx.clone();
+        tokio::spawn(async move {
+            let about = || json!({ "source": "user", "reason": "stop" });
+            cx.gate.told(hooks::INTERRUPT, "user", about, &cx).await
+        });
         self.leave_children("the user stopped the work")
+    }
+
+    /// Whether the hooks let the session change to the model that is wanted, where one is. They hear
+    /// of it once more when it has.
+    async fn may_switch(&self, what: &What) -> Result<(), Refused> {
+        let What::Set { values } = what else {
+            return Ok(());
+        };
+        let Some(to) = values.get(TIER).and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let events = self.cx.journal.history().await;
+        let from = events.map(|events| read::<Chosen>(&events).tier);
+        let from = from.ok().flatten();
+        let about = || {
+            json!({
+                "from_model": from.as_deref().unwrap_or(turn::TIER), "to_model": to,
+                "requested_model": to, "source": "user",
+            })
+        };
+        let gate = &self.cx.gate;
+        let heard = gate.told(hooks::SWITCH, to, about, &self.cx).await;
+        if heard.denies() {
+            let why = format!("a hook refused the model {to}: {}", heard.reason);
+            return Err(Refused::Invalid(why));
+        }
+        gate.told(hooks::SWITCHED, to, about, &self.cx).await;
+        Ok(())
+    }
+
+    async fn ends(&self) -> Result<(), Refused> {
+        self.stop();
+        self.leave_children("")?;
+        let more = json!({ "reason": "other" });
+        let gate = &self.cx.gate;
+        let _ = gate.moment(hooks::END, "other", &more, &self.cx).await;
+        Ok(())
     }
 
     async fn carry_out(&self, order: &Order) -> Result<(), Refused> {
@@ -430,10 +473,7 @@ impl AtWork {
                 self.stop_all()?;
             }
             What::End => {
-                self.stop();
-                self.leave_children("")?;
-                let more = json!({ "reason": "other" });
-                let _ = self.cx.gate.moment(hooks::END, "other", &more).await;
+                self.ends().await?;
             }
             What::Set { values } => {
                 // The rest is read from the log, at the next request.
@@ -480,6 +520,9 @@ fn keep(cx: &tools::Cx, ask: &AskId, value: &Value, by: &Author) {
 impl Running for AtWork {
     fn command<'a>(&'a mut self, order: &'a Order) -> BoxFuture<'a, Option<Result<(), Refused>>> {
         Box::pin(async move {
+            if let Err(why) = self.may_switch(&order.what).await {
+                return Some(Err(why));
+            }
             match self.commands.take(order).await {
                 Ok(Left::Prompt) => None,
                 Ok(Left::Nothing) => Some(Ok(())),
@@ -489,7 +532,8 @@ impl Running for AtWork {
                         by: order.by.clone(),
                         what: *what,
                     };
-                    let taken = self.cx.journal.take(&order);
+                    let may = self.may_switch(&order.what).await;
+                    let taken = may.and_then(|()| self.cx.journal.take(&order));
                     Some(match taken {
                         Ok(_) => self.carry_out(&order).await,
                         Err(refused) => Err(refused),

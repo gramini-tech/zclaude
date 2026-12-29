@@ -46,7 +46,7 @@ impl Tool for Edit {
     }
 
     fn about(&self) -> &'static str {
-        "Change files. All changes of a call are made, in order, or none. A change has a `path` and one of: `old` and `new` (replaces the text `old`, which must be in the file exactly once, or everywhere with `all`), `create` (the whole content of a new file, or of one you have read), `delete`, or `move_to`. `then` is a command to run after them, such as a check, for up to `seconds` (else 120); its result comes with this one."
+        "Change files. All changes of a call are made, in order, or none. A change has a `path` and one of: `old` and `new` (replaces the text `old`, which must be in the file exactly once, or everywhere with `all`), `create` (the whole content of a new file, or of one you have read), `delete`, or `move_to`. `then`, a command such as a check, runs after them for up to `seconds` (else 120)."
     }
 
     fn input(&self) -> Value {

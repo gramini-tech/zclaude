@@ -1,6 +1,7 @@
 //! Items that are put on the list, or given to a child.
 
 use futures_util::{StreamExt as _, stream};
+use serde_json::json;
 
 use super::Said;
 use super::input::{Add, New};
@@ -9,6 +10,7 @@ use super::place::placed;
 use super::product;
 use crate::model::kinds::Kind;
 use crate::native::crew;
+use crate::native::gate::hooks::LISTED;
 use crate::native::tools::Cx;
 use crate::session::ids::ItemId;
 use crate::session::list::{Added, Changed, LEAD, ListChange};
@@ -55,6 +57,15 @@ pub(super) async fn all(new: Vec<Add>, cx: &Cx) -> Vec<Said> {
 async fn added(new: New, cx: &Cx) -> Result<Put, String> {
     let to = new.to.clone();
     let (added, note) = cx.blocking(move |cx| meant(new, cx)).await?;
+    let about =
+        || json!({ "task_id": "", "task_subject": added.text, "task_description": added.words });
+    let heard = cx.gate.told(LISTED, "", about, cx).await;
+    if heard.denies() {
+        let (text, why) = (&added.text, heard.reason);
+        return Err(format!(
+            "\"{text}\" is not listed: a hook refused it: {why}"
+        ));
+    }
     let is_childs = cx.journal.opened().parent.is_some();
     let (added, hint) = placed(added, to.is_none() && !is_childs, cx).await;
     let note = note + &hint;

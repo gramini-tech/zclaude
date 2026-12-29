@@ -20,11 +20,45 @@ pub enum Level {
     Local,
 }
 
+impl Level {
+    /// Whose the file is, as hooks know it.
+    #[must_use]
+    pub const fn source(self) -> &'static str {
+        if matches!(self, Self::Person) {
+            "user_settings"
+        } else if matches!(self, Self::Project) {
+            "project_settings"
+        } else {
+            "local_settings"
+        }
+    }
+}
+
+/// Where they are, weakest first.
+#[must_use]
+pub fn files(at: &Places) -> Vec<(Level, PathBuf)> {
+    let folder = at.root.join(".claude");
+    let mut all = vec![
+        (Level::Person, at.config.join("settings.json")),
+        (Level::Project, folder.join("settings.json")),
+        (Level::Local, folder.join("settings.local.json")),
+    ];
+    // Started in the home folder, the project's file is the person's own.
+    all.dedup_by(|one, before| one.1 == before.1);
+    all
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layer {
     pub level: Level,
     pub path: PathBuf,
     pub value: Value,
+}
+
+/// What is in one of them, where it is there.
+fn layer((level, path): (Level, PathBuf)) -> Result<Option<Layer>, Fault> {
+    let value = json_file(&path)?;
+    Ok(value.map(|value| Layer { level, path, value }))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -53,27 +87,11 @@ impl Settings {
     /// A file that is not JSON stops the start: its hooks are guards, and running without them
     /// would be silent.
     pub fn read(at: &Places) -> Result<Self, Fault> {
-        let folder = at.root.join(".claude");
-        let files = [
-            (Level::Person, at.config.join("settings.json")),
-            (Level::Project, folder.join("settings.json")),
-            (Level::Local, folder.join("settings.local.json")),
-        ];
-        let mut settings = Self {
-            layers: vec![],
+        let layers: Result<Vec<Option<Layer>>, Fault> = files(at).into_iter().map(layer).collect();
+        Ok(Self {
+            layers: layers?.into_iter().flatten().collect(),
             trusted: at.is_trusted(),
-        };
-        for (level, path) in files {
-            // Started in the home folder, the project's file is the person's own.
-            if settings.layers.iter().any(|l| l.path == path) {
-                continue;
-            }
-            let Some(value) = json_file(&path)? else {
-                continue;
-            };
-            settings.layers.push(Layer { level, path, value });
-        }
-        Ok(settings)
+        })
     }
 
     /// The layers whose word counts for something that could do harm.

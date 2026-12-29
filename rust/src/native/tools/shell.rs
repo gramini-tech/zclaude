@@ -37,6 +37,7 @@ mod news;
 mod quiet;
 mod running;
 mod shown;
+mod variables;
 
 use self::running::STOP_WAIT;
 pub use self::running::{End, Job};
@@ -65,7 +66,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. `from` gives it a kept output (#12). A command that still runs after `seconds` (120 unless given) goes on in the background, as does one started with `background`: you are told when it ends, so do not poll. With `lines` it does so too, and each line that it prints reaches you as it comes: for a watch on a log, a build or a pull request, whose command prints only what you would act on. `job`, its number, with `wait` waits up to that many seconds for it, with `stop` ends it. All end with this session; what is to stay up needs `setsid` or a service, and a file for its output. To write outside the folders you were told of, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. `from` gives it a kept output (#12). A command that still runs after `seconds` (120 unless given) goes on in the background, as does one started with `background`: you are told when it ends, so do not poll. With `lines` it does so too, and each line reaches you as it is printed: to watch a log, a build or a pull request, with a command that prints only what you would act on. `job`, its number, with `wait` waits up to that many seconds for it, with `stop` ends it. All end with this session; what is to stay up needs `setsid` or a service, and a file for its output. To write outside the folders you were told of, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
     }
 
     fn input(&self) -> Value {
@@ -345,6 +346,8 @@ pub struct Jobs {
     ended: Arc<OnceLock<Told>>,
     /// Where commands reach the tools: a folder for their PATH, and an address.
     door: OnceLock<(PathBuf, String)>,
+    /// What hooks have added to the variables.
+    added: Mutex<Vec<(OsString, OsString)>>,
 }
 
 /// How a command is started.
@@ -381,12 +384,20 @@ impl Jobs {
             all: Mutex::default(),
             ended: Arc::default(),
             door: OnceLock::new(),
+            added: Mutex::default(),
         }
     }
 
     /// Let commands reach the tools: see [`crate::native::z`].
     pub fn give(&self, door: (PathBuf, String)) {
         let _ = self.door.set(door);
+    }
+
+    /// Have the session look whether there is something to do.
+    pub fn wake(&self) {
+        if let Some(told) = self.ended.get() {
+            told();
+        }
     }
 
     /// Have `ended` called whenever a command ends.
@@ -452,24 +463,6 @@ impl Jobs {
         tokio::spawn(heard.out(child));
         locked(&self.all).insert(pile, Arc::clone(&job));
         Ok(job)
-    }
-
-    fn set_variables(&self, command: &mut Command) {
-        if let Some(env) = self.env.get() {
-            command.env_clear().envs(env.iter().cloned());
-        }
-        if let Some((folder, at)) = self.door.get()
-            && let Some(path) = running::path_with(folder, self.env.get())
-        {
-            command.env("PATH", path).env(crate::native::z::VAR, at);
-        }
-        // What an editor or a pager would wait for, nobody can type.
-        command
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("PAGER", "cat")
-            .env("GIT_PAGER", "cat")
-            .env("GIT_EDITOR", "true")
-            .env("TERM", "dumb");
     }
 
     fn command(

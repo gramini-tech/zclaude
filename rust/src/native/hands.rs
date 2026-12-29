@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::Notify;
 
@@ -11,6 +12,9 @@ use crate::session::ask::Ask;
 use crate::session::ids::CallId;
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
+
+/// So long after the last work the person is told that the session waits for them.
+const IDLE: Duration = Duration::from_mins(1);
 
 pub(super) struct Hands {
     pub inner: turn::Loop,
@@ -28,11 +32,19 @@ pub(super) struct Hands {
 impl Hands {
     /// Work for as long as the session is open here.
     pub async fn work(mut self) {
+        // Nothing was done here yet, so nobody waits for the person.
+        let mut is_told = true;
         loop {
             tokio::select! {
                 () = self.wake.notified() => {}
                 () = self.wakes.due() => {}
+                () = tokio::time::sleep(IDLE), if !is_told => {
+                    self.inner.waits_for_the_person();
+                    is_told = true;
+                    continue;
+                }
             }
+            is_told = false;
             if let Err(error) = self.do_all().await {
                 // The log cannot be written or read: nothing may go on without it.
                 tracing::error!(%error, "the session stops");

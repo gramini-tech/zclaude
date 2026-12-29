@@ -3,13 +3,19 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
+
 use super::{Loop, Mind};
 use crate::model::pool::blocking;
 use crate::native::boot::Boot;
 use crate::native::cancel::Cancel;
+use crate::native::gate::hooks::FOLDER;
 use crate::native::opinion::rules::Book;
 use crate::session::event::{Fault, TurnEnd};
 use crate::session::log::LogError;
+
+/// How a folder is added to a session, as hooks know it.
+const COMMAND: &str = "slash_command";
 
 pub(super) fn halted(why: &str) -> TurnEnd {
     TurnEnd::Failed(Fault::new(format!("A hook ended the turn: {why}")))
@@ -44,8 +50,15 @@ impl Loop {
     /// was stopped meanwhile.
     async fn wakes_up(&mut self, cancel: &Cancel) -> Result<bool, LogError> {
         self.catch_up().await?;
-        if self.cx.gate.take_stale() || self.boot.places.added != self.chosen.folders {
+        self.looks_around().await;
+        let had = self.boot.places.added.clone();
+        if self.cx.gate.take_stale() || had != self.chosen.folders {
             self.reread().await;
+        }
+        let new = self.chosen.folders.iter().filter(|one| !had.contains(one));
+        for folder in new {
+            let about = || json!({ "directory": folder, "source": COMMAND });
+            self.cx.gate.told(FOLDER, COMMAND, about, &self.cx).await;
         }
         self.begin_once().await?;
         if !self.unread.is_empty() {

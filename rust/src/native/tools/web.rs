@@ -13,6 +13,7 @@ use super::look::media_type;
 use super::{Cx, Done, Tool, Touch, kept};
 use crate::harness::Models;
 use crate::native::gate::act::Act;
+use crate::native::gate::hooks::LONGEST;
 use crate::session::block::{Block, Ref};
 use crate::session::event::RunEnd;
 
@@ -59,6 +60,24 @@ impl Net {
                 })
         });
         client.as_ref().map_err(Clone::clone)
+    }
+
+    /// Send JSON to an address of the person's; its status and what it answered.
+    pub async fn post(
+        &self,
+        url: &str,
+        headers: Vec<(String, String)>,
+        body: &str,
+    ) -> Result<(u16, String), String> {
+        let reason = |error: reqwest::Error| crate::model::api::reason(&error);
+        let mut request = self.client()?.post(url).timeout(LONGEST);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let request = request.header("content-type", "application/json");
+        let answer = request.body(body.to_owned()).send().await.map_err(reason)?;
+        let status = answer.status().as_u16();
+        Ok((status, answer.text().await.map_err(reason)?))
     }
 }
 

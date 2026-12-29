@@ -10,7 +10,8 @@ use super::shown::{said_in, schema, shown};
 use super::slot::Slot;
 use super::{Cx, Done, locked};
 use crate::native::mcp::{Card, McpError, Prompt};
-use crate::session::block::Block;
+use crate::session::block::{Block, say_all};
+use crate::session::event::RunEnd;
 
 /// Call a tool, named as server.tool.
 pub async fn call(name: &str, input: &Value, cx: &Cx) -> Done {
@@ -39,6 +40,25 @@ async fn called(slot: &Arc<Slot>, tool: &str, input: &Value, cx: &Cx) -> Done {
     }
 }
 
+/// What `tool` of `server` answers to a hook, as text; an error is why there is no answer.
+pub async fn said_by(server: &str, tool: &str, input: &Value, cx: &Cx) -> Result<String, String> {
+    let slot = cx.more.slot(server);
+    let slot = slot.ok_or_else(|| format!("there is no server {server}"))?;
+    let person = Questions::new(server, cx);
+    let said = slot.call(tool, input, &cx.cancel, &person).await;
+    let result = said.map_err(|error| format!("{server}: {error}"))?;
+    let done = cx.blocking(move |cx| shown(&result, cx)).await;
+    in_words(&done)
+}
+
+fn in_words(done: &Done) -> Result<String, String> {
+    let text = say_all(&done.shown);
+    match done.how {
+        RunEnd::Ok => Ok(text),
+        _ => Err(text),
+    }
+}
+
 /// What the prompts of servers are called up by: `mcp__server__prompt`.
 const PROMPT: &str = "mcp__";
 
@@ -50,6 +70,15 @@ pub fn prompts_of(cards: impl IntoIterator<Item = (String, Card)>) -> Vec<(Strin
         prompts.map(move |prompt| (name(&prompt), prompt))
     };
     cards.into_iter().flat_map(named).collect()
+}
+
+/// Whether a server is known by the name that something is called up with.
+#[must_use]
+pub fn is_a_prompt(name: &str, cx: &Cx) -> bool {
+    let named = name
+        .strip_prefix(PROMPT)
+        .and_then(|name| name.split_once("__"));
+    named.is_some_and(|(server, _)| cx.more.slot(server).is_some())
 }
 
 /// The prompt that is called up as `name`, with what follows it for what it takes; `None` when

@@ -1,10 +1,11 @@
 //! Runs the calls of a reply, and watches for a model that goes round in circles.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::hold::halted;
 use super::{Loop, Mind, beside};
 use crate::native::command::{only_reads, parts};
+use crate::native::gate::hooks;
 use crate::native::opinion::{command_of, is_check};
 use crate::native::tools::list::product::{is_due, is_settled_by};
 use crate::native::tools::{self, Tool as _, Touch};
@@ -52,7 +53,18 @@ impl Loop {
         }
         let has_changed = mind.track.has_changed;
         self.may_ask(only_searches && !has_changed, mind)?;
-        Ok(None)
+        Ok(self.hooks_hear_all(mind).await)
+    }
+
+    /// The hooks hear of all calls of a reply together, and may end the turn there.
+    async fn hooks_hear_all(&self, mind: &mut Mind) -> Option<TurnEnd> {
+        let calls = std::mem::take(&mut mind.batch);
+        let about = || json!({ "tool_calls": calls });
+        let heard = self.cx.gate.told(hooks::AFTER_ALL, "", about, &self.cx);
+        let heard = heard.await;
+        let halt = self.cx.gate.take_halt();
+        let refused = heard.denies().then_some(heard.reason);
+        halt.or(refused).map(|why| halted(&why))
     }
 
     /// Say once a turn that a question does the searching for less, beside the first reply that did
@@ -91,6 +103,12 @@ impl Loop {
             let ran = ran?;
             self.follow_up(&ran, &mut mind.track).await?;
             mind.track.has_changed |= ran.has_changed;
+            if self.cx.gate.laws().hooks.listen(hooks::AFTER_ALL) {
+                mind.batch.push(json!({
+                    "tool_name": ran.call.name, "tool_input": ran.call.input,
+                    "tool_use_id": ran.call.id, "tool_response": ran.said,
+                }));
+            }
             if let Some(end) = self.count(ran.call, ran.said, mind)? {
                 return Ok(Some(end));
             }

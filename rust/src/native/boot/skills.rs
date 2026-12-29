@@ -31,6 +31,8 @@ pub struct Skill {
     pub is_hidden: bool,
     /// What the person may write after its name.
     pub takes: String,
+    /// Where the plugin that brought it keeps what it makes.
+    pub data: PathBuf,
 }
 
 /// An installed plugin that is switched on.
@@ -38,6 +40,14 @@ pub struct Skill {
 pub struct Plugin {
     pub name: String,
     pub at: PathBuf,
+    /// Where it keeps what it makes, from one version to the next.
+    pub data: PathBuf,
+}
+
+/// The folder of a plugin under `plugins/data`, by its whole name.
+fn folder_of(id: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c);
+    id.replace(|c| !plain(c), "-")
 }
 
 /// Every skill and command by name; of two with one name the person's own wins.
@@ -46,7 +56,10 @@ pub fn read(at: &Places, plugins: &[Plugin]) -> Vec<Skill> {
     let mut found = BTreeMap::new();
     folder(&at.home, "", &mut found);
     for plugin in plugins {
-        folder(&plugin.at, &format!("{}:", plugin.name), &mut found);
+        let prefix = format!("{}:", plugin.name);
+        folder(&plugin.at, &prefix, &mut found);
+        let its = found.values_mut().filter(|s| s.name.starts_with(&prefix));
+        its.for_each(|skill| skill.data.clone_from(&plugin.data));
     }
     for inner in at.folders() {
         folder(&inner.join(".agents"), "", &mut found);
@@ -93,6 +106,7 @@ fn folder(at: &Path, prefix: &str, found: &mut BTreeMap<String, Skill>) {
                 .text("user-invocable")
                 .is_some_and(|word| word == "false"),
             takes: page.text("argument-hint").unwrap_or_default(),
+            data: PathBuf::new(),
         };
         found.insert(skill.name.clone(), skill);
     };
@@ -137,6 +151,7 @@ pub fn plugins(at: &Places, settings: &Settings) -> Vec<Plugin> {
         .filter_map(|(id, _)| {
             Some(Plugin {
                 at: place(&id)?,
+                data: at.config.join("plugins/data").join(folder_of(&id)),
                 name: id.split_once('@').map_or(&*id, |(name, _)| name).to_owned(),
             })
         })
@@ -159,12 +174,10 @@ impl Skill {
         let base = self.path.parent().unwrap_or(&self.path);
         let names = Form::of(&page).names;
         let (mut body, has_any) = with_arguments(&page.body, arguments, &names);
-        let plugin = self.name.split_once(':').map_or("", |(plugin, _)| plugin);
-        let data = around.config.join("plugins/data").join(plugin);
         for (name, value) in [
             ("SKILL_DIR", base.to_string_lossy()),
             ("PLUGIN_ROOT", plugin_root(&self.path).to_string_lossy()),
-            ("PLUGIN_DATA", data.to_string_lossy()),
+            ("PLUGIN_DATA", self.data.to_string_lossy()),
             ("PROJECT_DIR", around.root.to_string_lossy()),
             ("SESSION_ID", around.session.as_str().into()),
             ("EFFORT", around.effort.as_str().into()),
@@ -277,6 +290,7 @@ mod tests {
         let plugin = Plugin {
             name: "kit".to_owned(),
             at: at.places.config.join("plug"),
+            data: at.places.config.join("plugins/data/kit-shop"),
         };
         let skills = read(&at.places, &[plugin]);
         let names: Vec<(&str, &str)> = skills.iter().map(|s| (&*s.name, &*s.about)).collect();

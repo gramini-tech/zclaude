@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 
 use super::act::{Act, Kind};
 use super::fixed::by_opinion;
-use super::hooks::{self, Heard};
+use super::hooks::{self, Heard, Moment};
 use super::mode::Mode;
 use super::word::Word;
 use super::{Gate, Laws};
 use crate::native::opinion::asked;
 use crate::native::tools::{Cx, Done, Tool, shown_path};
-use crate::session::block::say_all;
+use crate::session::block::{Block, say_all};
 use crate::session::event::RunEnd;
 use crate::session::ids::CallId;
 
@@ -99,7 +99,7 @@ impl Case<'_> {
             return Judged::new(act, Word::No(why));
         }
         let mode = self.gate.mode();
-        let heard = self.heard(&act, mode).await;
+        let heard = self.heard(&act).await;
         self.gate.pass_on(&heard, self.cx);
         if heard.denies() {
             return Judged::new(act, Word::No(heard.reason));
@@ -118,15 +118,13 @@ impl Case<'_> {
     }
 
     /// What the hooks say of it before it is done.
-    async fn heard(&self, act: &Act, mode: Mode) -> Heard {
+    async fn heard(&self, act: &Act) -> Heard {
         let hooks = &self.laws.hooks;
         let fired = hooks.listen(hooks::BEFORE).then_some(async move {
             let (asked, id) = (act.clone(), self.id.cloned());
             let about = move |cx: &Cx| asked::before(&asked, id.as_ref(), cx);
             let about = self.cx.blocking(about).await;
-            hooks
-                .fire(hooks::BEFORE, &act.tool, Some(act), mode.theirs(), &about)
-                .await
+            self.fire(hooks::BEFORE, act, &about).await
         });
         OptionFuture::from(fired).await.unwrap_or_default()
     }
@@ -153,15 +151,15 @@ impl Case<'_> {
     }
 
     pub(super) async fn fire(&self, event: &str, act: &Act, about: &Value) -> Heard {
-        let mode = self.gate.mode().theirs();
-        self.laws
-            .hooks
-            .fire(event, &act.tool, Some(act), mode, about)
-            .await
+        let moment = Moment {
+            act: Some(act),
+            ..Moment::of(event, &act.tool, about)
+        };
+        self.laws.hooks.fire(moment, self.cx).await
     }
 
-    /// The hooks hear of what was done.
-    pub(super) async fn after(&self, acts: &[Act], done: &Done) {
+    /// The hooks hear of what was done, and may have something else shown of it.
+    pub(super) async fn after(&self, acts: &[Act], done: &mut Done) {
         let is_ok = done.how == RunEnd::Ok;
         let event = if is_ok {
             hooks::AFTER
@@ -190,6 +188,9 @@ impl Case<'_> {
                 heard.context.insert(0, std::mem::take(&mut heard.reason));
             }
             self.gate.pass_on(&heard, self.cx);
+            if let ([_], Some(text)) = (acts, instead(&heard)) {
+                done.shown = vec![Block::text(text)];
+            }
         }
     }
 }
@@ -207,6 +208,14 @@ fn by_reason(refused: &[Judged], cwd: &Path) -> Vec<String> {
     }
     let line = |(why, all): (&str, Vec<String>)| format!("{}: {why}", all.join("; "));
     lines.into_iter().map(line).collect()
+}
+
+/// What a hook wants shown instead of what a call answered.
+fn instead(heard: &Heard) -> Option<String> {
+    let own = heard.own("updatedToolOutput");
+    let own = own.or_else(|| heard.own("updatedMCPToolOutput"))?;
+    let text = own.as_str().map(str::to_owned);
+    Some(text.unwrap_or_else(|| own.to_string()))
 }
 
 /// What a hook is told that a call which went well has answered.

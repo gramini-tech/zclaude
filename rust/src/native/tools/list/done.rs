@@ -1,5 +1,7 @@
 //! That an item is done, with what shows it.
 
+use serde_json::json;
+
 use super::evidence::{answered, read_after, shown_by, word};
 use super::input::Claim;
 use super::quote::said_after;
@@ -7,6 +9,7 @@ use super::ran::last_run;
 use super::{LIMIT, Said, item_of, judged, line_of};
 use crate::model::kinds::Kind;
 use crate::native::crew;
+use crate::native::gate::hooks::DONE;
 use crate::native::opinion::Work;
 use crate::native::tools::Cx;
 use crate::native::tools::shell::{Came, quietly};
@@ -22,7 +25,7 @@ pub(super) async fn done(claim: Claim, cx: &Cx) -> Said {
     };
     let item = item_of(cx, &name)?;
     may_be_done(&item)?;
-    let proof = proof_of(&item, evidence, cx).await?;
+    let proof = proven(&item, evidence, cx).await?;
     cx.journal.prove(&item.id, proof).map_err(|why| match why {
         Unlisted::Refused(why) => format!("{why}."),
         Unlisted::Log(error) => error.to_string(),
@@ -31,6 +34,18 @@ pub(super) async fn done(claim: Claim, cx: &Cx) -> Said {
         crew::person::ask(&item, cx)?;
     }
     Ok(line_of(cx, &item.id))
+}
+
+/// What shows that it is done, unless a hook does not have it so.
+async fn proven(item: &Item, evidence: Option<String>, cx: &Cx) -> Result<Proof, String> {
+    let proof = proof_of(item, evidence, cx).await?;
+    let about = || json!({ "task_id": item.id, "task_subject": item.add.text, "task_description": item.add.words });
+    let heard = cx.gate.told(DONE, "", about, cx).await;
+    if heard.denies() {
+        let (id, why) = (&item.id, heard.reason);
+        return Err(format!("{id} is not done: a hook refused it: {why}"));
+    }
+    Ok(proof)
 }
 
 fn may_be_done(item: &Item) -> Result<(), String> {

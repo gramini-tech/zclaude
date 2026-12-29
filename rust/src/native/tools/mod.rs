@@ -110,6 +110,8 @@ pub struct Cx {
     pub cleared: Cleared,
     /// What skills have brought along for this turn.
     pub lent: Arc<Lent>,
+    /// It is a hook that looks around, and no other hook hears of it.
+    pub is_a_hooks: bool,
 }
 
 /// What came of asking the person.
@@ -387,6 +389,7 @@ echo "exit $?" >&2
             team: Arc::default(),
             cleared: Cleared::All,
             lent: Arc::default(),
+            is_a_hooks: false,
             journal,
             cwd,
         };

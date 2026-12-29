@@ -25,6 +25,7 @@ use crate::session::log::{self, Writer};
 
 mod commands;
 mod held;
+mod hooks;
 mod later;
 mod list;
 mod opinion;

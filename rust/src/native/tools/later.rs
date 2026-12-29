@@ -49,7 +49,7 @@ impl Tool for Later {
     }
 
     fn about(&self) -> &'static str {
-        "Be woken after `seconds` with `prompt`, all that you need to know then, for work that has to wait or comes again; end your turn after it. With `check`, that command is run every `seconds` without you, for a day at most, and you wake once it exits 0. Such a wake comes once. With `every` in place of `seconds`, a time (`5m`, `2h`) or a crontab line in the user's local time (`0 9 * * 1-5`), it comes again and again for a month, with `check` only when that exits 0. A `prompt` may begin with a /command. `drop` calls one off (w1)."
+        "Be woken once after `seconds` with `prompt`, all that you need to know then; end your turn after it. With `check`, that command is run every `seconds` without you, for a day at most, and you wake once it exits 0. `every`, a time (`5m`, `2h`) or a crontab line in the user's local time (`0 9 * * 1-5`), wakes you again and again for a month, with `check` only when that exits 0. A `prompt` may begin with a /command. `drop` calls one off (w1)."
     }
 
     fn input(&self) -> Value {

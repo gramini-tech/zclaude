@@ -59,6 +59,7 @@ mod ask;
 mod beside;
 mod climb;
 mod end;
+mod fold;
 mod goal;
 mod hold;
 mod list;
@@ -70,6 +71,7 @@ mod room;
 mod run;
 mod short;
 mod still;
+mod watch;
 mod wish;
 
 /// What a reply says that leaves something for later.
@@ -127,6 +129,8 @@ pub struct Loop {
     has_begun: bool,
     /// A prompt that a hook refused, by its event: it is taken back once the turn has ended.
     refused: Option<u64>,
+    /// The files whose change is heard of.
+    watch: watch::Watch,
 }
 
 /// What the loop keeps in mind during one turn.
@@ -150,6 +154,8 @@ struct Mind {
     phase: Option<String>,
     /// How many replies it has had.
     replies: u64,
+    /// The calls of its last reply with what came of each, for hooks that hear of all at once.
+    batch: Vec<Value>,
 }
 
 impl Loop {
@@ -174,6 +180,7 @@ impl Loop {
             ran: false,
             has_begun: false,
             refused: None,
+            watch: watch::Watch::default(),
         })
     }
 
@@ -237,7 +244,7 @@ impl Loop {
 
     /// Run the hooks for a moment, and hear what they add.
     async fn moment(&self, event: &'static str, subject: &str, more: Value) -> Heard {
-        self.cx.gate.moment(event, subject, &more).await
+        self.cx.gate.moment(event, subject, &more, &self.cx).await
     }
 
     async fn begin_once(&mut self) -> Result<(), LogError> {
@@ -253,8 +260,16 @@ impl Loop {
     async fn begin(&mut self, how: &str) -> Result<(), LogError> {
         self.has_begun = true;
         let heard = self
-            .moment(hooks::START, how, json!({ "source": how }))
+            .moment(
+                hooks::START,
+                how,
+                json!({ "source": how, "model": self.wish().tier }),
+            )
             .await;
+        self.takes_variables().await;
+        self.watch.too(&heard);
+        self.instructed(how).await;
+        self.named_by(&heard)?;
         let text = heard.context.join("\n\n");
         let key = "hook.start";
         let was = self.window.told().get(key).and_then(Value::as_str);
@@ -317,10 +332,8 @@ impl Loop {
                     heard.reason
                 )))));
             }
-            for text in heard.context {
-                self.journal
-                    .append(facts::tell("hook", Value::Null, text, None))?;
-            }
+            self.cx.gate.pass_on(&heard, &self.cx);
+            self.named_by(&heard)?;
         }
         self.house_hears().await;
         Ok(None)

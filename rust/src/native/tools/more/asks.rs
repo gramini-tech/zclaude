@@ -7,6 +7,8 @@ use url::Url;
 use super::super::{Answer, hear};
 use super::Cx;
 use super::form::{fields, text};
+use crate::native::gate::hooks::{ANSWERED, ASKS, Heard};
+use crate::native::gate::person::notice;
 use crate::native::mcp::Person;
 use crate::session::ask::{Ask, Grant, Scope, Stops, Verdict, Want};
 use crate::session::block::Block;
@@ -21,6 +23,32 @@ pub struct Questions<'a> {
 impl<'a> Questions<'a> {
     pub const fn new(name: &'a str, cx: &'a Cx) -> Self {
         Self { name, cx }
+    }
+
+    /// A hook may answer in the person's place, and look at their answer before the server has it.
+    async fn by_hooks_or_person(&self, params: &Value) -> Value {
+        let kind = text(params, "mode").unwrap_or("form");
+        let about = || {
+            json!({
+                "mcp_server_name": self.name, "message": params.get("message"), "mode": kind,
+                "url": params.get("url"), "elicitation_id": params.get("elicitationId"),
+                "requested_schema": params.get("requestedSchema"),
+            })
+        };
+        let gate = &self.cx.gate;
+        let heard = gate.told(ASKS, self.name, about, self.cx).await;
+        let said = match instead(&heard) {
+            Some(said) => said,
+            None => self.asked(params).await,
+        };
+        let about = || {
+            json!({
+                "mcp_server_name": self.name, "mode": kind, "action": said.get("action"),
+                "content": said.get("content"), "elicitation_id": params.get("elicitationId"),
+            })
+        };
+        let heard = gate.told(ANSWERED, self.name, about, self.cx).await;
+        instead(&heard).unwrap_or(said)
     }
 
     async fn asked(&self, params: &Value) -> Value {
@@ -47,6 +75,7 @@ impl<'a> Questions<'a> {
             stops: Stops::All,
             until_ms: None,
         };
+        notice("elicitation_dialog", ask.title.clone(), self.cx);
         match hear(ask.clone(), self.cx).await {
             Ok(Answer::Given(answer)) => answered(&ask, answer),
             Ok(Answer::Nobody | Answer::Stopped) => json!({ "action": "cancel" }),
@@ -60,8 +89,21 @@ impl<'a> Questions<'a> {
 
 impl Person for Questions<'_> {
     fn answer<'a>(&'a self, params: &'a Value) -> BoxFuture<'a, Value> {
-        Box::pin(self.asked(params))
+        Box::pin(self.by_hooks_or_person(params))
     }
+}
+
+/// The answer that a hook gives in the person's place.
+fn instead(heard: &Heard) -> Option<Value> {
+    if heard.denies() {
+        return Some(json!({ "action": "decline" }));
+    }
+    let action = heard.word("action")?;
+    let content = heard.own("content").cloned();
+    Some(match content.filter(|_| action == "accept") {
+        Some(content) => json!({ "action": action, "content": content }),
+        None => json!({ "action": action }),
+    })
 }
 
 /// Yes or no.

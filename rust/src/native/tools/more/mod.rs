@@ -26,7 +26,7 @@ mod slot;
 mod tests;
 mod way;
 
-pub use called::{prompt, prompts_of, resource};
+pub use called::{is_a_prompt, prompt, prompts_of, resource, said_by};
 pub use shelf::Shelf;
 pub use slot::{Slot, remembered};
 pub use way::Way;

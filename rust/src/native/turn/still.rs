@@ -3,6 +3,7 @@
 use super::Loop;
 use super::list::left::stands_still;
 use crate::native::cancel::Cancel;
+use crate::native::gate::person::notice;
 use crate::native::wake;
 use crate::session::list::Stage;
 use crate::session::log::LogError;
@@ -29,6 +30,16 @@ impl Loop {
                 },
                 () = cancel.cancelled() => {}
             }
+        }
+    }
+
+    /// Nothing is left to do, and the person has not said anything for a while: whoever tells them
+    /// somewhere else does. A child's end is told to its lead.
+    pub fn waits_for_the_person(&self) {
+        let is_at_work = self.cx.jobs.is_busy() || !self.journal.children_at_work().is_empty();
+        if self.journal.opened().parent.is_none() && !is_at_work {
+            let title = self.journal.now().title;
+            notice("idle_prompt", format!("Waiting for you: {title}"), &self.cx);
         }
     }
 

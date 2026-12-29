@@ -35,8 +35,8 @@ const QUOTED: usize = 40 * 1024;
 mod answer;
 mod ask;
 mod ops;
-mod places;
-mod search;
+pub mod places;
+pub mod search;
 
 use ops::{FindOp, ListOp, Op, ReadOp, op_of};
 pub use ops::{asks, operations};
@@ -169,7 +169,7 @@ pub fn looked(input: &Value, cx: &Cx) -> Done {
 #[must_use]
 pub fn is_as_small(tier: &str) -> bool {
     let tier = Tier::parse(tier).or_else(|| Tier::of_claude_family(tier));
-    tier.is_some_and(|tier| tier >= search::TIER)
+    tier.is_some_and(|tier| tier >= ask::TIER)
 }
 
 fn read(op: &ReadOp, cx: &Cx) -> Result<Block, String> {

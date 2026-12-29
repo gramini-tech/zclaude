@@ -141,9 +141,40 @@ looked at (`{"seen","out","spent"}`), and `house.sorted` that it is done.
 
 ### What a hook is told by Native
 
-Native calls a hook with Claude Code's own fields and adds one: `owner_asked`, a list of what the person asked for in their
+Hooks are read from where Claude Code reads them: the settings files, plugins, and the heads of skills and roles. Native gives them Claude
+Code's own fields and adds one: `owner_asked`, a list of what the person asked for in their
 own words in this session (`branch` so far). A guard that lets something pass only on the person's word reads it there; it
 is taken from what the person said, never from what the agent wrote. Claude Code does not send it.
+
+| Moments | What a hook can do there |
+| --- | --- |
+| `PreToolUse`, `PermissionRequest` | allow, refuse, ask the person, change the input, add a word for the model |
+| `PermissionDenied` | let the model try again (`retry`) |
+| `PostToolUse`, `PostToolUseFailure`, `PostToolBatch` | add a word; the first can put other text in place of the output (`updatedToolOutput`) |
+| `UserPromptSubmit`, `UserPromptExpansion` | refuse the prompt, or add to it |
+| `Stop`, `SubagentStop`, `TaskCreated`, `TaskCompleted` | send the agent back with the reason |
+| `PreCompact`, `PreModelSwitch`, `ConfigChange` | refuse it |
+| `Elicitation`, `ElicitationResult` | answer a server's question in the person's place, or change the answer |
+| `SessionStart`, `SubagentStart`, `PostCompact`, `PostModelSwitch`, `InstructionsLoaded`, `FileChanged`, `DirectoryAdded` | add a word |
+| `SessionEnd`, `StopFailure`, `Interrupt`, `Notification` | hear of it; `idle_prompt` comes once the person has said nothing for a minute |
+
+| `type` | What it is |
+| --- | --- |
+| `command` | a program, by a shell or by its `args`; `shell` names another one |
+| `http` | an address that gets the fields; `allowedHttpHookUrls` and `httpHookAllowedEnvVars` in the settings bound it |
+| `mcp_tool` | a tool of a connected server |
+| `prompt`, `agent` | a question to a small model; an agent can also look at the files |
+
+One hook may take ten minutes unless its `timeout` says otherwise; 30 seconds where the person waits (a prompt, an interrupt, a change of model) and for `prompt`,
+60 for `agent`, 5 at the end of the session. `async` lets the session go on without it, `asyncRewake` wakes the model if it refuses later, and `once` runs it
+once a session. A guard before a tool that cannot be run or takes too long refuses the call; with `onFailure: "continue"` it lets it through.
+Variables that a hook writes into the file `CLAUDE_ENV_FILE` count for every later command of the session.
+
+A changed settings file counts from the next request on. A hook hears of a changed file when it looks for it by name (`FileChanged` with the
+name as `matcher`) or named it in `watchPaths`. `/hooks` lists what runs here and whose it is.
+
+Native has no `Setup`, `CwdChanged` (`/cd` begins a new session), `WorktreeCreate`, `WorktreeRemove`, `MessageDisplay` or `TeammateIdle`, and passes over
+`defer`, `initialUserMessage` and `terminalSequence`.
 
 ### What Native holds by itself
 

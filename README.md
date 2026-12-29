@@ -916,6 +916,9 @@ Claude Code gives them. A few that change how you work:
 **Skills, commands and roles** are those of Claude Code, with what their heads ask for: tools, model, effort, arguments, hooks, commands
 whose output goes into the text, a child to do it, and notes that a role keeps. [More](docs/harness.md#what-a-skill-asks-for).
 
+**Hooks** run at 28 moments, as a program, an address, a tool of a server or a question to a small model.
+[More](docs/harness.md#what-a-hook-is-told-by-native).
+
 **MCP servers** are those that Claude Code has here, those of the project, and any that you add for Native alone. Claude Code is not needed for
 any of it:
 

@@ -37,20 +37,25 @@ struct Place {
     what: String,
 }
 
+/// The JSON objects that end where the last one in `text` does: a small model puts words around its own.
+pub fn objects_in(text: &str) -> impl Iterator<Item = Value> {
+    let end = text.rfind('}').map_or(0, |at| at + 1);
+    let text = text.get(..end).unwrap_or_default();
+    let starts = text.match_indices('{');
+    starts.filter_map(move |(at, _)| serde_json::from_str(text.get(at..)?).ok())
+}
+
 impl Found {
     /// Its answer out of its words; small models put a fence around it, a sentence before it, and
     /// noughts before a number.
     pub(super) fn read(text: &str) -> Option<Self> {
         static NOUGHTS: LazyLock<Option<Regex>> =
             LazyLock::new(|| Regex::new(r#"("(?:from|to)"\s*:\s*)0+([1-9])"#).ok());
-        let end = text.rfind('}').map_or(0, |at| at + 1);
-        let text = text.get(..end).unwrap_or_default();
         let text = NOUGHTS.as_ref().map_or_else(
             || Cow::Borrowed(text),
             |noughts| noughts.replace_all(text, "$1$2"),
         );
-        let mut starts = text.match_indices('{').map(|(at, _)| at);
-        starts.find_map(|at| Self::of(&serde_json::from_str(text.get(at..)?).ok()?))
+        objects_in(&text).find_map(|value| Self::of(&value))
     }
 
     fn of(all: &Value) -> Option<Self> {

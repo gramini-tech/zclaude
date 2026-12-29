@@ -800,18 +800,7 @@ src/native/files.rs VIOLATION logic + calls  in write
 src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::ToolCall: layer import rule
 src/native/gate/check.rs ARCHITECTURE layer native ↛ router via crate::router::safeguard::self: layer import rule
 src/native/gate/check.rs judge: halstead.effort = 67586.8
-src/native/gate/hooks.rs Hooks: wmc = 62.0
-src/native/gate/hooks.rs Hooks::read: nargs = 6.0
-src/native/gate/hooks.rs Hooks::run: abc = 50.6
-src/native/gate/hooks.rs Hooks::run: cognitive = 17.0
-src/native/gate/hooks.rs Hooks::run: cyclomatic = 19.0
-src/native/gate/hooks.rs Hooks::run: halstead.effort = 85290.5
 src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::fire
-src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::read
-src/native/gate/hooks.rs VIOLATION logic + calls  in Hooks::run
-src/native/gate/hooks.rs VIOLATION logic + calls  in said
-src/native/gate/hooks.rs said: abc = 48.1
-src/native/gate/hooks.rs said: halstead.effort = 79533.8
 src/native/gate/mode.rs REPEATED_MATCH Self
 src/native/gate/mode.rs REPEATED_MATCH Self
 src/native/gate/mode.rs VIOLATION logic + calls  in Mode::at_start
@@ -842,7 +831,7 @@ src/native/mod.rs VIOLATION logic + calls  in prepare
 src/native/mod.rs begin: abc = 41.5
 src/native/mod.rs begin: halstead.effort = 50101.8
 src/native/mod.rs prepare: abc = 57.5
-src/native/mod.rs prepare: halstead.effort = 65714.6
+src/native/mod.rs prepare: halstead.effort = 65607.1
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
@@ -923,13 +912,13 @@ src/native/tools/look.rs search: nargs = 6.0
 src/native/tools/look.rs search: nexits = 9.0
 src/native/tools/look.rs with_lines_around: halstead.effort = 53084.4
 src/native/tools/shell.rs Jobs::start: halstead.effort = 51183.1
-src/native/tools/shell.rs SRP_MODULE lines = 431.0
+src/native/tools/shell.rs SRP_MODULE lines = 423.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/turn.rs Loop: nom = 30.0
-src/native/turn.rs Loop: wmc = 78.0
+src/native/turn.rs Loop: wmc = 77.0
 src/native/turn.rs Loop::before: nexits = 6.0
 src/native/turn.rs Loop::finish: nexits = 6.0
 src/native/turn.rs Loop::turn: nexits = 6.0

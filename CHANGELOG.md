@@ -16,6 +16,9 @@ The program, its folder, its variables, its services and its extension are calle
   Until now Native read the text and passed over the rest. `$0` is the first argument, as in Claude Code; it had been `$1`.
 - `/add-dir` and `cdeck run --add-dir` give a session another folder with its skills and roles; `/cd` goes on with a conversation elsewhere. `agent`,
   `autoMode`, `attribution`, `disableSkillShellExecution` and `maxTurns` count in Native.
+- Hooks in Native can be an address, a tool of a server, or a question to a small model or agent, beside a command. They hear of fifteen more
+  moments, among them a refused call, a folded conversation, a changed file or setting, an item of the list, a server's question and a change of model. `async`,
+  `asyncRewake`, `once`, `onFailure`, `updatedToolOutput` and `CLAUDE_ENV_FILE` count. One may take ten minutes unless it says otherwise; it was one.
 - `cdeck setup mcp list|add|remove|login|logout` and `/mcp login|logout|reconnect|enable|disable` manage them, without Claude Code.
 - Plan mode in Native is the plan skill: it begins by itself and holds the agent to its phases. Each plan needs a thesis on why it
   works, with the most that it can bring worked out from real figures, and a fresh reader who tries to bring the whole plan down. One that falls is

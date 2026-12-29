@@ -6,6 +6,7 @@ use std::ffi::{OsStr, OsString};
 pub const MARK: &str = "cdeck-env-begins";
 
 /// `env`'s lines after the mark; a value that has line breaks takes the lines that follow it.
+#[must_use]
 pub fn parse(text: &str) -> Option<Vec<(OsString, OsString)>> {
     let (_, text) = text.split_once(&format!("\n{MARK}\n"))?;
     let mut all: Vec<(String, String)> = Vec::new();

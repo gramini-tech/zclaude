@@ -2,10 +2,13 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
+
 use super::printed::with_output;
 use crate::native::boot::form::Form;
 use crate::native::boot::skills::Skill;
 use crate::native::boot::skills::fill::Around;
+use crate::native::gate::hooks::EXPANSION;
 use crate::native::gate::{Kept, Laws};
 use crate::native::opinion::playbook;
 use crate::native::tools::task::of_skill;
@@ -113,9 +116,45 @@ pub(super) async fn called_up(text: &str, skills: &[Skill], cx: &Cx) -> Vec<Stri
     }
     let mut told = Vec::new();
     for skill in called {
-        told.push(asked_for(skill, rest, cx).await);
+        let asked = Named {
+            kind: "slash_command",
+            name: &skill.name,
+            rest,
+            text,
+        };
+        told.push(match asked.refused(cx).await {
+            Some(why) => why,
+            None => asked_for(skill, rest, cx).await,
+        });
     }
     told
+}
+
+/// What a prompt calls up, as hooks hear of it.
+struct Named<'a> {
+    kind: &'static str,
+    name: &'a str,
+    /// What was written after the name.
+    rest: &'a str,
+    /// All of the prompt.
+    text: &'a str,
+}
+
+impl Named<'_> {
+    /// What is told instead, where a hook does not let it be opened.
+    async fn refused(&self, cx: &Cx) -> Option<String> {
+        let about = || {
+            json!({
+                "expansion_type": self.kind, "command_name": self.name,
+                "command_args": self.rest.trim(), "prompt": self.text,
+            })
+        };
+        let heard = cx.gate.told(EXPANSION, self.name, about, cx).await;
+        heard.denies().then(|| {
+            let (name, why) = (self.name, &heard.reason);
+            format!("The user has asked for /{name}, and a hook of theirs refused it: {why}")
+        })
+    }
 }
 
 /// A skill that a prompt names.
@@ -129,6 +168,18 @@ async fn asked_for(skill: &Skill, arguments: &str, cx: &Cx) -> String {
 /// What a server has ready for a prompt that calls it up.
 async fn prepared(text: &str, cx: &Cx) -> Option<String> {
     let (name, rest) = command(text)?;
+    if !more::is_a_prompt(name, cx) {
+        return None;
+    }
+    let asked = Named {
+        kind: "mcp_prompt",
+        name,
+        rest,
+        text,
+    };
+    if let Some(why) = asked.refused(cx).await {
+        return Some(why);
+    }
     Some(match more::prompt(name, rest, cx).await? {
         Ok(said) => format!(
             "The user has called this up; do what it says.\n\n{}",
