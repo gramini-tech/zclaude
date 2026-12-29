@@ -1,7 +1,6 @@
 //! The window of a turn: brought up to the log, opened, and rolled when the conversation is folded up.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
 
 use super::climb::Found;
 use super::news::Unread;
@@ -22,12 +21,14 @@ impl Loop {
     /// Roll the window now, because the person said so.
     pub async fn compact(&mut self, cancel: &Cancel) -> Result<(), LogError> {
         self.catch_up().await?;
+        let keep = self.wished.keep().unwrap_or_default();
         if self.window.messages().len() > 1 {
-            self.roll(cancel, "manual").await?;
+            self.roll(cancel, Some(&keep)).await?;
         } else {
             self.journal.append(Body::Folding { off: true })?;
         }
-        self.wished.store(false, Ordering::SeqCst);
+        // Only now: until then the session is at work.
+        let _ = self.wished.take();
         Ok(())
     }
 
@@ -134,8 +135,12 @@ impl Loop {
         self.catch_up().await
     }
 
-    pub(super) async fn rolled(&mut self, cancel: &Cancel) -> Result<Option<TurnEnd>, LogError> {
-        let done = self.roll(cancel, "auto").await?;
+    pub(super) async fn rolled(
+        &mut self,
+        cancel: &Cancel,
+        keep: Option<&str>,
+    ) -> Result<Option<TurnEnd>, LogError> {
+        let done = self.roll(cancel, keep).await?;
         Ok((!done).then_some(TurnEnd::Stopped))
     }
 
@@ -158,6 +163,6 @@ impl Loop {
                 ),
             )));
         }
-        self.rolled(cancel).await
+        self.rolled(cancel, None).await
     }
 }

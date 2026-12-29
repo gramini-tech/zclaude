@@ -35,7 +35,7 @@ pub enum Made {
     Ours(&'static str),
 }
 
-pub const COMMANDS: [(&str, Made); 12] = [
+pub const COMMANDS: [(&str, Made); 15] = [
     ("plan", Made::Packed),
     ("review", Made::Alias("arch-review")),
     ("finish", Made::Ours(FINISH)),
@@ -48,6 +48,9 @@ pub const COMMANDS: [(&str, Made); 12] = [
     ("code-review", Made::Ours(REVIEW)),
     ("ios", Made::Ours(IOS)),
     ("android", Made::Ours(ANDROID)),
+    ("simplify", Made::Ours(SIMPLIFY)),
+    ("security-review", Made::Ours(SECURITY)),
+    ("init", Made::Ours(INIT)),
 ];
 
 const IOS: &str = include_str!(concat!(
@@ -57,6 +60,18 @@ const IOS: &str = include_str!(concat!(
 const ANDROID: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/assets/commands/android.md"
+));
+const SIMPLIFY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/commands/simplify.md"
+));
+const SECURITY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/commands/security-review.md"
+));
+const INIT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/commands/init.md"
 ));
 
 const FINISH: &str = "---

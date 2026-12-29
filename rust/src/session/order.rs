@@ -53,11 +53,30 @@ pub enum What {
     Set {
         values: BTreeMap<String, Value>,
     },
-    Compact,
+    /// Fold the conversation up.
+    Compact {
+        /// What the summary is to hold, in the person's words.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        keep: String,
+    },
+    /// A command that the person runs themselves, beside the model.
+    Run {
+        command: String,
+    },
     /// End the session.
     End,
     #[serde(untagged)]
     Other(Unknown),
+}
+
+impl What {
+    /// Fold the conversation up, with nothing said of what to keep.
+    #[must_use]
+    pub const fn compact() -> Self {
+        Self::Compact {
+            keep: String::new(),
+        }
+    }
 }
 
 /// Why an order had no effect.
@@ -103,7 +122,10 @@ mod tests {
             What::Set {
                 values: [("model".to_owned(), json!("x"))].into(),
             },
-            What::Compact,
+            What::compact(),
+            What::Run {
+                command: "make".into(),
+            },
             What::End,
         ] {
             let order = Order {
@@ -120,6 +142,8 @@ mod tests {
                 "{text}"
             );
         }
+        let old: What = serde_json::from_value(json!({"do":"compact"})).unwrap();
+        assert_eq!(old, What::compact());
         let newer: What = serde_json::from_value(json!({"do":"dance"})).unwrap();
         assert!(matches!(newer, What::Other(_)));
     }

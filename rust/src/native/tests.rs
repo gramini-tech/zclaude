@@ -534,7 +534,7 @@ async fn a_window_is_rolled_when_asked_and_what_was_said_stays_word_for_word() {
         Says::Words("the second answer"),
     ]);
     rig.say("Never use tabs in this project.").await;
-    rig.order(What::Compact).unwrap();
+    rig.order(What::compact()).unwrap();
     rig.quiet(2).await;
     let folding = |b: &&Body| matches!(b, Body::Folding { .. });
     assert_eq!(rig.bodies().iter().filter(folding).count(), 1);
@@ -568,7 +568,7 @@ async fn folding_up_that_comes_to_nothing_is_over_and_said_to_be() {
         all.filter(|b| matches!(b, Body::Folding { .. })).collect()
     };
     // Nothing has been said yet.
-    rig.order(What::Compact).unwrap();
+    rig.order(What::compact()).unwrap();
     rig.quiet(0).await;
     assert_eq!(folds(&rig), [Body::Folding { off: true }]);
     // The worker went away in the middle of it.

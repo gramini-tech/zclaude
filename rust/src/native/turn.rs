@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -24,6 +23,7 @@ use super::wake;
 use super::window::Window;
 use crate::harness::Live;
 use crate::model::env::Env;
+use crate::native::wished::Wished;
 use crate::session::account;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Call, Fault, Part, Stop, TurnEnd, calls};
@@ -97,7 +97,7 @@ pub struct Parts {
     pub boot: Boot,
     pub env: Env,
     /// Set when the person wants the window rolled.
-    pub wished: Arc<AtomicBool>,
+    pub wished: Wished,
     /// Told when there may be something to do.
     pub wake: Arc<Notify>,
 }
@@ -115,7 +115,7 @@ pub struct Loop {
     /// The rules, told when their subject comes up.
     book: Book,
     env: Env,
-    wished: Arc<AtomicBool>,
+    wished: Wished,
     wake: Arc<Notify>,
     /// What was said and may bring something along that is not told yet.
     unread: BTreeMap<u64, news::Unread>,
@@ -350,9 +350,10 @@ impl Loop {
         }
         self.sets_out().await?;
         let (size, room) = (self.size(), self.room());
-        if self.wished.swap(false, Ordering::SeqCst) || (!mind.has_rolled && self.is_full(size)) {
+        let keep = self.wished.take();
+        if keep.is_some() || (!mind.has_rolled && self.is_full(size)) {
             mind.has_rolled = true;
-            return self.rolled(cancel).await;
+            return self.rolled(cancel, keep.as_deref()).await;
         }
         let output = self.served.as_ref().and_then(|s| s.output);
         let limit = room.map_or(REPLY, |room| {

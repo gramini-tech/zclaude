@@ -5,10 +5,12 @@
 mod asked;
 mod children;
 pub mod door;
+mod files;
 pub mod http;
 mod line;
 mod lists;
 mod login;
+mod looks;
 mod moving;
 mod placed;
 pub mod projects;
@@ -78,6 +80,8 @@ pub struct Sessions {
     live: Mutex<HashMap<SessionId, Arc<Line>>>,
     /// The children that went first on a model.
     first: Mutex<Vec<children::First>>,
+    /// The files of the folder that somebody is picking one from.
+    files: files::Found,
     /// When old ones were last looked for.
     tidied: Mutex<Option<Instant>>,
     /// Told when a session changed, for lists of them.
@@ -173,6 +177,7 @@ impl Sessions {
             spawn,
             live: Mutex::default(),
             first: Mutex::default(),
+            files: files::Found::default(),
             tidied: Mutex::default(),
             changed,
             memory,

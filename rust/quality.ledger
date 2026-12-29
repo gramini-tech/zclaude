@@ -272,31 +272,27 @@ src/deck/compose.rs Composer::rows: cognitive = 17.0
 src/deck/compose.rs Composer::rows: halstead.effort = 107470.3
 src/deck/compose.rs Table::decide: cyclomatic = 28.0
 src/deck/compose.rs Table::decide: halstead.effort = 58837.3
-src/deck/mod.rs <file>: loc.ploc = 890.0
-src/deck/mod.rs Deck: nom = 80.0
-src/deck/mod.rs Deck: wmc = 215.0
+src/deck/drawn.rs Deck::footer: halstead.effort = 69827.7
+src/deck/drawn.rs Deck::screen: abc = 53.1
+src/deck/drawn.rs Deck::screen: halstead.effort = 117864.9
+src/deck/mod.rs <file>: loc.ploc = 724.0
+src/deck/mod.rs Deck: nom = 65.0
+src/deck/mod.rs Deck: wmc = 179.0
 src/deck/mod.rs Deck::chosen: halstead.effort = 52821.0
-src/deck/mod.rs Deck::footer: halstead.effort = 69827.7
-src/deck/mod.rs Deck::screen: abc = 53.1
-src/deck/mod.rs Deck::screen: halstead.effort = 119209.2
 src/deck/mod.rs SRP_STRUCT Deck: LCOM4=1
 src/deck/mod.rs VIOLATION logic + calls  in Deck::answer
-src/deck/run.rs SRP_MODULE lines = 556.0
+src/deck/run.rs SRP_MODULE lines = 508.0
 src/deck/run.rs Screen::new: nargs = 6.0
 src/deck/run.rs VIOLATION logic + calls  in drive
-src/deck/run.rs VIOLATION logic + calls  in worker
 src/deck/run.rs drive: abc = 75.2
 src/deck/run.rs drive: cognitive = 21.0
 src/deck/run.rs drive: halstead.effort = 163767.4
 src/deck/run.rs drive: nexits = 14.0
 src/deck/run.rs plain: halstead.effort = 51211.2
 src/deck/run.rs screen: halstead.effort = 53391.3
-src/deck/run.rs worker: cognitive = 23.0
-src/deck/run.rs worker: cyclomatic = 16.0
-src/deck/run.rs worker: halstead.effort = 56381.3
 src/deck/view.rs VIOLATION logic + calls  in View::take
 src/deck/view.rs View: nom = 31.0
-src/deck/view.rs View: wmc = 91.0
+src/deck/view.rs View: wmc = 90.0
 src/deck/view.rs View::lines: abc = 42.4
 src/deck/view.rs View::lines: cyclomatic = 17.0
 src/deck/view.rs View::lines: halstead.effort = 85703.3
@@ -823,8 +819,7 @@ src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Stee
 src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan: layer import rule
 src/native/mod.rs VIOLATION logic + calls  in begin
 src/native/mod.rs VIOLATION logic + calls  in prepare
-src/native/mod.rs begin: abc = 41.5
-src/native/mod.rs begin: halstead.effort = 50101.8
+src/native/mod.rs begin: abc = 40.5
 src/native/mod.rs prepare: abc = 56.5
 src/native/mod.rs prepare: halstead.effort = 65495.9
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
@@ -1274,9 +1269,9 @@ src/router/sessions/door.rs Sessions::ensure_worker: halstead.effort = 57137.2
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::busy_but
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::ensure_worker
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door
-src/router/sessions/http.rs SRP_MODULE lines = 250.0
+src/router/sessions/http.rs SRP_MODULE lines = 213.0
 src/router/sessions/http.rs VIOLATION logic + calls  in piece
-src/router/sessions/http.rs answer: halstead.effort = 57857.5
+src/router/sessions/http.rs answer: halstead.effort = 55770.4
 src/router/sessions/http.rs whole: halstead.effort = 54431.2
 src/router/sessions/http.rs write: nexits = 8.0
 src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule

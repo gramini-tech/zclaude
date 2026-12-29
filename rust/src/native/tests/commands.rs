@@ -163,6 +163,60 @@ async fn a_question_on_the_side_waits_for_nothing_and_leaves_no_trace() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_of_ones_own_is_shown_and_the_model_hears_of_it_once() {
+    let mut rig = Rig::new(vec![
+        Says::Words("Two files."),
+        Says::Words("Yes."),
+        Says::Words("It stands well."),
+        Says::Words("The summary."),
+    ]);
+    let run = |command: &str| What::Run {
+        command: command.to_owned(),
+    };
+    rig.ordered(run("echo one; echo two; exit 3"))
+        .await
+        .unwrap();
+    rig.quiet(1).await;
+    assert!(
+        rig.last_shown().contains("one\ntwo\n"),
+        "{}",
+        rig.last_shown()
+    );
+    let words = rig.last_words();
+    assert!(
+        words.contains("one\\ntwo") && words.contains("exit 3"),
+        "{words}"
+    );
+    rig.say("sure?").await;
+    let told = |rig: &Rig| {
+        let bodies = rig.bodies().into_iter();
+        bodies
+            .filter(|b| matches!(b, Body::Told { key, .. } if key.starts_with("ran.")))
+            .count()
+    };
+    assert_eq!(told(&rig), 1);
+    assert_eq!(rig.call("/recap").await, "It stands well.");
+    assert!(rig.last_words().contains("Where does this session stand?"));
+    rig.call("/compact keep the exit code").await;
+    rig.quiet(4).await;
+    assert!(rig.last_words().contains("keep the exit code"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_of_ones_own_can_wait_for_the_next_prompt() {
+    let settings = json!({ "respondToBashCommands": false });
+    let files = [("claude/settings.json", &settings)];
+    let mut rig = Rig::with(&files, vec![Says::Words("ok")]);
+    let command = "echo three".to_owned();
+    rig.ordered(What::Run { command }).await.unwrap();
+    let is_shown = |b: &Body| matches!(b, Body::Shown { .. });
+    rig.until(|rig| rig.bodies().iter().any(is_shown)).await;
+    rig.say("and?").await;
+    assert_eq!(rig.requests().len(), 1);
+    assert!(rig.last_words().contains("three"), "{}", rig.last_words());
+}
+
 fn copy_of(rig: &Rig) -> Journal {
     let mut all = std::fs::read_dir(rig.home.sessions()).unwrap();
     let copy = all.find_map(|dir| {

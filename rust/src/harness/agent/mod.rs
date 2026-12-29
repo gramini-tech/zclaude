@@ -146,6 +146,7 @@ impl Harness for Agent {
             images: self.row.images,
             wakes: false,
             commands: false,
+            runs: false,
             gate: GateBy::Us,
         }
     }
@@ -245,10 +246,9 @@ impl AtWork {
             What::Set { values } => lead::Do::Set {
                 values: values.clone(),
             },
-            What::List { .. } | What::Rewind { .. } | What::Compact | What::Other(_) => {
-                return Err(Refused::Cannot(
-                    "This agent cannot do that here.".to_owned(),
-                ));
+            _ => {
+                let why = "This agent cannot do that here.";
+                return Err(Refused::Cannot(why.to_owned()));
             }
         };
         self.orders

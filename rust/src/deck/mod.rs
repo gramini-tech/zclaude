@@ -4,10 +4,14 @@
 //! orders with ids, and what a harness can do is what its `can` says.
 
 pub mod asks;
+mod calls;
 mod choices;
 mod commands;
 pub mod compose;
+mod drawn;
 mod lines;
+mod offer;
+mod rows;
 pub mod run;
 pub mod view;
 
@@ -19,9 +23,9 @@ use serde_json::{Value, json};
 
 use self::asks::{Panel, Pressed, words};
 use self::compose::{Composer, Do, Focus, Input, Moment, TWICE, Table};
+use self::offer::{Did, Offer};
 use self::view::View;
 use crate::harness::Delta;
-use crate::host::bar::{Bar, Segment};
 use crate::host::live::Live;
 use crate::session::ask::{self, Ask, Choice, Field, FieldKind, Stops, Want};
 use crate::session::block::{Block, say_all};
@@ -30,7 +34,7 @@ use crate::session::ids::{AskId, OrderId, PileId, SessionId};
 use crate::session::order::What;
 use crate::ui::blocks::Look;
 use crate::ui::keys::{Keypress, Name};
-use crate::ui::markdown::{self, BOLD, DIM, Span, clean, inked, row, wrap};
+use crate::ui::markdown::{Span, clean, inked, wrap};
 use crate::ui::terminal::Colour;
 use crate::ui::theme::Ink;
 
@@ -63,6 +67,10 @@ pub(crate) enum Msg {
         result: Result<bool, String>,
     },
     Notice(String),
+    /// `GET sessions/{id}/commands`.
+    Commands(Value),
+    /// `GET sessions/{id}/files`, and what they were to be like.
+    Files(String, Value),
     /// What was asked for with [`Out::Show`].
     Output(PileId, Vec<u8>),
     Account(Box<Live>),
@@ -80,6 +88,10 @@ pub enum Out {
     Switch(SessionId),
     /// Fetch an output of the session, by its number.
     Show(PileId),
+    /// What can be called up in the session.
+    Commands,
+    /// The files that these letters may mean.
+    Files(String),
     /// Bytes for the terminal itself.
     Raw(String),
     Menu,
@@ -198,6 +210,7 @@ pub fn osc52(text: &str) -> String {
 const HELP: &str = "Enter send (while it works: steer) · Alt-Enter or Ctrl-J new line · Up, Down history\n\
 Esc clear; twice while it works: stop · Ctrl-C stop, or twice to leave · Ctrl-D leave · Ctrl-] or Alt-Z menu\n\
 1-9 answer a question · Tab on an empty line: back to the question\n\
+/ names a command and @ a file: arrows choose, Tab puts it in · ! runs a command of your own\n\
 /new /resume /rewind /model /compact /copy /help · /show 12: all of output #12 · the other /names are the session's own (/help lists them)\n\
 Leaving never ends the session.";
 
@@ -205,6 +218,8 @@ pub struct Deck {
     id: SessionId,
     view: View,
     composer: Composer,
+    /// What the name that is being typed may be.
+    offer: Offer,
     table: Table,
     look: Look,
     colour: Colour,
@@ -237,6 +252,7 @@ impl Deck {
             id,
             view: View::default(),
             composer: Composer::default(),
+            offer: Offer::default(),
             table: Table::default(),
             look,
             colour,
@@ -340,6 +356,8 @@ impl Deck {
             Msg::Sent { order, result } => self.sent(&order, result, now),
             Msg::Notice(text) => self.say_notice(text, now),
             Msg::Output(pile, bytes) => self.output(&pile, &bytes),
+            Msg::Commands(said) => self.offer.commands(&said),
+            Msg::Files(like, said) => self.offer.files(&like, &said),
             Msg::Account(live) => self.live = Some(*live),
         }
         self.sync(now);
@@ -357,7 +375,7 @@ impl Deck {
         }
         if let Body::Shown { id, asked, .. } = &event.body {
             self.composer.remember(asked);
-            self.sending.retain(|s| s.order != id.as_str());
+            self.sending.retain(|s| !id.as_str().ends_with(&s.order));
         }
         if let Body::Answered { ask, .. } = &event.body {
             self.answered.remove(ask);
@@ -517,36 +535,65 @@ impl Deck {
     }
 
     fn key(&mut self, keypress: &Keypress, now: Instant) -> Vec<Out> {
+        if self.focus() != Focus::Question {
+            match self.offer.key(keypress.key, self.composer.text()) {
+                Did::Nothing => {}
+                Did::Moved => return Vec::new(),
+                Did::Put(draft, cursor) => {
+                    self.composer.set(&draft);
+                    self.composer.line.cursor = cursor;
+                    return self.named().into_iter().collect();
+                }
+            }
+        }
+        self.offer.close();
+        self.decided(keypress, now)
+    }
+
+    /// What is to be asked for about the name that is being typed.
+    fn named(&mut self) -> Option<Out> {
+        let cursor = self.composer.line.cursor;
+        self.offer.typed(self.composer.text(), cursor)
+    }
+
+    fn decided(&mut self, keypress: &Keypress, now: Instant) -> Vec<Out> {
         let at = Moment {
             focus: self.focus(),
             draft_empty: self.composer.is_empty(),
             asked: self.panel().is_some(),
         };
         match self.table.decide(keypress.key, at, now) {
-            Do::Send => return self.send(now),
+            Do::Send => self.send(now),
+            Do::Stop => self.stop(now),
+            Do::StopDeny => self.stop_and_deny(now),
+            Do::Leave => vec![Out::Leave],
+            Do::Question => self.question_key(keypress, now),
+            Do::Edit => {
+                self.composer.edit(keypress);
+                self.named().into_iter().collect()
+            }
+            other => {
+                self.moves(other);
+                Vec::new()
+            }
+        }
+    }
+
+    /// What a key does on the screen alone.
+    fn moves(&mut self, does: Do) {
+        match does {
             Do::NewLine => self.composer.insert("\n"),
             Do::Up => self.composer.up(),
             Do::Down => self.composer.down(),
             Do::ClearDraft => self.composer.clear(),
-            Do::Stop => return self.stop(now),
-            Do::StopDeny => return self.stop_and_deny(now),
-            Do::Leave => return vec![Out::Leave],
             Do::ToQuestion => {
                 self.focused = true;
                 self.appeared = None;
             }
-            Do::ToComposer => {
-                if self.own.is_some() {
-                    self.drop_own();
-                } else {
-                    self.focused = false;
-                }
-            }
-            Do::Question => return self.question_key(keypress, now),
-            Do::Edit => self.composer.edit(keypress),
-            Do::ArmStop | Do::ArmLeave => {}
+            Do::ToComposer if self.own.is_some() => self.drop_own(),
+            Do::ToComposer => self.focused = false,
+            _ => {}
         }
-        Vec::new()
     }
 
     fn stop(&mut self, now: Instant) -> Vec<Out> {
@@ -712,17 +759,30 @@ impl Deck {
             return out;
         }
         self.composer.clear();
+        let runs = self.can.get("runs") == Some(&Value::Bool(true));
+        if let Some(command) = text.strip_prefix('!').filter(|_| runs) {
+            return vec![self.run(command.trim())];
+        }
         vec![self.say(&text)]
     }
 
     fn say(&mut self, text: &str) -> Out {
+        let content = vec![Block::text(text)];
+        self.sends(text, &What::Say { content })
+    }
+
+    /// A command of the person's own.
+    fn run(&mut self, command: &str) -> Out {
+        let what = What::Run {
+            command: command.to_owned(),
+        };
+        self.sends(&format!("! {command}"), &what)
+    }
+
+    /// Order something, and show `text` until the log does.
+    fn sends(&mut self, text: &str, what: &What) -> Out {
         self.composer.remember(text);
-        let (order, out) = Self::order(
-            &self.id,
-            &What::Say {
-                content: vec![Block::text(text)],
-            },
-        );
+        let (order, out) = Self::order(&self.id, what);
         self.sending.push(Sending {
             order,
             text: text.to_owned(),
@@ -766,235 +826,6 @@ impl Deck {
         self.panel()
             .map(|p| p.rows(self.look, true, 1).0)
             .unwrap_or_default()
-    }
-
-    fn spinner(&self, now_ms: u64) -> String {
-        let at = usize::try_from(now_ms / 80).unwrap_or(0);
-        if self.look.ascii {
-            ["|", "/", "-", "\\"]
-                .get(at % 4)
-                .copied()
-                .unwrap_or("|")
-                .to_owned()
-        } else {
-            let frames = self.look.theme.spinner();
-            frames
-                .get(at % frames.len().max(1))
-                .cloned()
-                .unwrap_or_default()
-        }
-    }
-
-    /// The calls that run, or a word that the turn does.
-    /// ` · 12 s`: how long something has gone on, in whole seconds.
-    fn took(&self, since_ms: u64, now_ms: u64) -> String {
-        #[allow(clippy::cast_precision_loss)]
-        let took = (now_ms.saturating_sub(since_ms) / 1000 * 1000) as f64;
-        let took = crate::session::block::Unit::Ms.say(took);
-        format!(" {} {took}", self.look.mark("·", "-"))
-    }
-
-    fn work_rows(&self, now_ms: u64) -> Vec<String> {
-        if !self.view.working() {
-            return Vec::new();
-        }
-        let spinner = self.spinner(now_ms);
-        let running: Vec<_> = self.view.running().collect();
-        let mut out: Vec<String> = running
-            .iter()
-            .take(3)
-            .map(|call| {
-                let spans = [
-                    Span::plain(" "),
-                    Span::new(&call.name, BOLD),
-                    Span::plain(format!(" {}", call.about)),
-                    Span::dim(self.took(call.since_ms, now_ms)),
-                ];
-                format!("{spinner}{}", row(self.look.indented(1), &spans))
-            })
-            .collect();
-        if running.len() > 3 {
-            let more = format!("  {} more running", running.len() - 3);
-            out.push(row(self.look, &[Span::dim(more)]));
-        }
-        if running.is_empty() && self.view.stream().is_empty() && self.ask.is_none() {
-            let (thinks, since) = self.view.quiet();
-            let word = if thinks { "thinking" } else { "working" };
-            let took = since
-                .map(|since| self.took(since, now_ms))
-                .unwrap_or_default();
-            out.push(format!("{spinner} {word}{took}"));
-        }
-        out
-    }
-
-    /// What was said and is not read yet.
-    fn waiting_rows(&self) -> Vec<String> {
-        let mark = self.look.mark("↳ ", "> ");
-        let next = self.can.get("steer").and_then(Value::as_str) == Some("next_turn");
-        let held = self.view.held().iter().map(|h| {
-            let when = if next { " (next turn)" } else { "" };
-            (h.text.as_str(), when)
-        });
-        let sending = self.sending.iter().map(|s| {
-            let when = if self.connected {
-                " (sending)"
-            } else {
-                " (queued)"
-            };
-            (s.text.as_str(), when)
-        });
-        held.chain(sending)
-            .map(|(text, when)| {
-                let room = self.look.indented(when.len());
-                let line = row(room, &[Span::dim(mark), Span::plain(text)]);
-                format!("{line}{when}")
-            })
-            .collect()
-    }
-
-    fn banners(&self, now: Instant) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut say = |text: String, face| out.push(row(self.look, &[Span::new(text, face)]));
-        let yellow = inked(Ink::Yellow);
-        if !self.connected {
-            let queued = self.sending.len();
-            let mark = self.look.mark("⚠", "!");
-            let tail = if queued > 0 {
-                format!(" {} {queued} queued", self.look.mark("·", "-"))
-            } else {
-                String::new()
-            };
-            say(format!("{mark} reconnecting{tail}"), yellow);
-        }
-        if self.table.stop_armed(now) && self.view.working() {
-            say(
-                format!("{} stop? esc again", self.look.mark("■", "x")),
-                yellow,
-            );
-        }
-        if self.table.leave_armed(now) {
-            say(
-                "ctrl-c again leaves; the session is kept".to_owned(),
-                yellow,
-            );
-        }
-        if let Some((text, at)) = &self.notice
-            && now.duration_since(*at) < NOTICE
-        {
-            say(text.clone(), DIM);
-        }
-        out
-    }
-
-    /// The bar, with what this screen adds to it.
-    fn footer(&self, now_ms: u64) -> String {
-        let width = u16::try_from(self.look.width).unwrap_or(u16::MAX);
-        let mut bar = self.live.as_ref().map_or_else(
-            || {
-                let account = format!("{} {}", self.look.mark("●", "*"), clean(self.profile()));
-                let mut bar = Bar::default();
-                bar.segments.push(Segment::said(100, account));
-                bar
-            },
-            |live| Bar::for_session(live, self.profile(), None, self.colour, now_ms).routed(),
-        );
-        let session: String = self.id.as_str().chars().take(8).collect();
-        bar.segments.push(Segment::said(12, clean(&session)));
-        if let Some(tier) = self.view.chosen().tier.as_deref() {
-            bar.segments.push(Segment::said(35, clean(tier)));
-        }
-        let members: Vec<&Team> = self
-            .teams
-            .iter()
-            .filter(|t| t.root == self.id.as_str() && t.id != self.id.as_str())
-            .collect();
-        if !members.is_empty() {
-            let busy = members.iter().filter(|t| t.state == "working").count();
-            let mark = self.look.mark("⑂", "members");
-            let text = format!("{mark} {busy}/{}", members.len());
-            bar.segments.push(Segment::said(82, text));
-        }
-        if let Some(room) = self.view.room() {
-            bar.segments
-                .push(Segment::said(81, format!("{room}% of window")));
-        }
-        let keys = match self.focus() {
-            Focus::Writing => self.look.mark("⏎ send • ⌥⏎ line", "enter send"),
-            Focus::Running => self.look.mark("⏎ send • esc stop", "enter send, esc stop"),
-            Focus::Question => self
-                .look
-                .mark("⏎ choose • esc back", "enter choose, esc back"),
-        };
-        bar.segments.push(Segment::said(11, keys.to_owned()));
-        bar.line(width, self.colour)
-    }
-
-    /// The live rows for a terminal `height` rows high, and where the cursor is in them as
-    /// (row, cell). What matters least is left out first.
-    #[must_use]
-    pub fn screen(
-        &self,
-        height: usize,
-        now: Instant,
-        now_ms: u64,
-    ) -> (Vec<String>, (usize, usize)) {
-        let most = height.saturating_sub(1).clamp(2, LIVE_ROWS);
-        let typing_there = self.focused && self.panel().is_some_and(Panel::is_typing);
-        let pointer = self.look.mark("❯ ", "> ");
-        let (mut draft, mut cursor) =
-            self.composer
-                .rows(pointer, self.look.width, (most - 1).min(5), false);
-        let mut room = most.saturating_sub(1 + draft.len());
-
-        let waiting = self.open_asks().len();
-        let (mut panel, mut at) = self
-            .panel()
-            .map(|p| p.rows(self.look, self.focused, waiting))
-            .unwrap_or_default();
-        if panel.len() > room {
-            // The title and the end, where the choices and the typing are.
-            let cut = panel.len() - room;
-            if room > 1 {
-                panel.drain(1..=cut);
-                at = at.map(|(r, c)| (r.saturating_sub(cut), c));
-            } else {
-                panel.truncate(room);
-                at = None;
-            }
-        }
-        room -= panel.len();
-
-        let mut take = |mut rows: Vec<String>| {
-            rows.truncate(room);
-            room -= rows.len();
-            rows
-        };
-        let banners = take(self.banners(now));
-        let work = take(self.work_rows(now_ms));
-        let said = take(self.waiting_rows());
-        let stream = if self.view.stream().is_empty() {
-            Vec::new()
-        } else {
-            let all = markdown::render(self.view.stream(), self.look);
-            let skip = all.len().saturating_sub(room.min(4));
-            all.into_iter().skip(skip).collect()
-        };
-
-        let mut rows = stream;
-        rows.extend(work);
-        rows.extend(said);
-        let panel_from = rows.len();
-        rows.extend(panel);
-        rows.extend(banners);
-        let draft_from = rows.len();
-        match at.filter(|_| typing_there) {
-            Some((r, c)) => cursor = (panel_from + r, c),
-            None => cursor.0 += draft_from,
-        }
-        rows.append(&mut draft);
-        rows.push(self.footer(now_ms));
-        (rows, cursor)
     }
 }
 

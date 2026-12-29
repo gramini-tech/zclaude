@@ -209,7 +209,7 @@ impl Table {
 /// prompts said before.
 #[derive(Debug, Default, Clone)]
 pub struct Composer {
-    line: Line,
+    pub(super) line: Line,
     history: Vec<String>,
     /// Which of the history is shown; none while the draft is the person's own.
     at: Option<usize>,

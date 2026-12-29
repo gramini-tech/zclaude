@@ -21,6 +21,8 @@ pub enum Asked {
     Image(SessionId),
     /// What can be called up in it by name.
     Commands(SessionId),
+    /// The files of its folder that a few letters may mean.
+    Files(SessionId),
     Work(SessionId),
     Feed(SessionId),
     /// Its list, or one item of it.
@@ -65,6 +67,7 @@ impl Asked {
             ("GET", "events") => Self::Events(id),
             ("POST", "piles") => Self::Image(id),
             ("GET", "commands") => Self::Commands(id),
+            ("GET", "files") => Self::Files(id),
             ("GET", "list") => Self::List(id),
             ("GET", "places") => Self::Places(id),
             ("GET", "children") => Self::Alive(id),
@@ -74,6 +77,22 @@ impl Asked {
             ("POST", "children") => Self::Child(id),
             _ => return None,
         })
+    }
+
+    /// Whether it only looks something up on the disk.
+    #[must_use]
+    pub const fn only_looks(&self) -> bool {
+        matches!(
+            self,
+            Self::Harnesses
+                | Self::Projects
+                | Self::Show(_)
+                | Self::Commands(_)
+                | Self::Files(_)
+                | Self::List(_)
+                | Self::Places(_)
+                | Self::Alive(_)
+        )
     }
 
     /// The session whose worker alone may call this.

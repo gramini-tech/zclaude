@@ -64,7 +64,7 @@ pub enum Order {
         ask: AskId,
         value: Value,
     },
-    Compact,
+    Compact(String),
     Stop,
 }
 
@@ -570,10 +570,10 @@ impl Sitting {
                     untold,
                 });
             }
-            Order::Compact => {
-                let (uuid, words) = (uuid_of(&ItemId::fresh().0), "/compact");
-                let content = [json!({ "type": "text", "text": words })];
-                self.desk.hands.tell(&self.line(&uuid, words, &content));
+            Order::Compact(keep) => {
+                let (uuid, words) = (uuid_of(&ItemId::fresh().0), format!("/compact {keep}"));
+                let content = [json!({ "type": "text", "text": words.trim_end() })];
+                (self.desk.hands).tell(&self.line(&uuid, words.trim_end(), &content));
             }
             Order::Answer { ask, value } => self.answer(&ask, &value).await,
             Order::Stop => {
@@ -717,11 +717,11 @@ impl Running for Reached {
                 }
                 self.has_room()
             }
-            What::Say { .. } | What::Compact => self.has_room(),
+            What::Say { .. } | What::Compact { .. } => self.has_room(),
             // The log refuses what nobody knows.
             What::Answer { .. } | What::Stop | What::Other(_) => Ok(()),
             What::End => cannot("It ends where it runs."),
-            What::Set { .. } | What::Rewind { .. } | What::List { .. } => {
+            What::Set { .. } | What::Rewind { .. } | What::List { .. } | What::Run { .. } => {
                 cannot("Claude Code does that in its own window.")
             }
         }
@@ -748,7 +748,7 @@ impl Reached {
                 ask: ask.clone(),
                 value: value.clone(),
             },
-            What::Compact => Order::Compact,
+            What::Compact { keep } => Order::Compact(keep.clone()),
             _ => Order::Stop,
         };
         let id = self.journal.opened().id.clone();

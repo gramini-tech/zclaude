@@ -2,7 +2,6 @@
 //! at work, or whose items wait for something that comes, rests until then. No model is asked
 //! meanwhile.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::json;
@@ -158,10 +157,10 @@ impl Loop {
 
     /// The person may have wished for a new window meanwhile.
     async fn rolls(&mut self, cancel: &Cancel) -> Result<Next, LogError> {
-        if !self.wished.swap(false, Ordering::SeqCst) {
+        let Some(keep) = self.wished.take() else {
             return Ok(self.settles(cancel));
-        }
-        let is_rolled = self.roll(cancel, "manual").await?;
+        };
+        let is_rolled = self.roll(cancel, Some(&keep)).await?;
         Ok(if is_rolled {
             Next::Look
         } else {

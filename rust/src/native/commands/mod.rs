@@ -34,12 +34,14 @@ mod fork;
 mod mcp;
 mod memory;
 mod reports;
+mod runs;
 mod settings;
 mod table;
 #[cfg(test)]
 mod tests;
 
 pub use self::aside::WHY as ASIDE;
+pub use self::runs::untold;
 pub use self::table::listed;
 
 /// What an answer consists of, or why there is none.
@@ -159,6 +161,9 @@ impl Commands {
 
     /// Answer `order` if it calls something up.
     pub async fn take(&mut self, order: &Order) -> Result<Left, Refused> {
+        if let What::Run { command } = &order.what {
+            return Ok(self.runs(order, command));
+        }
         let Some(line) = Line::of(order, &self.at.cx.journal) else {
             return Ok(Left::Prompt);
         };
@@ -210,15 +215,33 @@ impl Commands {
                 self.ask_later(&line.clone(), async move { mcp::does(&at, &line).await });
             }
             Does::Aside => self.ask_later(line, async move { aside::ask(&at, &rest).await }),
+            Does::Recap => self.ask_later(line, async move { aside::ask(&at, aside::RECAP).await }),
             Does::Rename => rename(&at, line)?,
             Does::Compact => {
                 at.say(line, "The conversation is being folded up.");
-                return Ok(Left::Order(Box::new(What::Compact)));
+                return Ok(Left::Order(Box::new(What::Compact { keep: rest })));
             }
             Does::Set(key) => return settings::set(&at, line, key).await,
             Does::Goal => return set_goal(&at, line).await,
         }
         Ok(Left::Nothing)
+    }
+
+    /// Run what the person typed, beside whatever goes on.
+    fn runs(&mut self, order: &Order, command: &str) -> Left {
+        let line = Line {
+            id: runs::shown_as(order),
+            asked: format!("! {command}"),
+            name: String::new(),
+            rest: command.to_owned(),
+        };
+        let is_known =
+            self.at.cx.journal.knows(&line.id.0) || locked(&self.open).contains(&line.id);
+        if !is_known && !line.rest.trim().is_empty() {
+            let at = self.at.clone();
+            self.do_later(&line.clone(), async move { runs::run(&at, &line).await });
+        }
+        Left::Nothing
     }
 
     /// The orders of the session do not wait for a report.
@@ -237,12 +260,18 @@ impl Commands {
 
     /// Nor for somebody else's answer.
     fn ask_later(&mut self, line: &Line, answer: impl Future<Output = Shown> + Send + 'static) {
-        let (at, line, open) = (self.at.clone(), line.clone(), Arc::clone(&self.open));
-        locked(&open).insert(line.id.clone());
+        let (at, of) = (self.at.clone(), line.clone());
+        self.do_later(line, async move { at.show(&of, answer.await) });
+    }
+
+    /// Nor for anything else that `line` wants done.
+    fn do_later(&mut self, line: &Line, what: impl Future<Output = ()> + Send + 'static) {
+        let (id, open) = (line.id.clone(), Arc::clone(&self.open));
+        locked(&open).insert(id.clone());
         while self.asides.try_join_next().is_some() {}
         self.asides.spawn(async move {
-            at.show(&line, answer.await);
-            locked(&open).remove(&line.id);
+            what.await;
+            locked(&open).remove(&id);
         });
     }
 }

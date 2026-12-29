@@ -56,11 +56,19 @@ pub struct View {
     asked: BTreeMap<AskId, Ask>,
     /// The words of the reply on its way.
     stream: String,
-    /// The source of the last reply that had words: what `/copy` takes.
-    reply: String,
     seq: u64,
     /// Thoughts came since the last event.
     thinks: bool,
+}
+
+/// What a reply says, where it says something.
+fn words_of(parts: &[Part]) -> Option<String> {
+    let texts = parts.iter().filter_map(|part| match part {
+        Part::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
+        _ => None,
+    });
+    let texts: Vec<&str> = texts.collect();
+    (!texts.is_empty()).then(|| texts.join("\n\n"))
 }
 
 fn said_line(look: Look, text: &str) -> Vec<String> {
@@ -246,8 +254,16 @@ impl View {
     }
 
     #[must_use]
-    pub fn reply(&self) -> &str {
-        &self.reply
+    pub fn reply(&self, back: usize) -> Option<String> {
+        let mut words = self
+            .events
+            .iter()
+            .rev()
+            .filter_map(|event| match &event.body {
+                Body::Replied { parts, .. } => words_of(parts),
+                _ => None,
+            });
+        words.nth(back)
     }
 
     #[must_use]
@@ -428,17 +444,9 @@ impl View {
         out: &mut Vec<String>,
     ) {
         self.stream.clear();
-        let text: Vec<&str> = parts
-            .iter()
-            .filter_map(|part| match part {
-                Part::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
-                _ => None,
-            })
-            .collect();
-        if !text.is_empty() {
-            self.reply = text.join("\n\n");
+        if let Some(reply) = words_of(parts) {
             out.push(String::new());
-            out.extend(markdown::render(&self.reply, look));
+            out.extend(markdown::render(&reply, look));
         }
         if *stop == Stop::Cut {
             out.extend(note(look, look.mark("■", "x"), "cut off here", DIM));

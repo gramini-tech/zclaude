@@ -404,6 +404,7 @@ or 502.
 | `GET sessions/{id}/piles/{pile}`   |                                                                                                                                                                                                               | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206                                                                                                                                                                                                                                                                                                                                                |
 | `POST sessions/{id}/piles`         | the bytes of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                                                                                                   | `pile`: name it in an `image` block of what is said next                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET sessions/{id}/commands`       |                                                                                                                                                                                                               | what can be called up in it as `/name`: `name`, `about`, and `takes`: what may follow the name                                                                                                                                                                                                                                                                                                                              |
+| `GET sessions/{id}/files?like=T` | | `files`: at most 8 paths of the session's folder that fit what was typed, the best first. A folder ends in `/`; what git ignores is left out |
 | `GET sessions/{id}/list?item=I`    |                                                                                                                                                                                                               | `rows`, the list in order, as `/list` shows it, `status` and `status_ms` being the latest word on how far it is; with `item` the `steps` of that one, each with `at_ms`, `by` and `said`                                                                                                                                                                                                                                                                                                     |
 
 `work`, `feed`, `alive`, `places` and `children` under a session belong to its worker alone, which has a ticket for them and for model
@@ -453,6 +454,19 @@ model has nothing left to do: `check <command>` by running the command, a goal i
 what was run and what came of it, and not what the session's model says of itself. It sends the model back at most 25
 times before a person has to say something. `/fork` makes a session of its own out of the log up to here. An unknown
 name is answered with that; a path is a prompt.
+
+`/recap` has a small model say in a sentence or two what the session is about, how far it is and what comes next. `/compact <what to keep>`
+folds the conversation up and tells the summary what must stay in it. `/copy` puts the last reply on the clipboard of the terminal, `/copy 2`
+the one before it; a page served over plain http may not write to the clipboard and says so. Fifteen more are skills that come with
+Native, among them `/init` (writes the project's instruction file, with commands that it has tried), `/simplify`, `/security-review`,
+`/code-review` and `/loop`.
+
+`!command` is the person's own command. It runs in the session's folder, outside the write fence and unjudged, since a person typed it; what it
+prints is shown and is told to the model, which answers it. With `respondToBashCommands: false` in the settings it is told with the next
+prompt instead. An agent cannot send one, and a harness that cannot do it (`can.runs`) refuses the order.
+
+`@path` names a file or a folder of the session, `@path#5-10` some of its lines: they go along with the prompt. While you type a
+name after `/` or `@`, the terminal and the page offer what fits; Tab or Enter takes the marked one.
 
 `/add-dir <folder>` lets the session read and write in another folder from its next request on, and offers the skills and roles in
 it; so do `cdeck run --add-dir` and `permissions.additionalDirectories` in the settings (which offers no skills). `/cd <folder>` goes on
@@ -616,7 +630,7 @@ parent's gate has judged the command, as it does for one that the parent runs. A
 the person said to its parent, the last 8,000 bytes of it.
 
 `can` is `steer` (`at_next_tool`, `next_turn`), `rewind` (`talk_and_files`, `talk`, `only_there`, `no`), `asks`
-(`all`, `{"some":words}`, `only_there`), `compact`, `images`, `wakes`, `commands` (it answers `/help` and what that lists
+(`all`, `{"some":words}`, `only_there`), `compact`, `runs` (a command of the person's), `images`, `wakes`, `commands` (it answers `/help` and what that lists
 itself) and `gate` (`us`, `them`). Draw nothing that it says would
 not work.
 
@@ -628,7 +642,7 @@ ones, each with `at_ms` and `words`, its `why` as plain text), `open`, `closed`,
 ### Orders
 
 `do` is `say` (`content`: blocks; the order's `id` becomes the item's), `answer` (`ask`, `value`), `stop`, `rewind`
-(`to`), `set` (`values`), `compact` or `end`. An order counts when an event says so, and the same `id` twice has one
+(`to`), `set` (`values`), `compact` (`keep?`: what the summary must hold), `run` (`command`: the person's own, in Native) or `end`. An order counts when an event says so, and the same `id` twice has one
 effect. A refusal is 409 (already answered, or the session has ended), 404 (no such ask) or 400 (a wrong value, or
 something this harness cannot do).
 
@@ -661,7 +675,7 @@ Only a permission's hook waits, for a person; every other is answered as it come
   second old, the mark is on a plain "Yes" and the dialog names the file or shows the command that was allowed. A longer
   grant counts once there. A dialog of that kind that no ask is about becomes an ask with the dialog's words; allowing
   presses Enter and refusing Esc, if it still stands as it was read.
-- `stop` is Esc or the protocol's interrupt. `compact` is `/compact`. Model, effort, rewind and `end` are the window's:
+- `stop` is Esc or the protocol's interrupt. `compact` is `/compact`, with `keep` after it. Model, effort, rewind and `end` are the window's:
   typed there, a model or an effort would become the person's own default.
 - A session in which nothing was said leaves nothing behind. When the window closes, the next order starts a worker that
   goes on in the same Claude Code session; when the window opens again, that worker lets go within a second or two.

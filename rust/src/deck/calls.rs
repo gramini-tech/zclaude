@@ -1,0 +1,85 @@
+//! The calls to the daemon that the screen makes, each after the one before.
+
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::Msg;
+use super::run::Dial;
+use crate::model::api::ErrorKind;
+use crate::session::ids::{PileId, SessionId};
+
+/// One call for the thread that talks to the daemon.
+pub(super) enum Job {
+    Order { to: SessionId, order: Value },
+    Open(Value),
+    Show { of: SessionId, pile: PileId },
+    Commands(SessionId),
+    Files { of: SessionId, like: String },
+}
+
+/// What that thread, and the others, bring back.
+pub(super) enum Back {
+    Msg(Msg),
+    /// A session was opened: go to it.
+    Opened(SessionId),
+}
+
+/// Calls in order, until the screen is gone.
+pub(super) fn worker(dial: &Dial, jobs: &Receiver<Job>, back: &Sender<Back>) {
+    jobs.iter()
+        .all(|job| back.send(answered(dial, job, back)).is_ok());
+}
+
+/// What comes of a call.
+fn answered(dial: &Dial, job: Job, back: &Sender<Back>) -> Back {
+    let get = |path: &str| dial().and_then(|c| c.get(path)).unwrap_or_default();
+    Back::Msg(match job {
+        Job::Order { to, order } => ordered(dial, &to, &order, back),
+        Job::Open(body) => return opened(dial, &body),
+        // Without these nothing is offered, which says enough.
+        Job::Commands(of) => Msg::Commands(get(&format!("sessions/{of}/commands"))),
+        Job::Files { of, like } => {
+            let query: String = url::form_urlencoded::byte_serialize(like.as_bytes()).collect();
+            let found = get(&format!("sessions/{of}/files?like={query}"));
+            Msg::Files(like, found)
+        }
+        Job::Show { of, pile } => {
+            let path = format!("sessions/{of}/piles/{pile}");
+            let bytes = dial().and_then(|c| c.bytes(&path, super::OUTPUT_MAX));
+            bytes.map_or_else(|error| Msg::Notice(error.message), |b| Msg::Output(pile, b))
+        }
+    })
+}
+
+fn opened(dial: &Dial, body: &Value) -> Back {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or_default();
+    match dial().and_then(|c| c.post("sessions", body)) {
+        Ok(_) => Back::Opened(SessionId::from(id)),
+        Err(error) => Back::Msg(Msg::Notice(error.message)),
+    }
+}
+
+/// An order is repeated until the daemon hears it: its id makes twice once.
+fn ordered(dial: &Dial, to: &SessionId, order: &Value, back: &Sender<Back>) -> Msg {
+    let id = order.get("id").and_then(Value::as_str).unwrap_or_default();
+    let path = format!("sessions/{to}/orders");
+    let result = loop {
+        match dial().and_then(|c| c.post(&path, order)) {
+            Err(error) if error.kind == ErrorKind::Upstream => {
+                let is_heard = back.send(Back::Msg(Msg::Connected(false))).is_ok();
+                if !is_heard {
+                    break Err(error.message);
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            Ok(v) => break Ok(v.get("taken") != Some(&Value::Bool(false))),
+            Err(error) => break Err(error.message),
+        }
+    };
+    Msg::Sent {
+        order: id.to_owned(),
+        result,
+    }
+}

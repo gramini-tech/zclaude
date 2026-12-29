@@ -5,20 +5,22 @@ use serde_json::{Value, json};
 
 use super::boot::instructions::imports;
 use super::boot::skills::Skill;
+use super::commands::untold;
 use super::facts::tell;
-use super::tools::look::looked;
-use super::tools::{Cx, more, resolve};
+use super::tools::{Cx, more};
 use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
 
 mod called;
+mod pointed;
 mod printed;
 
 use self::called::called_up;
 pub use self::called::{around, begun};
+use self::pointed::pointed_at;
 
-/// A file that is pointed at is given whole up to this size, else its first part.
+/// What is pointed at is given whole up to this size, else its first part.
 const FILE_MAX: usize = 16 * 1024;
 
 /// The key under which something that `item` brought along is told.
@@ -29,7 +31,10 @@ pub fn key_of(item: &ItemId) -> String {
 
 /// What these prompts bring along, one after the other.
 pub async fn attached_to_all(all: &[(ItemId, Vec<Block>)], skills: &[Skill], cx: &Cx) -> Vec<Body> {
-    let mut given = Vec::new();
+    let mut given = match all {
+        [] => Vec::new(),
+        _ => untold(cx).await,
+    };
     for (item, said) in all {
         given.extend(attached(item, said, skills, cx).await);
     }
@@ -84,26 +89,6 @@ async fn resources(text: &str, cx: &Cx) -> Vec<(String, String)> {
         }
     }
     found
-}
-
-/// What is told of a file that the person names, and its text.
-fn pointed_at(name: &str, cx: &Cx) -> Option<(String, Option<String>)> {
-    if !resolve(&cx.cwd, name).exists() {
-        return None;
-    }
-    let done = looked(&json!({ "ops": [{ "read": { "path": name } }] }), cx);
-    if done.shown.iter().any(|b| matches!(b, Block::Image { .. })) {
-        return Some((format!("{name} is an image: open it with `look`."), None));
-    }
-    let content = say_all(&done.shown);
-    let cut = content.floor_char_boundary(FILE_MAX);
-    let head = content.get(..cut).unwrap_or_default().to_owned();
-    let goes_on = if cut < content.len() {
-        " (its first part; `look` gives the rest)"
-    } else {
-        ""
-    };
-    Some((format!("The user points at {name}{goes_on}:"), Some(head)))
 }
 
 #[cfg(test)]
@@ -163,6 +148,12 @@ mod tests {
         let twice = told("/do /do both").await;
         assert_eq!(twice.len(), 2);
         assert!(twice[0].0.ends_with("Do both well."), "{twice:?}");
+        std::fs::write(cx.cwd.join("b.txt"), "one\ntwo\nthree\n").unwrap();
+        let lines = told("why @b.txt#2-3?").await;
+        assert!(
+            lines[0].1.contains("two") && !lines[0].1.contains("one"),
+            "{lines:?}"
+        );
         let big = told("see @big.txt").await;
         assert!(big[0].0.contains("its first part") && big[0].1.len() <= FILE_MAX);
         assert_eq!(

@@ -2,12 +2,12 @@
 //! itself is reached through the daemon's router, whichever account that chooses.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 use tokio::sync::Notify;
 
+use self::wished::Wished;
 use crate::harness::plan;
 use crate::harness::{
     Asks, Can, Command, GateBy, Harness, Models, Place, Ready, Rewind, Running, Start, Steer,
@@ -55,6 +55,7 @@ pub mod turn;
 pub mod undo;
 pub mod wake;
 pub mod window;
+pub mod wished;
 pub mod z;
 
 use boot::Boot;
@@ -103,6 +104,7 @@ impl Harness for Native {
             images: true,
             wakes: true,
             commands: true,
+            runs: true,
             gate: GateBy::Us,
         }
     }
@@ -325,7 +327,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let (boot, asker, cx) = prepare(&start, keeper)?;
     cx.team.dismiss(&start.journal, left.cut);
     let wake = woken_by_jobs(&cx);
-    let wished = Arc::new(AtomicBool::new(false));
+    let wished = Wished::default();
     let cancel = Arc::new(Mutex::new(Cancel::default()));
     let door = door(&start, &cx, &cancel);
     let inner = turn::Loop::new(turn::Parts {
@@ -336,7 +338,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         cx: cx.clone(),
         boot,
         env: start.env.clone(),
-        wished: Arc::clone(&wished),
+        wished: wished.clone(),
         wake: Arc::clone(&wake),
     })
     .map_err(fault)?;
@@ -350,7 +352,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         journal: start.journal,
         wake: Arc::clone(&wake),
         cancel: Arc::clone(&cancel),
-        wished: Arc::clone(&wished),
+        wished: wished.clone(),
     };
     let task = tokio::spawn(hands.work());
     let keeper = crew::keeper::begin(&cx);
@@ -374,7 +376,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
 struct AtWork {
     wake: Arc<Notify>,
     cancel: Arc<Mutex<Cancel>>,
-    wished: Arc<AtomicBool>,
+    wished: Wished,
     cx: tools::Cx,
     commands: Commands,
     task: tokio::task::JoinHandle<()>,
@@ -408,9 +410,7 @@ impl AtWork {
     fn stop_all(&self) -> Result<(), Refused> {
         // With nothing at work it is not kept for the next turn.
         let state = self.cx.journal.now().state;
-        if matches!(state, State::Working { .. } | State::Waiting)
-            || self.wished.load(Ordering::SeqCst)
-        {
+        if matches!(state, State::Working { .. } | State::Waiting) || self.wished.is_open() {
             self.stop();
         }
         let all = |_: &Later| true;
@@ -485,17 +485,19 @@ impl AtWork {
                     self.cx.gate.set_mode(mode);
                 }
             }
-            What::Compact => {
-                self.wished.store(true, Ordering::SeqCst);
+            What::Compact { keep } => {
+                self.wished.set(keep);
                 self.wake.notify_one();
             }
             What::Rewind { to } => {
-                let (to, is_wished) = (*to, self.wished.load(Ordering::SeqCst));
+                let (to, is_wished) = (*to, self.wished.is_open());
                 return self
                     .cx
                     .blocking(move |cx| rewind::to(cx, is_wished, to))
                     .await;
             }
+            // The commands have taken it.
+            What::Run { .. } => {}
             What::Other(_) => {
                 return Err(Refused::Cannot(
                     "Native does not know that order.".to_owned(),
@@ -552,7 +554,7 @@ impl Running for AtWork {
     }
 
     fn is_busy(&self) -> bool {
-        self.cx.jobs.is_busy() || self.wished.load(Ordering::SeqCst) || self.commands.is_busy()
+        self.cx.jobs.is_busy() || self.wished.is_open() || self.commands.is_busy()
     }
 }
 

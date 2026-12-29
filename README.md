@@ -914,6 +914,9 @@ Claude Code gives them. A few that change how you work:
 | `/context`, `/usage` | what fills the window; what the session and its children have used, and what for |
 | `/list [item]` | all that is to be done, by the session and its children, in order; or everything that happened to one item |
 | `/loop [5m] <what to do>` | does it again and again: at that interval, by a crontab line, or when it sees fit; it goes on after a restart |
+| `!<command>`, `@file`, `@file#5-10` | runs a command of yours and tells the model what came out; takes a file or lines of it along |
+| `/recap`, `/compact <what to keep>` | where the session stands, in two sentences; folds the conversation up and keeps what you name |
+| `/init`, `/simplify`, `/code-review`, `/security-review` | writes the instruction file; cleans up the change at hand, or looks for faults in it |
 | `/agents`, `/tasks`, `/diff` | the children and how they stand; what runs in the background; every file changed |
 
 **Skills, commands and roles** are those of Claude Code, with what their heads ask for: tools, model, effort, arguments, hooks, commands

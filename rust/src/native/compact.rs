@@ -39,7 +39,7 @@ const FILES: usize = 60;
 /// this is read from the cache.
 const ASK: &str = "This conversation is about to be folded up to make room: you will go on with your summary, the user's own messages word for word, what you wrote between your calls with a line for each command and edit, and the last few exchanges. Write that summary now, as text and without calling a tool. Say what whoever goes on cannot find out from the files: what was decided and why; what was tried and ruled out, and what showed it; the state of the work, file by file where it matters; what is running; what was being done just now, the next step, and what is left after it. Give exact names, paths, commands and values. Leave out what no longer matters.";
 
-/// Asks for the summary, with what the person's hooks want it to hold.
+/// Asks for the summary, with what the person and their hooks want it to hold.
 #[must_use]
 pub fn asked(besides: &[String]) -> String {
     if besides.is_empty() {

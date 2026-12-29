@@ -16,6 +16,8 @@ use crate::session::reading::{live, read};
 
 /// What the ledger says that it was for.
 pub const WHY: &str = "aside";
+/// What `/recap` asks.
+pub const RECAP: &str = "Where does this session stand? At most two sentences and 400 characters, for someone who comes back to it: what it is about, how far it is, and what comes next or waits for them.";
 /// What the answer may have, in tokens.
 const ROOM: u64 = 4096;
 

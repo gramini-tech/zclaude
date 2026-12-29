@@ -1,0 +1,47 @@
+//! The calls that only look something up on the disk.
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::Sessions;
+use super::asked::Asked;
+use super::http::text;
+use crate::harness::{self, Place};
+use crate::model::api::{ApiError, Reply};
+use crate::model::env::Env;
+
+/// What can be said from the disk alone.
+pub(super) fn looked_up(sessions: &Arc<Sessions>, asked: Asked, query: Option<&str>) -> Reply {
+    match asked {
+        Asked::Harnesses => Ok(known()),
+        Asked::Projects => sessions.projects(),
+        Asked::Show(id) => sessions.show(&id),
+        Asked::Commands(id) => sessions.commands(&id),
+        Asked::Files(id) => sessions.files(&id, &text(query, "like").unwrap_or_default()),
+        Asked::List(id) => sessions.list(&id, text(query, "item").as_deref()),
+        Asked::Places(id) => Ok(json!(sessions.places(&id)?)),
+        Asked::Alive(id) => Ok(json!(sessions.alive(&id)?)),
+        _ => Err(ApiError::invalid("that call takes a body")),
+    }
+}
+
+/// The harnesses, each with whether it can work here.
+fn known() -> Value {
+    let env = Env::process();
+    let all: Vec<_> = harness::all()
+        .iter()
+        .map(|h| {
+            let told = |ready| json!({ "ready": ready });
+            let ready = (h.ready(Place::Headless, &env))
+                .map_or_else(|fault| json!({ "fault": fault }), told);
+            json!({
+                "id": h.id(),
+                "state": ready,
+                "can": h.can(Place::Headless),
+                "options": h.options(Place::Headless),
+            })
+        })
+        .collect();
+    json!({ "harnesses": all })
+}

@@ -133,6 +133,8 @@ impl Feed {
         let out = inputs
             .into_iter()
             .flat_map(|i| self.deck.input(i, now))
+            // What it looks up while a name is typed: `offer` has its own tests.
+            .filter(|out| !matches!(out, Out::Commands | Out::Files(_)))
             .collect();
         self.scrollback.extend(self.deck.drain());
         out
@@ -508,6 +510,31 @@ fn copy_puts_the_last_reply_s_source_on_the_clipboard() {
     assert_eq!(
         feed.type_text("/copy\r"),
         [Out::Raw("\u{1b}]52;c;KipoaSoq\u{7}".into())]
+    );
+    feed.push(replied(2, "later", &[], Stop::Done));
+    let before = feed.type_text("/copy 2\r");
+    assert_eq!(before, [Out::Raw(osc52("**hi**"))]);
+    assert_eq!(feed.type_text("/copy 9\r"), []);
+}
+
+#[test]
+fn a_name_is_picked_from_a_list_and_a_command_of_ones_own_is_an_order() {
+    let mut feed = Feed::new(plain());
+    feed.type_text("see @ma");
+    let files = json!({ "files": ["src/main.rs"] });
+    feed.deck.msg(Msg::Files("ma".into(), files), feed.now);
+    assert!(feed.live().contains("> @src/main.rs"), "{}", feed.live());
+    feed.type_text("\tplease");
+    let out = feed.type_text("\r");
+    let sent = order_of(&out).1;
+    assert_eq!(sent["content"][0]["text"], "see @src/main.rs please");
+    let runs = json!({ "can": { "runs": true } });
+    feed.deck.msg(Msg::Shown(runs), feed.now);
+    let out = feed.type_text("! git status\r");
+    let sent = order_of(&out).1;
+    assert_eq!(
+        (&sent["do"], &sent["command"]),
+        (&json!("run"), &json!("git status"))
     );
 }
 

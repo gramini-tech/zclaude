@@ -95,7 +95,7 @@ function daemon(events, shown) {
     }
     if (init.method === "POST") orders.push({ path, ...JSON.parse(init.body) });
     else reads.push(path);
-    const known = { commands: is.commands, taken: true };
+    const known = { commands: is.commands, files: is.files, taken: true };
     const reply = path.endsWith("/sessions/s1") ? is : known;
     return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
   };
@@ -326,6 +326,37 @@ test("session page: a slash offers the commands of the session, and what is type
     await type("/go");
     box.dispatch("keydown", { key: "Escape" });
     assert.deepEqual([offer.hidden, box.value], [true, "/go"], "Esc closes the list and keeps the words");
+  } finally {
+    page.stop();
+  }
+});
+
+test("session page: an @ offers files where it is typed, and a ! runs a command of your own", async () => {
+  const can = { rewind: "no", commands: true, runs: true };
+  const files = ["src/", "src/main.rs"];
+  const page = await open([{ event: "opened", ...opened() }, said], shown({ can, files }));
+  try {
+    const [offer] = page.node.byClass("offer");
+    const box = page.node.byTag("TEXTAREA").at(-1);
+    const type = async (words, cursor = words.length) => {
+      box.value = words;
+      box.selectionStart = cursor;
+      box.dispatch("input");
+      await wait(5);
+    };
+    await type("me@home");
+    assert.equal(offer.hidden, true, "an address is no file");
+    await type("fix @ma now", 7);
+    assert.ok(page.reads.at(-1).endsWith("/files?like=ma"), page.reads.at(-1));
+    assert.equal(offer.children[1].byTag("B")[0].textContent, "@src/main.rs");
+    box.dispatch("keydown", { key: "ArrowDown" });
+    box.dispatch("keydown", { key: "Tab" });
+    assert.deepEqual([box.value, box.selectionStart], ["fix @src/main.rs  now", 17]);
+    await type("! git status");
+    box.dispatch("keydown", { key: "Enter" });
+    await wait(5);
+    const { do: what, command } = page.orders.at(-1);
+    assert.deepEqual([what, command], ["run", "git status"]);
   } finally {
     page.stop();
   }

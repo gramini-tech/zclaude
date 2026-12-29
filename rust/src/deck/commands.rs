@@ -38,7 +38,7 @@ impl Deck {
                 Vec::new()
             }
             "/compact" => self.compact(now),
-            "/copy" => self.copy(now),
+            "/copy" => self.copy(rest, now),
             "/show" => self.show(rest, now),
             "/model" | "/effort" | "/mode" => self.set(rest, now),
             _ => return None,
@@ -47,7 +47,7 @@ impl Deck {
 
     fn compact(&mut self, now: Instant) -> Vec<Out> {
         if self.can.get("compact") == Some(&Value::Bool(true)) {
-            return vec![self.own_order(&What::Compact)];
+            return vec![self.own_order(&What::compact())];
         }
         self.say_notice("This session cannot be folded up from here.", now);
         Vec::new()
@@ -73,17 +73,19 @@ impl Deck {
         }))]
     }
 
-    fn copy(&mut self, now: Instant) -> Vec<Out> {
-        let reply = self.view.reply();
+    /// Copy the last reply, or the one that is `which` back.
+    fn copy(&mut self, which: &str, now: Instant) -> Vec<Out> {
+        let back = which.parse::<usize>().unwrap_or(1).max(1);
+        let reply = self.view.reply(back - 1).unwrap_or_default();
         let (notice, out) = if reply.is_empty() {
-            ("There is no reply to copy yet.", Vec::new())
+            ("There is no such reply to copy yet.", Vec::new())
         } else if reply.len() > COPY_MAX {
             (
                 "The reply is too long for the terminal's clipboard.",
                 Vec::new(),
             )
         } else {
-            ("Copied the last reply.", vec![Out::Raw(osc52(reply))])
+            ("Copied.", vec![Out::Raw(osc52(&reply))])
         };
         self.say_notice(notice, now);
         out

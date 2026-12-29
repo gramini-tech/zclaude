@@ -12,6 +12,8 @@ The program, its folder, its variables, its services and its extension are calle
 - Native can use a browser of its own, the Chrome that you have open, and the windows of the desktop: `/mcp add browser`, `chrome` or `desktop`
   fetches a program with a fixed checksum. Nothing is fetched until a person asks. `/ios` and `/android` drive simulators and phones.
 - Native can work with programs that draw a screen, such as an editor, a debugger or an installer: it reads the screen as text and types keys.
+- `!command` in Native runs a command of yours, and the model hears what it printed. `@` offers the files of the project while you type, and `@file#5-10` takes some
+  lines along; `/` offers the commands. New are `/recap`, `/copy`, `/init`, `/simplify`, `/security-review` and `/code-review`, and `/compact` takes what to keep.
 - `cdeck run` goes on with the last session of a folder (`--continue`), gives an answer that a program can read (`--schema`, `--result`), and takes for one
   session a role, words of yours, leaves and refusals, settings, servers and a number of replies.
 - `language`, `outputStyle` and your own styles, `claudeMdExcludes`, `skillOverrides`, `allowedMcpServers`, `deniedMcpServers`, the time limits of commands and

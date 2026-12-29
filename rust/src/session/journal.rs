@@ -242,9 +242,9 @@ impl Journal {
                 values: values.clone(),
             }),
             What::End => inner.write(Body::Closed),
-            What::Stop | What::Rewind { .. } | What::Compact => Ok(Taken::New),
-            What::Other(_) => {
-                let why = "this version does not know that order";
+            What::Stop | What::Rewind { .. } | What::Compact { .. } => Ok(Taken::New),
+            What::Run { .. } | What::Other(_) => {
+                let why = "nothing in this session carries out that order";
                 Err(Refused::Cannot(why.to_owned()))
             }
         }

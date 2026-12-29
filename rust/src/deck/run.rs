@@ -8,19 +8,20 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::calls::{Back, Job, worker};
 use super::compose::{Decoder, Input};
 use super::{Deck, Msg, Out};
 use crate::harness::Delta;
 use crate::host::keys::{self as host_keys, Piece};
 use crate::host::live::{self, Live};
 use crate::host::menu::{Menu, Picked};
-use crate::model::api::{ApiError, Client, ErrorKind};
+use crate::model::api::{ApiError, Client};
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::block::Block;
 use crate::session::event::Event;
-use crate::session::ids::{PileId, SessionId};
+use crate::session::ids::SessionId;
 use crate::session::talk::{self, Heard, Talk};
 use crate::ui::ansi::{CURSOR_HIDE, CURSOR_SHOW, cursor_to, cursor_up, width};
 use crate::ui::blocks::Look;
@@ -106,67 +107,6 @@ impl Painter {
         self.rows.clear();
         self.cursor = (0, 0);
         Ok(())
-    }
-}
-
-/// One call for the thread that talks to the daemon.
-enum Job {
-    Order { to: SessionId, order: Value },
-    Open(Value),
-    Show { of: SessionId, pile: PileId },
-}
-
-/// What that thread, and the others, bring back.
-enum Back {
-    Msg(Msg),
-    /// A session was opened: go to it.
-    Opened(SessionId),
-}
-
-/// Calls in order. An order is repeated until the daemon hears it: its id makes twice once.
-fn worker(dial: &Dial, jobs: &Receiver<Job>, back: &Sender<Back>) {
-    let send = |msg| back.send(Back::Msg(msg)).is_ok();
-    while let Ok(job) = jobs.recv() {
-        let alive = match job {
-            Job::Order { to, order } => {
-                let id = order
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let result = loop {
-                    let path = format!("sessions/{to}/orders");
-                    match dial().and_then(|c| c.post(&path, &order)) {
-                        Ok(v) => break Ok(v.get("taken") != Some(&Value::Bool(false))),
-                        Err(error) if error.kind == ErrorKind::Upstream => {
-                            if !send(Msg::Connected(false)) {
-                                return;
-                            }
-                            std::thread::sleep(Duration::from_secs(1));
-                        }
-                        Err(error) => break Err(error.message),
-                    }
-                };
-                send(Msg::Sent { order: id, result })
-            }
-            Job::Open(body) => match dial().and_then(|c| c.post("sessions", &body)) {
-                Ok(_) => {
-                    let id = body.get("id").and_then(Value::as_str).unwrap_or_default();
-                    back.send(Back::Opened(SessionId::from(id))).is_ok()
-                }
-                Err(error) => send(Msg::Notice(error.message)),
-            },
-            Job::Show { of, pile } => {
-                let path = format!("sessions/{of}/piles/{pile}");
-                match dial().and_then(|c| c.bytes(&path, super::OUTPUT_MAX)) {
-                    Ok(bytes) => send(Msg::Output(pile, bytes)),
-                    Err(error) => send(Msg::Notice(error.message)),
-                }
-            }
-        };
-        if !alive {
-            return;
-        }
     }
 }
 
@@ -310,6 +250,11 @@ impl Screen {
                 Out::Show(pile) => Job::Show {
                     of: self.deck.id().clone(),
                     pile,
+                },
+                Out::Commands => Job::Commands(self.deck.id().clone()),
+                Out::Files(like) => Job::Files {
+                    of: self.deck.id().clone(),
+                    like,
                 },
                 Out::Switch(id) => {
                     self.switch(id);

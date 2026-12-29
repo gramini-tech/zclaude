@@ -68,7 +68,7 @@ async fn hooks_hear_of_each_moment_as_it_comes() {
     );
     rig.ordered(to_tier("T3")).await.unwrap();
     rig.say("/fix 42").await;
-    rig.ordered(What::Compact).await.unwrap();
+    rig.ordered(What::compact()).await.unwrap();
     let file = rig.work.join("heard");
     let read = || std::fs::read_to_string(&file).unwrap_or_default();
     for _ in 0..200 {
@@ -113,7 +113,7 @@ async fn a_hook_holds_back_a_model_an_item_and_the_folding() {
         "{results:?}"
     );
     let asked = rig.requests().len();
-    rig.ordered(What::Compact).await.unwrap();
+    rig.ordered(What::compact()).await.unwrap();
     for _ in 0..200 {
         if rig.bodies().contains(&Body::Folding { off: true }) {
             break;

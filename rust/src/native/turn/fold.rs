@@ -27,11 +27,16 @@ enum Folded {
 }
 
 impl Loop {
-    /// Fold the conversation up. `false`: it was stopped, and nothing has changed. A hook may keep it
-    /// as it is.
-    pub(super) async fn roll(&mut self, cancel: &Cancel, by: &str) -> Result<bool, LogError> {
+    /// Fold the conversation up, because the person said so, with what they want kept, or because it is
+    /// full. `false`: it was stopped, and nothing has changed. A hook may keep it as it is.
+    pub(super) async fn roll(
+        &mut self,
+        cancel: &Cancel,
+        keep: Option<&str>,
+    ) -> Result<bool, LogError> {
+        let by = if keep.is_some() { "manual" } else { "auto" };
         self.journal.append(Body::Folding { off: false })?;
-        let folded = match self.before_folding(by).await {
+        let folded = match self.before_folding(by, keep.unwrap_or_default()).await {
             Some(asked) => self.folds(&asked, cancel, by).await?,
             None => Folded::Held,
         };
@@ -42,8 +47,8 @@ impl Loop {
     }
 
     /// What is asked for as the summary, unless a hook does not have the conversation folded.
-    async fn before_folding(&self, by: &str) -> Option<String> {
-        let about = json!({ "trigger": by, "custom_instructions": "" });
+    async fn before_folding(&self, by: &str, keep: &str) -> Option<String> {
+        let about = json!({ "trigger": by, "custom_instructions": keep });
         let heard = self.moment(hooks::COMPACT, by, about).await;
         let is_held = heard.denies();
         tracing::debug!(
@@ -51,7 +56,9 @@ impl Loop {
             why = heard.reason,
             "the conversation is to be folded"
         );
-        (!is_held).then(|| compact::asked(&heard.context))
+        let mut besides = heard.context;
+        besides.extend(Some(keep.to_owned()).filter(|keep| !keep.is_empty()));
+        (!is_held).then(|| compact::asked(&besides))
     }
 
     async fn folds(&mut self, asked: &str, cancel: &Cancel, by: &str) -> Result<Folded, LogError> {

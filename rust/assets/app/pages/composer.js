@@ -41,13 +41,21 @@ export function offeredFor(words, commands) {
   return [...begins, ...holds].slice(0, OFFERED);
 }
 
+/** The file that is being named before the cursor: where its `@` stands, and what is typed of it. */
+export function fileNamed(words, cursor) {
+  const like = /(?:^|\s)@(\S*)$/u.exec(words.slice(0, cursor))?.[1];
+  return like === undefined ? null : { from: cursor - like.length - 1, like };
+}
+
 /**
- * The list over the box while a command is being typed. `take(name)` puts one into the box; the
- * focus never leaves it, so a screen reader is told of the chosen row by `aria-activedescendant`.
+ * The list over the box while a command or a file is being named. The focus never leaves the box, so
+ * a screen reader is told of the chosen row by `aria-activedescendant`.
  */
-function createOffer({ api, session, box, take }) {
-  const node = el("ul", { class: "offer", id: "offer", role: "listbox", "aria-label": "Commands", hidden: true });
+function createOffer({ api, session, box, changed }) {
+  const node = el("ul", { class: "offer", id: "offer", role: "listbox", "aria-label": "Names", hidden: true });
   let commands = null;
+  /** The file being named, while the rows are files. */
+  let file = null;
   let rows = [];
   let at = 0;
   box.setAttribute("aria-controls", "offer");
@@ -63,7 +71,19 @@ function createOffer({ api, session, box, take }) {
     }
   }
 
+  /** Files for what is typed now; an answer that comes late is not drawn. */
+  async function look(now) {
+    file = now;
+    try {
+      const { files } = await api.get(`sessions/${enc(session)}/files?like=${enc(now.like)}`);
+      if (file === now) show((files ?? []).map((name) => ({ name })), "@");
+    } catch {
+      if (file === now) close();
+    }
+  }
+
   function close() {
+    file = null;
     rows = [];
     node.hidden = true;
     node.replaceChildren();
@@ -76,7 +96,10 @@ function createOffer({ api, session, box, take }) {
   }
 
   function draw() {
-    const found = offeredFor(box.value, commands ?? []);
+    if (!file) show(offeredFor(box.value, commands ?? []), "/");
+  }
+
+  function show(found, sign) {
     if (found.length === 0) {
       close();
       return;
@@ -93,7 +116,7 @@ function createOffer({ api, session, box, take }) {
             // Before the box loses the focus to it.
             on: { mousedown: (event) => (event.preventDefault(), choose(n)) },
           },
-          el("b", { text: `/${name}` }),
+          el("b", { text: `${sign}${name}` }),
           takes ? el("span", { class: "takes", text: ` ${takes}` }) : null,
           el("span", { class: "muted", text: ` ${about ?? ""}` }),
         ),
@@ -105,14 +128,34 @@ function createOffer({ api, session, box, take }) {
 
   function choose(n) {
     const { name } = rows[n];
+    const named = file;
     close();
-    take(name);
+    if (named) {
+      // Inside a folder there is more to name.
+      const isFolder = name.endsWith("/");
+      const put = `@${name}${isFolder ? "" : " "}`;
+      const [before, after] = [box.value.slice(0, named.from), box.value.slice(named.from + named.like.length + 1)];
+      box.value = before + put + after;
+      box.selectionStart = named.from + put.length;
+      box.selectionEnd = box.selectionStart;
+    } else box.value = `/${name} `;
+    changed();
+    box.focus();
   }
+
+  /** Whether one of the names stands there already. */
+  const isWhole = () => rows.some(({ name }) => name === (file ? file.like : box.value.slice(1)));
 
   return {
     node,
     close,
     typed() {
+      const named = fileNamed(box.value, box.selectionStart);
+      if (named) {
+        look(named);
+        return;
+      }
+      file = null;
       if (box.value.startsWith("/") && commands === null) load();
       draw();
     },
@@ -125,7 +168,7 @@ function createOffer({ api, session, box, take }) {
         mark();
       } else if (event.key === "Escape") close();
       else if (event.key === "Tab" && !event.shiftKey) choose(at);
-      else if (event.key === "Enter" && !event.shiftKey && box.value !== `/${rows[at].name}`) choose(at);
+      else if (event.key === "Enter" && !event.shiftKey && !isWhole()) choose(at);
       else return false;
       event.preventDefault();
       return true;
@@ -147,10 +190,9 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     api,
     session,
     box,
-    take(name) {
-      box.value = `/${name} `;
+    changed() {
       draft.words = box.value;
-      box.focus();
+      offer.typed();
     },
   });
   let can = null;
@@ -162,6 +204,12 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     queued.replaceChildren(...rows);
   }
 
+  /** What is said, or with `!` before it a command of your own. */
+  function whatOf(words) {
+    if (can?.runs && words.startsWith("!")) return { do: "run", command: words.slice(1).trim() };
+    return { do: "say", content: [{ kind: "text", text: words }] };
+  }
+
   async function drain() {
     if (sending) return;
     sending = true;
@@ -171,7 +219,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
         const reply = await sendOrder(
           api,
           session,
-          { do: "say", content: [{ kind: "text", text: entry.words }] },
+          whatOf(entry.words),
           entry.id,
         );
         draft.queue.shift();

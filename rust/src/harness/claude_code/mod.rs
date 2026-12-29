@@ -98,6 +98,7 @@ impl Harness for ClaudeCode {
             // Its own wakes are its own affair.
             wakes: false,
             commands: false,
+            runs: false,
             gate: GateBy::Them,
         }
     }
@@ -249,10 +250,9 @@ impl AtWork {
             },
             What::Stop | What::End => Do::Stop,
             What::Set { values } => Do::Set(values.clone()),
-            What::List { .. } | What::Compact | What::Rewind { .. } | What::Other(_) => {
-                return Err(Refused::Cannot(
-                    "Claude Code does that in its own window.".to_owned(),
-                ));
+            _ => {
+                let why = "Claude Code does that in its own window.";
+                return Err(Refused::Cannot(why.to_owned()));
             }
         };
         self.orders

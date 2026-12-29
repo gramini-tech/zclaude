@@ -142,6 +142,8 @@ pub struct Can {
     pub wakes: bool,
     /// Whether it answers `/help` and what that lists itself, without a model.
     pub commands: bool,
+    /// Whether the person can run a command of their own in it.
+    pub runs: bool,
     pub gate: GateBy,
 }
 

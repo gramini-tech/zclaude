@@ -12,10 +12,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 pub use super::asked::Asked;
+use super::looks::looked_up;
 use super::{Given, Open, Sessions, answer_of};
-use crate::harness::{self, Place};
 use crate::model::api::{ApiError, Reply};
-use crate::model::env::Env;
 use crate::router::server::{Body, json_body, said};
 use crate::session::event::Author;
 use crate::session::ids::{PileId, SessionId};
@@ -42,7 +41,7 @@ pub(super) fn read<T: DeserializeOwned>(body: Value) -> Result<T, ApiError> {
     serde_json::from_value(body).map_err(|error| ApiError::invalid(error.to_string()))
 }
 
-fn text(query: Option<&str>, name: &str) -> Option<String> {
+pub(super) fn text(query: Option<&str>, name: &str) -> Option<String> {
     url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.into_owned())
@@ -61,18 +60,12 @@ pub async fn answer(
     asked: Asked,
     request: Request<Incoming>,
 ) -> Response<Body> {
+    if asked.only_looks() {
+        let query = request.uri().query().map(str::to_owned);
+        let sessions = Arc::clone(sessions);
+        return said(off(move || looked_up(&sessions, asked, query.as_deref())).await);
+    }
     match asked {
-        Asked::Harnesses
-        | Asked::Projects
-        | Asked::Show(_)
-        | Asked::Commands(_)
-        | Asked::List(_)
-        | Asked::Places(_)
-        | Asked::Alive(_) => {
-            let item = text(request.uri().query(), "item");
-            let sessions = Arc::clone(sessions);
-            said(off(move || looked_up(&sessions, asked, item.as_deref())).await)
-        }
         Asked::Remove(id) => said(sessions.remove(&id).await),
         Asked::Image(id) => said(image(sessions, id, request).await),
         Asked::Events(id) => {
@@ -101,20 +94,6 @@ pub async fn answer(
             Ok(body) => said(write(sessions, asked, body).await),
             Err(refused) => refused,
         },
-    }
-}
-
-/// What can be said from the disk alone.
-fn looked_up(sessions: &Arc<Sessions>, asked: Asked, item: Option<&str>) -> Reply {
-    match asked {
-        Asked::Harnesses => Ok(known()),
-        Asked::Projects => sessions.projects(),
-        Asked::Show(id) => sessions.show(&id),
-        Asked::Commands(id) => sessions.commands(&id),
-        Asked::List(id) => sessions.list(&id, item),
-        Asked::Places(id) => Ok(json!(sessions.places(&id)?)),
-        Asked::Alive(id) => Ok(json!(sessions.alive(&id)?)),
-        _ => Err(ApiError::invalid("that call takes a body")),
     }
 }
 
@@ -172,26 +151,6 @@ pub(crate) async fn off<T: Send + 'static>(
     crate::model::pool::begin(work)
         .await
         .unwrap_or_else(|_| Err(ApiError::internal("the call failed inside the daemon")))
-}
-
-/// The harnesses, each with whether it can work here.
-fn known() -> Value {
-    let env = Env::process();
-    let all: Vec<_> = harness::all()
-        .iter()
-        .map(|h| {
-            let told = |ready| json!({ "ready": ready });
-            let ready = (h.ready(Place::Headless, &env))
-                .map_or_else(|fault| json!({ "fault": fault }), told);
-            json!({
-                "id": h.id(),
-                "state": ready,
-                "can": h.can(Place::Headless),
-                "options": h.options(Place::Headless),
-            })
-        })
-        .collect();
-    json!({ "harnesses": all })
 }
 
 fn events(sessions: &Sessions, id: &SessionId, after: u64) -> Response<Body> {

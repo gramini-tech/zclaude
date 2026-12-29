@@ -24,6 +24,8 @@ pub enum Does {
     Compact,
     /// A model is asked, beside the conversation.
     Aside,
+    /// The same, with a question that is always the same.
+    Recap,
     /// Work goes on until something is so.
     Goal,
     /// The surface does it.
@@ -57,7 +59,7 @@ impl Row {
     }
 }
 
-pub static ROWS: [Row; 28] = [
+pub static ROWS: [Row; 30] = [
     row("help", "", "What you can call up here", Does::Show(reports::help)).or(&["commands"]),
     row(
         "btw",
@@ -66,6 +68,12 @@ pub static ROWS: [Row; 28] = [
         Does::Aside,
     )
     .or(&["side"]),
+    row(
+        "recap",
+        "",
+        "In a sentence or two: what this is about, how far it is and what comes next",
+        Does::Recap,
+    ),
     row(
         "goal",
         "<what is to be so> | check <command> | clear",
@@ -120,7 +128,7 @@ pub static ROWS: [Row; 28] = [
     ),
     row(
         "compact",
-        "",
+        "[what to keep]",
         "Fold the conversation up to make room",
         Does::Compact,
     )
@@ -214,6 +222,12 @@ pub static ROWS: [Row; 28] = [
         Does::Show(reports::the_house),
     ),
     row(
+        "copy",
+        "[how many back]",
+        "Copy the last reply, or an earlier one",
+        Does::There("In a terminal `/copy` takes the last reply and `/copy 2` the one before it; on the page you can mark the text."),
+    ),
+    row(
         "rewind",
         "",
         "Go back to before an earlier prompt, files and all",
@@ -223,7 +237,7 @@ pub static ROWS: [Row; 28] = [
 ];
 
 /// The same thing as another surface does it; not in the list, since here it is no command.
-pub const ELSEWHERE: [(&str, &str); 6] = [
+pub const ELSEWHERE: [(&str, &str); 5] = [
     (
         "new",
         "A new session is started from the list of sessions, or with `cdeck` in a terminal.",
@@ -239,10 +253,6 @@ pub const ELSEWHERE: [(&str, &str); 6] = [
     (
         "continue",
         "Every earlier session is in the list of sessions, and goes on when you write in it.",
-    ),
-    (
-        "init",
-        "Native reads the CLAUDE.md or AGENTS.md that is there, and learns the rest from your corrections. A file that a model writes made sessions dearer and no better where it was measured, so there is no command for one; ask for it in words if you want it.",
     ),
     (
         "login",

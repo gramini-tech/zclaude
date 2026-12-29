@@ -1,6 +1,5 @@
 //! Does what there is to do in a session, one thing after the other.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -8,6 +7,7 @@ use tokio::sync::Notify;
 
 use super::cancel::Cancel;
 use super::{tools, turn, wake};
+use crate::native::wished::Wished;
 use crate::session::ask::Ask;
 use crate::session::ids::CallId;
 use crate::session::journal::Journal;
@@ -26,7 +26,7 @@ pub(super) struct Hands {
     pub wake: Arc<Notify>,
     pub cancel: Arc<Mutex<Cancel>>,
     /// Set when the person wants the window rolled.
-    pub wished: Arc<AtomicBool>,
+    pub wished: Wished,
 }
 
 impl Hands {
@@ -84,7 +84,7 @@ impl Hands {
             self.inner.turn(now).await?;
             return Ok(true);
         }
-        if self.wished.load(Ordering::SeqCst) {
+        if self.wished.is_open() {
             self.inner.compact(now).await?;
             return Ok(true);
         }
