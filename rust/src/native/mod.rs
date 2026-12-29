@@ -1,7 +1,7 @@
 //! Native: the harness made here. The loop, its tools and what the model is told; the model
 //! itself is reached through the daemon's router, whichever account that chooses.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -16,7 +16,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::ask::Field;
 use crate::session::container::wire;
-use crate::session::event::{Author, Body, Fault, Later};
+use crate::session::event::{Author, Body, Event, Fault, Later};
 use crate::session::ids::{AskId, OrderId};
 use crate::session::log::LogError;
 use crate::session::options::{self, Chosen, MODE, TIER};
@@ -47,6 +47,7 @@ pub mod opinion;
 pub mod prompt;
 mod recover;
 mod rewind;
+pub mod screen;
 pub mod shell_env;
 pub mod team;
 pub mod tools;
@@ -110,6 +111,7 @@ impl Harness for Native {
         let mut all = options::fields();
         all.extend(options::limits());
         all.push(options::folders());
+        all.push(options::settings());
         all
     }
 
@@ -117,7 +119,7 @@ impl Harness for Native {
         let places = boot::Places::of(cwd, home, env);
         let settings = Settings::read(&places).unwrap_or_default();
         let plugins = boot::skills::plugins(&places, &settings);
-        let skills = boot::skills::read(&places, &plugins);
+        let skills = boot::skills::read(&places, &plugins, &settings);
         let taken = skills.iter().map(|skill| skill.name.clone()).collect();
         let ours = commands::listed(&taken).map(|[name, about, takes]| Command {
             name: name.to_owned(),
@@ -220,12 +222,13 @@ fn role_of(boot: &mut Boot, brief: Option<&Brief>, start: &Start) -> Option<Kept
     })
 }
 
-/// What a session starts from, with the folders that were added to it.
-fn booted(start: &Start, folders: &[PathBuf]) -> Result<Boot, Fault> {
+/// What a session starts from, with what the person has given it.
+fn booted(start: &Start, events: &[Event]) -> Result<Boot, Fault> {
     let cwd = &start.journal.opened().cwd;
     let gone = || Fault::new(format!("The folder {} is not there.", cwd.display()));
     cwd.is_dir().then_some(()).ok_or_else(gone)?;
-    let places = boot::Places::of(cwd, start.journal.home(), &start.env).with(folders);
+    let places =
+        boot::Places::of(cwd, start.journal.home(), &start.env).with(&read::<Chosen>(events));
     let unpacked = builtin::install(&places.home);
     let mut boot = Boot::read(places, &start.env)?;
     boot.notes.extend(unpacked.err());
@@ -236,7 +239,7 @@ fn booted(start: &Start, folders: &[PathBuf]) -> Result<Boot, Fault> {
 pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, tools::Cx), Fault> {
     let opened = start.journal.opened();
     let events = start.journal.events().map_err(fault)?;
-    let mut boot = booted(start, &read::<Chosen>(&events).folders)?;
+    let mut boot = booted(start, &events)?;
     let env = shell_env::find(&start.env, opened.terminal_path(), boot.settings.env());
     let brief = Brief::of(&events);
     let models = models(start, brief.as_ref());

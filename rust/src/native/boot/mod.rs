@@ -14,6 +14,7 @@ use crate::model::paths::Home;
 use crate::native::gate::trust;
 use crate::native::guide::Guide;
 use crate::session::event::Fault;
+use crate::session::options::Chosen;
 
 pub mod form;
 pub mod front;
@@ -23,7 +24,9 @@ pub mod roles;
 pub mod servers;
 pub mod settings;
 pub mod skills;
+mod style;
 pub mod taught;
+pub mod waits;
 mod yaml;
 
 use form::Form;
@@ -33,6 +36,8 @@ use settings::Settings;
 use skills::{Opens, Skill};
 use taught::Taught;
 
+/// The instruction files that are left out, in the settings.
+pub const EXCLUDES: &str = "/claudeMdExcludes";
 /// As much of the memory's index as Claude Code loads.
 const INDEX_LINES: usize = 200;
 const INDEX_BYTES: usize = 25_000;
@@ -53,6 +58,8 @@ pub struct Places {
     pub home: PathBuf,
     /// Folders beside the project that the person has added to this session.
     pub added: Vec<PathBuf>,
+    /// Settings that the person has given this session alone.
+    pub given: Option<Value>,
 }
 
 /// The repository that a folder is in.
@@ -71,13 +78,15 @@ impl Places {
             login_file: config_file_path(env),
             home: home.root().to_owned(),
             added: vec![],
+            given: None,
         }
     }
 
-    /// With the folders that the person has added.
+    /// With what the person has given this session.
     #[must_use]
-    pub fn with(mut self, added: &[PathBuf]) -> Self {
-        added.clone_into(&mut self.added);
+    pub fn with(mut self, chosen: &Chosen) -> Self {
+        self.added.clone_from(&chosen.folders);
+        self.given.clone_from(&chosen.settings);
         self
     }
 
@@ -159,6 +168,8 @@ pub struct Boot {
     pub notes: Vec<String>,
     /// The session's role does without the instructions.
     pub is_uninstructed: bool,
+    /// How the person wants to be spoken to.
+    pub manner: String,
 }
 
 impl Boot {
@@ -177,8 +188,10 @@ impl Boot {
         let plugins = skills::plugins(&places, &settings);
         let (at, plugged, settings_of) = (&places, &plugins, &settings);
         let (instructions, skills, servers) = std::thread::scope(|all| {
-            let instructions = all.spawn(|| Instructions::read(at, std::env::home_dir()));
-            let skills = all.spawn(|| skills::read(at, plugged));
+            let instructions = all.spawn(|| {
+                Instructions::read(at, std::env::home_dir(), &settings_of.names(EXCLUDES))
+            });
+            let skills = all.spawn(|| skills::read(at, plugged, settings_of));
             let servers = servers::read(at, settings_of, plugged, env);
             (
                 instructions.join().unwrap_or_default(),
@@ -192,21 +205,9 @@ impl Boot {
         } else {
             Taught::default()
         };
-        let mut notes = instructions.notes.clone();
-        if !waiting.is_empty() {
-            notes.push(format!(
-                "The project's own MCP servers are not started, nobody agreed to them yet: {}.",
-                waiting.join(", ")
-            ));
-        }
-        let size: usize = instructions.always.iter().map(|t| t.text.len()).sum();
-        if size > INSTRUCTIONS_LARGE {
-            notes.push(format!(
-                "The instruction files are large: about {} tokens in every session.",
-                size / 4
-            ));
-        }
+        let notes = notes(&instructions, &waiting);
         Ok(Self {
+            manner: style::manner(&places, &plugins, &settings),
             roles: roles::read(&places, &plugins),
             memory: index(&places.memory()),
             places,
@@ -215,9 +216,9 @@ impl Boot {
             taught,
             skills,
             servers,
+            notes,
             waiting,
             plugins,
-            notes,
             is_uninstructed: false,
         })
     }
@@ -251,6 +252,7 @@ impl Boot {
                 let _ = write!(out, "\n## {}\n\n{}\n", told.path.display(), told.text);
             }
         }
+        out.push_str(&self.manner);
         let taught = self.taught.index(&self.places.root);
         if !self.memory.is_empty() || !taught.is_empty() {
             out.push_str("\n# Notes\n\nWhat was learned earlier, by its index; read a note when it is wanted. A note was true when it was written.\n\n");
@@ -282,6 +284,25 @@ impl Boot {
         }
         out.trim_start().to_owned()
     }
+}
+
+/// What is odd about what was read, a line each.
+fn notes(instructions: &Instructions, waiting: &[String]) -> Vec<String> {
+    let mut notes = instructions.notes.clone();
+    if !waiting.is_empty() {
+        notes.push(format!(
+            "The project's own MCP servers are not started, nobody agreed to them yet: {}.",
+            waiting.join(", ")
+        ));
+    }
+    let size: usize = instructions.always.iter().map(|t| t.text.len()).sum();
+    if size > INSTRUCTIONS_LARGE {
+        notes.push(format!(
+            "The instruction files are large: about {} tokens in every session.",
+            size / 4
+        ));
+    }
+    notes
 }
 
 /// What the person wants at the end of commits and pull requests. Without a word of theirs nothing is.
@@ -380,6 +401,7 @@ pub(crate) mod testkit {
                 login_file: base.join("claude.json"),
                 home: base.join("cdeck"),
                 added: vec![],
+                given: None,
             },
         }
     }

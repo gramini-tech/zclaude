@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::boot::EXCLUDES;
 use super::boot::instructions::Instructions;
 use super::boot::roles::{self, Role};
 use super::boot::skills::{self, Skill, first_sentence};
@@ -74,14 +75,18 @@ impl Sources {
             instructions: if boot.is_uninstructed {
                 Instructions::default()
             } else {
-                Instructions::read(&boot.places, std::env::home_dir())
+                Instructions::read(
+                    &boot.places,
+                    std::env::home_dir(),
+                    &boot.settings.names(EXCLUDES),
+                )
             },
             taught: if boot.settings.trusted {
                 Taught::read(&boot.places.own())
             } else {
                 Taught::default()
             },
-            skills: skills::read(&boot.places, &plugins),
+            skills: skills::read(&boot.places, &plugins, &boot.settings),
             roles: roles::read(&boot.places, &plugins),
         }
     }

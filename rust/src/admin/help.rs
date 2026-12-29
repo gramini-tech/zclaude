@@ -115,6 +115,19 @@ const RUN: &str = r#"Give a prompt to a session of its own
       --within T                how long it may take: 90m, 8h. It is told how much is left, and
                                   leaves what works before the end
       --add-dir <folder>        another folder that it may work in; may be given again
+      --continue                go on with the session of this folder in which something happened last
+      --role <name>             work as one of your roles (.claude/agents)
+      --say "<text>"            told to it before everything else; may be given again
+      --allow <rule>, --deny <rule>
+                                what it may do without asking, or not at all, written as in
+                                  `permissions` of a settings file: "Bash(git *)"; may be given again
+      --settings <file or JSON> settings for this session alone, over those of your files
+      --mcp <file or JSON>      servers of tools for this session: { "mcpServers": { ... } }
+      --turns N                 how many replies it may take; the last one is for its answer
+      --result                  one JSON object at the end in place of the words: session, end,
+                                  answer, seconds, and value with --schema
+      --schema <file or JSON>   the answer is JSON that fits this JSON Schema; one that does not is
+                                  asked for again, twice
       --json                    every event of the session as a line of JSON
 
   cdeck box                     what the sessions of the project here work in, and whether it starts

@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncBufReadExt as _, BufReader};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdin};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
-use super::{Jobs, Told, locked};
+use super::{Jobs, Kind, Told, locked};
 use crate::native::cancel::Cancel;
 use crate::session::ids::PileId;
 use crate::session::pile::Piles;
@@ -46,8 +46,9 @@ pub struct Job {
     pub(super) told: AtomicBool,
     /// Where the model hears of each line as it comes: how much of the output it has heard of.
     pub(super) heard: Option<AtomicU64>,
-    /// Closing it ends the command and everything it started.
-    hold: Mutex<Option<ChildStdin>>,
+    has_screen: bool,
+    /// What is typed. Letting go of it ends the command and everything it started.
+    hold: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     /// Its end, and how long it ran.
     end: watch::Sender<Option<(End, Duration)>>,
 }
@@ -57,7 +58,7 @@ impl Job {
     pub(super) fn new(
         pile: PileId,
         command: &str,
-        (is_fenced, is_followed): (bool, bool),
+        (is_fenced, kind): (bool, Kind),
         hold: Option<ChildStdin>,
     ) -> Self {
         Self {
@@ -66,8 +67,9 @@ impl Job {
             began: Instant::now(),
             is_fenced,
             told: AtomicBool::new(false),
-            heard: is_followed.then(AtomicU64::default),
-            hold: Mutex::new(hold),
+            heard: (kind == Kind::Followed).then(AtomicU64::default),
+            has_screen: kind == Kind::Screen,
+            hold: Mutex::new(hold.map(held)),
             end: watch::Sender::new(None),
         }
     }
@@ -107,6 +109,16 @@ impl Job {
         heard.is_some_and(|heard| piles.len(&self.pile).is_ok_and(|len| len > heard))
     }
 
+    pub(super) const fn has_screen(&self) -> bool {
+        self.has_screen
+    }
+
+    /// Type something, if it is still there to hear it.
+    pub(super) fn hears(&self, keys: Vec<u8>) -> bool {
+        let hold = locked(&self.hold);
+        self.end().is_none() && hold.as_ref().is_some_and(|to| to.send(keys).is_ok())
+    }
+
     pub fn stop(&self) {
         locked(&self.hold).take();
     }
@@ -142,6 +154,17 @@ impl Jobs {
         let running = all.values().filter(|job| job.end().is_none());
         running.map(Arc::clone).collect()
     }
+}
+
+/// Hold a command, and hand on to it what is typed, until this is let go of.
+fn held(mut to: ChildStdin) -> mpsc::UnboundedSender<Vec<u8>> {
+    let (typed, mut keys) = mpsc::unbounded_channel::<Vec<u8>>();
+    tokio::spawn(async move {
+        while let Some(keys) = keys.recv().await {
+            let _ = to.write_all(&keys).await;
+        }
+    });
+    typed
 }
 
 /// What a command's task has of it: the command itself may be forgotten meanwhile.
@@ -234,7 +257,7 @@ mod tests {
 
     #[test]
     fn what_took_long_says_so_and_what_did_not_says_nothing() {
-        let job = Job::new("1".into(), "make", (true, false), None);
+        let job = Job::new("1".into(), "make", (true, Kind::Plain), None);
         let after = |took: Duration| {
             job.end.send_replace(Some((End::Exit(0), took)));
             job.long()

@@ -52,7 +52,7 @@ fn folder_of(id: &str) -> String {
 
 /// Every skill and command by name; of two with one name the person's own wins.
 #[must_use]
-pub fn read(at: &Places, plugins: &[Plugin]) -> Vec<Skill> {
+pub fn read(at: &Places, plugins: &[Plugin], settings: &Settings) -> Vec<Skill> {
     let mut found = BTreeMap::new();
     folder(&at.home, "", &mut found);
     for plugin in plugins {
@@ -67,7 +67,25 @@ pub fn read(at: &Places, plugins: &[Plugin]) -> Vec<Skill> {
     }
     folder(&at.config, "", &mut found);
     builtin::alias(&mut found);
+    for (name, how) in settings.table("/skillOverrides") {
+        shown_as(&name, how.as_str().unwrap_or_default(), &mut found);
+    }
     found.into_values().collect()
+}
+
+/// Show a skill as the settings want it shown.
+fn shown_as(name: &str, how: &str, found: &mut BTreeMap<String, Skill>) {
+    if how == "off" {
+        found.remove(name);
+    }
+    let Some(skill) = found.get_mut(name) else {
+        return;
+    };
+    match how {
+        "name-only" => skill.about.clear(),
+        "user-invocable-only" => skill.offered = false,
+        _ => {}
+    }
 }
 
 /// What it is for, when, and for which files.
@@ -247,7 +265,7 @@ pub fn listed(skills: &[Skill], opens: Opens) -> String {
             Opens::ByFile => format!(" ({})", s.path.display()),
         };
         match max {
-            0 => format!("- {}{at}\n", s.name),
+            _ if max == 0 || s.about.is_empty() => format!("- {}{at}\n", s.name),
             max => format!("- {}{at}: {}\n", s.name, first_sentence(&s.about, max)),
         }
     };
@@ -292,7 +310,7 @@ mod tests {
             at: at.places.config.join("plug"),
             data: at.places.config.join("plugins/data/kit-shop"),
         };
-        let skills = read(&at.places, &[plugin]);
+        let skills = read(&at.places, &[plugin], &Settings::default());
         let names: Vec<(&str, &str)> = skills.iter().map(|s| (&*s.name, &*s.about)).collect();
         assert_eq!(
             names,

@@ -49,7 +49,7 @@ impl Tool for More {
     }
 
     fn about(&self) -> &'static str {
-        "What there is beyond these tools. `find` searches the tools of connected MCP servers and the skills by words, and gives each tool's input; empty, it lists all by name. `use` calls such a tool, as server.tool, with `input`. `skill` opens a skill by name: its text is then yours to follow."
+        "What there is beyond these tools. `find` searches the tools of connected MCP servers and the skills by words, and gives each tool's input; empty, it lists all by name. `use` calls such a tool, as server.tool, with `input`. `skill` opens a skill by name, for you to follow."
     }
 
     fn input(&self) -> Value {

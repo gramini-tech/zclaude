@@ -12,6 +12,7 @@ use futures_util::future::{BoxFuture, ready};
 use serde_json::{Value, json};
 
 use self::case::{Case, Settled};
+use super::boot::waits::Waits;
 use super::boot::{Boot, Places};
 use super::drive::Asker;
 use super::fence::Fence;
@@ -100,6 +101,7 @@ pub struct Laws {
     pub auto: Auto,
     /// The commands in a skill's text are not run.
     pub skips_commands: bool,
+    pub waits: Waits,
 }
 
 pub struct Gate {
@@ -196,6 +198,7 @@ impl Gate {
                     login_file: cwd.to_owned(),
                     home: cwd.to_owned(),
                     added: vec![],
+                    given: None,
                 },
                 rules_text: Value::Null,
                 rules: Rules::default(),
@@ -206,6 +209,7 @@ impl Gate {
                 skips_product: true,
                 is_trusted: true,
                 skips_commands: false,
+                waits: Waits::default(),
                 auto: Auto::default(),
                 signs: Signs::default(),
             })),
@@ -379,6 +383,7 @@ impl Fixed {
             is_trusted: settings.trusted,
             auto: Auto::of(settings),
             skips_commands: settings.is_on("/disableSkillShellExecution"),
+            waits: Waits::of(settings),
         }
     }
 

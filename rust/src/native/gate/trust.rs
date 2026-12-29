@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::native::boot::Boot;
 use crate::native::boot::Places;
-use crate::native::boot::settings::{Level, json_file};
+use crate::native::boot::settings::json_file;
 use crate::session::ask::{Ask, Grant, Scope, Stops, Want};
 use crate::session::block::Block;
 use crate::session::ids::{AskId, SessionId};
@@ -90,7 +90,7 @@ pub fn question(boot: &Boot, from: &SessionId) -> Option<Ask> {
             .settings
             .layers
             .iter()
-            .filter(|l| l.level > Level::Person)
+            .filter(|l| !l.level.is_persons())
         {
             lines.extend(brought(&layer.value));
         }

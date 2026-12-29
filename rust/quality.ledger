@@ -764,8 +764,6 @@ src/native/boot/mod.rs ARCHITECTURE layer native ↛ accounts via crate::account
 src/native/boot/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::slug_of: layer import rule
 src/native/boot/mod.rs DEAD_CODE Boot::skill  in Boot::skill
 src/native/boot/mod.rs VIOLATION logic + calls  in Boot::read
-src/native/boot/servers.rs read: abc = 49.8
-src/native/boot/servers.rs read: halstead.effort = 78612.4
 src/native/boot/skills.rs plugins: nexits = 7.0
 src/native/command.rs only_answers: halstead.effort = 60743.1
 src/native/command.rs scan: abc = 60.2
@@ -806,13 +804,10 @@ src/native/gate/mode.rs REPEATED_MATCH Self
 src/native/gate/mode.rs VIOLATION logic + calls  in Mode::at_start
 src/native/gate/rules.rs Rule: wmc = 43.0
 src/native/gate/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
-src/native/gate/trust.rs question: halstead.effort = 61511.6
+src/native/gate/trust.rs question: halstead.effort = 59080.8
 src/native/heavy.rs turn: nexits = 6.0
 src/native/house.rs ARCHITECTURE layer native ↛ house via crate::house: layer import rule
 src/native/keep.rs VIOLATION logic + calls  in keep
-src/native/keep.rs keep: abc = 42.8
-src/native/keep.rs keep: halstead.effort = 66832.9
-src/native/keep.rs keep: nexits = 7.0
 src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Asks: layer import rule
 src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Can: layer import rule
 src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Command: layer import rule
@@ -830,8 +825,8 @@ src/native/mod.rs VIOLATION logic + calls  in begin
 src/native/mod.rs VIOLATION logic + calls  in prepare
 src/native/mod.rs begin: abc = 41.5
 src/native/mod.rs begin: halstead.effort = 50101.8
-src/native/mod.rs prepare: abc = 57.5
-src/native/mod.rs prepare: halstead.effort = 65607.1
+src/native/mod.rs prepare: abc = 56.5
+src/native/mod.rs prepare: halstead.effort = 65495.9
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
@@ -899,8 +894,7 @@ src/native/tools/look.rs search: halstead.effort = 88499.1
 src/native/tools/look.rs search: nargs = 6.0
 src/native/tools/look.rs search: nexits = 9.0
 src/native/tools/look.rs with_lines_around: halstead.effort = 53084.4
-src/native/tools/shell.rs Jobs::start: halstead.effort = 51183.1
-src/native/tools/shell.rs SRP_MODULE lines = 423.0
+src/native/tools/shell.rs SRP_MODULE lines = 361.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
@@ -943,12 +937,9 @@ src/ops/commands/moving.rs VIOLATION logic + calls  in run
 src/ops/commands/moving.rs run: nexits = 6.0
 src/ops/commands/one_session.rs SRP_MODULE lines = 127.0
 src/ops/commands/one_session.rs run: nexits = 9.0
-src/ops/commands/run.rs VIOLATION logic + calls  in parse
-src/ops/commands/run.rs Watch::take: cyclomatic = 16.0
-src/ops/commands/run.rs run: abc = 47.8
-src/ops/commands/run.rs run: halstead.effort = 59089.8
+src/ops/commands/run.rs run: abc = 43.1
 src/ops/commands/run.rs run: nexits = 7.0
-src/ops/commands/run.rs session: nexits = 8.0
+src/ops/commands/run/asked.rs VIOLATION logic + calls  in parse
 src/ops/commands/sessions.rs REPEATED_MATCH (unknown)
 src/ops/commands/sessions.rs SRP_MODULE lines = 195.0
 src/ops/commands/sessions.rs sessions: abc = 44.2

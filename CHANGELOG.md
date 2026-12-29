@@ -11,6 +11,11 @@ The program, its folder, its variables, its services and its extension are calle
   list changes, or whose session ended, is taken up again.
 - Native can use a browser of its own, the Chrome that you have open, and the windows of the desktop: `/mcp add browser`, `chrome` or `desktop`
   fetches a program with a fixed checksum. Nothing is fetched until a person asks. `/ios` and `/android` drive simulators and phones.
+- Native can work with programs that draw a screen, such as an editor, a debugger or an installer: it reads the screen as text and types keys.
+- `cdeck run` goes on with the last session of a folder (`--continue`), gives an answer that a program can read (`--schema`, `--result`), and takes for one
+  session a role, words of yours, leaves and refusals, settings, servers and a number of replies.
+- `language`, `outputStyle` and your own styles, `claudeMdExcludes`, `skillOverrides`, `allowedMcpServers`, `deniedMcpServers`, the time limits of commands and
+  servers, `askUserQuestionTimeout` and the settings files of whoever manages a machine count in Native.
 - `look` reads PDFs by their pages and notebooks by their cells, and `edit` changes a notebook's cells.
 - Native wakes itself in a rhythm: every five minutes, or by a crontab line in your local time, for a month and also after a restart. `/loop` is
   built on it. It can follow a command and hear each line that it prints, and send a line to your phone. A prompt may call up several skills at once.

@@ -5,8 +5,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, OptionFuture};
 use serde_json::{Value, json};
 
 use super::cancel::Cancel;
@@ -121,6 +122,8 @@ pub enum Answer {
     Given(Value),
     /// The ask was closed without one.
     Nobody,
+    /// None came in the time that there was.
+    Late,
     /// The turn was stopped.
     Stopped,
 }
@@ -148,10 +151,17 @@ impl Cx {
 
 /// Ask, and wait until there is an answer.
 pub async fn hear(ask: Ask, cx: &Cx) -> Result<Answer, LogError> {
+    hear_within(ask, None, cx).await
+}
+
+/// Ask, and wait for an answer no longer than this.
+pub async fn hear_within(ask: Ask, limit: Option<Duration>, cx: &Cx) -> Result<Answer, LogError> {
     let id = ask.id.clone();
+    let is_late = OptionFuture::from(limit.map(tokio::time::sleep));
     let answer = tokio::select! {
         answer = cx.journal.ask(ask) => Some(answer),
         () = cx.cancel.cancelled() => None,
+        Some(()) = is_late => return cx.journal.void(&id).map(|()| Answer::Late),
     };
     match answer {
         Some(answer) => Ok(answer?.map_or(Answer::Nobody, Answer::Given)),

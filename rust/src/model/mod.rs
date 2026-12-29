@@ -10,6 +10,7 @@ pub mod credentials;
 pub mod door;
 pub mod effort;
 pub mod env;
+pub mod fits;
 pub mod folder;
 pub mod hook_files;
 pub mod js;

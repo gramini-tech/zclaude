@@ -9,23 +9,27 @@
 //! With `--alone` it first waits until no other heavy command runs on this machine ([`super::heavy`]),
 //! and says so in the output.
 //!
+//! With `--screen` the command has a terminal of its own, and what comes through the pipe is typed there.
+//!
 //! With `--talk` the pipe is also the command's input, and its errors are kept apart from its
 //! output: a program that is spoken to, such as another harness.
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{Read as _, Write as _};
+use std::io::{Read as _, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ExitCode, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+mod screen;
 
 /// How long what is asked to end may take before it is made to.
 const GRACE: Duration = Duration::from_secs(2);
 /// How often it is looked whether something the command left behind still runs.
 const LOOK: Duration = Duration::from_millis(500);
 
-/// `keep [--alone <lock>] [--from <file> | --talk] -- <program> <argument>...`
+/// `keep [--alone <lock>] [--from <file> | --talk | --screen] -- <program> <argument>...`
 pub fn main(args: &[OsString]) -> ExitCode {
     match keep(args) {
         Ok(()) => ExitCode::SUCCESS,
@@ -46,16 +50,16 @@ fn say(line: &str) {
 #[derive(Default)]
 struct Kept {
     leader: Option<u32>,
-    stdin: Option<ChildStdin>,
+    stdin: Option<Box<dyn Write + Send>>,
     /// What came before the command was there to hear it.
     early: Vec<u8>,
 }
 
 impl Kept {
     /// The command is there: it hears first what came while it was started.
-    fn begin(&mut self, child: &mut Child) {
-        self.leader = Some(child.id());
-        self.stdin = child.stdin.take();
+    fn begin(&mut self, leader: u32, stdin: Option<Box<dyn Write + Send>>) {
+        self.leader = Some(leader);
+        self.stdin = stdin;
         let early = std::mem::take(&mut self.early);
         self.hand_on(&early);
     }
@@ -74,51 +78,94 @@ impl Kept {
     }
 }
 
+/// What a command reads.
+enum Reads<'a> {
+    Nothing,
+    File(&'a OsString),
+    /// The pipe; its errors are kept apart.
+    Talk,
+    /// A terminal, whose keys come through the pipe.
+    Screen,
+}
+
+impl Reads<'_> {
+    /// Its input, and where its errors go.
+    fn ends(&self) -> std::io::Result<(Stdio, Stdio)> {
+        match self {
+            Self::File(file) => File::open(file).and_then(together),
+            Self::Talk => Ok((Stdio::piped(), Stdio::inherit())),
+            Self::Nothing | Self::Screen => together(Stdio::null()),
+        }
+    }
+}
+
+/// With this input, and its errors among its output.
+fn together(input: impl Into<Stdio>) -> std::io::Result<(Stdio, Stdio)> {
+    same_output().map(|errors| (input.into(), errors.into()))
+}
+
+/// What it reads, and the command.
+fn asked(args: &[OsString]) -> Option<(Reads<'_>, &[OsString])> {
+    let (from, rest) = match args {
+        [flag, file, rest @ ..] if flag == "--from" => (Reads::File(file), rest),
+        [flag, rest @ ..] if flag == "--talk" => (Reads::Talk, rest),
+        [flag, rest @ ..] if flag == "--screen" => (Reads::Screen, rest),
+        all => (Reads::Nothing, all),
+    };
+    let (dashes, command) = rest.split_first()?;
+    (dashes == "--" && !command.is_empty()).then_some((from, command))
+}
+
 fn keep(args: &[OsString]) -> std::io::Result<()> {
-    let bad = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, why.to_owned());
     let (alone, args) = match args {
         [flag, lock, rest @ ..] if flag == "--alone" => (Some(Path::new(lock)), rest),
         all => (None, all),
     };
-    let (stdin, talks, command) = match args {
-        [flag, file, dashes, command @ ..] if flag == "--from" && dashes == "--" => {
-            (Stdio::from(File::open(file)?), false, command)
-        }
-        [flag, dashes, command @ ..] if flag == "--talk" && dashes == "--" => {
-            (Stdio::piped(), true, command)
-        }
-        [dashes, command @ ..] if dashes == "--" => (Stdio::null(), false, command),
-        _ => {
-            return Err(bad(
-                "usage: keep [--alone <lock>] [--from <file> | --talk] -- <command>",
-            ));
-        }
-    };
-    let (program, rest) = command.split_first().ok_or_else(|| bad("no command"))?;
+    let bad = "usage: keep [--alone <lock>] [--from <file> | --talk | --screen] -- <command>";
+    let bad = || std::io::Error::new(std::io::ErrorKind::InvalidInput, bad);
+    let (from, command) = asked(args).ok_or_else(bad)?;
     let kept = Arc::new(Mutex::new(Kept::default()));
     watch(Arc::clone(&kept));
     // Held until everything the command left behind has ended.
     let _turn = alone.map(my_turn).transpose()?;
-    let mut child = crate::native::shell_env::command(program, rest);
-    child.stdin(stdin);
-    if !talks {
-        child.stderr(Stdio::from(same_output()?));
-    }
-    group::own(&mut child);
-    let (mut child, leader) = {
-        // The end of the pipe waits until there is something to end.
-        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut child = child.spawn()?;
-        kept.begin(&mut child);
-        let leader = child.id();
-        (child, leader)
+    let (leader, code) = match from {
+        Reads::Screen => screen::run(command, &kept, std::io::stdout())?,
+        other => plain(&other, command, &kept)?,
     };
-    let status = child.wait()?;
-    say(&format!("exit {}", group::code(status)));
+    say(&format!("exit {code}"));
     while group::lives(leader) {
         std::thread::sleep(LOOK);
     }
     Ok(())
+}
+
+/// Start a command that has no terminal, wait for its end, and give its process and its exit code.
+fn plain(
+    from: &Reads<'_>,
+    command: &[OsString],
+    kept: &Mutex<Kept>,
+) -> std::io::Result<(u32, i32)> {
+    let mut command = made(from, command)?;
+    let mut child = {
+        // The end of the pipe waits until there is something to end.
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut child = command.spawn()?;
+        let stdin = child.stdin.take();
+        kept.begin(child.id(), stdin.map(|to| Box::new(to) as _));
+        child
+    };
+    let status = child.wait()?;
+    Ok((child.id(), group::code(status)))
+}
+
+fn made(from: &Reads<'_>, command: &[OsString]) -> std::io::Result<Command> {
+    let (program, rest) = command.split_first().unzip();
+    let program = program.map(OsString::as_os_str).unwrap_or_default();
+    let mut command = crate::native::shell_env::command(program, rest.unwrap_or_default());
+    let (input, errors) = from.ends()?;
+    command.stdin(input).stderr(errors);
+    group::own(&mut command);
+    Ok(command)
 }
 
 /// Wait for this command's turn on the machine.
@@ -259,7 +306,8 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        kept.begin(&mut child);
+        let stdin = child.stdin.take().unwrap();
+        kept.begin(child.id(), Some(Box::new(stdin)));
         kept.hand_on(b"then");
         kept.stdin = None;
         let heard = child.wait_with_output().unwrap().stdout;

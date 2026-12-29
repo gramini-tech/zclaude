@@ -889,6 +889,9 @@ cdeck run --on claude-code "..."         # the same, done by your installed Clau
 cdeck box                                # what this project's sessions work in, tried out; "cdeck box sh" opens it
 cdeck run --in none "..."                # ... on the machine itself, where the project has a box
 cdeck run --within 8h "..."              # ... in this time: it is told as it runs out, and leaves what works
+cdeck run --continue "..."               # ... in the session that you had last in this folder
+cdeck run --schema form.json "..."       # ... with an answer that a program can read; --result tells session, end and time too
+cdeck run --allow "Bash(make *)" "..."   # ... with a leave for this once; --deny, --role, --say, --mcp and --turns bound it as well
 cdeck sessions                           # what is open, and the ids; the start of an id is enough
 cdeck attach 3f2a                        # see a session and talk to it here; Ctrl-C twice leaves it at work
 cdeck move 3f2a --as personal            # another account or harness goes on with its work

@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::act::{Act, Kind};
 use crate::native::boot::Places;
 use crate::native::boot::form::Form;
-use crate::native::boot::settings::{Level, Settings};
+use crate::native::boot::settings::{Level, Settings, managed};
 use crate::native::command::{only_reads, parts, plain};
 
 /// What the rules say of something, the strictest first; the text is the rule's own.
@@ -47,7 +47,8 @@ impl Rules {
             for layer in settings.layers.iter().filter(|l| counts(l.level)) {
                 let base = match layer.level {
                     Level::Person => places.config.clone(),
-                    Level::Project | Level::Local => places.root.clone(),
+                    Level::Project | Level::Local | Level::Session => places.root.clone(),
+                    Level::Managed => managed().to_owned(),
                 };
                 let texts = layer
                     .value
@@ -62,7 +63,7 @@ impl Rules {
         Self {
             deny: list("deny", &|_| true),
             ask: list("ask", &|_| true),
-            allow: list("allow", &|level| settings.trusted || level == Level::Person),
+            allow: list("allow", &|level| settings.trusted || level.is_persons()),
             cwd: places.cwd.clone(),
         }
     }
@@ -320,6 +321,7 @@ mod tests {
                 login_file: PathBuf::new(),
                 home: PathBuf::new(),
                 added: vec![],
+                given: None,
             },
         )
     }

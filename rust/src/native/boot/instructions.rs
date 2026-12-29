@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::Places;
 use super::front::Page;
+use super::settings::managed;
 
 /// How deep one file may draw in another.
 const DEPTH: usize = 5;
@@ -27,6 +28,8 @@ pub struct Instructions {
     pub when: Vec<When>,
     /// What is wrong with them, a line each.
     pub notes: Vec<String>,
+    /// The files that the person does without, as patterns of whole paths.
+    without: Vec<String>,
 }
 
 /// A rule that is told when a file it is about is read.
@@ -40,12 +43,15 @@ pub struct When {
 
 impl Instructions {
     #[must_use]
-    pub fn read(at: &Places, home: Option<PathBuf>) -> Self {
+    pub fn read(at: &Places, home: Option<PathBuf>, without: &[String]) -> Self {
         let mut reader = Reader {
             home,
             out: Self::default(),
             seen: BTreeSet::new(),
         };
+        // What holds for the whole machine cannot be left out.
+        reader.file(&managed().join("CLAUDE.md"), DEPTH);
+        without.clone_into(&mut reader.out.without);
         reader.file(&at.config.join("CLAUDE.md"), DEPTH);
         reader.rules(&at.config.join("rules"), &at.root);
         let persons = reader.out.always.len();
@@ -74,7 +80,10 @@ impl Instructions {
     pub fn about(&self, file: &Path, cwd: &Path) -> Vec<Told> {
         let mut reader = Reader {
             home: std::env::home_dir(),
-            out: Self::default(),
+            out: Self {
+                without: self.without.clone(),
+                ..Self::default()
+            },
             seen: BTreeSet::new(),
         };
         let mut folders: Vec<&Path> = file
@@ -128,7 +137,11 @@ impl Reader {
     fn fresh(&mut self, path: &Path) -> Option<String> {
         let real = crate::model::spelling::real(path).ok()?;
         let meta = std::fs::metadata(&real).ok()?;
-        if !meta.is_file() || !self.seen.insert(real.clone()) {
+        let without = &self.out.without;
+        let is_left_out = without
+            .iter()
+            .any(|one| super::matches(one, &real) || super::matches(one, path));
+        if !meta.is_file() || is_left_out || !self.seen.insert(real.clone()) {
             return None;
         }
         if meta.len() > FILE_MAX {
@@ -264,7 +277,7 @@ mod tests {
     use super::*;
 
     fn told(at: &Scratch) -> Vec<String> {
-        let all = Instructions::read(&at.places, std::env::home_dir());
+        let all = Instructions::read(&at.places, std::env::home_dir(), &[]);
         all.always
             .iter()
             .map(|t| t.text.lines().next().unwrap_or_default().to_owned())
@@ -301,7 +314,7 @@ mod tests {
         std::fs::write(home.join(".claude/CLAUDE.md"), "the default login's").unwrap();
         std::fs::write(home.join(".claude/rules/a.md"), "a rule of it").unwrap();
         let told = |home: Option<PathBuf>| {
-            let all = Instructions::read(&at.places, home).always;
+            let all = Instructions::read(&at.places, home, &[]).always;
             all.into_iter().map(|one| one.text).collect::<Vec<_>>()
         };
         assert_eq!(told(Some(home)), ["mine", "agents"]);
@@ -328,7 +341,7 @@ mod tests {
     fn a_missing_file_is_named_and_a_word_with_an_at_is_not() {
         let at = scratch("");
         at.work("CLAUDE.md", "See @docs/gone.md and ask @reviewer.");
-        let all = Instructions::read(&at.places, std::env::home_dir());
+        let all = Instructions::read(&at.places, std::env::home_dir(), &[]);
         assert_eq!(all.always.len(), 1);
         assert_eq!(all.notes.len(), 1, "{:?}", all.notes);
         assert!(all.notes.iter().any(|n| n.contains("docs/gone.md")));
@@ -343,7 +356,7 @@ mod tests {
             "---\npaths:\n  - \"**/*.sql\"\n---\nNever drop.",
         );
         at.work("db/CLAUDE.md", "the database");
-        let all = Instructions::read(&at.places, std::env::home_dir());
+        let all = Instructions::read(&at.places, std::env::home_dir(), &[]);
         assert_eq!(all.always.len(), 1);
         let cwd = &at.places.cwd;
         let texts = |file: &str| -> Vec<String> {

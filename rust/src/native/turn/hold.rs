@@ -24,7 +24,7 @@ pub(super) fn halted(why: &str) -> TurnEnd {
 impl Loop {
     /// Read the settings, and everything else that a session starts from, again.
     pub(super) async fn reread(&mut self) {
-        let places = self.boot.places.clone().with(&self.chosen.folders);
+        let places = self.boot.places.clone().with(&self.chosen);
         let env = self.env.clone();
         let role = self.cx.gate.kept.role();
         let read = blocking(move || {
@@ -51,8 +51,10 @@ impl Loop {
     async fn wakes_up(&mut self, cancel: &Cancel) -> Result<bool, LogError> {
         self.catch_up().await?;
         self.looks_around().await;
-        let had = self.boot.places.added.clone();
-        if self.cx.gate.take_stale() || had != self.chosen.folders {
+        let places = &self.boot.places;
+        let (had, given) = (places.added.clone(), &places.given);
+        let is_other = had != self.chosen.folders || *given != self.chosen.settings;
+        if self.cx.gate.take_stale() || is_other {
             self.reread().await;
         }
         let new = self.chosen.folders.iter().filter(|one| !had.contains(one));

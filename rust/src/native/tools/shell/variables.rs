@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::Command;
 
-use super::{Jobs, locked, running};
+use super::{Jobs, Kind, locked, running};
 
 impl Jobs {
     /// Have the commands after this one run with these variables too.
@@ -11,7 +11,7 @@ impl Jobs {
         *locked(&self.added) = added;
     }
 
-    pub(super) fn set_variables(&self, command: &mut Command) {
+    pub(super) fn set_variables(&self, command: &mut Command, kind: Kind) {
         if let Some(env) = self.env.get() {
             command.env_clear().envs(env.iter().cloned());
         }
@@ -23,6 +23,10 @@ impl Jobs {
             && let Some(path) = running::path_with(folder, known)
         {
             command.env("PATH", path).env(crate::native::z::VAR, at);
+        }
+        if kind == Kind::Screen {
+            command.env("TERM", "xterm-256color");
+            return;
         }
         // What an editor or a pager would wait for, nobody can type.
         command

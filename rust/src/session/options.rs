@@ -22,6 +22,8 @@ pub const WITHIN: &str = "within";
 pub const TURNS: &str = "turns";
 /// Folders beside its own that it may read and write, one a line.
 pub const FOLDERS: &str = "folders";
+/// Settings for this session alone, as a settings file has them.
+pub const SETTINGS: &str = "settings";
 /// Before the name of a setting: the request to a program, and what the log says of its refusal.
 pub const SET: &str = "set.";
 
@@ -135,6 +137,19 @@ pub fn folders() -> Field {
     }
 }
 
+/// Settings that one can be given for itself.
+#[must_use]
+pub fn settings() -> Field {
+    Field {
+        key: SETTINGS.to_owned(),
+        label: "Settings".to_owned(),
+        is: FieldKind::Text { lines: 5 },
+        required: false,
+        now: None,
+        help: "A JSON object as in a settings file, for this session alone; `mcpServers` and `appendSystemPrompt` count in it too.".to_owned(),
+    }
+}
+
 /// `folders` as the setting has them; `None` for none.
 #[must_use]
 pub fn folders_in(folders: &[PathBuf]) -> Option<Value> {
@@ -197,6 +212,7 @@ pub struct Chosen {
     /// The replies that one request may take.
     pub turns: Option<u64>,
     pub folders: Vec<PathBuf>,
+    pub settings: Option<Value>,
     /// What each was before it was set last: a harness that refuses goes on with that.
     before: BTreeMap<&'static str, Option<String>>,
 }
@@ -247,6 +263,10 @@ impl Chosen {
         if let Some(lines) = values.get(FOLDERS).and_then(Value::as_str) {
             let paths = lines.lines().map(|line| PathBuf::from(line.trim()));
             self.folders = paths.filter(|path| path.is_absolute()).collect();
+        }
+        if let Some(text) = values.get(SETTINGS).and_then(Value::as_str) {
+            let read: Option<Value> = serde_json::from_str(text).ok();
+            self.settings = read.filter(Value::is_object);
         }
     }
 

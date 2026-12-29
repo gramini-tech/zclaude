@@ -78,7 +78,7 @@ impl<'a> Questions<'a> {
         notice("elicitation_dialog", ask.title.clone(), self.cx);
         match hear(ask.clone(), self.cx).await {
             Ok(Answer::Given(answer)) => answered(&ask, answer),
-            Ok(Answer::Nobody | Answer::Stopped) => json!({ "action": "cancel" }),
+            Ok(Answer::Nobody | Answer::Late | Answer::Stopped) => json!({ "action": "cancel" }),
             Err(error) => {
                 tracing::error!(%error, "a server's question is not asked");
                 json!({ "action": "cancel" })

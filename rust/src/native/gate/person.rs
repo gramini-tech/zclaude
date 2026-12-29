@@ -26,7 +26,9 @@ impl Case<'_> {
         match hear(ask.clone(), self.cx).await {
             Err(error) => Err(Done::failed(error.to_string())),
             Ok(Answer::Stopped) => Err(Done::stopped()),
-            Ok(Answer::Nobody) => Err(denied("nobody answered whether it may be done".to_owned())),
+            Ok(Answer::Nobody | Answer::Late) => {
+                Err(denied("nobody answered whether it may be done".to_owned()))
+            }
             Ok(Answer::Given(answer)) => self.answered(ask.verdict(&answer)),
         }
     }

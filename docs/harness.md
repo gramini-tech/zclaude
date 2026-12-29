@@ -515,6 +515,30 @@ to the model whole, which Claude's models can read; a provider that takes no PDF
 A notebook reads as its cells, each under a line `# %% [code] <id>`, with its outputs as lines that begin with `#> `. `edit` changes that text and writes a
 notebook again: a cell that changed loses its outputs, and all others stay as they were.
 
+### Programs with a screen
+
+`sh` with `screen: true` starts a command in a terminal of 120 columns and 40 rows, for what draws or asks: an editor, a debugger, an installer. The
+answer is the screen as text, with the cursor. `job` with `keys` types on: plain text, and named keys as `<enter>`, `<esc>`, `<c-c>`, `<down>` (`<lt>`
+is the sign itself). A line that ends in `<enter>` passes the gate like any other command; single keys do not. The program ends with the session.
+
+### Settings files
+
+Native reads the settings where Claude Code does, the weakest first: `settings.json` of the person, of the project, `settings.local.json`, those given to
+one session (`cdeck run --settings`), and those of whoever manages the machine (`managed-settings.json` and `managed-settings.d/*.json` in Claude
+Code's folder for them). A project's count once it is trusted. A changed file counts from the next request on. Beside permissions, hooks, `env` and what this
+page names elsewhere:
+
+| Setting | What it does | A project may set it |
+| ------- | ------------ | -------------------- |
+| `language` | the language it writes to you in | yes |
+| `outputStyle` | `proactive`, `concise`, `explanatory`, `learning`, or the name of a file in `output-styles/` | yes |
+| `claudeMdExcludes` | instruction files that are not read, as patterns | yes |
+| `skillOverrides` | which skills are offered, by name | yes |
+| `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS` in `env` | how long a command may take where the call does not say, and at most | yes |
+| `MCP_TOOL_TIMEOUT` in `env` | the same for a tool of a server | yes |
+| `deniedMcpServers`, `allowedMcpServers` | servers that are never started, or the only ones that are, by name, command or address | yes |
+| `askUserQuestionTimeout` | after how long without an answer the work goes on with its own choice, such as `5m`; without it a question waits | no |
+
 ### Searches
 
 `grep` in a command of Native's is a function of bash that leaves out `.git`, `.venv` and `node_modules`, unless the
@@ -666,11 +690,16 @@ whoever takes over again has what was written meanwhile stored anew. That is dea
 
 ## `cdeck run`
 
-`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--add-dir <folder>] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--in <image>] [--json] [prompt]`. A piped input
+`cdeck run [--on <harness>] [--tier T] [--effort E] [--mode M] [--within T] [--add-dir <folder>] [--profile P] [--at <machine>|any] [--resume [<machine>/]<id>] [--continue] [--in <image>] [--role R] [--say <text>] [--allow <rule>] [--deny <rule>] [--settings <json>] [--mcp <json>] [--turns N] [--result] [--schema <json>] [--json] [prompt]`. A piped input
 goes after the prompt, or is the prompt. It opens a session (or goes on with one), says the prompt and follows the
 events until an ask appears or the work is over: that turn has ended, no member is at work for it, no wake is to come,
 and what came of those has been answered. Ctrl-C between two turns leaves the session to go on without it. With `--resume`, the tier, effort and mode given are set first. `--json` prints each event's line to standard output, from the point it
 started at (event 1 for a new session); without it, the model's text.
+
+`--continue` takes the session of this folder in which something happened last. `--allow`, `--deny`, `--say`, `--role`, `--settings` and `--mcp` become settings of
+that session alone, above your files and below the machine's. With `--schema` the prompt asks for JSON of that form; an answer that does not fit is
+asked for again, twice, with what is wrong, and then the run fails. `--result` prints one object at the end: `session`, `end`, `answer`,
+`seconds`, and `value` with a schema.
 
 | Exit | Meaning                                                              |
 | ---- | -------------------------------------------------------------------- |

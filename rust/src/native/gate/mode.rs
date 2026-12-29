@@ -71,9 +71,13 @@ impl Mode {
             Self::of(mode.as_str()?)
         };
         let own = Self::of(crate::model::settings::permission_mode(home));
-        let mut mode = own
+        let own = own
             .filter(|m| *m != Self::Ask)
-            .or_else(|| of_layer(Level::Person))
+            .or_else(|| of_layer(Level::Person));
+        let mut mode = [Level::Managed, Level::Session]
+            .into_iter()
+            .find_map(of_layer)
+            .or(own)
             .unwrap_or(Self::Ask);
         if headless {
             // Nobody sits there to say yes to each edit, and each can be taken back.

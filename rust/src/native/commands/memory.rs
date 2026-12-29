@@ -7,9 +7,10 @@
 use super::reports::{ABOUT, pairs, tokens};
 use super::{At, Shown};
 use crate::native::boot::instructions::Instructions;
+use crate::native::boot::settings::Settings;
 use crate::native::boot::skills::first_sentence;
 use crate::native::boot::taught::{Entry, Taught};
-use crate::native::boot::{Places, markdown_in};
+use crate::native::boot::{EXCLUDES, Places, markdown_in};
 use crate::session::block::{Block, Unit};
 
 fn listed(title: &str, rows: Vec<(String, String)>) -> Option<Block> {
@@ -18,7 +19,8 @@ fn listed(title: &str, rows: Vec<(String, String)>) -> Option<Block> {
 
 fn files(places: &Places) -> Option<Block> {
     let size = |text: &str| Unit::Tokens.say(tokens(text.len()));
-    let read = Instructions::read(places, std::env::home_dir());
+    let without = Settings::read(places).unwrap_or_default().names(EXCLUDES);
+    let read = Instructions::read(places, std::env::home_dir(), &without);
     let always = read.always.iter();
     let always = always.map(|told| (told.path.display().to_string(), size(&told.text)));
     let some = read.when.iter().map(|when| {

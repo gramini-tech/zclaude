@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -20,27 +19,27 @@ pub use self::shown::WHOLE;
 use self::shown::excerpt;
 use super::{Cx, Done, Tool, Touch};
 use crate::native::command::{only_answers, only_reads};
-use crate::native::fence;
 use crate::native::gate::act::Act;
-use crate::native::heavy;
 use crate::native::opinion::checks::stands;
 use crate::native::opinion::{Wants, fired, squeezed};
-use crate::native::shell_env;
+use crate::native::screen::lines as lines_of;
 use crate::session::block::Block;
 use crate::session::event::RunEnd;
 use crate::session::ids::PileId;
 use crate::session::pile::Piles;
 
-const SECONDS_DEFAULT: u64 = 120;
 mod grep;
 mod news;
 mod quiet;
 mod running;
+mod screen;
 mod shown;
+mod start;
 mod variables;
 
 use self::running::STOP_WAIT;
 pub use self::running::{End, Job};
+use self::start::{Beside, Kind, Started};
 
 pub struct Shell;
 
@@ -49,10 +48,9 @@ struct Input {
     run: Option<String>,
     from: Option<Value>,
     seconds: Option<f64>,
-    #[serde(default)]
-    background: bool,
-    #[serde(default)]
-    lines: bool,
+    #[serde(flatten)]
+    beside: Beside,
+    keys: Option<String>,
     job: Option<Value>,
     wait: Option<Value>,
     #[serde(default)]
@@ -66,7 +64,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. `from` gives it a kept output (#12). A command that still runs after `seconds` (120 unless given) goes on in the background, as does one started with `background`: you are told when it ends, so do not poll. With `lines` it does so too, and each line reaches you as it is printed: to watch a log, a build or a pull request, with a command that prints only what you would act on. `job`, its number, with `wait` waits up to that many seconds for it, with `stop` ends it. All end with this session; what is to stay up needs `setsid` or a service, and a file for its output. To write outside the folders you were told of, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails it. `from` gives it a kept output (#12). One that runs longer than `seconds` (120) goes on in the background, as does one with `background`: you are told when it ends, so do not poll. With `lines` each line also reaches you as it is printed: for a command that prints only what you would act on. With `screen` it has a terminal and you see its screen, for a program that draws or asks. `job`, its number, with `wait` waits up to that many seconds, with `stop` ends it, with `keys` types to its screen: `:wq<enter>`, `<esc>`, `<c-c>`. All end with this session; what is to stay up needs `setsid` or a service. To write outside the folders you were told of, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
     }
 
     fn input(&self) -> Value {
@@ -78,6 +76,8 @@ impl Tool for Shell {
                 "seconds": { "type": "number" },
                 "background": { "type": "boolean" },
                 "lines": { "type": "boolean" },
+                "screen": { "type": "boolean" },
+                "keys": { "type": "string" },
                 "job": { "type": "string" },
                 "wait": { "type": "number" },
                 "stop": { "type": "boolean" },
@@ -87,7 +87,7 @@ impl Tool for Shell {
     }
 
     fn touch(&self, input: &Value) -> Touch {
-        if input.get("job").is_some() {
+        if input.get("job").is_some() && input.get("keys").is_none() {
             Touch::Read
         } else {
             Touch::Run
@@ -96,8 +96,10 @@ impl Tool for Shell {
 
     fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
         let input_of: Input = serde_json::from_value(input.clone()).unwrap_or_default();
+        // A line that is typed to a program may be a command as much as one that is run.
+        let typed = input_of.keys.as_deref().map(lines_of).unwrap_or_default();
         let Some(run) = input_of.run else {
-            return vec![];
+            return typed.iter().map(|line| Act::run(line, None)).collect();
         };
         let act = Act::run(&run, input_of.outside);
         let act = act.with(input, &[("background", "run_in_background")]);
@@ -128,7 +130,7 @@ fn stood(input: &Value, cx: &Cx) -> Option<Done> {
             .get(key)
             .is_some_and(|v| !v.is_null() && *v != json!(false))
     };
-    let apart = ["job", "from", "background", "lines", "outside"];
+    let apart = ["job", "from", "background", "lines", "screen", "outside"];
     if apart.into_iter().any(given) {
         return None;
     }
@@ -157,15 +159,23 @@ pub async fn run(input: &Value, cx: &Cx) -> Done {
     done.unwrap_or_else(Done::failed)
 }
 
+/// The kept output that is to be a command's input.
+fn kept(input: &Input, cx: &Cx) -> Result<Option<PathBuf>, String> {
+    let Some(pile) = input.from.as_ref().map(number) else {
+        return Ok(None);
+    };
+    if input.beside.screen {
+        return Err("A program with a `screen` is typed to, and takes no `from`.".to_owned());
+    }
+    let path = cx.piles.path(&pile).filter(|path| path.is_file());
+    path.map(Some)
+        .ok_or_else(|| format!("There is no output #{pile}."))
+}
+
 async fn started(run: &str, input: &Input, cx: &Cx) -> Result<Done, String> {
-    let pile = input.from.as_ref().map(number);
-    let kept = pile.map(|pile| {
-        let path = cx.piles.path(&pile).filter(|p| p.is_file());
-        path.ok_or_else(|| format!("There is no output #{pile}."))
-    });
-    let from = kept.transpose()?;
+    let from = kept(input, cx)?;
     // What a command in the background changes is not known: other work goes on beside it.
-    let is_apart = input.background || input.lines;
+    let is_apart = input.beside.is_apart();
     let before = if is_apart || only_reads(run) {
         None
     } else {
@@ -176,16 +186,19 @@ async fn started(run: &str, input: &Input, cx: &Cx) -> Result<Done, String> {
         from,
         is_fenced: input.outside.is_none(),
         in_turn: true,
-        is_followed: input.lines,
+        kind: input.beside.kind(),
     };
     let job = cx.jobs.start(run, how, cx);
     let job = job
         .await
         .map_err(|error| format!("The command did not start: {error}"))?;
+    if job.has_screen() {
+        return Ok(screen::at_rest(&job, 0, Some(input.seconds.unwrap_or(screen::REST)), cx).await);
+    }
     if is_apart {
         return Ok(goes_on(&job.pile));
     }
-    let seconds = input.seconds.map_or(SECONDS_DEFAULT, whole_seconds);
+    let seconds = cx.gate.laws().waits.seconds(input.seconds);
     let mut done = follow(&job, Duration::from_secs(seconds), cx).await;
     let seen = cx.blocking(move |cx| {
         cx.files.ran_since(start);
@@ -233,10 +246,14 @@ async fn on_job(pile: &PileId, input: &Input, cx: &Cx) -> Done {
         job.ended(STOP_WAIT).await;
         return finished(&job, cx).await;
     }
+    if let Some(keys) = &input.keys {
+        let wait = input.wait.as_ref().and_then(Value::as_f64);
+        return screen::keyed(&job, keys, wait, cx).await;
+    }
     // `wait: true` is a wait of the usual length.
     let seconds = match &input.wait {
         None | Some(Value::Bool(false) | Value::Null) => 0,
-        Some(n) => n.as_f64().map_or(SECONDS_DEFAULT, whole_seconds),
+        Some(n) => cx.gate.laws().waits.seconds(n.as_f64()),
     };
     follow(&job, Duration::from_secs(seconds), cx).await
 }
@@ -268,7 +285,11 @@ fn stands_now(job: &Job, cx: &Cx) -> Done {
     };
     let len = cx.piles.len(&job.pile).unwrap_or(0);
     let mut shown = Vec::new();
-    let text = excerpt(&cx.piles, &job.pile, len);
+    let (text, screen) = if job.has_screen() {
+        (String::new(), screen::shown(job, cx))
+    } else {
+        (excerpt(&cx.piles, &job.pile, len), None)
+    };
     let was_hit = !matches!(end, None | Some(End::Exit(0)))
         && job.is_fenced
         && cx.gate.laws().fence.was_hit(&text);
@@ -279,6 +300,7 @@ fn stands_now(job: &Job, cx: &Cx) -> Done {
             at: None,
         });
     }
+    shown.extend(screen);
     let (how, words) = outcome(job, end);
     shown.extend(words.map(Block::text));
     if was_hit {
@@ -350,27 +372,6 @@ pub struct Jobs {
     added: Mutex<Vec<(OsString, OsString)>>,
 }
 
-/// How a command is started.
-struct Started {
-    /// The file that is its input.
-    from: Option<PathBuf>,
-    is_fenced: bool,
-    in_turn: bool,
-    is_followed: bool,
-}
-
-impl Started {
-    /// For the harness itself: nobody follows it, and it takes no turn from anybody.
-    const fn quiet() -> Self {
-        Self {
-            from: None,
-            is_fenced: true,
-            in_turn: false,
-            is_followed: false,
-        }
-    }
-}
-
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -423,78 +424,11 @@ impl Jobs {
     pub fn is_busy(&self) -> bool {
         locked(&self.all).values().any(|j| j.end().is_none())
     }
-
-    async fn start(&self, run: &str, how: Started, cx: &Cx) -> std::io::Result<Arc<Job>> {
-        let mut whole = vec![shell_env::bash().to_owned()];
-        whole.extend(["-o", "pipefail", "-c", &grep::ahead(run)].map(OsString::from));
-        let laws = cx.gate.laws();
-        laws.fence.ready().await;
-        let is_fenced = how.is_fenced && laws.fence.holds();
-        if is_fenced {
-            whole = laws.fence.around(whole);
-        }
-        let alone = (how.in_turn && heavy::is(&laws.places.root, run))
-            .then(|| laws.places.home.join(heavy::FILE));
-        let mut command = self.command(whole, how.from, alone);
-        // From here to the end nothing is waited for, so no output is left without its command.
-        let (pile, output) = cx.piles.grow()?;
-        command
-            .current_dir(&cx.cwd)
-            .stdin(Stdio::piped())
-            .stdout(output)
-            .stderr(Stdio::piped());
-        self.set_variables(&mut command);
-        if is_fenced {
-            command.env(fence::MARK, "1");
-        }
-        let mut child = tokio::process::Command::from(command).spawn()?;
-        let hold = child.stdin.take();
-        let job = Arc::new(Job::new(
-            pile.clone(),
-            run,
-            (is_fenced, how.is_followed),
-            hold,
-        ));
-        let heard = running::Heard {
-            job: Arc::downgrade(&job),
-            piles: cx.piles.clone(),
-            ended: Arc::clone(&self.ended),
-        };
-        tokio::spawn(heard.out(child));
-        locked(&self.all).insert(pile, Arc::clone(&job));
-        Ok(job)
-    }
-
-    fn command(
-        &self,
-        whole: Vec<OsString>,
-        from: Option<PathBuf>,
-        alone: Option<PathBuf>,
-    ) -> Command {
-        let mut args: Vec<OsString> = Vec::new();
-        for (flag, path) in [("--alone", alone), ("--from", from)] {
-            args.extend(
-                path.map(|path| [flag.into(), path.into()])
-                    .into_iter()
-                    .flatten(),
-            );
-        }
-        args.push("--".into());
-        args.extend(whole);
-        match &self.keeper {
-            Keeper::Program(program) => {
-                let mut command = Command::new(program);
-                command.arg("keep").args(args);
-                command
-            }
-            #[cfg(test)]
-            Keeper::Here => tests::keeper(args),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
     use std::time::Instant;
 
     use super::super::testkit::{cx, held};
@@ -504,6 +438,7 @@ mod tests {
     /// `keep` in shell, for a process that is not the program: the same three promises.
     pub(super) fn keeper(args: Vec<OsString>) -> Command {
         let script = r#"
+            [ "$1" = --screen ] && { shift 2; exec 4>&2 2>&1; cat | "$@"; echo "exit $?" >&4; exit; }
             [ "$1" = --alone ] && { echo "alone with ${2##*[/\\]}"; shift 2; }
             from=/dev/null; [ "$1" = --from ] && { from=$2; shift 2; }; shift
             exec 3<&0 4>&2; set -m
@@ -602,6 +537,33 @@ mod tests {
         let (how, _) = shell(&cx, &json!({"job": job, "stop": true}));
         assert!(matches!(how, RunEnd::Failed { .. }), "{how:?}");
         assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_program_with_a_screen_is_typed_to_and_shows_what_came_of_it() {
+        let (_dir, cx) = cx();
+        let input = json!({"run": "printf 'name? '; read -r n; echo \"hello $n\"; read -r n", "screen": true});
+        let done = held(Shell.run(&input, &cx));
+        let text = say_all(&done.shown);
+        assert!(text.contains("name?\n[cursor: line 1, column 7]"), "{text}");
+        let job = done.full.unwrap().0;
+        let keys = json!({"job": job, "keys": "Ada<lt>", "wait": 1});
+        // Nobody echoes here, so nothing comes, and the wait is what was asked for.
+        assert_eq!(shell(&cx, &keys).0, RunEnd::Ok);
+        cx.jobs
+            .get(&job.as_str().into())
+            .unwrap()
+            .hears(b"\n".to_vec());
+        let (_, text) = shell(&cx, &json!({"job": job, "wait": 1}));
+        assert!(text.contains("hello Ada<"), "{text}");
+        let acts = |input: Value| Shell.acts(&input, &cx.cwd).len();
+        assert_eq!(acts(json!({"job": job, "keys": "rm -rf x<enter>"})), 1);
+        assert_eq!(acts(json!({"job": job, "keys": "<down>j"})), 0);
+        let (how, _) = shell(&cx, &json!({"job": job, "stop": true}));
+        assert!(!cx.jobs.is_busy(), "{how:?}");
+        let plain = held(Shell.run(&json!({"run": "sleep 9", "background": true}), &cx));
+        let keys = json!({"job": plain.full.unwrap().0, "keys": "x"});
+        assert_eq!(shell(&cx, &keys).0, RunEnd::Failed { exit: None });
     }
 
     #[test]

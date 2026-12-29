@@ -18,6 +18,10 @@ pub enum Level {
     Project,
     /// The person, for this project.
     Local,
+    /// The person, for this session.
+    Session,
+    /// Whoever looks after this machine.
+    Managed,
 }
 
 impl Level {
@@ -28,10 +32,46 @@ impl Level {
             "user_settings"
         } else if matches!(self, Self::Project) {
             "project_settings"
+        } else if matches!(self, Self::Managed) {
+            "policy_settings"
         } else {
             "local_settings"
         }
     }
+
+    /// Whether nobody but the person, or who looks after their machine, can have written it.
+    #[must_use]
+    pub const fn is_persons(self) -> bool {
+        !matches!(self, Self::Project | Self::Local)
+    }
+}
+
+/// Where whoever looks after a machine puts what holds for everybody on it.
+#[must_use]
+pub fn managed() -> &'static Path {
+    Path::new(if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode"
+    } else if cfg!(windows) {
+        r"C:\Program Files\ClaudeCode"
+    } else {
+        "/etc/claude-code"
+    })
+}
+
+/// The files of the machine, the strongest last.
+fn of_the_machine(folder: &Path) -> Vec<PathBuf> {
+    let more = std::fs::read_dir(folder.join("managed-settings.d"));
+    let more = more
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path());
+    let mut more: Vec<PathBuf> = more
+        .filter(|path| path.extension().is_some_and(|end| end == "json"))
+        .collect();
+    more.sort();
+    more.insert(0, folder.join("managed-settings.json"));
+    more
 }
 
 /// Where they are, weakest first.
@@ -45,6 +85,8 @@ pub fn files(at: &Places) -> Vec<(Level, PathBuf)> {
     ];
     // Started in the home folder, the project's file is the person's own.
     all.dedup_by(|one, before| one.1 == before.1);
+    let machines = of_the_machine(managed()).into_iter();
+    all.extend(machines.map(|path| (Level::Managed, path)));
     all
 }
 
@@ -61,6 +103,19 @@ fn layer((level, path): (Level, PathBuf)) -> Result<Option<Layer>, Fault> {
     Ok(value.map(|value| Layer { level, path, value }))
 }
 
+/// All of them, weakest first.
+fn layers(at: &Places) -> Result<Vec<Layer>, Fault> {
+    let read: Result<Vec<Option<Layer>>, Fault> = files(at).into_iter().map(layer).collect();
+    let given = at.given.clone().map(|value| Layer {
+        level: Level::Session,
+        path: at.cwd.clone(),
+        value,
+    });
+    let mut all: Vec<Layer> = read?.into_iter().flatten().chain(given).collect();
+    all.sort_by_key(|layer| layer.level);
+    Ok(all)
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     /// Weakest first.
@@ -73,8 +128,9 @@ impl Settings {
     /// The person's own value at `pointer`, for what no project may set.
     #[must_use]
     pub fn persons(&self, pointer: &str) -> Option<&Value> {
-        let own = self.layers.iter().find(|l| l.level == Level::Person)?;
-        own.value.pointer(pointer)
+        let own = self.layers.iter().rev().filter(|l| l.level.is_persons());
+        own.into_iter()
+            .find_map(|layer| layer.value.pointer(pointer))
     }
 
     #[must_use]
@@ -87,9 +143,8 @@ impl Settings {
     /// A file that is not JSON stops the start: its hooks are guards, and running without them
     /// would be silent.
     pub fn read(at: &Places) -> Result<Self, Fault> {
-        let layers: Result<Vec<Option<Layer>>, Fault> = files(at).into_iter().map(layer).collect();
         Ok(Self {
-            layers: layers?.into_iter().flatten().collect(),
+            layers: layers(at)?,
             trusted: at.is_trusted(),
         })
     }
@@ -98,7 +153,7 @@ impl Settings {
     pub fn counted(&self) -> impl DoubleEndedIterator<Item = &Layer> {
         self.layers
             .iter()
-            .filter(|l| self.trusted || l.level == Level::Person)
+            .filter(|l| self.trusted || l.level.is_persons())
     }
 
     /// The strongest value at `pointer`.

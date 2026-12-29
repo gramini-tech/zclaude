@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Answer, Cx, Done, Tool, Touch, hear};
+use super::{Answer, Cx, Done, Tool, Touch, hear_within};
 use crate::native::cancel::Cancel;
 use crate::native::gate::act::Act;
 use crate::session::ask::{self, Choice, Field, FieldKind, Stops, Want};
@@ -55,7 +55,7 @@ impl Tool for Ask {
     }
 
     fn about(&self) -> &'static str {
-        "Ask the user what only they can decide and neither the request's words nor today's callers do, with what they need to know for it in `why` and your own choice, an option's label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it at once and hear of it if they choose otherwise. If not, name in `stops` the one item that has to wait and work on the others; leave it out only when nothing can go on. `tell` alone sends a line to the user's phone and waits for nothing, such as at the end of long work that they left you with."
+        "Ask the user what only they can decide and neither the request's words nor today's callers do, with what they need to know for it in `why` and your own choice, an option's label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it at once and hear of it if they choose otherwise. If not, name in `stops` the one item that has to wait and work on the others; leave it out only when nothing can go on. `tell` alone sends a line to the user's phone and waits for nothing, as at the end of long work."
     }
 
     fn input(&self) -> Value {
@@ -213,7 +213,8 @@ fn made(input: Input, cx: &Cx) -> ask::Ask {
 
 async fn wait(ask: ask::Ask, cx: &Cx) -> Done {
     let asked = ask.clone();
-    let answer = hear(ask, cx).await;
+    let limit = cx.gate.laws().waits.answer;
+    let answer = hear_within(ask, limit, cx).await;
     heard(&asked, answer, &cx.journal).await
 }
 
@@ -264,6 +265,9 @@ async fn heard(asked: &ask::Ask, answer: Result<Answer, LogError>, journal: &Arc
             asked.say(&answer)
         ))]),
         Ok(Answer::Nobody) => Done::failed("Nobody answered."),
+        Ok(Answer::Late) => Done::ok(vec![Block::text(
+            "The user is away and has not answered. Go on with your own choice, and name it at the end.",
+        )]),
         Ok(Answer::Stopped) => Done::stopped(),
         Err(error) => Done::failed(error.to_string()),
     }
