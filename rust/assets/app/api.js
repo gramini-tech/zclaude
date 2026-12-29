@@ -46,14 +46,15 @@ function parsed(raw) {
 
 /**
  * `get(path)`, `send(method, path, body)` and `put`/`post`/`patch`/`remove`.
- * Every write carries the JSON content type and the CSRF header the daemon
- * checks (control.rs `admit`); the browser adds the Origin itself. `at(id)` is
+ * Every write carries the content type (JSON, or bytes) and the CSRF header the
+ * daemon checks (control.rs `admit`); the browser adds the Origin itself. `at(id)` is
  * the same for another machine of the deck: this daemon passes its calls on.
  */
 export function createApi({ fetchFn = fetch, csrf = csrfFrom(), base = API } = {}) {
   async function call(method, path, body) {
-    const json = { "content-type": "application/json", "x-cdeck-csrf": csrf };
-    const headers = method === "GET" ? {} : json;
+    const isFile = body instanceof Blob;
+    const type = isFile ? "application/octet-stream" : "application/json";
+    const headers = method === "GET" ? {} : { "content-type": type, "x-cdeck-csrf": csrf };
     let response;
     try {
       response = await fetchFn(`${base}${path}`, {
@@ -61,7 +62,7 @@ export function createApi({ fetchFn = fetch, csrf = csrfFrom(), base = API } = {
         credentials: "same-origin",
         cache: "no-store",
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: isFile || body === undefined ? body : JSON.stringify(body),
       });
     } catch {
       throw new ApiError(0, "The cdeck daemon is not answering.");
@@ -111,6 +112,8 @@ export function createApi({ fetchFn = fetch, csrf = csrfFrom(), base = API } = {
     get: (path) => call("GET", path),
     send: call,
     post: (path, body = {}) => call("POST", path, body),
+    /** The bytes of a file. */
+    upload: (path, file) => call("POST", path, file),
     put: (path, body) => call("PUT", path, body),
     patch: (path, body) => call("PATCH", path, body),
     remove: (path, body = {}) => call("DELETE", path, body),

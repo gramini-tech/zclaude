@@ -88,11 +88,8 @@ async fn image(sessions: &Arc<Sessions>, id: SessionId, request: Request<Incomin
         .collect()
         .await
         .map_err(|_| {
-            ApiError::invalid(format!(
-                "The image is larger than {} MB.",
-                IMAGE_MAX / 1_000_000
-            ))
-            .with_hint("Make it smaller, or name its file in the prompt.")
+            ApiError::invalid(format!("It is larger than {} MB.", IMAGE_MAX / 1_000_000))
+                .with_hint("Make it smaller, or name its file in the prompt.")
         })?
         .to_bytes();
     let sessions = Arc::clone(sessions);

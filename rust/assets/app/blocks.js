@@ -349,15 +349,13 @@ function outputBlock(block, ctx, open = false) {
   return node;
 }
 
+/** An image; what a browser cannot draw, such as a PDF, is there to be saved. */
 function imageBlock({ pile, alt }, ctx) {
-  const image = el("img", {
-    class: "shot",
-    src: `${ctx.api?.base ?? API}${pilePath(ctx.session, pile)}`,
-    alt,
-    loading: "lazy",
-  });
+  const at = `${ctx.api?.base ?? API}${pilePath(ctx.session, pile)}`;
+  const image = el("img", { class: "shot", src: at, alt, loading: "lazy" });
   image.addEventListener("error", () => {
-    image.replaceWith(el("p", { class: "muted", text: `image #${pile}: ${alt} (it cannot be shown here)` }));
+    const save = el("a", { class: "link", href: `${at}?save=${enc(alt)}`, download: alt, text: "save" });
+    image.replaceWith(el("p", { class: "file" }, el("span", { class: "path", text: alt }), " ", save));
   });
   return image;
 }

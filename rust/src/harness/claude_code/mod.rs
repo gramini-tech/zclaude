@@ -94,7 +94,6 @@ impl Harness for ClaudeCode {
                 Asks::Some("what it asks at its start, and for its sandbox's network")
             },
             compact: !is_ours,
-            images: at != Place::Terminal, // only keys reach one
             // Its own wakes are its own affair.
             wakes: false,
             commands: false,
@@ -808,10 +807,10 @@ fn content_of(said: &[Block], journal: &Journal) -> Vec<Value> {
             if let Block::Image { pile, .. } = block
                 && let Ok(len) = journal.piles().len(pile)
                 && let Ok(bytes) = journal.piles().read(pile, 0, usize::try_from(len).unwrap_or(usize::MAX))
-                && let Some(media) = crate::native::tools::look::media_type(&bytes)
+                && let Some((kind, media)) = crate::native::tools::look::kind_of(&bytes)
             {
                 let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-                json!({ "type": "image", "source": { "type": "base64", "media_type": media, "data": data } })
+                json!({ "type": kind, "source": { "type": "base64", "media_type": media, "data": data } })
             } else {
                 json!({ "type": "text", "text": block.say() })
             }

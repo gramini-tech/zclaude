@@ -6,9 +6,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::super::fake::{Behaviour, Script, Trouble, spawn};
+use super::super::skills::Skills;
 #[cfg(unix)]
 use super::Launch;
-use super::{AcpError, Client, Heard, Request, Skills, Transport, mcp_servers, session_info};
+use super::{AcpError, Client, Heard, Request, Transport, mcp_servers, session_info};
 use crate::native::mcp::{How, Http, Server};
 
 fn cwd() -> PathBuf {

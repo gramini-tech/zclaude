@@ -279,3 +279,23 @@ async fn what_is_set_goes_to_the_program_that_runs_and_to_every_later_one() {
         assert!(told.contains(part), "{part}: {told}");
     }
 }
+
+#[test]
+fn images_and_pdfs_are_sent_as_what_they_are_and_the_rest_as_words() {
+    let world = World::new();
+    let journal = Journal::resume(&world.home, &"s".into()).unwrap();
+    let file = |bytes: &[u8]| Block::Image {
+        pile: journal.piles().keep(bytes).unwrap(),
+        alt: "x".to_owned(),
+    };
+    let said = [
+        Block::text("look"),
+        file(b"%PDF-1.7"),
+        file(b"\xff\xd8\xff"),
+        file(b"?"),
+    ];
+    let sent = content_of(&said, &journal);
+    let kinds: Vec<_> = sent.iter().map(|block| &block["type"]).collect();
+    assert_eq!(kinds, ["text", "document", "image", "text"]);
+    assert_eq!(sent[1]["source"]["media_type"], "application/pdf");
+}

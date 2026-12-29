@@ -11,7 +11,7 @@ use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 use super::drive::Wish;
-use super::tools::look::media_type;
+use super::tools::look::kind_of;
 use crate::session::block::Block;
 use crate::session::event::{Body, Event, Kept, Part, RunEnd, Stop, calls};
 use crate::session::ids::{CallId, PileId, SessionId};
@@ -440,17 +440,6 @@ impl Window {
     fn bytes(&self, pile: &PileId) -> Option<Vec<u8>> {
         std::fs::read(self.piles.path(pile)?).ok()
     }
-}
-
-/// What a PDF begins with.
-const PDF: &[u8] = b"%PDF-";
-
-/// What kind of block a model takes these bytes as, and what they are.
-fn kind_of(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
-    if bytes.starts_with(PDF) {
-        return Some(("document", "application/pdf"));
-    }
-    Some(("image", media_type(bytes)?))
 }
 
 /// What the model is told of a command that ran when its worker ended.

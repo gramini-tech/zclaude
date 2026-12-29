@@ -160,6 +160,11 @@ macro_rules! module {
     };
 }
 
+/// Whether a write has a type that a form of another site cannot send: JSON, or bytes.
+fn is_not_of_a_form(kind: &str) -> bool {
+    kind.contains("application/json") || kind.contains("application/octet-stream")
+}
+
 const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const PNG: &str = "image/png";
@@ -197,6 +202,7 @@ const PAGE: &[(&str, &str, Carried)] = &[
     module!("state.js"),
     module!("ui.js"),
     module!("pages/add.js"),
+    module!("pages/attach.js"),
     module!("pages/composer.js"),
     module!("pages/deck.js"),
     module!("pages/devices.js"),
@@ -446,10 +452,10 @@ impl Control {
                 "that origin is not this daemon",
             ));
         }
-        if !header("content-type").contains("application/json") {
+        if !is_not_of_a_form(header("content-type")) {
             return Err(error(
                 StatusCode::FORBIDDEN,
-                "a JSON content type is required",
+                "a JSON content type is required, or bytes",
             ));
         }
         if !same(header("x-cdeck-csrf"), csrf) {

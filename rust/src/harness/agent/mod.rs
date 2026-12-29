@@ -14,7 +14,9 @@ pub(crate) mod fake;
 mod lead;
 pub mod logins;
 mod permit;
+mod prompt;
 mod rows;
+mod skills;
 #[cfg(test)]
 mod tests;
 mod updates;
@@ -143,7 +145,6 @@ impl Harness for Agent {
             rewind: Rewind::No,
             asks: Asks::All,
             compact: false,
-            images: self.row.images,
             wakes: false,
             commands: false,
             runs: false,

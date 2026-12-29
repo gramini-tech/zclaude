@@ -713,7 +713,7 @@ impl Running for Reached {
         match &order.what {
             What::Say { content } if self.desk.hands.place() == harness::Place::Terminal => {
                 if content.iter().any(|b| matches!(b, Block::Image { .. })) {
-                    return cannot("A picture can only be given in its own window.");
+                    return cannot("A picture or a PDF can only be given in its own window.");
                 }
                 self.has_room()
             }

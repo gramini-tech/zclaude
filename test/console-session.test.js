@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createApi } from "../rust/assets/app/api.js";
+import { readied } from "../rust/assets/app/pages/attach.js";
 import { STRETCH } from "../rust/assets/app/pages/team-log.js";
 import { createSessionPage } from "../rust/assets/app/pages/session.js";
 import { buttonNamed, read } from "./console-dom.js";
@@ -92,6 +93,12 @@ function daemon(events, shown) {
       };
       const body = { getReader: () => ({ read }) };
       return { ok: true, status: 200, body };
+    }
+    if (path.endsWith("/piles")) {
+      const { body } = init;
+      const isTaken = body.type !== "text/plain";
+      const reply = isTaken ? { pile: `${body.type} of ${body.size}` } : { error: "No.", hint: "Name it." };
+      return { ok: isTaken, status: isTaken ? 200 : 400, text: async () => JSON.stringify(reply) };
     }
     if (init.method === "POST") orders.push({ path, ...JSON.parse(init.body) });
     else reads.push(path);
@@ -329,6 +336,51 @@ test("session page: a slash offers the commands of the session, and what is type
   } finally {
     page.stop();
   }
+});
+
+test("session page: files that are chosen, pasted or dropped go along with what is said", async () => {
+  const page = await open([{ event: "opened", ...opened() }, said], shown({ can: { rewind: "no", runs: true } }));
+  try {
+    const file = (name, type) => new File(["1234"], name, { type });
+    const [chips] = page.node.byClass("attached");
+    const [form] = page.node.byClass("composer");
+    const box = form.byTag("TEXTAREA")[0];
+    const chooser = form.byTag("INPUT").find((input) => input.getAttribute("type") === "file");
+    chooser.files = [file("a plan.pdf", "application/pdf"), file("b.png", "image/png")];
+    chooser.dispatch("change");
+    assert.equal(read(chips), "a plan.pdf … ✕ b.png … ✕", "each is there at once, on its way");
+    form.dispatch("submit");
+    await wait(20);
+    const pdf = { kind: "image", pile: "application/pdf of 4", alt: "a plan.pdf" };
+    const png = { kind: "image", pile: "image/png of 4", alt: "b.png" };
+    assert.deepEqual(page.orders[0].content, [pdf, png], "a file needs no words, and sending waits for it");
+    assert.equal(read(chips), "");
+
+    const words = form.dispatch("drop", { dataTransfer: { files: [] } });
+    assert.equal(words.defaultPrevented, false, "words that are dropped go into the box");
+    const pasted = box.dispatch("paste", { clipboardData: { files: [file("b.png", "image/png")] } });
+    assert.equal(pasted.defaultPrevented, true);
+    form.dispatch("drop", { dataTransfer: { files: [file("n.txt", "text/plain"), file("c.png", "image/png")] } });
+    await wait(20);
+    assert.equal(read(chips), "b.png ✕ c.png ✕");
+    assert.match(read(form), /n\.txt: No\. Name it\./u);
+    chips.byTag("BUTTON")[1].click();
+    box.value = "! look";
+    form.dispatch("submit");
+    await wait(20);
+    assert.deepEqual(page.orders[1].content, [{ kind: "text", text: "! look" }, png], "no command where a file is along");
+  } finally {
+    page.stop();
+  }
+});
+
+test("a large image, or one of a kind that no model takes, is drawn anew; a PDF never is", () => {
+  const drawn = (type, size) => readied({ type, size }, () => "anew") === "anew";
+  const large = 1_000_001;
+  assert.deepEqual(
+    [drawn("image/png", 10), drawn("image/png", large), drawn("image/heic", 10), drawn("application/pdf", large)],
+    [false, true, true, false],
+  );
 });
 
 test("session page: an @ offers files where it is typed, and a ! runs a command of your own", async () => {

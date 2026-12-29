@@ -137,7 +137,6 @@ pub struct Can {
     pub rewind: Rewind,
     pub asks: Asks,
     pub compact: bool,
-    pub images: bool,
     /// Whether it wakes by itself for what it left for later.
     pub wakes: bool,
     /// Whether it answers `/help` and what that lists itself, without a model.

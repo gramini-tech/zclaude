@@ -144,7 +144,6 @@ fn row() -> super::rows::Row {
             under: String::new(),
         }),
         usage: vec![],
-        images: true,
         off: true,
         install: "Install it with `npm i -g fake-agent`.".to_owned(),
         source: "a test".to_owned(),
@@ -766,10 +765,6 @@ fn every_row_is_a_harness_and_only_what_is_offered_is_offered() {
     );
     assert!(super::find("copilot").is_some_and(|found| found.id() == "copilot"));
     assert!(super::find("nobody").is_none());
-    assert_eq!(
-        super::find("kimi").unwrap().can(Place::Editor).images,
-        row_of("kimi").images
-    );
     assert!(row_of("kiro").off);
 }
 

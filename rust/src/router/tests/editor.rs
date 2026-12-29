@@ -423,6 +423,7 @@ async fn a_session_takes_images_and_says_what_can_be_called_up() {
     let back = machine.request("GET", &path, TOKEN).send().await.unwrap();
     assert_eq!(back.bytes().await.unwrap(), png);
     assert_eq!(give(b"plain words".to_vec()).await.0, 400);
+    assert_eq!(give(b"%PDF-1.7 and the rest".to_vec()).await.0, 200);
     let mut large = png;
     large.resize(3_800_000, 0);
     let (status, said) = give(large).await;

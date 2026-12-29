@@ -288,3 +288,23 @@ async fn a_browser_that_no_notice_reaches_is_not_taken_for_told() {
     assert!(error.message.contains("403"), "{}", error.message);
     assert_eq!(router.control.devices.list(None)["devices"], json!([]));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_sends_a_file_as_bytes_and_no_page_of_another_site_can() {
+    let machine = Machine::new().await;
+    let mut phone = Phone::new(&machine).await;
+    let secure = format!("https://{FRONT}");
+    let code = code(&machine).await;
+    let entered = phone.type_code(&code, &secure).await;
+    phone.take(entered.headers());
+    machine.open("t1", "native").await;
+    let give = async |kind: &str, csrf: &str| {
+        let ask = phone.ask("POST", "/__cdeck/api/sessions/t1/piles");
+        let ask = ask.header("origin", &secure).header("content-type", kind);
+        let ask = ask.header("x-cdeck-csrf", csrf).body("%PDF-1.7");
+        ask.send().await.unwrap().status().as_u16()
+    };
+    assert_eq!(give("application/octet-stream", &phone.csrf).await, 200);
+    assert_eq!(give("application/octet-stream", "guessed").await, 403);
+    assert_eq!(give("text/plain", &phone.csrf).await, 403);
+}

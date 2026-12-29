@@ -208,8 +208,6 @@ src/acp/mod.rs Editor::answer: abc = 53.7
 src/acp/mod.rs Editor::answer: halstead.effort = 71120.5
 src/acp/mod.rs Editor::answer: nexits = 10.0
 src/acp/mod.rs VIOLATION logic + calls  in Editor::answer
-src/acp/said.rs blocks: abc = 42.4
-src/acp/said.rs blocks: halstead.effort = 66989.2
 src/acp/setup.rs VIOLATION logic + calls  in apply
 src/acp/setup.rs VIOLATION logic + calls  in without_before
 src/acp/setup.rs apply: abc = 44.4
@@ -317,11 +315,9 @@ src/former/adopt.rs move_secret: nexits = 7.0
 src/former/adopt_tests.rs ARCHITECTURE layer former ↛ admin via crate::admin::editor::fake::FakeEditors: layer import rule
 src/former/adopt_tests.rs World::new: abc = 47.5
 src/former/ledger.rs take_in: nexits = 9.0
-src/harness/agent/client.rs <file>: loc.ploc = 676.0
-src/harness/agent/client.rs Client: nom = 30.0
-src/harness/agent/client.rs Client: wmc = 49.0
-src/harness/agent/client.rs Client::initialize: halstead.effort = 60516.7
-src/harness/agent/client.rs VIOLATION logic + calls  in Client::initialize
+src/harness/agent/client.rs <file>: loc.ploc = 638.0
+src/harness/agent/client.rs Client: nom = 29.0
+src/harness/agent/client.rs Client: wmc = 46.0
 src/harness/agent/client.rs VIOLATION logic + calls  in Launch::command
 src/harness/agent/client.rs VIOLATION logic + calls  in collect_choices
 src/harness/agent/client.rs VIOLATION logic + calls  in session_info
@@ -337,9 +333,8 @@ src/harness/agent/fake.rs Agent::prompt: halstead.effort = 56644.3
 src/harness/agent/fake.rs Agent::run: cognitive = 17.0
 src/harness/agent/fake.rs Agent::run: halstead.effort = 61659.2
 src/harness/agent/fake.rs SRP_STRUCT Fake: LCOM4=2
-src/harness/agent/lead.rs Lead: wmc = 71.0
+src/harness/agent/lead.rs Lead: wmc = 70.0
 src/harness/agent/lead.rs Lead::run: halstead.effort = 71076.8
-src/harness/agent/lead.rs Lead::start_turn: halstead.effort = 51001.6
 src/harness/agent/lead.rs Lead::start_turn: nexits = 8.0
 src/harness/agent/lead.rs VIOLATION logic + calls  in Lead::ended
 src/harness/agent/lead.rs launch: nargs = 6.0
@@ -358,7 +353,7 @@ src/harness/agent/updates.rs Turn: wmc = 46.0
 src/harness/claude_code/asks.rs SRP_MODULE lines = 380.0
 src/harness/claude_code/asks.rs SRP_STRUCT Pending: LCOM4=3
 src/harness/claude_code/asks.rs permit: halstead.effort = 85618.5
-src/harness/claude_code/mod.rs <file>: loc.ploc = 726.0
+src/harness/claude_code/mod.rs <file>: loc.ploc = 725.0
 src/harness/claude_code/mod.rs ARCHITECTURE layer harness ↛ launch via crate::launch::SESSION: layer import rule
 src/harness/claude_code/mod.rs FRAGMENT stmts  in uuid_of = 3.0
 src/harness/claude_code/mod.rs Team: nom = 33.0

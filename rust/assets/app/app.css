@@ -1357,9 +1357,23 @@ main:has(.team-page) {
   margin-top: 6px;
 }
 
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attached .chip {
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
 /* A question holds everything up: its own form is the only thing to send. */
 .composer .wait,
 .composer.held > textarea,
+.composer.held > .attached,
 .composer.held .btn.primary {
   display: none;
 }

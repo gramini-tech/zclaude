@@ -48,7 +48,7 @@ use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::native::code::Code;
 use crate::native::team::Brief;
-use crate::native::tools::look::media_type;
+use crate::native::tools::look::kind_of;
 use crate::session::container::{self, Room};
 use crate::session::event::{Author, Body, Fault, Opened};
 use crate::session::ids::{ItemId, OrderId, PileId, SessionId};
@@ -341,20 +341,20 @@ impl Sessions {
         Ok(json!({ "commands": all.unwrap_or_default() }))
     }
 
-    /// Keep an image for what is said next.
+    /// Keep an image or a PDF for what is said next.
     pub fn keep_image(&self, id: &SessionId, bytes: &[u8]) -> Reply {
         let dir = log::dir_of(&self.home, id)?;
         if !dir.is_dir() {
             return Err(LogError::Missing(id.0.clone()).into());
         }
-        if media_type(bytes).is_none() {
+        if kind_of(bytes).is_none() {
             return Err(ApiError::invalid(
-                "That is no image a model takes: PNG, JPEG, GIF or WebP.",
+                "A model takes images (PNG, JPEG, GIF, WebP) and PDFs, and this is neither.",
             ));
         }
         let pile = Piles::of(&dir)
             .keep(bytes)
-            .map_err(|error| ApiError::internal(format!("The image was not kept: {error}")))?;
+            .map_err(|error| ApiError::internal(format!("It was not kept: {error}")))?;
         Ok(json!({ "pile": pile }))
     }
 

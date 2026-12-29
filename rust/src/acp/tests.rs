@@ -168,14 +168,18 @@ fn a_prompt_keeps_its_words_first_and_names_the_files_it_points_at() {
         { "type": "text", "text": " and " },
         link("https://example.com/x"),
         { "type": "resource", "resource": { "uri": of("b.rs"), "text": "unsaved" } },
+        { "type": "resource", "resource": { "uri": of("c.pdf"), "blob": "eA==" } },
     ]);
     let blocks = said::blocks(&prompt, cwd, &keep).unwrap();
     assert_eq!(
         blocks[0],
-        Block::text("Mend @src/a.rs (lines 3-9) like `my notes.md` and https://example.com/xb.rs")
+        Block::text(
+            "Mend @src/a.rs (lines 3-9) like `my notes.md` and https://example.com/xb.rsc.pdf"
+        )
     );
     assert!(matches!(&blocks[1], Block::Image { pile, .. } if pile.0 == "p1"));
     assert!(matches!(&blocks[2], Block::Code { text, .. } if text == "unsaved"));
+    assert!(matches!(&blocks[3], Block::Image { alt, .. } if alt == "c.pdf"));
     let odd = json!([{ "type": "image", "data": "%%" }]);
     assert!(said::blocks(&odd, cwd, &keep).is_err());
 }

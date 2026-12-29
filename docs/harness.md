@@ -403,7 +403,7 @@ or 502.
 | `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                                                                                                    | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work                                                                                                                                                                                                                                                                                                                 |
 | `GET sessions/{id}/events?after=N` |                                                                                                                                                                                                               | a stream, below                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `GET sessions/{id}/piles/{pile}`   |                                                                                                                                                                                                               | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206. `?page` opens it as a page that is locked in, `?save=<name>` saves it as a file                                                                                                                                                                                                                                                                                                                                                |
-| `POST sessions/{id}/piles`         | the bytes of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                                                                                                   | `pile`: name it in an `image` block of what is said next                                                                                                                                                                                                                                                                                                                                                                    |
+| `POST sessions/{id}/piles`         | the bytes of a PDF or of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                                                                                                   | `pile`: name it in an `image` block of what is said next                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET sessions/{id}/commands`       |                                                                                                                                                                                                               | what can be called up in it as `/name`: `name`, `about`, and `takes`: what may follow the name                                                                                                                                                                                                                                                                                                                              |
 | `GET sessions/{id}/files?like=T` | | `files`: at most 8 paths of the session's folder that fit what was typed, the best first. A folder ends in `/`; what git ignores is left out |
 | `GET sessions/{id}/list?item=I`    |                                                                                                                                                                                                               | `rows`, the list in order, as `/list` shows it, `status` and `status_ms` being the latest word on how far it is; with `item` the `steps` of that one, each with `at_ms`, `by` and `said`                                                                                                                                                                                                                                                                                                     |
@@ -685,9 +685,14 @@ parent's gate has judged the command, as it does for one that the parent runs. A
 the person said to its parent, the last 8,000 bytes of it.
 
 `can` is `steer` (`at_next_tool`, `next_turn`), `rewind` (`talk_and_files`, `talk`, `only_there`, `no`), `asks`
-(`all`, `{"some":words}`, `only_there`), `compact`, `runs` (a command of the person's), `images`, `wakes`, `commands` (it answers `/help` and what that lists
+(`all`, `{"some":words}`, `only_there`), `compact`, `runs` (a command of the person's), `wakes`, `commands` (it answers `/help` and what that lists
 itself) and `gate` (`us`, `them`). Draw nothing that it says would
 not work.
+
+A message from the page can have files with it: `＋ File`, or an image or a PDF that is pasted or dropped. Each goes up at once to
+`sessions/{id}/piles` as bytes (`application/octet-stream`). An image of more than 1 MB, or of a kind that no model takes, such as
+HEIC, becomes a JPEG of at most 2,000 pixels first, since an image goes along with every later request. A Claude Code session that runs in a
+terminal refuses files, because only typed keys reach it.
 
 `now` is worked out from the log on each call: `state` (`idle`, `queued` with the number of teams `before` it, `working` with `calls`, `waiting`, `failed` with
 `fault`, `closed`; a conversation that is being folded up is `working` with the call `compact`), `title`, `asks` (open
@@ -809,7 +814,10 @@ it at work.
 A permission is the editor's own dialog, with each grant as an option. A question is a form where the editor has forms;
 elsewhere it is written into the conversation and the next prompt answers it. `/compact` folds the conversation up and is
 answered when that is over. The MCP servers that an editor offers are not used: a session has those of the project and
-the account.
+the account. An image goes in as one, and so does a PDF that the editor puts into the prompt; of another file only its name does.
+
+An agent that speaks the same protocol runs under cdeck too (`rust/assets/agents.json`). What it takes is what it says when it starts:
+images where `promptCapabilities` has `image`, PDFs where it has `embeddedContext`. For an agent that takes neither, their names go as words.
 
 ## Comparing with stock Claude Code
 

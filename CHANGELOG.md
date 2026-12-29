@@ -31,6 +31,8 @@ The program, its folder, its variables, its services and its extension are calle
 - Hooks in Native can be an address, a tool of a server, or a question to a small model or agent, beside a command. They hear of fifteen more
   moments, among them a refused call, a folded conversation, a changed file or setting, an item of the list, a server's question and a change of model. `async`,
   `asyncRewake`, `once`, `onFailure`, `updatedToolOutput` and `CLAUDE_ENV_FILE` count. One may take ten minutes unless it says otherwise; it was one.
+- The page takes images and PDFs along with what you say, also from a phone: choose, paste or drop them. Until now only editors could. A PDF
+  reaches Claude Code sessions and ACP agents as a PDF; an ACP agent gets the kinds of file that it says it takes when it starts.
 - An agent can hand you files: a report, a picture, or a page with everything in it, which opens on every device that is signed in to the deck. A page of
   that kind is locked in: it reaches no network and nothing of the deck.
 - Native fetches, updates, switches and sets up plugins without Claude Code: `/plugin` in a session, `cdeck setup plugin` in a terminal. They come from a

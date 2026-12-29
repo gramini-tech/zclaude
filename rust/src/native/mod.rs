@@ -104,7 +104,6 @@ impl Harness for Native {
             rewind: Rewind::TalkAndFiles,
             asks: Asks::All,
             compact: true,
-            images: true,
             wakes: true,
             commands: true,
             runs: true,

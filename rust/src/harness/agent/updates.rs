@@ -10,17 +10,14 @@ use serde_json::{Value, json};
 use super::client::{Request, StopReason};
 use crate::harness::{Delta, DeltaOf, Live};
 use crate::native::files;
-use crate::native::tools::look::media_type;
 use crate::native::tools::shown_path;
 use crate::session::block::{Block, Ref, Step, StepState};
 use crate::session::event::{Body, Call, Part, RunEnd, Stop};
-use crate::session::ids::ItemId;
+use crate::session::ids::{ItemId, PileId};
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
 use crate::session::pile::Piles;
 
-/// The most of an image that is sent to an agent.
-const IMAGE_MAX: usize = 8 * 1024 * 1024;
 /// The most of what a call's raw output that is shown.
 const RAW_MAX: usize = 4000;
 
@@ -288,26 +285,6 @@ impl Turn {
     }
 }
 
-/// What is said to the agent, as prompt blocks: an image where it takes one, everything else as its words.
-pub(super) fn prompt(content: &[Block], piles: &Piles, images: bool) -> Vec<Value> {
-    content
-        .iter()
-        .map(|block| match block {
-            Block::Image { pile, .. } if images => match piles.read(pile, 0, IMAGE_MAX) {
-                Ok(bytes) if !bytes.is_empty() => image(&bytes),
-                _ => json!({ "type": "text", "text": "[the image could not be read]" }),
-            },
-            other => json!({ "type": "text", "text": other.say() }),
-        })
-        .collect()
-}
-
-fn image(bytes: &[u8]) -> Value {
-    let media = media_type(bytes).unwrap_or("application/octet-stream");
-    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-    json!({ "type": "image", "mimeType": media, "data": data })
-}
-
 /// The agent's plan, as steps of the log.
 pub(super) fn plan(update: &Value) -> Option<Body> {
     let entries = update.get("entries")?.as_array()?;
@@ -388,29 +365,60 @@ fn shown(seen: &Value, piles: &Piles, cwd: &Path) -> Vec<Block> {
 }
 
 fn content(block: Option<&Value>, piles: &Piles) -> Vec<Block> {
-    let Some(block) = block else {
-        return vec![];
+    let one = |block: &Value| {
+        let shown = showing(block, piles);
+        shown.unwrap_or_else(|| Block::text("something the agent showed, which could not be kept"))
     };
+    block.map(one).into_iter().collect()
+}
+
+/// `None`: it is a file, and could not be kept.
+fn showing(block: &Value, piles: &Piles) -> Option<Block> {
+    let words = |at: &str| Some(Block::text(text(block, at).unwrap_or_default()));
     match text(block, "/type") {
-        Some("text") => vec![Block::text(text(block, "/text").unwrap_or_default())],
-        Some("image") => {
-            let data = text(block, "/data").unwrap_or_default();
-            match base64::engine::general_purpose::STANDARD
-                .decode(data)
-                .ok()
-                .and_then(|bytes| piles.keep(&bytes).ok())
-            {
-                Some(pile) => vec![Block::Image {
-                    pile,
-                    alt: "an image the agent showed".to_owned(),
-                }],
-                None => vec![Block::text(
-                    "an image the agent showed, which could not be kept",
-                )],
-            }
+        Some("text") => words("/text"),
+        Some("resource_link") => words("/uri"),
+        Some("resource") if text(block, "/resource/text").is_some() => words("/resource/text"),
+        Some("resource") => {
+            let name = text(block, "/resource/uri").unwrap_or_default();
+            kept(block, "/resource/blob", piles).map(|held| held.named(name))
         }
-        _ => vec![Block::text(cut(&block.to_string(), RAW_MAX))],
+        Some("audio") => {
+            kept(block, "/data", piles).map(|held| held.named("a sound of the agent's"))
+        }
+        Some("image") => kept(block, "/data", piles).map(|Held { pile, .. }| Block::Image {
+            pile,
+            alt: "an image the agent showed".to_owned(),
+        }),
+        _ => Some(Block::text(cut(&block.to_string(), RAW_MAX))),
     }
+}
+
+/// Bytes that the agent sent, in a pile of the session.
+struct Held {
+    pile: PileId,
+    len: u64,
+}
+
+impl Held {
+    fn named(self, name: &str) -> Block {
+        Block::File {
+            file: Ref::File {
+                path: name.to_owned(),
+                line: None,
+            },
+            pile: self.pile,
+            len: self.len,
+        }
+    }
+}
+
+/// The bytes at `at` of a block, which are base64 there.
+fn kept(block: &Value, at: &str, piles: &Piles) -> Option<Held> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(text(block, at)?);
+    let bytes = bytes.ok()?;
+    let len = bytes.len() as u64;
+    piles.keep(&bytes).ok().map(|pile| Held { pile, len })
 }
 
 fn diff(item: &Value, piles: &Piles, cwd: &Path) -> Vec<Block> {
@@ -452,5 +460,23 @@ fn cut(text: &str, max: usize) -> String {
         format!("{cut}\n[..]")
     } else {
         cut
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_that_an_agent_shows_are_kept_and_its_words_are_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let piles = Piles::of(dir.path());
+        let back = |block: Value| content(Some(&block), &piles).remove(0);
+        let blob = json!({ "type": "resource", "resource": { "uri": "x.bin", "blob": "eA==" } });
+        assert!(matches!(back(blob), Block::File { len: 1, .. }));
+        let held = json!({ "type": "resource", "resource": { "uri": "x", "text": "held" } });
+        assert_eq!(back(held), Block::text("held"));
+        let sound = json!({ "type": "audio", "data": "%%", "mimeType": "audio/wav" });
+        assert!(back(sound).say().contains("could not be kept"));
     }
 }

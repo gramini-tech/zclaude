@@ -500,7 +500,7 @@ export function createSessionPage(actions) {
     render(data) {
       if (team?.name !== data.name) {
         team?.stop();
-        if (!drafts.has(data.name)) drafts.set(data.name, { words: "", queue: [] });
+        if (!drafts.has(data.name)) drafts.set(data.name, { words: "", queue: [], files: [] });
         team = createTeam(data.name, actions, drafts.get(data.name));
       }
       team.update(data);

@@ -7,8 +7,9 @@ use serde_json::{Value, json};
 
 use super::Lead;
 use crate::harness::agent::client::{
-    AcpError, AgentInfo, Client, SessionOpened, Skills, Transport, mcp_servers,
+    AcpError, AgentInfo, Client, SessionOpened, Transport, mcp_servers,
 };
+use crate::harness::agent::skills::Skills;
 use crate::harness::agent::{FACTS, SESSION};
 use crate::model::pool::blocking;
 use crate::native::boot::skills::Opens;

@@ -44,8 +44,6 @@ pub struct Row {
     /// Arguments that print a login's usage as JSON; empty where there is none.
     #[serde(default)]
     pub usage: Vec<String>,
-    #[serde(default)]
-    pub images: bool,
     /// Built and documented, and not run here yet: not offered.
     #[serde(default)]
     pub off: bool,

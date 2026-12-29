@@ -23,6 +23,7 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
+use super::skills::Skills;
 use crate::model::lines;
 use crate::native::mcp::{How, Server};
 
@@ -130,31 +131,6 @@ pub struct AgentInfo {
     pub skills: Skills,
     /// The ids of the ways it can be signed in, with their names.
     pub auth_methods: Vec<(String, String)>,
-}
-
-/// What an agent can do, as `initialize` says of it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Skills(u8);
-
-impl Skills {
-    /// It can `session/load` a session it kept.
-    pub const LOAD: Self = Self(1 << 0);
-    /// It takes image blocks in a prompt.
-    pub const IMAGES: Self = Self(1 << 1);
-    /// It connects HTTP MCP servers a client passes; without it only stdio ones are.
-    pub const HTTP_MCP: Self = Self(1 << 2);
-    /// It takes a system text beside its own, appended.
-    pub const SYSTEM_PROMPT: Self = Self(1 << 3);
-
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    #[must_use]
-    pub const fn has(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
 }
 
 /// A model an agent offers in a session.
@@ -449,39 +425,16 @@ impl Client {
             })
             .collect();
         self.auth_methods = auth_methods.iter().map(|(id, _)| id.clone()).collect();
-        let flag = |key: &str| {
-            result
-                .pointer(key)
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        };
         let text = |key: &str| {
             result
                 .pointer(key)
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
-        let mut skills = Skills::default();
-        for (of, skill) in [
-            ("/agentCapabilities/loadSession", Skills::LOAD),
-            (
-                "/agentCapabilities/promptCapabilities/image",
-                Skills::IMAGES,
-            ),
-            ("/agentCapabilities/mcpCapabilities/http", Skills::HTTP_MCP),
-            (
-                "/agentCapabilities/sessionCapabilities/systemPrompt",
-                Skills::SYSTEM_PROMPT,
-            ),
-        ] {
-            if flag(of) {
-                skills = skills.union(skill);
-            }
-        }
         Ok(AgentInfo {
             name: text("/agentInfo/name").unwrap_or_default(),
             version: text("/agentInfo/version"),
-            skills,
+            skills: Skills::said(&result),
             auth_methods,
         })
     }

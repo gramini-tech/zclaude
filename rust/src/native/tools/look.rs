@@ -38,8 +38,8 @@ pub mod search;
 
 use ops::{FindOp, ListOp, Op, op_of};
 pub use ops::{asks, operations};
-pub use read::media_type;
 use read::read;
+pub use read::{kind_of, media_type};
 
 pub struct Look;
 

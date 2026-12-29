@@ -217,6 +217,18 @@ pub fn media_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// What a PDF begins with.
+const PDF: &[u8] = b"%PDF-";
+
+/// What kind of block a model takes these bytes as, and what they are: an image or a PDF.
+#[must_use]
+pub fn kind_of(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.starts_with(PDF) {
+        return Some(("document", "application/pdf"));
+    }
+    Some(("image", media_type(bytes)?))
+}
+
 /// Why a path could not be opened, with files of that name elsewhere when there are any.
 pub(super) fn missing(name: &str, path: &Path, cx: &Cx, error: &std::io::Error) -> String {
     if error.kind() != std::io::ErrorKind::NotFound {

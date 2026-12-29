@@ -6,6 +6,7 @@ import { enc, newId, sendOrder } from "../api.js";
 import { fieldControl } from "../asks.js";
 import { button, el, statusLine } from "../dom.js";
 import { rewindCost, prompts } from "../reading.js";
+import { createFiles } from "./attach.js";
 
 /** How long a second Esc counts as meaning it. */
 const AGAIN_MS = 2000;
@@ -178,12 +179,13 @@ function createOffer({ api, session, box, changed }) {
 
 /**
  * The composer of a session. `hooks`: `earlier()` and `hasEarlier()` for the
- * history before what is held. `draft` outlives the page: `{words, queue}`.
+ * history before what is held. `draft` outlives the page: `{words, queue, files}`.
  */
 export function createComposer({ api, session, reading, draft, hooks }) {
   const box = el("textarea", { rows: 2, "aria-label": "Message to the team", placeholder: "Say something…" });
   box.value = draft.words;
   const { node: note, say } = statusLine();
+  const files = createFiles({ api, session, draft, say });
   const queued = el("div", { class: "queued" });
   const panel = el("div", { class: "rewind-panel", hidden: true });
   const offer = createOffer({
@@ -200,14 +202,17 @@ export function createComposer({ api, session, reading, draft, hooks }) {
   let stopArmed = 0;
 
   function showQueue() {
-    const rows = draft.queue.map((entry) => el("p", { text: `↳ queued: ${entry.words}` }));
+    const rows = draft.queue.map((entry) => el("p", { text: `↳ queued: ${[entry.words, ...entry.files.map((file) => file.alt)].filter(Boolean).join(" · ")}` }));
     queued.replaceChildren(...rows);
   }
 
   /** What is said, or with `!` before it a command of your own. */
-  function whatOf(words) {
-    if (can?.runs && words.startsWith("!")) return { do: "run", command: words.slice(1).trim() };
-    return { do: "say", content: [{ kind: "text", text: words }] };
+  function whatOf({ words, files: blocks }) {
+    if (can?.runs && words.startsWith("!") && blocks.length === 0) {
+      return { do: "run", command: words.slice(1).trim() };
+    }
+    const spoken = words ? [{ kind: "text", text: words }] : [];
+    return { do: "say", content: [...spoken, ...blocks] };
   }
 
   async function drain() {
@@ -219,7 +224,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
         const reply = await sendOrder(
           api,
           session,
-          whatOf(entry.words),
+          whatOf(entry),
           entry.id,
         );
         draft.queue.shift();
@@ -229,6 +234,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
         if (error.status === 0 || error.status >= 500) break;
         draft.queue.shift();
         if (!box.value) box.value = entry.words;
+        files.back(entry.files);
         say(error.message, true);
       }
     }
@@ -248,12 +254,14 @@ export function createComposer({ api, session, reading, draft, hooks }) {
   }
 
   async function submit() {
-    const words = box.value.trim();
     offer.close();
-    if (!words) return;
+    await files.settled();
+    const words = box.value.trim();
+    const attached = files.taken();
+    if (!words && attached.length === 0) return;
     box.value = "";
     draft.words = "";
-    draft.queue.push({ id: newId(), words });
+    draft.queue.push({ id: newId(), words, files: attached });
     showQueue();
     await drain();
   }
@@ -330,6 +338,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     if (can?.commands) offer.typed();
   });
   box.addEventListener("blur", offer.close);
+  box.addEventListener("paste", files.given);
   box.addEventListener("keydown", (event) => {
     if (!event.isComposing && offer.key(event)) return;
     if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing) {
@@ -380,6 +389,9 @@ export function createComposer({ api, session, reading, draft, hooks }) {
           event.preventDefault();
           submit();
         },
+        // Without this the browser opens what is dropped in place of the page.
+        dragover: (event) => event.preventDefault(),
+        drop: files.given,
       },
     },
     panel,
@@ -387,7 +399,9 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     held,
     offer.node,
     box,
-    el("div", { class: "actions" }, send, stop, compact, rewind, note),
+    files.node,
+    files.chooser,
+    el("div", { class: "actions" }, send, files.choose, stop, compact, rewind, note),
   );
   panel.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closePanel();

@@ -197,7 +197,8 @@ test("blocks: a command's output is read by ranges when opened, and a picture is
   opened(output);
   assert.equal(reads[0], "/sessions/s/piles/12 0..65536", "read from its start, one piece");
   image.dispatch("error");
-  assert.equal(read(shown), "image #img: a chart (it cannot be shown here)");
+  assert.equal(read(shown), "a chart save", "what is no picture can be saved");
+  assert.equal(shown.byTag("A")[0].getAttribute("href"), "/__cdeck/api/sessions/s/piles/img?save=a%20chart");
   return settled().then(() => assert.match(output.byTag("PRE")[0].textContent, /^line 0\nline 1/u));
 });
 

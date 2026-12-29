@@ -17,10 +17,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::client::{
-    AcpError, AgentInfo, Client, Heard, Launch, SessionOpened, Skills, StopReason,
-};
+use super::client::{AcpError, AgentInfo, Client, Heard, Launch, SessionOpened, StopReason};
 use super::permit::{Held, Ruled};
+use super::prompt::prompt;
 use super::updates::Turn;
 use super::{Agent, SIGNED_OUT};
 use crate::harness::{Live, Start};
@@ -297,14 +296,8 @@ impl Lead {
         let (Some(client), Some(session)) = (&self.client, &self.session) else {
             return Ok(false);
         };
-        let mut blocks = super::updates::prompt(
-            &content,
-            self.journal.piles(),
-            self.info.skills.has(Skills::IMAGES),
-        );
-        if let Some(carry) = self.carry.take() {
-            blocks.insert(0, serde_json::json!({ "type": "text", "text": carry }));
-        }
+        let carry = self.carry.take();
+        let blocks = prompt(carry, &content, self.journal.piles(), self.info.skills);
         match client.prompt(&session.id, &blocks) {
             Ok(request) => self.turn = Some(Turn::new(request, upto)),
             Err(error) => {
