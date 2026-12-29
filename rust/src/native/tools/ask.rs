@@ -55,7 +55,7 @@ impl Tool for Ask {
     }
 
     fn about(&self) -> &'static str {
-        "Ask the user what only they can decide and neither the request's words nor today's callers do, with what they need to know for it in `why` and your own choice, an option's label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it at once and hear of it if they choose otherwise. If not, name in `stops` the one item that has to wait, and work on the others until the answer comes. Leave `stops` out only when nothing at all can go on."
+        "Ask the user what only they can decide and neither the request's words nor today's callers do, with what they need to know for it in `why` and your own choice, an option's label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it at once and hear of it if they choose otherwise. If not, name in `stops` the one item that has to wait, and work on the others until the answer comes. Leave `stops` out only when nothing at all can go on. `tell` alone, a line, goes to the user's phone and waits for nothing: for what they want to know wherever they are, such as the end of long work that they left you with."
     }
 
     fn input(&self) -> Value {
@@ -71,9 +71,9 @@ impl Tool for Ask {
                 "many": { "type": "boolean", "description": "More than one may be chosen" },
                 "recommended": { "type": "string" },
                 "undoable": { "type": "boolean" },
-                "stops": { "type": "string" }
-            },
-            "required": ["question", "recommended", "undoable"]
+                "stops": { "type": "string" },
+                "tell": { "type": "string" }
+            }
         })
     }
 
@@ -83,19 +83,43 @@ impl Tool for Ask {
     }
 
     fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
-        let question = json!({ "questions": [input] });
-        vec![Act::harmless("AskUserQuestion", question)]
+        vec![match input.get("tell") {
+            Some(words) => Act::harmless("PushNotification", json!({ "message": words })),
+            None => Act::harmless("AskUserQuestion", json!({ "questions": [input] })),
+        }]
     }
 
     fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
-        Box::pin(asked(input, cx))
+        Box::pin(async move {
+            match input.get("tell").and_then(Value::as_str) {
+                Some(words) if input.get("question").is_none() => told(words, cx),
+                _ => asked(input, cx).await,
+            }
+        })
+    }
+}
+
+fn told(words: &str, cx: &Cx) -> Done {
+    let text = words.trim().to_owned();
+    if text.is_empty() {
+        return Done::failed("`tell` is empty.");
+    }
+    match cx.journal.append(Body::Rang { text }) {
+        Ok(_) => Done::ok(vec![Block::text(
+            "It goes to the phones that are signed in to the deck, and stands in the session.",
+        )]),
+        Err(error) => Done::failed(error.to_string()),
     }
 }
 
 async fn asked(input: &Value, cx: &Cx) -> Done {
     let input: Input = match serde_json::from_value(input.clone()) {
         Ok(input) => input,
-        Err(error) => return Done::failed(format!("Nothing was asked: {error}")),
+        Err(error) => {
+            return Done::failed(format!(
+                "Nothing was asked: {error}. A question needs `question`, `recommended` and `undoable`."
+            ));
+        }
     };
     let ask = made(input, cx);
     let recommended = ask.recommended.clone().unwrap_or_default();
@@ -306,6 +330,18 @@ mod tests {
             said.unwrap()
                 .contains("went on with: UTC\nMy answer is: local")
         );
+    }
+
+    #[test]
+    fn a_line_for_the_phone_waits_for_nothing_and_no_line_is_none() {
+        let (_dir, cx) = cx();
+        let done = held(Ask.run(&json!({"tell": "The import is through."}), &cx));
+        assert_eq!(done.how, RunEnd::Ok);
+        let now = cx.journal.now();
+        assert_eq!(now.asks.len(), 0);
+        assert_eq!(now.rang.unwrap().text, "The import is through.");
+        let done = held(Ask.run(&json!({"tell": " "}), &cx));
+        assert_ne!(done.how, RunEnd::Ok);
     }
 
     #[test]

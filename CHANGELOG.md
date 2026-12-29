@@ -9,6 +9,8 @@ The program, its folder, its variables, its services and its extension are calle
 - MCP servers in Native can ask you something, as a form or an address; keep prompts ready (`/mcp__server__prompt`); show things that you
   point at (`@server:address`); and give back sounds and files. `headersHelper`, `oauth`, `timeout` and servers of the `sse` kind work, and one whose
   list changes, or whose session ended, is taken up again.
+- Native wakes itself in a rhythm: every five minutes, or by a crontab line in your local time, for a month and also after a restart. `/loop` is
+  built on it. It can follow a command and hear each line that it prints, and send a line to your phone. A prompt may call up several skills at once.
 - `cdeck setup mcp list|add|remove|login|logout` and `/mcp login|logout|reconnect|enable|disable` manage them, without Claude Code.
 - Plan mode in Native is the plan skill: it begins by itself and holds the agent to its phases. Each plan needs a thesis on why it
   works, with the most that it can bring worked out from real figures, and a fresh reader who tries to bring the whole plan down. One that falls is

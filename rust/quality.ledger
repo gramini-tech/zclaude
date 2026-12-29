@@ -296,12 +296,11 @@ src/deck/run.rs worker: cyclomatic = 16.0
 src/deck/run.rs worker: halstead.effort = 56381.3
 src/deck/view.rs VIOLATION logic + calls  in View::take
 src/deck/view.rs View: nom = 31.0
-src/deck/view.rs View: wmc = 94.0
+src/deck/view.rs View: wmc = 91.0
 src/deck/view.rs View::lines: abc = 42.4
 src/deck/view.rs View::lines: cyclomatic = 17.0
 src/deck/view.rs View::lines: halstead.effort = 85703.3
-src/deck/view.rs View::other: cyclomatic = 17.0
-src/deck/view.rs View::other: halstead.effort = 68870.9
+src/deck/view.rs View::other: halstead.effort = 52358.9
 src/deck/view.rs ran: abc = 48.1
 src/deck/view.rs ran: cyclomatic = 20.0
 src/deck/view.rs ran: halstead.effort = 117833.7
@@ -927,8 +926,8 @@ src/native/tools/look.rs search: halstead.effort = 88499.1
 src/native/tools/look.rs search: nargs = 6.0
 src/native/tools/look.rs search: nexits = 9.0
 src/native/tools/look.rs with_lines_around: halstead.effort = 53084.4
-src/native/tools/shell.rs Jobs::start: halstead.effort = 53213.0
-src/native/tools/shell.rs SRP_MODULE lines = 445.0
+src/native/tools/shell.rs Jobs::start: halstead.effort = 51183.1
+src/native/tools/shell.rs SRP_MODULE lines = 431.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tools/web.rs fetch: nexits = 7.0
@@ -1024,7 +1023,6 @@ src/phone/mod.rs answer: cognitive = 16.0
 src/phone/mod.rs answer: cyclomatic = 27.0
 src/phone/mod.rs answer: halstead.effort = 158004.1
 src/phone/notices.rs VIOLATION logic + calls  in read
-src/phone/notices.rs read_row: halstead.effort = 75770.3
 src/phone/push.rs send: abc = 44.7
 src/phone/push.rs send: halstead.effort = 62817.5
 src/phone/push.rs send: nexits = 6.0
@@ -1534,8 +1532,8 @@ src/session/log.rs Writer::attach: nexits = 8.0
 src/session/log.rs ends: nexits = 7.0
 src/session/reading.rs Glance: nom = 23.0
 src/session/reading.rs Glance::take: abc = 50.8
-src/session/reading.rs Glance::take: cyclomatic = 24.0
-src/session/reading.rs Glance::take: halstead.effort = 117735.0
+src/session/reading.rs Glance::take: cyclomatic = 21.0
+src/session/reading.rs Glance::take: halstead.effort = 111837.0
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Delta: layer import rule

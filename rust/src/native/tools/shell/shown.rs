@@ -10,12 +10,18 @@ pub const WHOLE: u64 = (HEAD + TAIL) as u64;
 
 /// The start and the end of a pile, whole lines, with how much is left out between them.
 pub(super) fn excerpt(piles: &Piles, pile: &PileId, len: u64) -> String {
+    stretch(piles, pile, 0..len)
+}
+
+/// The same of a part of a pile, in bytes.
+pub(super) fn stretch(piles: &Piles, pile: &PileId, part: std::ops::Range<u64>) -> String {
+    let len = part.end.saturating_sub(part.start);
     let text = |from: u64, max: usize| {
-        let bytes = piles.read(pile, from, max).unwrap_or_default();
+        let bytes = piles.read(pile, part.start + from, max).unwrap_or_default();
         crate::model::logger::redact_shown(&clean(&String::from_utf8_lossy(&bytes)))
     };
     if len <= WHOLE {
-        return text(0, HEAD + TAIL);
+        return text(0, usize::try_from(len).unwrap_or(HEAD + TAIL));
     }
     let head = text(0, HEAD);
     let tail = text(len - TAIL as u64, TAIL);

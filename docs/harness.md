@@ -83,7 +83,8 @@ format number.
 | `answered` | `ask`, `by`, `value`, `assumed?`                                                                                            | `assumed`: the harness went on with its recommendation. A later `answered` for the same ask replaces it                                                                                                                                                 |
 | `listed`   | `item`, `change`, `by?`, `heard?`                                                                                           | the list changed, see [tasks.md](tasks.md). `by` is whoever said it where it was not this session, `heard` the number of the event in the log of the child whose change it is                                                                           |
 | `noted`    | `id`, `text`, `when?`                                                                                                       | something to remember                                                                                                                                                                                                                                   |
-| `later`    | `id`, `due_ms`, `prompt`, `check?`, `every_ms?`                                                                             | a wake to come; with `check`, that command runs every `every_ms` and the model wakes only when it exits 0                                                                                                                                               |
+| `later`    | `id`, `due_ms`, `prompt`, `check?`, `every_ms?`, `again?`                                                                   | a wake to come; with `check`, that command runs every `every_ms` and the model wakes only when it exits 0. `again` has `every` (a time or a crontab line) and `until_ms`: it comes again and again                                                      |
+| `rang`     | `text`                                                                                                                      | a line for the person's phone, by `ask` with `tell`. Nobody waits for an answer                                                                                                                                                                         |
 | `woke`     | `later`, `late_ms`, `result`                                                                                                | `nothing`, `progress`, `done`, `blocked`, `needs_you` or `dropped` (called off)                                                                                                                                                                         |
 | `rewound`  | `to`, `touched?`, `left?`                                                                                                   | go on from just before event `to`; `touched` were put back, `left` names what was not, with the reason                                                                                                                                                  |
 | `told`     | `key`, `value`, `text`, `quoted?`                                                                                           | a fact the model was told. `quoted` is somebody else's text and is data only. A fired rule's `key` starts with `rule.`                                                                                                                                  |
@@ -93,6 +94,8 @@ format number.
 
 A wake that is due is `said` by the harness with the wake's `id`, and `woke` says what came of it when that turn ends.
 What was missed while the machine slept comes at once, in one turn. A stop calls the wakes of a session off.
+A wake with a rhythm sets the one after it (`w1`, then `w1.2`) before it is said, so a crash between the two loses none.
+It ends when it is dropped, when the session is stopped, or after 30 days. A crontab line is read in the machine's local time.
 A turn that no account had room for sets a wake by itself, whose `id` starts with `room`; its `ended` holds the time in
 `again_ms`.
 
@@ -187,6 +190,18 @@ The first reply of a turn that does nothing but search, with `look` or a command
 
 In a turn that a wake began and that only looked, `later` without a `check` is refused once for each request: a
 command can look at the same interval and costs nothing. Set again, the wake is taken as it is.
+
+### What the model hears without asking
+
+| It wants to know | It writes | What it costs until then |
+| --- | --- | --- |
+| when a command ends | `shell` with `background` | nothing |
+| each line that a command prints | `shell` with `lines`: a log, `tail -f`, a build that is watched | nothing between two lines; lines that come close together are told at once |
+| when something is so | `later` with `check` | one process at each interval |
+| the time | `later` with `seconds`, or with `every` for each time | nothing |
+
+`/loop 5m <what to do>` is a wake with a rhythm; without a time the model sets the next wake itself. A prompt may call up to six
+skills, one after the other (`/one /two what to do`), and so may the prompt of a wake.
 
 ### Plan mode
 

@@ -1,8 +1,9 @@
 //! The commands that run in the background, how each ends, and what it finds first on its `PATH`.
 
 use std::ffi::OsString;
+use std::ops::Range;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,9 @@ use crate::session::pile::Piles;
 const PILE_MAX: u64 = 2 * 1024 * 1024 * 1024;
 /// How often its size is looked at.
 const LOOK: Duration = Duration::from_millis(500);
+
+/// A line that is longer is told in parts.
+const LINE_MAX: usize = 64 * 1024;
 
 /// A command that took this long is said to have.
 const LONG: Duration = Duration::from_secs(10);
@@ -40,6 +44,8 @@ pub struct Job {
     pub(super) is_fenced: bool,
     /// Whether the model has been told how it ended.
     pub(super) told: AtomicBool,
+    /// Where the model hears of each line as it comes: how much of the output it has heard of.
+    pub(super) heard: Option<AtomicU64>,
     /// Closing it ends the command and everything it started.
     hold: Mutex<Option<ChildStdin>>,
     /// Its end, and how long it ran.
@@ -51,7 +57,7 @@ impl Job {
     pub(super) fn new(
         pile: PileId,
         command: &str,
-        is_fenced: bool,
+        (is_fenced, is_followed): (bool, bool),
         hold: Option<ChildStdin>,
     ) -> Self {
         Self {
@@ -60,6 +66,7 @@ impl Job {
             began: Instant::now(),
             is_fenced,
             told: AtomicBool::new(false),
+            heard: is_followed.then(AtomicU64::default),
             hold: Mutex::new(hold),
             end: watch::Sender::new(None),
         }
@@ -74,6 +81,30 @@ impl Job {
     pub(super) fn long(&self) -> Option<String> {
         let (_, took) = (*self.end.borrow()).clone()?;
         (took >= LONG).then(|| format!("It took {} s.", took.as_secs()))
+    }
+
+    /// The part of its output that the model is to hear of now, up to the last whole line while it
+    /// runs: from here on it has.
+    pub(super) fn unheard(&self, piles: &Piles) -> Option<Range<u64>> {
+        let heard = self.heard.as_ref()?;
+        let (from, len) = (heard.load(Ordering::SeqCst), piles.len(&self.pile).ok()?);
+        let to = if self.end().is_some() {
+            len
+        } else {
+            let from = from.max(len.saturating_sub(LINE_MAX as u64));
+            let last = piles.read(&self.pile, from, LINE_MAX).ok()?;
+            from + last.iter().rposition(|b| *b == b'\n')? as u64 + 1
+        };
+        heard.store(to, Ordering::SeqCst);
+        (from < to).then_some(from..to)
+    }
+
+    fn has_unheard(&self, piles: &Piles) -> bool {
+        let heard = self
+            .heard
+            .as_ref()
+            .map(|heard| heard.load(Ordering::SeqCst));
+        heard.is_some_and(|heard| piles.len(&self.pile).is_ok_and(|len| len > heard))
     }
 
     pub fn stop(&self) {
@@ -123,7 +154,7 @@ pub(super) struct Heard {
 impl Heard {
     /// Hear a command out through its keeper, and tell of its end.
     pub(super) async fn out(self, mut keeper: Child) {
-        let end = end_of(&mut keeper, &self.job, &self.piles).await;
+        let end = self.end_of(&mut keeper).await;
         if let Some(job) = self.job.upgrade() {
             job.end.send_replace(Some((end, job.began.elapsed())));
         }
@@ -133,30 +164,40 @@ impl Heard {
         // The keeper stays while something the command left behind runs.
         let _ = keeper.wait().await;
     }
-}
 
-/// The end of `job`, by the word of its keeper; one that prints too much is ended.
-async fn end_of(keeper: &mut Child, job: &Weak<Job>, piles: &Piles) -> End {
-    let unknown = || End::Lost("How it ended is not known.".to_owned());
-    let Some(said) = keeper.stderr.take() else {
-        return unknown();
-    };
-    let mut lines = BufReader::new(said).lines();
-    let mut look = tokio::time::interval(LOOK);
-    loop {
-        tokio::select! {
-            line = lines.next_line() => match line {
-                Ok(Some(line)) => if let Some(end) = said_end(&line) { return end },
-                Ok(None) | Err(_) => return unknown(),
-            },
-            _ = look.tick() => {
-                let Some(job) = job.upgrade() else { continue };
-                if piles.len(&job.pile).is_ok_and(|len| len > PILE_MAX) {
-                    job.stop();
-                    return End::Lost("It was ended: over 2 GB of output.".to_owned());
-                }
+    /// Its end, by the word of its keeper; one that prints too much is ended.
+    async fn end_of(&self, keeper: &mut Child) -> End {
+        let unknown = || End::Lost("How it ended is not known.".to_owned());
+        let Some(said) = keeper.stderr.take() else {
+            return unknown();
+        };
+        let mut lines = BufReader::new(said).lines();
+        let mut look = tokio::time::interval(LOOK);
+        let looked = || self.looked();
+        loop {
+            tokio::select! {
+                line = lines.next_line() => match line {
+                    Ok(Some(line)) => if let Some(end) = said_end(&line) { return end },
+                    Ok(None) | Err(_) => return unknown(),
+                },
+                _ = look.tick() => if let Some(end) = looked() { return end },
             }
         }
+    }
+
+    /// Look at how much it has printed: tell who follows it, and end one that prints too much.
+    fn looked(&self) -> Option<End> {
+        let job = self.job.upgrade()?;
+        if job.has_unheard(&self.piles)
+            && let Some(told) = self.ended.get()
+        {
+            told();
+        }
+        let is_full = self.piles.len(&job.pile).is_ok_and(|len| len > PILE_MAX);
+        is_full.then(|| {
+            job.stop();
+            End::Lost("It was ended: over 2 GB of output.".to_owned())
+        })
     }
 }
 
@@ -193,7 +234,7 @@ mod tests {
 
     #[test]
     fn what_took_long_says_so_and_what_did_not_says_nothing() {
-        let job = Job::new("1".into(), "make", true, None);
+        let job = Job::new("1".into(), "make", (true, false), None);
         let after = |took: Duration| {
             job.end.send_replace(Some((End::Exit(0), took)));
             job.long()

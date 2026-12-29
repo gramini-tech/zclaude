@@ -10,6 +10,7 @@ use super::cancel::Cancel;
 use super::facts;
 use super::tools::Cx;
 use super::tools::shell::{Came, quietly};
+use crate::model::rhythm::Rhythm;
 use crate::session::block::Block;
 use crate::session::event::{Author, Body, Later, TurnEnd, WakeResult};
 use crate::session::ids::ItemId;
@@ -93,35 +94,39 @@ impl Wakes {
                 continue;
             };
             // It may have been called off while its check ran.
-            if !self.cx.journal.laters().contains(&later) {
+            let laters = self.cx.journal.laters();
+            if !laters.contains(&later) {
                 continue;
+            }
+            // Before this one is said: what breaks off between the two leaves the next one set.
+            let next = following(&later).filter(|next| laters.iter().all(|l| l.id != next.id));
+            if let Some(next) = next {
+                self.cx.journal.append(Body::Later(next))?;
             }
             self.cx.journal.append(Body::Said {
                 id: later.id.clone(),
                 by: Author::Harness,
-                content: vec![Block::text(words)],
+                content: words.into_iter().map(Block::text).collect(),
             })?;
             said = true;
         }
         Ok(said)
     }
 
-    /// What is said for a wake; `None` when its check wants more time.
-    async fn words(&mut self, later: &Later) -> Option<String> {
-        let (id, prompt) = (&later.id, &later.prompt);
+    /// What is said for a wake, its prompt from the second line on, and what its check printed;
+    /// `None` when the check wants more time.
+    async fn words(&mut self, later: &Later) -> Option<Vec<String>> {
+        let (id, prompt) = (&later.id, later.prompt.clone());
         if is_for_room(later) {
-            return Some(prompt.clone());
+            return Some(vec![prompt]);
         }
+        let again = coming_again(later);
         let Some(check) = &later.check else {
-            let late = now_ms().saturating_sub(later.due_ms);
-            let late = if late < LATE_MS {
-                String::new()
-            } else {
-                format!(", {} late", span(late))
-            };
-            return Some(format!(
-                "The wake {id} that you set has come{late}: {prompt}"
-            ));
+            let come = format!(
+                "The wake {id} that you set has come{}{again}:\n",
+                late(later)
+            );
+            return Some(vec![come + &prompt]);
         };
         let (is_ok, output) = self.check(check).await;
         let output = match output.trim() {
@@ -129,18 +134,22 @@ impl Wakes {
             text => format!("It printed:\n{text}"),
         };
         if is_ok {
-            return Some(format!(
-                "The check of the wake {id} that you set has succeeded: {prompt}\n\n{output}"
-            ));
+            let come = format!("The check of the wake {id} that you set has succeeded{again}:\n");
+            return Some(vec![come + &prompt, output]);
         }
-        if now_ms() >= later.due_ms + CHECKS_MS {
-            return Some(format!(
-                "The check of the wake {id} that you set (`{check}`) has not succeeded in a day and is not run any more. It was for this: {prompt}\n\n{output}"
-            ));
+        let ends_ms = later.again.as_ref().map(|again| again.until_ms);
+        let ends_ms = ends_ms.unwrap_or(later.due_ms + CHECKS_MS);
+        if now_ms() < ends_ms {
+            let every = || Some(now_ms() + later.every_ms?);
+            let next = next_ms(later).or_else(every);
+            self.again.insert(id.clone(), next.unwrap_or(ends_ms));
+            return None;
         }
-        let every = later.every_ms.unwrap_or(CHECKS_MS);
-        self.again.insert(id.clone(), now_ms() + every);
-        None
+        let long = span(ends_ms.saturating_sub(later.due_ms));
+        let over = format!(
+            "The check of the wake {id} that you set (`{check}`) has not succeeded in {long} and is not run any more. It was for this:\n"
+        );
+        Some(vec![over + &prompt, output])
     }
 
     /// Whether a check succeeds now. Whatever is said meanwhile goes first, and stops it.
@@ -158,6 +167,54 @@ impl Wakes {
             () = spoken_to => (false, String::new()),
         }
     }
+}
+
+/// By how much a wake is late, where that is worth a word.
+fn late(later: &Later) -> String {
+    let late = now_ms().saturating_sub(later.due_ms);
+    if late < LATE_MS {
+        String::new()
+    } else {
+        format!(", {} late", span(late))
+    }
+}
+
+/// When a wake that comes again is due after now.
+fn next_ms(later: &Later) -> Option<u64> {
+    let rhythm = Rhythm::of(&later.again.as_ref()?.every).ok()?;
+    rhythm.next_ms(now_ms())
+}
+
+/// The wake that comes after this one, under a name that follows from its own.
+fn following(later: &Later) -> Option<Later> {
+    let until_ms = later.again.as_ref()?.until_ms;
+    let due_ms = next_ms(later).filter(|due| *due <= until_ms)?;
+    let series = later.series();
+    let count = later.id.as_str().strip_prefix(series)?;
+    let count: usize = count.trim_start_matches('.').parse().unwrap_or(1);
+    Some(Later {
+        id: ItemId(format!("{series}.{}", count + 1)),
+        due_ms,
+        ..later.clone()
+    })
+}
+
+/// Whether it comes again, as it is said.
+fn coming_again(later: &Later) -> String {
+    let Some(again) = &later.again else {
+        return String::new();
+    };
+    let next = following(later).map_or_else(
+        || "for the last time; set it again if the user still wants it".to_owned(),
+        |next| {
+            let at = crate::model::time::local_clock(next.due_ms, now_ms());
+            format!(
+                "again at {at}; `drop` {} once nothing is left to do",
+                later.series()
+            )
+        },
+    );
+    format!(" (every {}, {next})", again.every)
 }
 
 /// A turn has ended: what came of the wakes in it. `did`: whether it called anything.
@@ -220,6 +277,7 @@ pub async fn for_room(journal: &Arc<Journal>, how: &mut TurnEnd) -> Result<(), L
             .to_owned(),
         check: None,
         every_ms: None,
+        again: None,
     }))?;
     Ok(())
 }

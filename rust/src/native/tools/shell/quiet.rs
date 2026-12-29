@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use super::Started;
 use super::{Cx, End, Job, STOP_WAIT, excerpt};
 
 /// What came of a command that the harness ran for itself.
@@ -34,7 +35,7 @@ impl Came {
 /// printed. The model hears nothing of it, and nothing is kept of one that failed. It ends when nobody waits for it
 /// any more.
 pub async fn quietly(run: &str, limit: Duration, cx: &Cx) -> (Came, String) {
-    let job = match cx.jobs.start(run, None, true, false, cx).await {
+    let job = match cx.jobs.start(run, Started::quiet(), cx).await {
         Ok(job) => job,
         Err(error) => return (Came::Failed, error.to_string()),
     };

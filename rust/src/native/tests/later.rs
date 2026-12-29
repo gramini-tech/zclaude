@@ -43,6 +43,7 @@ fn overdue(id: &str, minutes: u64) -> Body {
         prompt: format!("look at {id}"),
         check: None,
         every_ms: None,
+        again: None,
     })
 }
 
@@ -60,8 +61,8 @@ async fn a_wake_comes_once_with_its_words_and_each_ends_in_a_result() {
     assert_eq!(rig.requests().len(), 2, "the promise is kept by the wake");
     woken(&rig, 2).await;
     let words = rig.last_words();
-    assert!(words.contains("The wake w1 that you set has come: look at the build"));
-    assert!(words.contains("The wake w2 that you set has come: once more"));
+    assert!(words.contains("The wake w1 that you set has come:\\nlook at the build"));
+    assert!(words.contains("The wake w2 that you set has come:\\nonce more"));
     assert_eq!(
         results(&rig),
         [
@@ -110,6 +111,7 @@ async fn a_check_asks_no_model_until_it_succeeds() {
             prompt: "deploy it".into(),
             check: Some(runs.into()),
             every_ms: Some(100),
+            again: None,
         }))
         .unwrap();
     rig.restart_after(vec![]);
@@ -127,7 +129,7 @@ async fn a_check_asks_no_model_until_it_succeeds() {
     std::fs::write(rig.work.join("ready"), "").unwrap();
     woken(&rig, 1).await;
     let words = rig.last_words();
-    assert!(words.contains("has succeeded: deploy it"), "{words}");
+    assert!(words.contains("has succeeded:\\ndeploy it"), "{words}");
     assert!(words.contains("it is there"));
     assert!(!words.contains("background"), "{words}");
     let piles = std::fs::read_dir(rig.home.sessions().join("s/piles")).unwrap();
@@ -146,7 +148,7 @@ async fn what_was_missed_comes_late_and_all_at_once() {
     assert_eq!(rig.requests().len(), 1, "one turn for both");
     let words = rig.last_words();
     assert!(
-        words.contains("w1 that you set has come, 10 min late: look at w1"),
+        words.contains("w1 that you set has come, 10 min late:\\nlook at w1"),
         "{words}"
     );
     assert!(words.contains("w2 that you set has come, 5 min late"));
@@ -279,6 +281,7 @@ async fn a_wake_called_off_while_its_check_runs_does_not_come() {
             prompt: "deploy it".into(),
             check: Some("touch begun; until test -e ready; do sleep 0.02; done; touch over".into()),
             every_ms: Some(100),
+            again: None,
         }))
         .unwrap();
     appears(&rig, "begun").await;
@@ -306,6 +309,7 @@ async fn a_wake_that_going_back_sets_again_comes() {
             prompt: "deploy it".into(),
             check: None,
             every_ms: None,
+            again: None,
         }))
         .unwrap();
     rig.say("never mind the wake").await;
@@ -338,10 +342,39 @@ async fn a_check_ends_with_its_session() {
             prompt: "deploy it".into(),
             check: Some("touch begun; sleep 50".into()),
             every_ms: None,
+            again: None,
         }))
         .unwrap();
     appears(&rig, "begun").await;
     let began = std::time::Instant::now();
     rig.restart_after(vec![]);
     assert!(began.elapsed() < Duration::from_secs(20), "its log is free");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_with_a_rhythm_comes_again_by_itself_until_it_is_dropped() {
+    let mut rig = Rig::new(vec![Says::Words("looked")]);
+    let set = json!({ "every": "10s", "prompt": "/look at the build" });
+    let until_ms = wake::now_ms() + 60_000;
+    let first = Later {
+        id: "w1".into(),
+        due_ms: wake::now_ms(),
+        prompt: set["prompt"].as_str().unwrap().to_owned(),
+        check: None,
+        every_ms: None,
+        again: Some(crate::session::event::Again {
+            every: "10s".to_owned(),
+            until_ms,
+        }),
+    };
+    rig.journal.append(Body::Later(first)).unwrap();
+    rig.restart_after(vec![]);
+    woken(&rig, 1).await;
+    let words = rig.last_words();
+    assert!(words.contains("has come (every 10s, again at "), "{words}");
+    assert!(words.contains("/look at the build"), "{words}");
+    let next = rig.journal.laters();
+    assert_eq!(next.len(), 1);
+    assert_eq!((next[0].id.as_str(), next[0].series()), ("w1.2", "w1"));
+    assert!(next[0].due_ms > wake::now_ms() && next[0].due_ms <= until_ms);
 }

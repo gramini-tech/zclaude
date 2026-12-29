@@ -138,16 +138,26 @@ worst first, each with path:line, what goes wrong and with which input. Change n
 ";
 
 const LOOP: &str = "---
-description: Do a piece of work again and again: /loop 5m <what>, or without a time at your own pace.
+description: Do a piece of work again and again: /loop 5m <what>, /loop <what> every morning at 9, or without a time at your own pace.
 ---
 # Loop
 
-The words after the command are a time such as `30s`, `5m` or `2h`, if they begin with one, and what
-to do. Do it once now. Then set the next wake with `later`, with the time that was given; without
-one, choose it by how soon there can be something new, and by any limit the user has set. Its
-`prompt` is what to do, word for word, with \"then set the next wake\" and what the next round
-has to know. Where a command can tell whether there is anything to do, give it as `check`. End the
-turn. When nothing is left to do, say so and set no wake.
+The words after the command say what to do and, if they name one, how often: a time such as `30s`,
+`5m` or `2h` at their beginning, `every 20 minutes` at their end, or times of day and week.
+
+With a rhythm: set it with `later`, as `every`. Its `prompt` is what to do, word for word, with a
+/command that it names in front. Then do it once now.
+
+Without one: do it once now, then set the next wake with `later` and `seconds`, by how soon there
+can be something new and by any limit the user has set. Its `prompt` is what to do, word for word,
+with \"then set the next wake\" and what the next round has to know.
+
+Without any words: do what `.claude/loop.md` of the project says, else `loop.md` in the user's
+Claude Code folder. Is there neither, go on with what is open: the list, checks that fail, and
+review comments on the branch's pull request. Begin nothing new and push nothing by yourself.
+
+Where a command can tell whether there is anything to do, give it as `check`. End the turn after each
+round. When nothing is left to do, say so, drop the wake or set none.
 ";
 
 #[derive(Debug, PartialEq, Eq)]

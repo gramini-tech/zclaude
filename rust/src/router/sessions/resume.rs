@@ -11,8 +11,9 @@ use crate::session::reading::{Glance, live};
 
 /// How often it is looked whether a worker of an earlier daemon is still there.
 const LOOK_AFTER: Duration = Duration::from_secs(5);
-/// After a restart, sessions that were at work this long ago still go on.
-const GOES_ON: Duration = Duration::from_hours(7 * 24);
+/// After a restart, sessions that were at work this long ago still go on: a wake that comes once a
+/// week has then come at least once.
+const GOES_ON: Duration = Duration::from_hours(9 * 24);
 
 /// When something was last written in the session's folder `dir`, if that is not long ago.
 pub(super) fn changed(dir: &Path) -> Option<SystemTime> {

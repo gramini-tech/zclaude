@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::SetOnce;
 
+pub use self::news::News;
 pub use self::quiet::{Came, quietly};
 pub use self::shown::WHOLE;
 use self::shown::excerpt;
@@ -32,6 +33,7 @@ use crate::session::pile::Piles;
 
 const SECONDS_DEFAULT: u64 = 120;
 mod grep;
+mod news;
 mod quiet;
 mod running;
 mod shown;
@@ -48,6 +50,8 @@ struct Input {
     seconds: Option<f64>,
     #[serde(default)]
     background: bool,
+    #[serde(default)]
+    lines: bool,
     job: Option<Value>,
     wait: Option<Value>,
     #[serde(default)]
@@ -61,7 +65,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. `from` gives it a kept output (#12). A command that still runs after `seconds` (120 unless given) goes on in the background, as does one started with `background`: you are told when it ends, so do not poll. `job`, its number, with `wait` waits up to that many seconds for it, with `stop` ends it. All end with this session; what is to stay up needs `setsid` or a service, and a file for its output. To write outside the folders you were told of, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails the command. `from` gives it a kept output (#12). A command that still runs after `seconds` (120 unless given) goes on in the background, as does one started with `background`: you are told when it ends, so do not poll. With `lines` it does so too, and each line that it prints reaches you as it comes: for a watch on a log, a build or a pull request, whose command prints only what you would act on. `job`, its number, with `wait` waits up to that many seconds for it, with `stop` ends it. All end with this session; what is to stay up needs `setsid` or a service, and a file for its output. To write outside the folders you were told of, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless you name them."
     }
 
     fn input(&self) -> Value {
@@ -72,6 +76,7 @@ impl Tool for Shell {
                 "from": { "type": "string" },
                 "seconds": { "type": "number" },
                 "background": { "type": "boolean" },
+                "lines": { "type": "boolean" },
                 "job": { "type": "string" },
                 "wait": { "type": "number" },
                 "stop": { "type": "boolean" },
@@ -122,7 +127,7 @@ fn stood(input: &Value, cx: &Cx) -> Option<Done> {
             .get(key)
             .is_some_and(|v| !v.is_null() && *v != json!(false))
     };
-    let apart = ["job", "from", "background", "outside"];
+    let apart = ["job", "from", "background", "lines", "outside"];
     if apart.into_iter().any(given) {
         return None;
     }
@@ -159,17 +164,24 @@ async fn started(run: &str, input: &Input, cx: &Cx) -> Result<Done, String> {
     });
     let from = kept.transpose()?;
     // What a command in the background changes is not known: other work goes on beside it.
-    let before = if input.background || only_reads(run) {
+    let is_apart = input.background || input.lines;
+    let before = if is_apart || only_reads(run) {
         None
     } else {
         cx.blocking(|cx| cx.undo.state(&cx.cwd, &cx.piles)).await
     };
     let start = crate::model::time::system();
-    let job = cx.jobs.start(run, from, input.outside.is_none(), true, cx);
+    let how = Started {
+        from,
+        is_fenced: input.outside.is_none(),
+        in_turn: true,
+        is_followed: input.lines,
+    };
+    let job = cx.jobs.start(run, how, cx);
     let job = job
         .await
         .map_err(|error| format!("The command did not start: {error}"))?;
-    if input.background {
+    if is_apart {
         return Ok(goes_on(&job.pile));
     }
     let seconds = input.seconds.map_or(SECONDS_DEFAULT, whole_seconds);
@@ -335,14 +347,25 @@ pub struct Jobs {
     door: OnceLock<(PathBuf, String)>,
 }
 
-/// A command that ended while nobody waited for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ended {
-    pub pile: PileId,
-    /// How, in a sentence.
-    pub how: String,
-    /// The start and end of its output.
-    pub output: String,
+/// How a command is started.
+struct Started {
+    /// The file that is its input.
+    from: Option<PathBuf>,
+    is_fenced: bool,
+    in_turn: bool,
+    is_followed: bool,
+}
+
+impl Started {
+    /// For the harness itself: nobody follows it, and it takes no turn from anybody.
+    const fn quiet() -> Self {
+        Self {
+            from: None,
+            is_fenced: true,
+            in_turn: false,
+            is_followed: false,
+        }
+    }
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -371,42 +394,6 @@ impl Jobs {
         let _ = self.ended.set(Box::new(ended));
     }
 
-    /// The commands whose end the model has not heard of; it has from here on.
-    pub fn news(&self, piles: &Piles) -> Vec<Ended> {
-        let jobs: Vec<Arc<Job>> = locked(&self.all).values().cloned().collect();
-        let mut news = Vec::new();
-        for job in jobs {
-            let Some(end) = job.end() else { continue };
-            if job.told.swap(true, Ordering::SeqCst) {
-                continue;
-            }
-            let how = match end {
-                End::Exit(code) => format!("exit code {code}"),
-                End::Lost(why) => why.trim_end_matches('.').to_owned(),
-            };
-            let long = job.long().map(|long| format!(" {long}"));
-            let command: String = job
-                .command
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .chars()
-                .take(120)
-                .collect();
-            let len = piles.len(&job.pile).unwrap_or(0);
-            news.push(Ended {
-                how: format!(
-                    "The background command #{} (`{command}`) has ended: {how}.{}",
-                    job.pile,
-                    long.unwrap_or_default()
-                ),
-                output: excerpt(piles, &job.pile, len),
-                pile: job.pile.clone(),
-            });
-        }
-        news
-    }
-
     #[must_use]
     pub fn get(&self, pile: &PileId) -> Option<Arc<Job>> {
         locked(&self.all).get(pile).cloned()
@@ -426,25 +413,18 @@ impl Jobs {
         locked(&self.all).values().any(|j| j.end().is_none())
     }
 
-    async fn start(
-        &self,
-        run: &str,
-        from: Option<PathBuf>,
-        is_fenced: bool,
-        in_turn: bool,
-        cx: &Cx,
-    ) -> std::io::Result<Arc<Job>> {
+    async fn start(&self, run: &str, how: Started, cx: &Cx) -> std::io::Result<Arc<Job>> {
         let mut whole = vec![shell_env::bash().to_owned()];
         whole.extend(["-o", "pipefail", "-c", &grep::ahead(run)].map(OsString::from));
         let laws = cx.gate.laws();
         laws.fence.ready().await;
-        let is_fenced = is_fenced && laws.fence.holds();
+        let is_fenced = how.is_fenced && laws.fence.holds();
         if is_fenced {
             whole = laws.fence.around(whole);
         }
-        let alone = (in_turn && heavy::is(&laws.places.root, run))
+        let alone = (how.in_turn && heavy::is(&laws.places.root, run))
             .then(|| laws.places.home.join(heavy::FILE));
-        let mut command = self.command(whole, from, alone);
+        let mut command = self.command(whole, how.from, alone);
         // From here to the end nothing is waited for, so no output is left without its command.
         let (pile, output) = cx.piles.grow()?;
         command
@@ -458,7 +438,12 @@ impl Jobs {
         }
         let mut child = tokio::process::Command::from(command).spawn()?;
         let hold = child.stdin.take();
-        let job = Arc::new(Job::new(pile.clone(), run, is_fenced, hold));
+        let job = Arc::new(Job::new(
+            pile.clone(),
+            run,
+            (is_fenced, how.is_followed),
+            hold,
+        ));
         let heard = running::Heard {
             job: Arc::downgrade(&job),
             piles: cx.piles.clone(),
@@ -624,6 +609,33 @@ mod tests {
         let (how, _) = shell(&cx, &json!({"job": job, "stop": true}));
         assert!(matches!(how, RunEnd::Failed { .. }), "{how:?}");
         assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn who_follows_a_command_hears_each_line_once_and_then_its_end() {
+        let (_dir, cx) = cx();
+        let run = "echo one; until [ -e go ]; do sleep 0.05; done; echo two; printf rest";
+        held(Shell.run(&json!({"run": run, "lines": true}), &cx));
+        let heard = |wanted: &str| {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(news) = cx.jobs.news(&cx.piles).pop() {
+                    assert!(news.how.contains(wanted), "{news:?}");
+                    return news.output;
+                }
+                assert!(Instant::now() < until, "nothing was heard");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        assert_eq!(heard("has printed").trim_end(), "one");
+        assert_eq!(cx.jobs.news(&cx.piles).len(), 0, "each line once");
+        std::fs::write(cx.cwd.join("go"), "").unwrap();
+        let mut rest = heard("has ");
+        while cx.jobs.is_busy() || !rest.contains("rest") {
+            rest.push_str(&heard("has "));
+        }
+        assert_eq!(rest.trim_end(), "two\nrest");
+        assert_eq!(cx.jobs.news(&cx.piles).len(), 0);
     }
 
     #[test]

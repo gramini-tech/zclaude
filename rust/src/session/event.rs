@@ -112,6 +112,10 @@ pub enum Body {
         late_ms: u64,
         result: WakeResult,
     },
+    /// The session wants the person to know this wherever they are. Nothing waits for them.
+    Rang {
+        text: String,
+    },
     /// The conversation goes on from just before event `to`; what came after it stays readable.
     Rewound {
         to: u64,
@@ -378,6 +382,27 @@ pub struct Later {
     /// How often the check is run, from `due_ms` on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub every_ms: Option<u64>,
+    /// It is one of several that come one after the other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<Again>,
+}
+
+/// How a wake comes again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Again {
+    /// A time (`5m`) or a crontab line, as it was asked for.
+    pub every: String,
+    /// No more of them after this.
+    pub until_ms: u64,
+}
+
+impl Later {
+    /// The name that all of those have in common that come one after the other: `w3` of `w3.2`.
+    #[must_use]
+    pub fn series(&self) -> &str {
+        let id = self.id.as_str();
+        id.split_once('.').map_or(id, |(series, _)| series)
+    }
 }
 
 /// What came of a wake.
@@ -578,6 +603,7 @@ mod tests {
                 prompt: "p".into(),
                 check: None,
                 every_ms: None,
+                again: None,
             }),
             Body::Rewound {
                 to: 2,

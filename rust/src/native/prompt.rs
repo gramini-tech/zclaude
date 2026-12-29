@@ -6,12 +6,16 @@ use serde_json::{Value, json};
 use super::boot::instructions::imports;
 use super::boot::skills::Skill;
 use super::facts::tell;
-use super::opinion::playbook;
 use super::tools::look::looked;
 use super::tools::{Cx, more, resolve};
 use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
+
+mod called;
+
+pub use self::called::begun;
+use self::called::called_up;
 
 /// A file that is pointed at is given whole up to this size, else its first part.
 const FILE_MAX: usize = 16 * 1024;
@@ -31,11 +35,11 @@ pub async fn attached_to_all(all: &[(ItemId, Vec<Block>)], skills: &[Skill], cx:
     given
 }
 
-/// A skill's text as it begins: its first phase, or all of one that has none.
-pub async fn begun(skill: &Skill, arguments: &str, cx: &Cx) -> Result<String, String> {
-    let whole = || skill.text(arguments).map_err(|error| error.to_string());
-    let opened = playbook::open(skill, Some(arguments), cx).await;
-    opened.unwrap_or_else(whole)
+/// The request in what was said: a wake opens with a line about itself.
+fn asked_in<'a>(item: &ItemId, text: &'a str, cx: &Cx) -> &'a str {
+    let is_wake = cx.journal.woken().contains_key(item);
+    let after = text.split_once('\n').filter(|_| is_wake);
+    after.map_or(text, |(_, prompt)| prompt)
 }
 
 /// What `said` brings along.
@@ -43,11 +47,8 @@ async fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> V
     let text = say_all(said);
     let key = key_of(item);
     let mut out = Vec::new();
-    let called = [
-        asked_for(&text, skills, cx).await,
-        prepared(&text, cx).await,
-    ];
-    let called = called.into_iter().flatten();
+    let called = called_up(asked_in(item, &text, cx), skills, cx).await;
+    let called = called.into_iter();
     out.extend(called.map(|told| tell(&key, json!(true), told, None)));
     for (name, words) in resources(&text, cx).await {
         let said = format!("The user points at {name}:");
@@ -62,34 +63,6 @@ async fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> V
     let files = files.await.into_iter();
     out.extend(files.map(|(text, quoted)| tell(&key, Value::Bool(true), text, quoted)));
     out
-}
-
-/// The name that a prompt begins with, after a slash, and what follows it.
-fn command(text: &str) -> Option<(&str, &str)> {
-    let line = text.trim_start().strip_prefix('/')?;
-    Some(line.split_once(char::is_whitespace).unwrap_or((line, "")))
-}
-
-/// The skill that a prompt names.
-async fn asked_for(text: &str, skills: &[Skill], cx: &Cx) -> Option<String> {
-    let (name, arguments) = command(text)?;
-    let skill = skills.iter().find(|s| s.name == name)?;
-    Some(match begun(skill, arguments, cx).await {
-        Ok(text) => format!("The user has asked for this skill; follow it.\n\n{text}"),
-        Err(why) => format!("The skill {name} cannot be used: {why}"),
-    })
-}
-
-/// What a server has ready for a prompt that calls it up.
-async fn prepared(text: &str, cx: &Cx) -> Option<String> {
-    let (name, rest) = command(text)?;
-    Some(match more::prompt(name, rest, cx).await? {
-        Ok(said) => format!(
-            "The user has called this up; do what it says.\n\n{}",
-            say_all(&said)
-        ),
-        Err(why) => format!("{name} cannot be used: {why}"),
-    })
 }
 
 /// What servers show of the things that a prompt names as `@server:uri`.
@@ -136,6 +109,7 @@ fn pointed_at(name: &str, cx: &Cx) -> Option<(String, Option<String>)> {
 mod tests {
     use super::super::tools::testkit::cx;
     use super::*;
+    use crate::session::event::{Author, Later};
 
     #[tokio::test]
     async fn a_skill_and_the_files_named_come_along_and_nothing_else_does() {
@@ -163,6 +137,30 @@ mod tests {
         assert_eq!(both.len(), 2);
         assert!(both[0].0.ends_with("Do this @a.txt well."), "{both:?}");
         assert!(both[1].1.contains("alpha"));
+        let wake = [Block::text("The wake w1 has come:\n/do that")];
+        let said_when_due = [
+            Body::Later(Later {
+                id: "w1".into(),
+                due_ms: 1,
+                prompt: "/do that".into(),
+                check: None,
+                every_ms: None,
+                again: None,
+            }),
+            Body::Said {
+                id: "w1".into(),
+                by: Author::Harness,
+                content: wake.to_vec(),
+            },
+        ];
+        for body in said_when_due {
+            cx.journal.append(body).unwrap();
+        }
+        let of_a_wake = attached(&"w1".into(), &wake, std::slice::from_ref(&skill), &cx).await;
+        assert_eq!(of_a_wake.len(), 1, "what it is for is called up too");
+        let twice = told("/do /do both").await;
+        assert_eq!(twice.len(), 2);
+        assert!(twice[0].0.ends_with("Do both well."), "{twice:?}");
         let big = told("see @big.txt").await;
         assert!(big[0].0.contains("its first part") && big[0].1.len() <= FILE_MAX);
         assert_eq!(

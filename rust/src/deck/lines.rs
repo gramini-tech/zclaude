@@ -4,10 +4,22 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::session::event::{Touched, WakeResult};
+use crate::session::event::{Body, Touched, WakeResult};
+
+/// An event that is told in one line.
+pub(super) fn plain(body: &Body) -> Option<String> {
+    Some(match body {
+        Body::Noted { text, .. } => format!("noted: {text}"),
+        Body::Rang { text } => format!("to your phone: {text}"),
+        Body::Later(later) => format!("will wake: {}", later.prompt),
+        Body::Woke { result, .. } => format!("woke: {}", woken(*result)?),
+        Body::Set { values } => set(values),
+        _ => return None,
+    })
+}
 
 /// `None` where a wake found nothing, which nobody needs to read.
-pub(super) const fn woken(result: WakeResult) -> Option<&'static str> {
+const fn woken(result: WakeResult) -> Option<&'static str> {
     match result {
         WakeResult::Nothing => None,
         WakeResult::Dropped => Some("called off"),
@@ -18,7 +30,7 @@ pub(super) const fn woken(result: WakeResult) -> Option<&'static str> {
     }
 }
 
-pub(super) fn set(values: &BTreeMap<String, Value>) -> String {
+fn set(values: &BTreeMap<String, Value>) -> String {
     let one = |(key, value): (&String, &Value)| {
         let value = value
             .as_str()

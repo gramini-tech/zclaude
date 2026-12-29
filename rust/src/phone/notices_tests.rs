@@ -116,3 +116,21 @@ fn a_machine_that_is_away_says_nothing_new_and_takes_nothing_back() {
         "so it is not told again when it is back"
     );
 }
+
+#[test]
+fn what_a_team_wants_you_to_know_rings_at_once_and_an_hour_later_no_more() {
+    let says = |age: i64| {
+        team(&json!({
+            "state": "working", "at_ms": NOW, "seq": 12,
+            "rang": { "text": "The import is through.", "at_ms": NOW - age, "seq": 11 },
+        }))
+    };
+    let now = read(&deck(true, false, &[says(0)]), NOW);
+    assert_eq!(now.due.len(), 1);
+    assert_eq!(now.due[0].title, "shop on lab says");
+    assert_eq!(now.due[0].key, "rang/11/s1");
+    assert_eq!(
+        read(&deck(true, false, &[says(2 * 3_600_000)]), NOW).due,
+        []
+    );
+}

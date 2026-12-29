@@ -226,7 +226,15 @@ fn at_work(glance: &Glance) -> Option<String> {
 fn wakes(glance: &Glance) -> Option<String> {
     let laters = glance.laters().values();
     let wakes: Vec<String> = laters
-        .map(|later| format!("- {}: {}", later.id, later.prompt))
+        .map(|later| match &later.again {
+            Some(again) => format!(
+                "- {}, every {}: {}",
+                later.series(),
+                again.every,
+                later.prompt
+            ),
+            None => format!("- {}: {}", later.id, later.prompt),
+        })
         .collect();
     under("Wakes that you have set", &wakes)
 }

@@ -152,6 +152,9 @@ pub struct Now {
     pub last: String,
     /// How full the model's window is, in percent, as far as the session has said.
     pub room: Option<u64>,
+    /// What it wanted the person to know last, wherever they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rang: Option<Rang>,
     /// When the next wake is due.
     pub wakes_ms: Option<u64>,
     /// How many of its children are at work.
@@ -160,6 +163,36 @@ pub struct Now {
     pub at_ms: u64,
     /// The last event read: where to go on.
     pub seq: u64,
+}
+
+/// A line for the person's phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Rang {
+    pub text: String,
+    pub at_ms: u64,
+    pub seq: u64,
+}
+
+impl Rang {
+    fn of(event: &Event) -> Option<Self> {
+        let Body::Rang { text } = &event.body else {
+            return None;
+        };
+        Some(Self {
+            text: text.clone(),
+            at_ms: event.at_ms,
+            seq: event.seq,
+        })
+    }
+}
+
+/// How full the window is once `body` has happened.
+fn room_after(room: Option<u64>, body: &Body) -> Option<u64> {
+    match body {
+        Body::Window { .. } | Body::Folded { .. } => None,
+        Body::Told { key, value, .. } if key == ROOM => value.as_u64(),
+        _ => room,
+    }
 }
 
 /// Reads [`Now`].
@@ -177,6 +210,7 @@ pub struct Glance {
     assumed: Vec<Assumed>,
     account: Account,
     room: Option<u64>,
+    rang: Option<Rang>,
     list: List,
     laters: BTreeMap<ItemId, Later>,
     /// The wakes that were said and whose turn has not ended, each with how late it came.
@@ -352,6 +386,8 @@ impl Reading for Glance {
         self.seq = event.seq;
         self.at_ms = event.at_ms;
         self.account.take(event);
+        self.room = room_after(self.room, &event.body);
+        self.rang = Rang::of(event).or_else(|| self.rang.take());
         if let Some(title) = title_in(&event.body) {
             self.title = title;
         }
@@ -373,12 +409,7 @@ impl Reading for Glance {
                 self.said_at = event.seq;
             }
             Body::Folding { off } => self.folding = !off,
-            Body::Window { .. } => {
-                self.room = None;
-                self.folding = false;
-            }
-            Body::Folded { .. } => self.room = None,
-            Body::Told { key, value, .. } if key == ROOM => self.room = value.as_u64(),
+            Body::Window { .. } => self.folding = false,
             Body::Replied { parts, .. } => {
                 self.running
                     .extend(calls(parts).map(|c| (c.id.clone(), c.name.clone())));
@@ -447,6 +478,7 @@ impl Reading for Glance {
             assumed: self.assumed.clone(),
             last: title_of(&self.account.text()),
             room: self.room,
+            rang: self.rang.clone(),
             wakes_ms: self.laters.values().map(|later| later.due_ms).min(),
             children: self.list.children().values().filter(|c| c.at_work).count(),
             at_ms: self.at_ms,

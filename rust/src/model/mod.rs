@@ -27,6 +27,7 @@ pub mod pool;
 pub mod proc;
 pub mod registry;
 pub mod renew_state;
+pub mod rhythm;
 pub mod roles;
 pub mod route_table;
 pub mod router_state;

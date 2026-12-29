@@ -909,6 +909,7 @@ Claude Code gives them. A few that change how you work:
 | `/fork [name]` | copies the conversation into a session of its own, to try something else |
 | `/context`, `/usage` | what fills the window; what the session and its children have used, and what for |
 | `/list [item]` | all that is to be done, by the session and its children, in order; or everything that happened to one item |
+| `/loop [5m] <what to do>` | does it again and again: at that interval, by a crontab line, or when it sees fit; it goes on after a restart |
 | `/agents`, `/tasks`, `/diff` | the children and how they stand; what runs in the background; every file changed |
 
 **MCP servers** are those that Claude Code has here, those of the project, and any that you add for Native alone. Claude Code is not needed for
@@ -1002,7 +1003,8 @@ It shows an address and a code. Open the address on the phone, type the code, an
 width; the phone stays signed in until it has not been seen for 90 days. On an iPhone or iPad add the page to the Home
 Screen first and type the code there. Under Settings, "Phones and notices", you turn on being told, also while the page
 is closed: when a question has waited for half a minute, when a team failed and, if you want, when one has finished and
-stood still for ten minutes. A tap opens that team, on whichever machine it is.
+stood still for ten minutes. A Native session can also send you a line of its own, where you asked it to say when something is
+so. A tap opens that team, on whichever machine it is.
 
 A browser takes notices only over `https`. `cdeck setup phone` has
 [Tailscale](https://tailscale.com/docs/reference/tailscale-cli/serve) pass the console on with a certificate, inside your

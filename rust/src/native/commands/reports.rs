@@ -13,6 +13,7 @@ use crate::native::gate::hooks::listed::listed;
 use crate::native::wake::{now_ms, span};
 use crate::native::{goal, house, team, turn};
 use crate::session::block::{Better, Block, Cell, Column, Ref, Unit};
+use crate::session::event::Later;
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::list::{Row, history};
 use crate::session::log;
@@ -309,6 +310,17 @@ fn life(at: &At, item: &str) -> Shown {
     Ok(blocks)
 }
 
+/// When a wake is due, and what it is for.
+fn to_come(later: &Later) -> (String, String) {
+    let left = later.due_ms.saturating_sub(now_ms());
+    let again = later.again.as_ref();
+    let again = again.map(|again| format!(", every {}", again.every));
+    (
+        format!("in {}{}", span(left), again.unwrap_or_default()),
+        first_sentence(&later.prompt, ABOUT),
+    )
+}
+
 pub fn tasks(at: &At, _: &str) -> Shown {
     let events = at.events()?;
     let glance = Glance::of(live(&events));
@@ -326,16 +338,9 @@ pub fn tasks(at: &At, _: &str) -> Shown {
         let columns = ["output", "command", "for"];
         blocks.push(table("Commands that run", &columns, rows.collect()));
     }
-    let laters = glance.laters();
-    if !laters.is_empty() {
-        let rows = laters.values().map(|later| {
-            let left = later.due_ms.saturating_sub(now_ms());
-            (
-                format!("in {}", span(left)),
-                first_sentence(&later.prompt, ABOUT),
-            )
-        });
-        blocks.push(pairs("Wakes to come", "", rows));
+    let wakes: Vec<_> = glance.laters().values().map(to_come).collect();
+    if !wakes.is_empty() {
+        blocks.push(pairs("Wakes to come", "", wakes));
     }
     let at_work = glance.children().values().filter(|one| one.at_work);
     let rows: Vec<_> = at_work

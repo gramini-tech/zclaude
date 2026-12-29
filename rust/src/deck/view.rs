@@ -498,13 +498,6 @@ impl View {
                 lines.extend(indent(render_all(blocks, look.indented(2)), 2));
                 lines
             }
-            Body::Noted { text, .. } => note(look, dot, &format!("noted: {text}"), DIM),
-            Body::Later(later) => note(look, dot, &format!("will wake: {}", later.prompt), DIM),
-            Body::Woke { result, .. } => match lines::woken(*result) {
-                Some(word) => note(look, dot, &format!("woke: {word}"), DIM),
-                None => Vec::new(),
-            },
-            Body::Set { values } => note(look, dot, &lines::set(values), DIM),
             Body::Rewound { to, touched, left } => {
                 self.held.clear();
                 self.calls.clear();
@@ -519,7 +512,10 @@ impl View {
             Body::Other(unknown) if unknown.contains_key("say") => {
                 render_all(&[Block::Other(unknown.clone())], look)
             }
-            _ => Vec::new(),
+            body => match lines::plain(body) {
+                Some(line) => note(look, dot, &line, DIM),
+                None => Vec::new(),
+            },
         }
     }
 }

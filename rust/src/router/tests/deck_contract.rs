@@ -466,6 +466,7 @@ async fn a_wake_goes_along_and_comes_in_one_place() {
         prompt: "look at the build".into(),
         check: None,
         every_ms: None,
+        again: None,
     };
     let mut log = crate::session::log::Writer::resume(&home, &"a".into()).unwrap();
     log.append(crate::session::event::Body::Later(later))

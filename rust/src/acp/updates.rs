@@ -41,6 +41,17 @@ pub(super) struct View {
     plan: Vec<Value>,
 }
 
+/// An event that is a line of words, and nothing else.
+fn plain(body: &Body) -> Option<&str> {
+    match body {
+        Body::Rang { text } => Some(text),
+        Body::Rewound { .. } => Some(
+            "The conversation went back to before an earlier prompt: what came after it no longer counts.",
+        ),
+        _ => None,
+    }
+}
+
 impl View {
     pub fn of(cwd: &Path) -> Self {
         Self {
@@ -138,10 +149,7 @@ impl View {
                 .into_iter()
                 .collect(),
             Body::Shown { blocks, .. } => vec![note(&say_blocks(blocks))],
-            Body::Rewound { .. } => vec![note(
-                "The conversation went back to before an earlier prompt: what came after it no longer counts.",
-            )],
-            _ => vec![],
+            body => plain(body).map(note).into_iter().collect(),
         }
     }
 
