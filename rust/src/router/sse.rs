@@ -11,6 +11,9 @@ use serde_json::Value;
 
 use crate::router::attribution::{AGENT_TOOLS, AgentCall, agent_call};
 
+/// Where a usage object says how much of what it stored is kept for an hour.
+const KEPT_AN_HOUR: &str = "/cache_creation/ephemeral_1h_input_tokens";
+
 /// Token counts as the API reports them. `message_start` carries the input
 /// side; `message_delta` carries cumulative output (and, on some models, the
 /// final input counts too), so later values replace earlier ones.
@@ -19,10 +22,24 @@ pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_creation_input_tokens: u64,
+    /// How many of those are kept for an hour; the others for five minutes.
+    pub cache_hour_input_tokens: u64,
     pub cache_read_input_tokens: u64,
 }
 
 impl Usage {
+    /// The counts as the ledger keeps them.
+    #[must_use]
+    pub const fn counted(&self) -> crate::router::ledger::Usage {
+        crate::router::ledger::Usage {
+            input: self.input_tokens,
+            output: self.output_tokens,
+            cache_read: self.cache_read_input_tokens,
+            cache_creation: self.cache_creation_input_tokens,
+            cache_hour: self.cache_hour_input_tokens,
+        }
+    }
+
     fn merge(&mut self, usage: &Value) {
         let take = |field: &str, into: &mut u64| {
             if let Some(n) = usage.get(field).and_then(Value::as_u64) {
@@ -36,6 +53,9 @@ impl Usage {
             &mut self.cache_creation_input_tokens,
         );
         take("cache_read_input_tokens", &mut self.cache_read_input_tokens);
+        if let Some(n) = usage.pointer(KEPT_AN_HOUR).and_then(Value::as_u64) {
+            self.cache_hour_input_tokens = n;
+        }
     }
 }
 
@@ -287,17 +307,18 @@ pub struct Whole {
 pub fn whole_usage(text: &[u8]) -> Option<Whole> {
     let body: Value = serde_json::from_slice(text).ok()?;
     let count = |field: &str| {
-        body.pointer(&format!("/usage/{field}"))
+        body.pointer(&format!("/usage{field}"))
             .and_then(Value::as_u64)
             .unwrap_or(0)
     };
     Some(Whole {
         model: body.get("model").and_then(Value::as_str).map(str::to_owned),
         usage: crate::router::ledger::Usage {
-            input: count("input_tokens"),
-            output: count("output_tokens"),
-            cache_read: count("cache_read_input_tokens"),
-            cache_creation: count("cache_creation_input_tokens"),
+            input: count("/input_tokens"),
+            output: count("/output_tokens"),
+            cache_read: count("/cache_read_input_tokens"),
+            cache_creation: count("/cache_creation_input_tokens"),
+            cache_hour: count(KEPT_AN_HOUR),
         },
         dropped: dropped_thinking(&body),
     })
@@ -329,7 +350,7 @@ mod tests {
 
     const STREAM: &str = concat!(
         "event: message_start\n",
-        "data: {\"type\":\"message_start\",\"message\":{\"model\":\"m-1\",\"input_transformations\":[{\"type\":\"thinking_dropped\",\"reason\":\"organization_binding_mismatch\"},{\"type\":\"other\"}],\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":3000,\"output_tokens\":1}}}\n\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"model\":\"m-1\",\"input_transformations\":[{\"type\":\"thinking_dropped\",\"reason\":\"organization_binding_mismatch\"},{\"type\":\"other\"}],\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":3000,\"cache_creation_input_tokens\":700,\"cache_creation\":{\"ephemeral_5m_input_tokens\":200,\"ephemeral_1h_input_tokens\":500},\"output_tokens\":1}}}\n\n",
         "event: content_block_delta\n",
         "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"h\u{e9}llo \u{2500}\"}}\n\n",
         "event: message_delta\n",
@@ -352,6 +373,8 @@ mod tests {
         assert_eq!(whole.model.as_deref(), Some("m-1"));
         assert_eq!(whole.usage.input_tokens, 12);
         assert_eq!(whole.usage.cache_read_input_tokens, 3000);
+        let counted = whole.usage.counted();
+        assert_eq!((counted.cache_creation, counted.cache_hour), (700, 500));
         assert_eq!(
             whole.usage.output_tokens, 42,
             "the delta's cumulative count replaces the start's"
@@ -364,6 +387,17 @@ mod tests {
         for size in [1, 2, 3, 7, 64] {
             assert_eq!(seen_in_chunks(size), whole, "chunks of {size} bytes");
         }
+    }
+
+    #[test]
+    fn a_whole_reply_says_what_is_kept_for_an_hour() {
+        let usage = |text: &str| whole_usage(text.as_bytes()).unwrap().usage;
+        let split = usage(
+            r#"{"usage":{"cache_creation_input_tokens":700,"cache_creation":{"ephemeral_1h_input_tokens":500}}}"#,
+        );
+        assert_eq!((split.cache_creation, split.cache_hour), (700, 500));
+        let unsaid = usage(r#"{"usage":{"cache_creation_input_tokens":700}}"#);
+        assert_eq!((unsaid.cache_creation, unsaid.cache_hour), (700, 0));
     }
 
     /// The shape Claude Code's main agent streams when it starts a subagent: a text block, then

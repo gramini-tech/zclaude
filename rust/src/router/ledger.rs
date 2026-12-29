@@ -21,6 +21,26 @@ pub struct Usage {
     pub output: u64,
     pub cache_read: u64,
     pub cache_creation: u64,
+    /// How many of those are kept for an hour, which costs more than five minutes.
+    pub cache_hour: u64,
+}
+
+impl Usage {
+    /// The counts as a row holds them; an hour's share only where there is one.
+    fn to_value(&self) -> Value {
+        let hour = (self.cache_hour > 0).then_some(("cacheHour", self.cache_hour));
+        let counts = [
+            ("input", self.input),
+            ("output", self.output),
+            ("cacheRead", self.cache_read),
+            ("cacheCreation", self.cache_creation),
+        ];
+        counts
+            .into_iter()
+            .chain(hour)
+            .map(|(name, count)| (name.to_owned(), Value::from(count)))
+            .collect()
+    }
 }
 
 /// One row, the fields Node keeps, in its order.
@@ -79,9 +99,7 @@ impl Row {
         out.insert("ms".into(), self.ms.into());
         out.insert(
             "usage".into(),
-            self.usage.as_ref().map_or(Value::Null, |u| {
-                serde_json::json!({ "input": u.input, "output": u.output, "cacheRead": u.cache_read, "cacheCreation": u.cache_creation })
-            }),
+            self.usage.as_ref().map_or(Value::Null, Usage::to_value),
         );
         out.insert("error".into(), text(&self.error));
         // Node's moveMarks: kept only where set.
@@ -277,14 +295,17 @@ pub fn since(home: &Path, since_ms: u64, wanted: impl Fn(&str) -> bool) -> Vec<V
     Follower::default().rows(home, since_ms, wanted)
 }
 
-/// Weighted tokens of a row: input 1, cache read 0.1, cache write 1.25, output 5.
+/// Weighted tokens of a row: input 1, cache read 0.1, cache write 1.25 for five minutes and 2 for
+/// an hour, output 5.
 #[must_use]
 pub fn weighted(row: &Value) -> u64 {
     let n = |key: &str| {
         let count = row.get("usage").and_then(|usage| usage.get(key));
         count.and_then(Value::as_u64).unwrap_or(0)
     };
-    n("input") + n("cacheRead") / 10 + n("cacheCreation") * 5 / 4 + n("output") * 5
+    let hour = n("cacheHour");
+    let short = n("cacheCreation").saturating_sub(hour);
+    n("input") + n("cacheRead") / 10 + short * 5 / 4 + hour * 2 + n("output") * 5
 }
 
 /// The session a row's request came from.
@@ -470,6 +491,7 @@ mod tests {
                 output: 200,
                 cache_read: 10_000,
                 cache_creation: 800,
+                cache_hour: 400,
             };
             let (usage, team) = (Some(usage), Some(team.to_owned()));
             let at = NOON + at;
@@ -484,8 +506,8 @@ mod tests {
         }
         append(home, &row(NOON + 20));
         let used = |since, teams: &[&str]| used(home, since, &teams.iter().copied().collect());
-        assert_eq!(used(NOON + 10, &["a"]), 4000);
-        assert_eq!(used(0, &["a", "other"]), 12_000);
+        assert_eq!(used(NOON + 10, &["a"]), 4300);
+        assert_eq!(used(0, &["a", "other"]), 12_900);
     }
 
     #[test]

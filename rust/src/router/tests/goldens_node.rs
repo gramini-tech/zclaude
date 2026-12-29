@@ -84,6 +84,7 @@ fn row_from(entry: &Value) -> Row {
             output: u["output"].as_u64().unwrap(),
             cache_read: u["cacheRead"].as_u64().unwrap(),
             cache_creation: u["cacheCreation"].as_u64().unwrap(),
+            cache_hour: 0,
         }),
         error: text("error"),
         moved: entry.get("moved") == Some(&Value::Bool(true)),

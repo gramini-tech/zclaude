@@ -1267,7 +1267,7 @@ src/router/harness.rs Host::serve: nexits = 7.0
 src/router/harness.rs VIOLATION logic + calls  in Refused::failed
 src/router/harness.rs answer: halstead.effort = 65827.8
 src/router/ledger.rs Row::to_value: abc = 78.7
-src/router/ledger.rs Row::to_value: halstead.effort = 98534.2
+src/router/ledger.rs Row::to_value: halstead.effort = 92827.4
 src/router/machine.rs <file>: loc.ploc = 972.0
 src/router/machine.rs Machine: nom = 22.0
 src/router/machine.rs Machine: nom = 38.0
@@ -1322,9 +1322,9 @@ src/router/select.rs Picker<'_>::place_by_role: halstead.effort = 86117.1
 src/router/select.rs Picker<'_>::plan_for_native: halstead.effort = 57222.1
 src/router/select.rs SRP_STRUCT ModelAccount: LCOM4=2
 src/router/select.rs SRP_STRUCT Penalties: LCOM4=2
-src/router/server.rs <file>: loc.ploc = 1499.0
-src/router/server.rs <file>: loc.sloc = 1741.0
-src/router/server.rs SRP_MODULE lines = 1499.0
+src/router/server.rs <file>: loc.ploc = 1497.0
+src/router/server.rs <file>: loc.sloc = 1739.0
+src/router/server.rs SRP_MODULE lines = 1497.0
 src/router/server.rs VIOLATION logic + calls  in commit
 src/router/server.rs api: halstead.effort = 55262.7
 src/router/server.rs commit: abc = 57.4

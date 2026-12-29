@@ -1713,10 +1713,8 @@ impl Tapped {
         let part = seen.output_of_a_part();
         if seen.usage_seen || row.status >= 300 {
             row.usage = Some(Usage {
-                input: seen.usage.input_tokens,
                 output: part.unwrap_or(seen.usage.output_tokens),
-                cache_read: seen.usage.cache_read_input_tokens,
-                cache_creation: seen.usage.cache_creation_input_tokens,
+                ..seen.usage.counted()
             });
         } else {
             tracing::warn!("a stream carried no usage event");

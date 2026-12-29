@@ -407,7 +407,7 @@ fn used(rows: &[Value]) -> Block {
             Better::Neither,
         ),
         measure(
-            "weighted (new 1, from cache 0.1, kept 1.25, out 5)",
+            "weighted (new 1, from cache 0.1, kept 1.25, for an hour 2, out 5)",
             all.weighted as f64,
             Unit::Tokens,
             None,
@@ -556,6 +556,7 @@ mod tests {
                 output: 10,
                 cache_read,
                 cache_creation,
+                cache_hour: 0,
             }),
             ..Row::default()
         }

@@ -501,6 +501,8 @@ The program, its folder, its variables, its services and its extension are calle
   they prove ([docs/performance.md](docs/performance.md)).
 - Subagents of Claude Code keep what they have read in the provider's cache for an hour, as the main conversation does. It had been five minutes,
   so one that waited for a long build paid for its whole conversation again. A time that you set yourself stays.
+- `cdeck stats` weighs what is kept in the cache for an hour at 2, its price, where it counted 1.25 for all. Days recorded before
+  this do not say how long anything was kept and go on counting 1.25.
 
 ## 0.7.0: zclaude in Rust
 

@@ -707,7 +707,8 @@ there too; `subagentPromptCacheTtl` in your settings, or `CLAUDE_CODE_SUBAGENT_P
 `cdeck stats` adds that up: what each account, model and session used, what it went on (turns, children, checks,
 summaries, the house), how often a conversation was read again although it had been in the cache and why, how long
 questions and finished turns waited for you, and which rules spoke up. Tokens are weighted the way they are priced: input
-1, from the cache 0.1, kept in it 1.25, output 5.
+1, from the cache 0.1, kept in it 1.25 for five minutes and 2 for an hour, output 5. The newest models read from the
+cache at 0.05, so there the figure for reading is too high.
 
 `cdeck open` opens the console, a management page the daemon serves itself (it is embedded in the
 binary): accounts with their windows, the teams on this machine with their questions and whole
