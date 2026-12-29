@@ -100,14 +100,22 @@ pub fn remove(file: &Path, name: &str) -> Result<bool, String> {
 /// # Errors
 ///
 /// The list is not read.
-pub fn commands(file: &Path) -> Result<Vec<PathBuf>, String> {
+pub fn runs(file: &Path) -> Result<Vec<PathBuf>, String> {
     let all = read(file)?;
     let servers = all.get(SERVERS).and_then(Value::as_object);
-    let run = |entry: &Value| entry.get("command")?.as_str().map(PathBuf::from);
+    let run = |entry: &Value| {
+        let args = entry.get("args").and_then(Value::as_array);
+        let all = entry
+            .get("command")
+            .into_iter()
+            .chain(args.into_iter().flatten());
+        all.filter_map(|one| one.as_str().map(PathBuf::from))
+            .collect::<Vec<_>>()
+    };
     Ok(servers
         .into_iter()
         .flat_map(Map::values)
-        .filter_map(run)
+        .flat_map(run)
         .collect())
 }
 

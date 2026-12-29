@@ -12,7 +12,9 @@ The program, its folder, its variables, its services and its extension are calle
 - Native can ask agents that run elsewhere and speak A2A, versions 1.0 and 0.3: `/mcp add <name> <address of its card>`. Such an agent is a tool like those of
   a server; its questions reach the model or you, and a task that takes long goes on.
 - `/mcp add` lists the servers that cdeck knows by name. New among them are the documentation of AWS, Cloudflare, Microsoft and OpenAI, DeepWiki, Linear, Sentry,
-  Atlassian, GitLab and Notion.
+  Atlassian and Notion. For GitHub and GitLab it names the commands that need no server, `gh` and `glab`.
+- `/mcp add devtools` gives Native Chrome's own DevTools: performance traces, heap snapshots, Lighthouse, CSS rules and log points. It runs on the JavaScript
+  that VS Code carries; no Node is installed.
 - Native looks packages up in one short call (`web` with `packages`): the newest version, its licence and known faults, for npm, PyPI, crates.io, Go, Maven,
   NuGet and RubyGems. A dependency that it writes down from memory is held up with that call.
 - The checks that Native makes with a small model (of commands in `auto` mode, of claims, of a goal in words, and questions of your hooks) got no answer from GLM, from

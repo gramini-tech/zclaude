@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+
+use futures_util::future::OptionFuture;
 
 use super::own;
-use crate::model::pool;
+use crate::model::env::Env;
+use crate::model::{editors, pool};
 
 mod fetch;
 use fetch::{installed, whole};
@@ -20,12 +23,19 @@ use fetch::{installed, whole};
 const FOLDER: &str = "programs";
 const LIST: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/programs.json"));
 
+/// With it an editor's program is a runtime for JavaScript.
+const AS_SCRIPTS: &str = "ELECTRON_RUN_AS_NODE";
+
+type Vars = BTreeMap<String, String>;
+
 static KIT: LazyLock<Kit> = LazyLock::new(|| serde_json::from_str(LIST).unwrap_or_default());
 
 #[derive(Debug, Default, Deserialize)]
 struct Kit {
     programs: BTreeMap<String, Program>,
     servers: BTreeMap<String, Known>,
+    /// What does a job for which others have a server.
+    instead: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -33,8 +43,11 @@ struct Program {
     version: String,
     /// The address of the release that has its files.
     from: String,
-    /// By system and processor.
+    /// By system and processor, or one for `any`.
     files: BTreeMap<String, File>,
+    /// It is JavaScript, for the runtime that an editor carries.
+    #[serde(default)]
+    is_script: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,7 +78,7 @@ enum Is {
     Here {
         program: String,
         args: Vec<String>,
-        env: BTreeMap<String, String>,
+        env: Vars,
     },
 }
 
@@ -75,10 +88,19 @@ pub fn known() -> &'static BTreeMap<String, Known> {
     &KIT.servers
 }
 
+/// What is done without a server, by the name that somebody looks for, and how.
+#[must_use]
+pub fn instead() -> &'static BTreeMap<String, String> {
+    &KIT.instead
+}
+
 /// The program `name`, and its file for this machine.
 fn made_for_here(name: &str) -> Result<(&'static Program, &'static File), String> {
     let program = KIT.programs.get(name);
-    let file = program.and_then(|p| Some((p, p.files.get(&format!("{OS}-{ARCH}"))?)));
+    let file = program.and_then(|p| {
+        let own = p.files.get(&format!("{OS}-{ARCH}"));
+        Some((p, own.or_else(|| p.files.get("any"))?))
+    });
     file.ok_or_else(|| format!("{name} is not made for {OS} on {ARCH}."))
 }
 
@@ -92,16 +114,41 @@ impl Known {
     }
 }
 
-/// Fetch `program`, unless it is here; where it is, and what it is called.
-async fn fetched(home: &Path, program: &str) -> Result<(PathBuf, String), String> {
+/// The editor whose runtime runs scripts here.
+async fn editor() -> Result<PathBuf, String> {
+    let found = pool::blocking(|| editors::runs_scripts(&Env::process(), OS)).await;
+    found.ok_or_else(|| {
+        "It runs on the JavaScript that VS Code carries, and neither VS Code nor an editor made from it is on this machine.".to_owned()
+    })
+}
+
+/// What starts the program that lies at `run`, by `script`'s runtime where it is one.
+fn started(script: Option<PathBuf>, run: &Path, args: &[String], env: &Vars) -> Value {
+    let (mut args, mut env) = (args.to_vec(), env.clone());
+    let command = script.map_or_else(
+        || run.to_owned(),
+        |editor| {
+            args.insert(0, run.to_string_lossy().into_owned());
+            env.insert(AS_SCRIPTS.to_owned(), "1".to_owned());
+            editor
+        },
+    );
+    json!({ "type": "stdio", "command": command, "args": args, "env": env })
+}
+
+/// Fetch `program`, unless it is here; where it is, what it is called, and what runs it if it does
+/// not run by itself.
+async fn fetched(home: &Path, program: &str) -> Result<(PathBuf, String, Option<PathBuf>), String> {
     let (about, file) = made_for_here(program)?;
+    let by = OptionFuture::from(about.is_script.then(editor)).await;
+    let by = by.transpose()?;
     let dir = home.join(FOLDER).join(program);
     let run = dir.join(file.run.as_ref().unwrap_or(&file.name));
     let place = dir.clone();
     if !pool::blocking(move || whole(&place, about).is_current()).await {
         installed(about, file, &dir).await?;
     }
-    Ok((run, format!("{program} {}", about.version)))
+    Ok((run, format!("{program} {}", about.version), by))
 }
 
 /// Put the server `name` on the list for everything, with its program fetched where it is one that
@@ -111,6 +158,9 @@ async fn fetched(home: &Path, program: &str) -> Result<(PathBuf, String), String
 ///
 /// It is not known, is not made for this machine, or did not arrive whole.
 pub async fn add(home: &Path, name: &str) -> Result<String, String> {
+    if let Some(how) = instead().get(name) {
+        return Err(how.clone());
+    }
     let known = known().get(name).ok_or_else(|| {
         let names: Vec<&str> = known().keys().map(String::as_str).collect();
         format!(
@@ -124,9 +174,8 @@ pub async fn add(home: &Path, name: &str) -> Result<String, String> {
             (entry, PathBuf::new(), url.clone())
         }
         Is::Here { program, args, env } => {
-            let (run, is) = fetched(home, program).await?;
-            let entry = json!({ "type": "stdio", "command": run, "args": args, "env": env });
-            (entry, run, is)
+            let (run, is, by) = fetched(home, program).await?;
+            (started(by, &run, args, env), run, is)
         }
     };
     let (list, of) = (own::everywhere(home), name.to_owned());
@@ -148,7 +197,7 @@ pub fn remove(home: &Path, list: &Path, name: &str) -> Result<bool, String> {
     let had = own::remove(list, name)?;
     let ours = own::everywhere(home);
     if had && list == ours {
-        let used = own::commands(&ours)?;
+        let used = own::runs(&ours)?;
         let folders = std::fs::read_dir(home.join(FOLDER)).into_iter().flatten();
         let folders: Vec<PathBuf> = folders.flatten().map(|entry| entry.path()).collect();
         let is_used = |dir: &PathBuf| used.iter().any(|run| run.starts_with(dir));
@@ -174,12 +223,18 @@ mod tests {
                 }
                 Is::Here { program, .. } => KIT.programs.get(program).unwrap(),
             };
-            assert!(program.from.starts_with("https://github.com/"), "{name}");
-            assert_eq!(program.files.len(), 5, "{name}");
+            let (from, files) = if program.is_script {
+                ("https://registry.npmjs.org/", 1)
+            } else {
+                ("https://github.com/", 5)
+            };
+            assert!(program.from.starts_with(from), "{name}");
+            assert_eq!(program.files.len(), files, "{name}");
             for file in program.files.values() {
                 assert_eq!(file.sha256.len(), 64, "{name}");
                 let end = Path::new(&file.name).extension();
-                let is_archive = end.is_some_and(|end| end == "gz" || end == "zip");
+                let is_archive =
+                    end.is_some_and(|end| ["gz", "tgz", "zip"].iter().any(|one| end == *one));
                 assert_eq!(is_archive, file.run.is_some(), "{name}");
             }
         }
@@ -201,6 +256,8 @@ mod tests {
                 .unwrap_err()
                 .contains("deepwiki")
         );
+        let github = add(dir.path(), "github").await.unwrap_err();
+        assert!(github.contains("`gh auth login`"), "{github}");
     }
 
     #[test]
@@ -210,10 +267,12 @@ mod tests {
         let list = own::everywhere(home);
         let folder = home.join(FOLDER).join("agent-browser");
         std::fs::create_dir_all(&folder).unwrap();
-        for name in ["browser", "chrome"] {
-            let entry = json!({ "type": "stdio", "command": folder.join("run") });
-            own::add(&list, name, entry).unwrap();
-        }
+        let run = folder.join("run");
+        let by_editor = started(Some("/editor".into()), &run, &["-x".into()], &Vars::new());
+        assert_eq!(by_editor["args"], json!([run, "-x"]));
+        assert_eq!(by_editor["env"], json!({ AS_SCRIPTS: "1" }));
+        own::add(&list, "browser", started(None, &run, &[], &Vars::new())).unwrap();
+        own::add(&list, "chrome", by_editor).unwrap();
         assert!(remove(home, &list, "browser").unwrap());
         assert!(folder.exists());
         assert!(!remove(home, &list, "browser").unwrap());

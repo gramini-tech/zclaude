@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::model::editors::EDITORS;
 use crate::model::jsonc::{indent_of, insert_property, quoted, remove_property, scan};
 use crate::model::store;
 
@@ -17,15 +18,6 @@ use crate::launch::envs::Vars;
 use crate::launch::shims::WRAPPER_NAME;
 
 pub const WRAPPER_SETTING: &str = "claudeCode.claudeProcessWrapper";
-
-/// VS Code-shaped editors: label and the directory name under the user's config.
-const EDITORS: [(&str, &str); 5] = [
-    ("VS Code", "Code"),
-    ("VS Code Insiders", "Code - Insiders"),
-    ("Cursor", "Cursor"),
-    ("Windsurf", "Windsurf"),
-    ("VSCodium", "VSCodium"),
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -167,8 +159,8 @@ pub struct WrapperSetting {
 pub fn wrapper_settings(vars: &Vars) -> Vec<WrapperSetting> {
     EDITORS
         .iter()
-        .filter_map(|(label, data_dir)| {
-            let path = settings_path(vars, data_dir);
+        .filter_map(|editor| {
+            let path = settings_path(vars, editor.own);
             if !path.parent().is_some_and(Path::exists) {
                 return None;
             }
@@ -179,7 +171,7 @@ pub fn wrapper_settings(vars: &Vars) -> Vec<WrapperSetting> {
             });
             let ours = value.as_deref().is_some_and(is_our_wrapper);
             Some(WrapperSetting {
-                label,
+                label: editor.label,
                 path,
                 value,
                 ours,
@@ -195,8 +187,8 @@ pub fn wrapper_settings(vars: &Vars) -> Vec<WrapperSetting> {
 pub fn point_editors_at(wrapper: Option<&Path>, vars: &Vars) -> Vec<EditorResult> {
     let wrapper = wrapper.map(|w| w.to_string_lossy().into_owned());
     let mut results = Vec::new();
-    for (label, data_dir) in EDITORS {
-        let path = settings_path(vars, data_dir);
+    for editor in &EDITORS {
+        let path = settings_path(vars, editor.own);
         if !path.parent().is_some_and(Path::exists) {
             continue;
         }
@@ -210,7 +202,7 @@ pub fn point_editors_at(wrapper: Option<&Path>, vars: &Vars) -> Vec<EditorResult
             continue;
         }
         results.push(EditorResult {
-            label,
+            label: editor.label,
             path,
             outcome,
         });

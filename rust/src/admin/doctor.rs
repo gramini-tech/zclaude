@@ -267,7 +267,7 @@ fn sessions(env: &Env) -> Value {
 }
 
 fn editors(env: &Env) -> Value {
-    let found = editor::find_editors(env, std::env::consts::OS);
+    let found = crate::model::editors::find_editors(env, std::env::consts::OS);
     if found.is_empty() {
         return check("editors", "ok", "no VS Code-shaped editor found", None);
     }

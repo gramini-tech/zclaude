@@ -167,6 +167,7 @@ impl Shelf {
                 .filter(|(name, _)| self.slot(name).is_none())
                 .map(|(name, known)| (name.as_str(), known.about.as_str()))
                 .collect(),
+            instead: kit::instead(),
         };
         known.find(words)
     }

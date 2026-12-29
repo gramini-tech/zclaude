@@ -524,13 +524,20 @@ what you can add. The list is `rust/assets/programs.json`.
 | --- | --- | --- |
 | `browser` | a browser without a window: pages, console, network, pictures; each session has its own | agent-browser, Apache-2.0 |
 | `chrome` | the same in the Chrome that you have open, with every page that you are signed in to | agent-browser |
+| `devtools` | Chrome's own DevTools: why a page is slow, what fills its memory, Lighthouse, CSS rules, log points | chrome-devtools-mcp, BSD-3-Clause; its counting of users is switched off |
 | `desktop` | the windows of this machine: see, click, type; its counting of users is switched off | cua-driver, MIT |
 | `microsoft-docs`, `aws-docs`, `cloudflare-docs`, `openai-docs` | the documentation of each, searched by its maker | none; no sign-in |
 | `deepwiki` | questions about a public repository on GitHub | none; no sign-in |
-| `linear`, `sentry`, `atlassian`, `gitlab`, `notion` | your issues, errors and pages there | none; `/mcp login <name>` |
+| `linear`, `sentry`, `atlassian`, `notion` | your issues, errors and pages there | none; `/mcp login <name>` |
 
-What a session asks such a service leaves the machine and goes to its maker. For GitHub there is none on the list: `gh` does the same work, and a session
-pays for no tool descriptions with it.
+What a session asks such a service leaves the machine and goes to its maker.
+
+Where a command does the job there is no server for it. For GitHub that is `gh` and for GitLab `glab`: they work inside the fence with your own login, and a
+session pays for no tool descriptions. `/mcp add github` says so, and so does a search of the model. The programs around Chrome do need one: Chrome shuts each page
+into a sandbox of its own, which does not start inside the fence, so it runs outside and each call to it passes the gate.
+
+`devtools` is JavaScript and runs on the program of VS Code, or of an editor made from it, that is on the machine; nothing is installed for it. It needs Chrome.
+For opening and using pages `browser` is lighter.
 
 `chrome` does not ask for each site: whoever adds it lets the agent act as you wherever you are signed in. `desktop` needs, on macOS, Accessibility and
 Screen Recording, which only you can allow. The skills `/ios` and `/android` drive a simulator, an emulator or a phone with what Xcode and Android's own tools

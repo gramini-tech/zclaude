@@ -53,6 +53,8 @@ async fn a_new_server_is_learned_once_and_used_when_wanted() {
     assert!(all.starts_with(there), "{all}");
     let (_, found) = run(json!({"find": "browser screenshot"})).await;
     assert!(found.contains("`/mcp add browser`"), "{found}");
+    let (_, found) = run(json!({"find": "github issues"})).await;
+    assert!(found.contains("`gh` in the shell"), "{found}");
     let echoed = |(how, said): (RunEnd, String)| {
         // It knows the session that it runs for.
         how == RunEnd::Ok && said.starts_with("it, in ") && !said.contains("${")

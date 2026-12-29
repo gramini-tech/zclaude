@@ -98,11 +98,17 @@ fn addable() {
     for (name, known) in kit::known() {
         cli::out(&format!("{name}  {}", known.about));
     }
+    for how in kit::instead().values() {
+        cli::out(how);
+    }
     cli::info("`cdeck setup mcp add <name>` puts one of them on Native's list.");
 }
 
 fn add(name: &str, parsed: &Parsed, env: &Env) -> Outcome {
-    if parsed.arg(2).is_none() && parsed.passthrough.is_empty() && kit::known().contains_key(name) {
+    if parsed.arg(2).is_none()
+        && parsed.passthrough.is_empty()
+        && (kit::known().contains_key(name) || kit::instead().contains_key(name))
+    {
         return add_known(name, env);
     }
     let entry = entry(parsed)?;

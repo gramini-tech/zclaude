@@ -58,6 +58,19 @@
      "run": "cua-driver-rs-0.88.0-windows-x86_64-cli/cua-driver.exe"
     }
    }
+  },
+  "chrome-devtools-mcp": {
+   "version": "1.17.0",
+   "licence": "BSD-3-Clause",
+   "from": "https://registry.npmjs.org/chrome-devtools-mcp/-",
+   "is_script": true,
+   "files": {
+    "any": {
+     "name": "chrome-devtools-mcp-1.17.0.tgz",
+     "sha256": "c1d739dbc1b3345bde4085cce6d91ed4de4c77cc080d0201967eed941bd9a003",
+     "run": "package/out/Default/gen/src/bin/chrome-devtools-mcp.js"
+    }
+   }
   }
  },
  "servers": {
@@ -93,6 +106,24 @@
    },
    "then": {
     "any": "Chrome 144 or newer lets it in once you switch on remote debugging at chrome://inspect/#remote-debugging, and asks you each time. Until you switch that off again, an agent can use every page that you are signed in to."
+   }
+  },
+  "devtools": {
+   "program": "chrome-devtools-mcp",
+   "about": "Chrome's own DevTools on a web page: why it is slow (performance traces), what fills its memory (heap snapshots), Lighthouse audits, CSS rules, log points, slow networks and processors",
+   "args": [
+    "--headless",
+    "--isolated",
+    "--memory-debugging",
+    "--no-usage-statistics",
+    "--no-performance-crux",
+    "--idle-timeout=10m"
+   ],
+   "env": {
+    "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"
+   },
+   "then": {
+    "any": "It needs Chrome itself. For opening and using pages `browser` is lighter."
    }
   },
   "desktop": {
@@ -157,13 +188,6 @@
     "any": "Sign in to it: `/mcp login atlassian` in a session, or `cdeck setup mcp login atlassian`."
    }
   },
-  "gitlab": {
-   "about": "issues, merge requests and pipelines on gitlab.com",
-   "url": "https://gitlab.com/api/v4/mcp",
-   "then": {
-    "any": "Sign in to it: `/mcp login gitlab` in a session, or `cdeck setup mcp login gitlab`. A GitLab of your own goes on the list by its address: https://<host>/api/v4/mcp."
-   }
-  },
   "notion": {
    "about": "pages and databases in Notion",
    "url": "https://mcp.notion.com/mcp",
@@ -171,5 +195,9 @@
     "any": "Sign in to it: `/mcp login notion` in a session, or `cdeck setup mcp login notion`."
    }
   }
+ },
+ "instead": {
+  "github": "GitHub needs no server: `gh` in the shell does it with the user's own login, at no cost until it is used. `gh pr`, `issue`, `run`, `release` and `search` cover most, `gh api` the rest; `--json <fields> --jq <filter>` keeps an answer short. Where it is missing the user installs it from https://cli.github.com and signs in with `gh auth login`.",
+  "gitlab": "GitLab needs no server: `glab` in the shell does it with the user's own login, at no cost until it is used. `glab mr`, `issue`, `ci` and `release` cover most, `glab api` the rest; `--output json` with `jq` keeps an answer short. Where it is missing the user installs it from https://gitlab.com/gitlab-org/cli and signs in with `glab auth login`."
  }
 }

@@ -4,10 +4,11 @@
 //! so each is asked and installed separately. `build.rs` packs the extension
 //! and this binary carries it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use crate::model::editors::{Found, find_editors};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::{Value, json};
@@ -22,49 +23,6 @@ const MANIFEST: &str = include_str!(concat!(
     "/../extension/package.json"
 ));
 
-struct Editor {
-    id: &'static str,
-    label: &'static str,
-    app: &'static str,
-}
-
-/// In the order they are reported, plain VS Code first.
-const EDITORS: [Editor; 5] = [
-    Editor {
-        id: "code",
-        label: "VS Code",
-        app: "Visual Studio Code",
-    },
-    Editor {
-        id: "code-insiders",
-        label: "VS Code Insiders",
-        app: "Visual Studio Code - Insiders",
-    },
-    Editor {
-        id: "cursor",
-        label: "Cursor",
-        app: "Cursor",
-    },
-    Editor {
-        id: "windsurf",
-        label: "Windsurf",
-        app: "Windsurf",
-    },
-    Editor {
-        id: "codium",
-        label: "VSCodium",
-        app: "VSCodium",
-    },
-];
-
-/// A found editor: its id, label and the CLI that installs into it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Found {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub bin: PathBuf,
-}
-
 /// The version of the packaged extension.
 #[must_use]
 pub fn packaged_version() -> Option<String> {
@@ -73,91 +31,6 @@ pub fn packaged_version() -> Option<String> {
         .get("version")?
         .as_str()
         .map(str::to_owned)
-}
-
-/// Where an editor's CLI lives when it is not on `PATH` (a GUI install does not
-/// put `code` there until asked, so the app bundle is the second place to look).
-fn install_paths(editor: &Editor, env: &Env, os: &str) -> Vec<PathBuf> {
-    let home = PathBuf::from(env.pick("HOME").unwrap_or("."));
-    match os {
-        "macos" => vec![
-            PathBuf::from(format!(
-                "/Applications/{}.app/Contents/Resources/app/bin/{}",
-                editor.app, editor.id
-            )),
-            home.join("Applications")
-                .join(format!("{}.app", editor.app))
-                .join("Contents/Resources/app/bin")
-                .join(editor.id),
-        ],
-        "windows" => {
-            let local = env
-                .pick("LOCALAPPDATA")
-                .map_or_else(|| home.join("AppData/Local"), PathBuf::from);
-            let programs = PathBuf::from(env.pick("ProgramFiles").unwrap_or("C:\\Program Files"));
-            let cmd = format!("{}.cmd", editor.id);
-            vec![
-                local
-                    .join("Programs")
-                    .join(editor.app)
-                    .join("bin")
-                    .join(&cmd),
-                programs.join(editor.app).join("bin").join(&cmd),
-            ]
-        }
-        _ => vec![
-            PathBuf::from(format!("/usr/share/{0}/bin/{0}", editor.id)),
-            PathBuf::from(format!("/usr/bin/{}", editor.id)),
-            PathBuf::from(format!("/snap/bin/{}", editor.id)),
-            PathBuf::from(format!(
-                "/var/lib/flatpak/exports/bin/com.visualstudio.{}",
-                editor.id
-            )),
-            home.join(".local/share/flatpak/exports/bin")
-                .join(format!("com.visualstudio.{}", editor.id)),
-            home.join(".local/bin").join(editor.id),
-        ],
-    }
-}
-
-fn executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-/// Every editor found on this machine: `PATH` first, then the usual install locations.
-#[must_use]
-pub fn find_editors(env: &Env, os: &str) -> Vec<Found> {
-    let exe_name = |id: &str| {
-        if os == "windows" {
-            format!("{id}.cmd")
-        } else {
-            id.to_owned()
-        }
-    };
-    EDITORS
-        .iter()
-        .filter_map(|editor| {
-            let on_path = std::env::split_paths(env.get("PATH").unwrap_or_default())
-                .map(|d| d.join(exe_name(editor.id)));
-            let bin = on_path
-                .chain(install_paths(editor, env, os))
-                .find(|candidate| executable(candidate))?;
-            Some(Found {
-                id: editor.id,
-                label: editor.label,
-                bin,
-            })
-        })
-        .collect()
 }
 
 fn run(bin: &Path, args: &[&str]) -> Ran {

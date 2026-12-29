@@ -18,6 +18,8 @@ pub struct Known<'a> {
     pub unknown: BTreeMap<String, String>,
     /// The servers that the person can add by name, and what each is for.
     pub addable: Vec<(&'a str, &'a str)>,
+    /// What is done without a server, by the name of what it is about, and how.
+    pub instead: &'a BTreeMap<String, String>,
 }
 
 impl Known<'_> {
@@ -47,6 +49,11 @@ impl Known<'_> {
                     out,
                     "{name}: not set up here. {about}. The user adds it with `/mcp add {name}`."
                 );
+            }
+        }
+        for (name, how) in self.instead {
+            if score(&words, name, "") > 0 {
+                let _ = writeln!(out, "{how}");
             }
         }
         if out.is_empty() {

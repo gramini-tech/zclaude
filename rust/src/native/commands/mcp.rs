@@ -62,6 +62,8 @@ async fn one(
 fn addable() -> Block {
     let rows = kit::known().iter();
     let rows = rows.map(|(name, known)| (format!("/mcp add {name}"), known.about.clone()));
+    let without = kit::instead().iter();
+    let rows = rows.chain(without.map(|(name, how)| (name.clone(), how.clone())));
     reports::pairs("Servers that cdeck knows by name", "", rows)
 }
 
