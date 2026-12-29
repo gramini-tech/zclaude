@@ -2,6 +2,7 @@
 //! those of plugins, and those the project brings along where the person agreed to them.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -10,7 +11,21 @@ use super::settings::{Settings, json_file};
 use super::skills::Plugin;
 use crate::model::env::Env;
 use crate::native::mcp::Server;
+use crate::native::mcp::own;
 use crate::session::event::Fault;
+
+/// Where what servers offer is remembered.
+#[must_use]
+pub fn cache(at: &Places) -> PathBuf {
+    at.home.join("cache").join("mcp")
+}
+
+/// The servers of a folder, for whoever needs nothing else of what a session starts from.
+pub fn of(at: &Places, env: &Env) -> Result<(Vec<Server>, Vec<String>), Fault> {
+    let settings = Settings::read(at)?;
+    let plugins = super::skills::plugins(at, &settings);
+    read(at, &settings, &plugins, env)
+}
 
 /// All of them by name, and those of the project that wait for a yes.
 pub fn read(
@@ -19,31 +34,13 @@ pub fn read(
     plugins: &[Plugin],
     env: &Env,
 ) -> Result<(Vec<Server>, Vec<String>), Fault> {
-    let var = |name: &str| env.get(name).map(str::to_owned);
-    let mut found: BTreeMap<String, Server> = BTreeMap::new();
-    let mut waiting = Vec::new();
-    for plugin in plugins {
-        let root = plugin.at.to_string_lossy().into_owned();
-        let var = |name: &str| match name {
-            "CLAUDE_PLUGIN_ROOT" => Some(root.clone()),
-            name => var(name),
-        };
-        let mut files = vec![json_file(&plugin.at.join(".mcp.json"))];
-        files.push(json_file(&plugin.at.join(".claude-plugin/plugin.json")));
-        // A plugin's broken file is the plugin's fault, not a reason to stand still.
-        for file in files.into_iter().flatten().flatten() {
-            for (name, entry) in entries(&file) {
-                let name = format!("plugin_{}_{name}", plugin.name);
-                if let Some(server) = Server::of(&name, entry, &var) {
-                    found.insert(name, server);
-                }
-            }
-        }
-    }
+    let root = at.root.to_string_lossy().into_owned();
+    let var = |name: &str| match name {
+        "CLAUDE_PROJECT_DIR" => Some(root.clone()),
+        name => env.get(name).map(str::to_owned),
+    };
     let logins = json_file(&at.login_file)?.unwrap_or_default();
-    let mine = logins
-        .get("projects")
-        .and_then(|p| p.get(&*at.root.to_string_lossy()));
+    let mine = logins.get("projects").and_then(|p| p.get(&root));
     let listed = |key: &str| -> Vec<String> {
         let own = mine.and_then(|p| p.get(key)?.as_array());
         own.into_iter()
@@ -52,39 +49,61 @@ pub fn read(
             .chain(settings.names(&format!("/{key}")))
             .collect()
     };
+    let mut found: Found = plugins.iter().flat_map(|p| of_plugin(p, &var)).collect();
+
     let (on, off) = (
         listed("enabledMcpjsonServers"),
         listed("disabledMcpjsonServers"),
     );
     let all_on = crate::native::gate::trust::is_agreed(at)
-        || settings
-            .get("/enableAllProjectMcpServers")
-            .and_then(Value::as_bool)
-            == Some(true);
-    let projects = json_file(&at.root.join(".mcp.json"))?.unwrap_or_default();
-    for (name, entry) in entries(&projects) {
-        if off.contains(name) {
-            continue;
-        }
-        if !all_on && !on.contains(name) {
-            waiting.push(name.clone());
-            continue;
-        }
-        if let Some(server) = Server::of(name, entry, &var) {
-            found.insert(name.clone(), server);
-        }
+        || settings.get("/enableAllProjectMcpServers") == Some(&Value::Bool(true));
+    let projects = json_file(&own::of_project(&at.root))?.unwrap_or_default();
+    let (agreed, waiting): (Vec<_>, Vec<_>) = entries(&projects)
+        .filter(|(name, _)| !off.contains(name))
+        .partition(|(name, _)| all_on || on.contains(name));
+    found.extend(known(agreed.into_iter(), &var));
+
+    let ours = json_file(&own::everywhere(&at.home))?.unwrap_or_default();
+    for table in [Some(&logins), Some(&ours), mine].into_iter().flatten() {
+        found.extend(known(entries(table), &var));
     }
-    for table in [Some(&logins), mine].into_iter().flatten() {
-        for (name, entry) in entries(table) {
-            if let Some(server) = Server::of(name, entry, &var) {
-                found.insert(name.clone(), server);
-            }
-        }
-    }
-    for name in listed("disabledMcpServers") {
+    let ours_off = own::off(&ours, &at.root);
+    for name in listed("disabledMcpServers").into_iter().chain(ours_off) {
         found.remove(&name);
     }
+    let waiting = waiting.into_iter().map(|(name, _)| name.clone()).collect();
     Ok((found.into_values().collect(), waiting))
+}
+
+type Found = BTreeMap<String, Server>;
+type Var<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The entries that make sense, by name.
+fn known<'a>(entries: impl Iterator<Item = (&'a String, &'a Value)>, var: Var<'_>) -> Found {
+    let server = |(name, entry): (&String, &Value)| {
+        let server = Server::of(name, entry, var)?;
+        Some((name.clone(), server))
+    };
+    entries.filter_map(server).collect()
+}
+
+/// The servers that a plugin brings along. Its broken file is its fault, and no reason to stand
+/// still.
+fn of_plugin(plugin: &Plugin, var: Var<'_>) -> Found {
+    let root = plugin.at.to_string_lossy().into_owned();
+    let var = |name: &str| match name {
+        "CLAUDE_PLUGIN_ROOT" => Some(root.clone()),
+        name => var(name),
+    };
+    let read = |file| json_file(&plugin.at.join(file)).ok().flatten();
+    let files = [".mcp.json", ".claude-plugin/plugin.json"].map(read);
+    let entries = files.iter().flatten().flat_map(entries);
+    let named = entries.map(|(name, entry)| (format!("plugin_{}_{name}", plugin.name), entry));
+    let server = |(name, entry): (String, &Value)| {
+        let server = Server::of(&name, entry, &var)?;
+        Some((name, server))
+    };
+    named.filter_map(server).collect()
 }
 
 fn entries(file: &Value) -> impl Iterator<Item = (&String, &Value)> {
@@ -131,7 +150,7 @@ mod tests {
         assert_eq!(names, ["mine", "plugin_kit_p", "yes"]);
         assert_eq!(waiting, ["db"]);
         assert!(
-            matches!(&servers.first().unwrap().how, How::Http { url, .. } if url == "https://a.example/mcp")
+            matches!(&servers.first().unwrap().how, How::Http(http) if http.url == "https://a.example/mcp")
         );
     }
 }

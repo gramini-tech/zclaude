@@ -42,6 +42,30 @@ impl Reply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Body(pub Vec<(String, String)>);
 
+/// The two kinds of body that are sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    /// What token endpoints take.
+    Form(Body),
+    /// What a server takes that registers clients, and an MCP server.
+    Json(String),
+}
+
+impl Content {
+    /// Its type, and how it is sent.
+    fn written(&self) -> (&'static str, String) {
+        match self {
+            Self::Form(Body(pairs)) => {
+                let text = url::form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs(pairs)
+                    .finish();
+                ("application/x-www-form-urlencoded", text)
+            }
+            Self::Json(text) => ("application/json", text.clone()),
+        }
+    }
+}
+
 impl Body {
     /// A form, as every OAuth token endpoint takes it.
     #[must_use]
@@ -61,8 +85,8 @@ pub struct Request<'a> {
     pub method: &'a str,
     pub url: &'a str,
     pub headers: Vec<(String, String)>,
-    /// `None` for a GET. A body always goes as a form: every endpoint here takes one.
-    pub body: Option<Body>,
+    /// `None` for a GET.
+    pub body: Option<Content>,
 }
 
 impl<'a> Request<'a> {
@@ -84,7 +108,18 @@ impl<'a> Request<'a> {
             method: "POST",
             url,
             headers: Vec::new(),
-            body: Some(body),
+            body: Some(Content::Form(body)),
+        }
+    }
+
+    /// A POST of a JSON value.
+    #[must_use]
+    pub fn post_json(url: &'a str, body: &Value) -> Self {
+        Self {
+            method: "POST",
+            url,
+            headers: Vec::new(),
+            body: Some(Content::Json(body.to_string())),
         }
     }
 
@@ -125,12 +160,9 @@ pub fn send(request: &Request<'_>, timeout: Duration) -> Result<Reply, Fault> {
     for (name, value) in &request.headers {
         call = call.header(name.as_str(), value.as_str());
     }
-    if let Some(body) = &request.body {
-        call = call.header("content-type", "application/x-www-form-urlencoded");
-        let text = url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(body.0.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-            .finish();
-        call = call.body(text);
+    if let Some(content) = &request.body {
+        let (kind, text) = content.written();
+        call = call.header("content-type", kind).body(text);
     }
     let response = call.send().map_err(|error| {
         Fault::Later(format!(

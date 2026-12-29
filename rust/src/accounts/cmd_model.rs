@@ -4,7 +4,6 @@
 //! table needs no code here.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -149,7 +148,7 @@ fn way_in(
 }
 
 /// `--set name=value,name=value`.
-fn settings(text: &str) -> Result<BTreeMap<String, String>, CliError> {
+pub(crate) fn settings(text: &str) -> Result<BTreeMap<String, String>, CliError> {
     text.split(',')
         .map(str::trim)
         .filter(|part| !part.is_empty())
@@ -419,41 +418,17 @@ pub(crate) fn sign_in_subscription(name: &str, parsed: &Parsed, client: &Client)
             "agreed": true,
         }),
     )?;
-    let mut told = false;
-    loop {
-        std::thread::sleep(Duration::from_millis(500));
-        let stands = client.get(&path)?;
-        let flow = stands.get("flow").cloned().unwrap_or(Value::Null);
-        match client::text(&flow, "state").as_str() {
-            "waiting" | "judging" => {
-                let url = client::text(&flow, "url");
-                if told || url.is_empty() {
-                    continue;
-                }
-                told = true;
-                let code = client::text(&flow, "userCode");
-                cli::info(&format!(
-                    "Signing in to \"{name}\" in your browser:\n  {url}"
-                ));
-                if !code.is_empty() {
-                    cli::info(&format!("Enter this code there: {code}"));
-                }
-                if !parsed.flag("noBrowser") {
-                    crate::ui::browser::show(&url, None);
-                }
-            }
-            "done" => {
-                let result = flow.get("result").cloned().unwrap_or(Value::Null);
-                return Ok(crate::accounts::cmd_login::ended(name, &result));
-            }
-            _ => {
-                return Err(CliError::new(
-                    exit::AUTH,
-                    format!("The sign-in of \"{name}\" was cancelled."),
-                ));
-            }
-        }
-    }
+    let result = super::cmd_follow::follow(
+        &format!("\"{name}\""),
+        parsed,
+        &|| Ok(client.get(&path)?.get("flow").cloned().unwrap_or_default()),
+        &|code| {
+            Ok(client
+                .post(&path, &json!({ "step": "code", "code": code }))
+                .map(|_| ())?)
+        },
+    )?;
+    Ok(crate::accounts::cmd_login::ended(name, &result))
 }
 
 /// Take what an account holds off this machine, and say where it still stands.

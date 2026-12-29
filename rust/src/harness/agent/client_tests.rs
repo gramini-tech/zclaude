@@ -1,6 +1,5 @@
 //! The wire, against the fake agent and against real children.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -10,7 +9,7 @@ use super::super::fake::{Behaviour, Script, Trouble, spawn};
 #[cfg(unix)]
 use super::Launch;
 use super::{AcpError, Client, Heard, Request, Skills, Transport, mcp_servers, session_info};
-use crate::native::mcp::{How, Server};
+use crate::native::mcp::{How, Http, Server};
 
 fn cwd() -> PathBuf {
     PathBuf::from("/work")
@@ -304,13 +303,15 @@ fn session_info_reads_both_shapes_and_the_servers_are_passed_as_taken() {
                 args: vec!["-y".to_owned()],
                 env: [("K".to_owned(), "V".to_owned())].into(),
             },
+            limit: None,
         },
         Server {
             name: "two".to_owned(),
-            how: How::Http {
+            how: How::Http(Http {
                 url: "https://example.invalid/mcp".to_owned(),
-                headers: BTreeMap::default(),
-            },
+                ..Http::default()
+            }),
+            limit: None,
         },
     ];
     let (taken, left) = mcp_servers(&servers, false);

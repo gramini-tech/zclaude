@@ -4,7 +4,7 @@
 //! page. A redirect of another sign-in is refused and forgotten, so a stale tab does not
 //! end this one; a second redirect is told the sign-in is already complete.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use url::Url;
 
+use super::issuer::Issuer;
+use super::page::{ALREADY, NO_REDIRECT, NOT_FOUND, NOT_MINE, failed, page, signed_in};
 use super::pkce::{self, Pkce};
 use super::{Fault, Options, Port};
 
@@ -113,6 +115,7 @@ pub struct Flow {
     listener: TcpListener,
     path: String,
     label: String,
+    issuer: Option<Issuer>,
 }
 
 impl Flow {
@@ -145,7 +148,15 @@ impl Flow {
             listener,
             path: path.to_owned(),
             label: label.to_owned(),
+            issuer: None,
         })
+    }
+
+    /// Take the answer of this service only.
+    #[must_use]
+    pub fn answered_by(mut self, issuer: Issuer) -> Self {
+        self.issuer = Some(issuer);
+        self
     }
 
     /// The authorization page's address: the endpoint, the parameters every code flow
@@ -161,11 +172,13 @@ impl Flow {
             ("client_id", client_id),
             ("response_type", "code"),
             ("redirect_uri", self.redirect.as_str()),
-            ("scope", scope),
             ("state", self.state.as_str()),
             ("code_challenge", self.pkce.challenge.as_str()),
             ("code_challenge_method", "S256"),
         ];
+        if !scope.is_empty() {
+            pairs.push(("scope", scope));
+        }
         pairs.extend(extra.iter().copied());
         pkce::authorize_url(endpoint, &pairs)
     }
@@ -179,11 +192,7 @@ impl Flow {
         exchange: impl FnOnce(&Callback) -> Result<T, Fault> + Send,
     ) -> Result<T, Fault> {
         let started = Instant::now();
-        let shared = Arc::new(Shared {
-            path: self.path.clone(),
-            state: self.state.clone(),
-            label: self.label.clone(),
-        });
+        let shared = Arc::new(self.shared());
         let (send, receive) = mpsc::channel::<Arrival>();
         let (callback, stream) = loop {
             if let Ok(arrival) = receive.try_recv() {
@@ -214,6 +223,16 @@ impl Flow {
         result
     }
 
+    /// What a request is judged by.
+    fn shared(&self) -> Shared {
+        Shared {
+            path: self.path.clone(),
+            state: self.state.clone(),
+            label: self.label.clone(),
+            issuer: self.issuer.clone(),
+        }
+    }
+
     /// Take every connection waiting, each answered on a thread of its own so a browser's
     /// spare connection (which says nothing) holds nothing up.
     fn answer_connections(&self, shared: &Arc<Shared>, send: &Sender<Arrival>, done: bool) {
@@ -234,6 +253,7 @@ struct Shared {
     path: String,
     state: String,
     label: String,
+    issuer: Option<Issuer>,
 }
 
 /// Read one request, answer it, and say what it was to the sign-in waiting.
@@ -241,40 +261,16 @@ fn serve(stream: &TcpStream, shared: &Shared, done: bool) -> Option<Arrival> {
     let _ = stream.set_read_timeout(Some(ASK_WAIT));
     let _ = stream.set_write_timeout(Some(ASK_WAIT));
     let ask = read_ask(stream)?;
-    if ask.method != "GET" {
-        page(
-            stream,
-            405,
-            &failed(
-                &shared.label,
-                "Only the browser's redirect is answered here.",
-            ),
-        );
-        return None;
-    }
-    match check(&ask.target, &shared.path, &shared.state) {
-        Checked::Elsewhere => {
-            page(stream, 404, NOT_FOUND);
+    match judged(&ask, shared, done) {
+        Judged::Aside(status, content) => {
+            page(stream, status, content);
             None
         }
-        Checked::NotMine => {
-            page(stream, 400, NOT_MINE);
-            None
-        }
-        Checked::Refused(message) => {
+        Judged::Over(message) => {
             page(stream, 400, &failed(&shared.label, &message));
             Some(Err(Fault::Again(message)))
         }
-        Checked::Missing => {
-            let message = "The redirect carried no authorization code.".to_owned();
-            page(stream, 400, &failed(&shared.label, &message));
-            Some(Err(Fault::Again(message)))
-        }
-        Checked::Code(_) if done => {
-            page(stream, 409, ALREADY);
-            None
-        }
-        Checked::Code(callback) => {
+        Judged::Code(callback) => {
             if let Ok(held) = stream.try_clone() {
                 return Some(Ok((callback, held)));
             }
@@ -282,6 +278,34 @@ fn serve(stream: &TcpStream, shared: &Shared, done: bool) -> Option<Arrival> {
             page(stream, 400, &failed(&shared.label, message));
             Some(Err(Fault::Later(message.to_owned())))
         }
+    }
+}
+
+/// What a request is to the sign-in waiting.
+enum Judged {
+    /// Nothing: it is told so on a page.
+    Aside(u16, &'static str),
+    /// Its end, for this reason.
+    Over(String),
+    Code(Callback),
+}
+
+fn judged(ask: &Ask, shared: &Shared, done: bool) -> Judged {
+    if ask.method != "GET" {
+        return Judged::Aside(405, NO_REDIRECT);
+    }
+    let sent = shared.issuer.as_ref().is_none_or(|i| i.sent(&ask.target));
+    match check(&ask.target, &shared.path, &shared.state) {
+        Checked::Elsewhere => Judged::Aside(404, NOT_FOUND),
+        Checked::NotMine => Judged::Aside(400, NOT_MINE),
+        // Nothing of what it says is shown: it is not known who says it.
+        _ if !sent => Judged::Over(
+            "The answer did not come from the service that was asked. Nothing was kept.".to_owned(),
+        ),
+        Checked::Refused(message) => Judged::Over(message),
+        Checked::Missing => Judged::Over("The redirect carried no authorization code.".to_owned()),
+        Checked::Code(_) if done => Judged::Aside(409, ALREADY),
+        Checked::Code(callback) => Judged::Code(callback),
     }
 }
 
@@ -305,59 +329,6 @@ fn read_ask(stream: &TcpStream) -> Option<Ask> {
         }
     }
     Some(Ask { method, target })
-}
-
-/// Answer one request with a plain page of this `content`.
-fn page(stream: &TcpStream, status: u16, content: &str) {
-    let body = format!("{HEAD}{content}</body></html>");
-    let text = format!(
-        "HTTP/1.1 {status} X\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let mut stream = stream;
-    let _ = stream.write_all(text.as_bytes());
-    let _ = stream.flush();
-}
-
-const HEAD: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>cdeck</title><body style=\"font:16px system-ui;max-width:34rem;margin:12vh auto;color:#1a1a1a\">";
-const NOT_FOUND: &str = "<h1>Not found.</h1>";
-const NOT_MINE: &str = "<h1>This link belongs to a different sign-in.</h1><p>Close this tab. The one you started is still waiting.</p>";
-const ALREADY: &str = "<h1>This sign-in is already complete.</h1><p>Close this tab.</p>";
-
-fn signed_in(label: &str) -> String {
-    format!(
-        "<h1>Signed in to {}.</h1><p>You can close this tab and go back to cdeck.</p>",
-        escape(label)
-    )
-}
-
-fn failed(label: &str, message: &str) -> String {
-    let to = if label.is_empty() {
-        String::new()
-    } else {
-        format!(" to {}", escape(label))
-    };
-    format!(
-        "<h1>Sign-in{to} did not finish.</h1><p>{}</p><p>Go back to cdeck and start it again.</p>",
-        escape(message)
-    )
-}
-
-/// Text for an HTML page: `&`, `<`, `>` and both quotes escaped.
-#[must_use]
-pub fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -397,10 +368,6 @@ mod tests {
         assert_eq!(callback.code, "c 1");
         assert_eq!(callback.get("client_id"), Some("issued-1"));
         assert_eq!(callback.get("iss"), None);
-        assert_eq!(
-            escape("<b a=\"x\">&'</b>"),
-            "&lt;b a=&quot;x&quot;&gt;&amp;&#39;&lt;/b&gt;"
-        );
     }
 
     /// A listener whose state the test knows.

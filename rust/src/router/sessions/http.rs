@@ -38,7 +38,7 @@ pub fn ticket_of(headers: &HeaderMap) -> Option<&str> {
         .filter(|t| t.starts_with("cdw_"))
 }
 
-fn read<T: DeserializeOwned>(body: Value) -> Result<T, ApiError> {
+pub(super) fn read<T: DeserializeOwned>(body: Value) -> Result<T, ApiError> {
     serde_json::from_value(body).map_err(|error| ApiError::invalid(error.to_string()))
 }
 
@@ -158,6 +158,7 @@ async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Va
             sessions.feed(&id, read(body)?);
             Ok(json!({}))
         }
+        Asked::Login(_) => sessions.signs_in(body).await,
         Asked::Child(id) => sessions.open_child(&id, read(body)?).await,
         Asked::Tell(id, child) => sessions.order_child(&id, &child, read(body)?).await,
         _ => Err(ApiError::invalid("that call takes no body")),
@@ -176,8 +177,7 @@ pub(crate) async fn off<T: Send + 'static>(
 /// The harnesses, each with whether it can work here.
 fn known() -> Value {
     let env = Env::process();
-    let all = harness::all();
-    let all: Vec<_> = all
+    let all: Vec<_> = harness::all()
         .iter()
         .map(|h| {
             let told = |ready| json!({ "ready": ready });

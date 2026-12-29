@@ -7,7 +7,8 @@ use crate::model::time::now_ms;
 use serde_json::Value;
 
 use super::http::{Body, CALL, Reply, Request, send};
-use super::login::{Tokens, pairs};
+use super::login::Tokens;
+use super::refusal::Refusal;
 use super::{Fault, Options, Row, Urls};
 
 /// RFC 8628's grant type, spelled out on every poll.
@@ -54,7 +55,7 @@ pub fn request(row: &Row, urls: &Urls, client_id: &str, options: &Options) -> Re
         return Err(Fault::Again(format!(
             "{} refused the device sign-in: {}",
             row.label,
-            Failure::of(&reply).text(reply.status)
+            Refusal::of(&reply).text(reply.status)
         )));
     }
     let value = reply.json().ok_or_else(|| {
@@ -102,39 +103,6 @@ impl Code {
     }
 }
 
-/// An error answer, as JSON or as a form (`error=slow_down&interval=10`).
-struct Failure {
-    error: String,
-    description: Option<String>,
-    interval: Option<u64>,
-}
-
-impl Failure {
-    fn of(reply: &Reply) -> Self {
-        let pairs = pairs(reply);
-        let get = |name: &str| {
-            pairs
-                .iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-        };
-        Self {
-            error: get("error").unwrap_or_default(),
-            description: get("error_description"),
-            interval: get("interval").and_then(|value| value.parse().ok()),
-        }
-    }
-
-    /// What to tell the person: the description, else the code, else the status.
-    fn text(&self, status: u16) -> String {
-        self.description
-            .clone()
-            .or_else(|| (!self.error.is_empty()).then(|| self.error.clone()))
-            .unwrap_or_else(|| format!("HTTP {status}"))
-    }
-}
-
 /// What one poll's answer means.
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
@@ -152,7 +120,7 @@ fn step(reply: &Reply) -> Step {
     if reply.status >= 500 {
         return Step::Later(format!("HTTP {}", reply.status));
     }
-    let failure = Failure::of(reply);
+    let failure = Refusal::of(reply);
     if failure.error.is_empty() {
         return Step::Later(if reply.ok() {
             "an answer with no access token".to_owned()

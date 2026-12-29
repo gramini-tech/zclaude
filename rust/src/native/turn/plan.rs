@@ -47,7 +47,7 @@ impl Loop {
     }
 
     fn plan_skill(&self) -> Option<Skill> {
-        let skills = self.cx.more.skills();
+        let skills = self.cx.more.skills.get();
         skills.iter().find(|skill| skill.name == SKILL).cloned()
     }
 

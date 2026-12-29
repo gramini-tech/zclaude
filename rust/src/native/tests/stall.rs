@@ -161,16 +161,14 @@ fn many_commands_and_servers_are_waited_for_at_once() {
             let cx = cx.clone();
             async move { tools::find("shell").unwrap().run(&input, &cx).await }
         }));
-        let plain = async |command: String, args: Vec<String>| {
-            let mut out = std::process::Command::new(command);
-            out.args(args);
-            out
-        };
         let server = mcp::tests::fake(true);
-        let client = mcp::Client::start(&server, plain).await.unwrap();
+        let client = mcp::Client::start(&server, mcp::tests::here())
+            .await
+            .unwrap();
         let (nothing, stop) = (json!({}), Cancel::default());
-        let hangs =
-            futures_util::future::join_all((0..MANY).map(|_| client.call("hang", &nothing, &stop)));
+        let nobody = mcp::tests::Says(json!({ "action": "cancel" }));
+        let hangs = (0..MANY).map(|_| client.call("hang", &nothing, &stop, &nobody));
+        let hangs = futures_util::future::join_all(hangs);
         let ran = async {
             let ran = commands.await;
             stop.cancel();

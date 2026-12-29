@@ -112,7 +112,7 @@ impl Loop {
 /// The sources as they are now; what the tools know of skills and roles follows them.
 fn reread(boot: &Boot, cx: &Cx) -> Sources {
     let now = Sources::read(boot);
-    cx.more.set_skills(now.skills.clone());
-    cx.more.set_roles(now.roles.clone());
+    cx.more.skills.set(now.skills.clone());
+    cx.more.roles.set(now.roles.clone());
     now
 }

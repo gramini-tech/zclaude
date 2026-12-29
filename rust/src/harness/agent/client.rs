@@ -906,8 +906,7 @@ pub fn mcp_servers(servers: &[Server], http: bool) -> (Vec<Value>, Vec<String>) 
             .map(|(name, value)| json!({ "name": name, "value": value }))
             .collect::<Vec<_>>()
     };
-    let mut out = Vec::new();
-    let mut left = Vec::new();
+    let (mut out, mut left) = (Vec::new(), Vec::new());
     for server in servers {
         match &server.how {
             How::Program { command, args, env } => out.push(json!({
@@ -916,10 +915,11 @@ pub fn mcp_servers(servers: &[Server], http: bool) -> (Vec<Value>, Vec<String>) 
                 "args": args,
                 "env": pairs(env),
             })),
-            How::Http { url, headers } if http => out.push(json!({
-                "type": "http", "name": server.name, "url": url, "headers": pairs(headers),
+            How::Http(at) if http => out.push(json!({
+                "type": if at.is_sse { "sse" } else { "http" },
+                "name": server.name, "url": at.url, "headers": pairs(&at.headers),
             })),
-            How::Http { .. } => left.push(server.name.clone()),
+            How::Http(_) => left.push(server.name.clone()),
         }
     }
     (out, left)

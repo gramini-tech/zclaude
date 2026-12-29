@@ -33,6 +33,7 @@ mod planning;
 mod product;
 mod question;
 mod seen;
+mod servers;
 mod stall;
 mod strong;
 mod task;
@@ -234,7 +235,13 @@ impl Rig {
         let script = Mutex::new(VecDeque::from(script));
         let checks: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let of_claims = Arc::clone(&checks);
-        let (base, seen) = http_server(move |request| replied(request, &script, &of_claims));
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let (base, seen) = http_server(move |request| {
+            if request.target.ends_with("/mcp") {
+                return servers::signed_in(request, &looks);
+            }
+            replied(request, &script, &of_claims)
+        });
         let journal = Arc::new(Journal::resume(&home, &"s".into()).unwrap());
         let mut rig = Self {
             dir,

@@ -66,7 +66,7 @@ use gate::{Gate, hooks};
 use opinion::{Past, builtin, gates};
 use serde_json::{Value, json};
 use team::{Brief, Team};
-use tools::more::Shelf;
+use tools::more::{Shelf, Way};
 use tools::shell::{Jobs, Keeper};
 use tools::web::Net;
 
@@ -128,7 +128,20 @@ impl Harness for Native {
             name: skill.name.clone(),
             takes: String::new(),
         });
-        ours.chain(theirs).collect()
+        let cache = boot::servers::cache(&places);
+        let servers = boot::servers::read(&places, &settings, &plugins, env);
+        let cards = servers.map(|(servers, _)| servers).unwrap_or_default();
+        let cards = cards.into_iter().filter_map(|server| {
+            let card = tools::more::remembered(&server, &cache)?;
+            Some((server.name, card))
+        });
+        let prepared = tools::more::prompts_of(cards).into_iter();
+        let prepared = prepared.map(|(name, prompt)| Command {
+            name,
+            about: boot::skills::first_sentence(&prompt.about, ABOUT_MAX),
+            takes: prompt.takes.join(" "),
+        });
+        ours.chain(theirs).chain(prepared).collect()
     }
 
     fn open(&self, start: Start) -> Result<Box<dyn Running>, Fault> {
@@ -210,15 +223,9 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         },
         &boot,
     ));
-    let more = Shelf::new(
-        boot.servers.clone(),
-        boot.skills.clone(),
-        &start.journal.home().root().join("cache").join("mcp"),
-        keeper.clone(),
-        Arc::clone(&env),
-        boot.places.root.clone(),
-    );
-    more.set_roles(boot.roles.clone());
+    let team = Arc::new(Team::new(start.models.clone()));
+    let way = Way::of(&boot.places, &keeper, &env, &team, &opened.id);
+    let more = Shelf::of(&boot, way);
     let cx = tools::Cx {
         cwd: opened.cwd.clone(),
         piles: start.journal.piles().clone(),
@@ -231,7 +238,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         more: Arc::new(more),
         net: Arc::new(Net::new(models)),
         gate,
-        team: Arc::new(Team::new(start.models.clone())),
+        team,
         cleared: tools::Cleared::default(),
     };
     ask_and_tell(&boot, &cx).map_err(fault)?;

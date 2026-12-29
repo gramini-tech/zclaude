@@ -101,6 +101,14 @@ impl Team {
         places
     }
 
+    /// One step of the person's login to an MCP server (`accounts::servers::Step`).
+    pub async fn server_login(&self, own: &SessionId, step: &Value) -> Result<Value, String> {
+        let asks = |client: &reqwest::Client, api: String| {
+            client.post(format!("{api}/sessions/{own}/mcp")).json(step)
+        };
+        self.call(asks).await
+    }
+
     /// The last sign of life of each child at work.
     pub async fn alive(&self, own: &SessionId) -> Result<Vec<Alive>, String> {
         self.ask(own, "children").await

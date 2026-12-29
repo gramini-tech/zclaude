@@ -11,6 +11,8 @@ use crate::model::env::Env;
 use crate::model::keychain::{self, Keychain, OwnItem};
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::login::Login;
@@ -22,11 +24,113 @@ const LONGEST: Option<usize> = if cfg!(windows) { Some(2_560) } else { None };
 /// The field of `state.json` with this machine's id at `OpenAI`.
 const HOST_ID: &str = "hostId";
 
-fn account(root: &Path) -> String {
-    let dirname = root
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    format!("oauth:{dirname}")
+/// Where one sign-in is kept: its name in the secure store, and its file where there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    pub account: String,
+    pub file: PathBuf,
+}
+
+impl Spot {
+    /// The spot of a profile's login.
+    #[must_use]
+    pub fn of_profile(root: &Path) -> Self {
+        let dirname = root
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        Self {
+            account: format!("oauth:{dirname}"),
+            file: file(root),
+        }
+    }
+
+    /// What is kept there; `None` when there is nothing.
+    ///
+    /// # Errors
+    ///
+    /// The store refused, or what it holds is no sign-in: neither is taken for "not signed in".
+    pub fn load<T: DeserializeOwned>(
+        &self,
+        env: &Env,
+        kc: &impl Keychain,
+    ) -> Result<Option<T>, String> {
+        if keychain::available(env) {
+            let kept = keychain::read(kc, &item()?, &self.account).map_err(|e| e.to_string())?;
+            if let Some(text) = kept {
+                return serde_json::from_str(&text)
+                    .map(Some)
+                    .map_err(|e| format!("the kept sign-in is not read ({e}); sign in again"));
+            }
+        }
+        let at = &self.file;
+        match store::read_json(at) {
+            Read::Missing => Ok(None),
+            Read::Json(value) => {
+                crate::model::logger::keep_out(&value.to_string());
+                serde_json::from_value(value)
+                    .map(Some)
+                    .map_err(|e| format!("{} is not a sign-in ({e}); sign in again", at.display()))
+            }
+            Read::Unreadable(why) => Err(format!("{} is not read ({why})", at.display())),
+        }
+    }
+
+    /// Keep it there. Answers where: `keychain` or `file`.
+    ///
+    /// # Errors
+    ///
+    /// It was written nowhere; the copy kept before is still there.
+    pub fn save<T: Serialize>(
+        &self,
+        kept: &T,
+        env: &Env,
+        kc: &impl Keychain,
+    ) -> Result<&'static str, String> {
+        let text = serde_json::to_string(kept).map_err(|e| e.to_string())?;
+        let has_store = keychain::available(env);
+        if has_store && LONGEST.is_none_or(|most| text.len() <= most) {
+            self.enter_store(&text, kc)?;
+            let _ = std::fs::remove_file(&self.file);
+            return Ok("keychain");
+        }
+        self.write(kept)?;
+        if has_store {
+            // It has outgrown the store: the item left there would be read before the file.
+            self.leave_store(kc)?;
+        }
+        Ok("file")
+    }
+
+    fn enter_store(&self, text: &str, kc: &impl Keychain) -> Result<(), String> {
+        keychain::write(kc, &item()?, &self.account, text).map_err(|e| e.to_string())
+    }
+
+    /// Take the copy in the secure store away; whether there was one.
+    fn leave_store(&self, kc: &impl Keychain) -> Result<bool, String> {
+        keychain::remove(kc, &item()?, &self.account).map_err(|e| e.to_string())
+    }
+
+    /// Write its file.
+    fn write(&self, kept: &impl Serialize) -> Result<(), String> {
+        let kept = serde_json::to_value(kept).map_err(|e| e.to_string())?;
+        if let Some(folder) = self.file.parent() {
+            mkdir_private(folder).map_err(|e| e.to_string())?;
+        }
+        store::write_json_atomic(&self.file, &kept, 0o600).map_err(|e| e.to_string())
+    }
+
+    /// Take every copy away. Answers where one was.
+    pub fn forget(&self, env: &Env, kc: &impl Keychain) -> Vec<&'static str> {
+        let mut from = Vec::new();
+        let in_store = keychain::available(env) && self.leave_store(kc).unwrap_or(false);
+        if in_store {
+            from.push("keychain");
+        }
+        if std::fs::remove_file(&self.file).is_ok() {
+            from.push("file");
+        }
+        from
+    }
 }
 
 /// The file a login is written to where the store does not take it.
@@ -39,75 +143,24 @@ fn item() -> Result<OwnItem, String> {
     OwnItem::new("cdeck").map_err(|e| e.to_string())
 }
 
-/// The login kept for a profile directory; `None` when there is none.
-///
-/// # Errors
-///
-/// The store refused, or what it holds is no login: neither is taken for "not signed in".
+/// The login kept for a profile directory ([`Spot::load`]).
 pub fn load(root: &Path, env: &Env, kc: &impl Keychain) -> Result<Option<Login>, String> {
-    if keychain::available(env) {
-        let kept = keychain::read(kc, &item()?, &account(root)).map_err(|e| e.to_string())?;
-        if let Some(text) = kept {
-            return serde_json::from_str(&text)
-                .map(Some)
-                .map_err(|e| format!("the kept sign-in is not read ({e}); sign in again"));
-        }
-    }
-    let at = file(root);
-    match store::read_json(&at) {
-        Read::Missing => Ok(None),
-        Read::Json(value) => {
-            crate::model::logger::keep_out(&value.to_string());
-            serde_json::from_value(value)
-                .map(Some)
-                .map_err(|e| format!("{} is not a sign-in ({e}); sign in again", at.display()))
-        }
-        Read::Unreadable(why) => Err(format!("{} is not read ({why})", at.display())),
-    }
+    Spot::of_profile(root).load(env, kc)
 }
 
-/// Keep a login. Answers where: `keychain` or `file`.
-///
-/// # Errors
-///
-/// It was written nowhere; the copy kept before is still there.
+/// Keep a login for a profile directory ([`Spot::save`]).
 pub fn save(
     root: &Path,
     login: &Login,
     env: &Env,
     kc: &impl Keychain,
 ) -> Result<&'static str, String> {
-    let at = file(root);
-    let text = serde_json::to_string(login).map_err(|e| e.to_string())?;
-    if keychain::available(env) && LONGEST.is_none_or(|most| text.len() <= most) {
-        keychain::write(kc, &item()?, &account(root), &text).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&at);
-        return Ok("keychain");
-    }
-    mkdir_private(root).map_err(|e| e.to_string())?;
-    let value = serde_json::to_value(login).map_err(|e| e.to_string())?;
-    store::write_json_atomic(&at, &value, 0o600).map_err(|e| e.to_string())?;
-    if keychain::available(env) {
-        // It has outgrown the store: the item left there would be read before the file.
-        keychain::remove(kc, &item()?, &account(root)).map_err(|e| e.to_string())?;
-    }
-    Ok("file")
+    Spot::of_profile(root).save(login, env, kc)
 }
 
-/// Take every copy away. Answers where one was.
+/// Take a profile's login away ([`Spot::forget`]).
 pub fn forget(root: &Path, env: &Env, kc: &impl Keychain) -> Vec<&'static str> {
-    let mut from = Vec::new();
-    let in_store = keychain::available(env)
-        && item()
-            .and_then(|item| keychain::remove(kc, &item, &account(root)).map_err(|e| e.to_string()))
-            .unwrap_or(false);
-    if in_store {
-        from.push("keychain");
-    }
-    if std::fs::remove_file(file(root)).is_ok() {
-        from.push("file");
-    }
-    from
+    Spot::of_profile(root).forget(env, kc)
 }
 
 /// This machine's id at `OpenAI`: random, and saved before the first sign-in sends it, so every

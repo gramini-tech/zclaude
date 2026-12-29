@@ -7,7 +7,7 @@ use crate::session::reading::TITLE;
 
 impl Rig {
     /// The answer to a command, once it is there.
-    async fn call(&mut self, text: &str) -> String {
+    pub async fn call(&mut self, text: &str) -> String {
         self.tell(text);
         let id = ItemId(format!("o{}", self.orders));
         self.until(|rig| rig.shown(&id).is_some()).await;
@@ -22,7 +22,7 @@ impl Rig {
     }
 
     /// What cdeck showed by itself about something that was called up earlier.
-    fn last_shown(&self) -> String {
+    pub fn last_shown(&self) -> String {
         let shown = self.bodies().into_iter().rev().find_map(|body| match body {
             Body::Shown { blocks, .. } => Some(say_all(&blocks)),
             _ => None,

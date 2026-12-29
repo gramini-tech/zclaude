@@ -50,7 +50,7 @@ pub fn pairs(title: &str, column: &str, rows: impl IntoIterator<Item = (String, 
 }
 
 pub fn help(at: &At, _: &str) -> Shown {
-    let taken = at.cx.more.skills();
+    let taken = at.cx.more.skills.get();
     let ours = ROWS
         .iter()
         .filter(|row| !taken.iter().any(|skill| skill.name == row.name));
@@ -355,18 +355,8 @@ pub fn tasks(at: &At, _: &str) -> Shown {
     Ok(blocks)
 }
 
-pub fn mcp(at: &At, _: &str) -> Shown {
-    let stands = at.cx.more.stands();
-    if stands.is_empty() {
-        return Ok(vec![Block::text(
-            "No MCP server is set up here. Native reads those of Claude Code: .mcp.json in the project, and `claude mcp add`.",
-        )]);
-    }
-    Ok(vec![pairs("MCP servers", "", stands)])
-}
-
 pub fn skills(at: &At, _: &str) -> Shown {
-    let skills = at.cx.more.skills();
+    let skills = at.cx.more.skills.get();
     if skills.is_empty() {
         return Ok(vec![Block::text("There are no skills here.")]);
     }

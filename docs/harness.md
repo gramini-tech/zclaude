@@ -384,6 +384,40 @@ what was run and what came of it, and not what the session's model says of itsel
 times before a person has to say something. `/fork` makes a session of its own out of the log up to here. An unknown
 name is answered with that; a path is a prompt.
 
+### Servers of tools (MCP)
+
+Native reads the `mcpServers` of Claude Code (`.claude.json`, for everything and for the project), of plugins, of the project's
+`.mcp.json` once you trust it, and of its own list, `~/.cdeck/mcp.json`, which `cdeck setup mcp add` writes. Files of other
+programs are never written. `off` in its own list names, by project folder, the servers that `/mcp disable` has switched off.
+
+| Field of an entry | What Native does with it |
+| --- | --- |
+| `command`, `args`, `env` | starts a program in the project's folder, with `CLAUDE_PROJECT_DIR` set |
+| `url`, `headers`, `type` | speaks to an address; `"type": "sse"` is the way of 2024, which is also tried where an address takes no messages |
+| `headersHelper` | a command that prints more headers as a JSON object; it has 10 seconds, and runs again when a server refuses them |
+| `oauth` | `clientId`, `clientSecret`, `callbackPort`, `scopes`, `authServerMetadataUrl` of a client that is registered with the service |
+| `timeout` | how long one call may take, in milliseconds; 10 minutes without it. Time that a person takes to answer does not count |
+
+`${NAME}` and `${NAME:-otherwise}` are filled in from the environment. A server starts when something of it is used, and stops 10
+minutes after the last use; what it offers is remembered, so nothing starts for a list. One that ended is started again, once.
+It is spoken to by the version of 2026-07-28, else by those of 2025 and 2024.
+
+**Signing in.** A server that refuses is asked whom it trusts, and `/mcp login <name>` shows the page to sign in on (PKCE; the client is
+registered by itself where the service allows that). The daemon alone holds and renews the login, in the system's keychain or a
+file for you alone under `~/.cdeck/mcp/`; a session's worker asks for the token of the moment and no surface is told one. Two sessions that find
+a token out of date cause one renewal. When a server wants more rights, the next sign-in asks for them too. A login goes only to an `https` address or
+to this machine, an answer that names another service is refused, and logins that Claude Code holds are neither read nor copied.
+
+| The daemon is asked | With |
+| --- | --- |
+| `POST mcp/login` | `step`: `look`, `start` (`given?`), `code` (the address a browser ended on elsewhere), `cancel` or `logout`; and `url` |
+| `POST sessions/{id}/mcp` | the same with the worker's ticket, and `token` (`refused?`, `scope?`) |
+
+**What else a server can do.** Its questions come to you as any question of the session: a form, or an address that is shown whole and
+that only you open. Its prompts are commands, `/mcp__server__prompt`. `@server:address` in a prompt brings along what the
+server shows there, and the model lists and reads such things as tools of that server. A sound or a file in a result is kept with the session.
+Lists that change while it runs are learned anew. A server cannot ask for a model's answer (`sampling`).
+
 ### Searches
 
 `grep` in a command of Native's is a function of bash that leaves out `.git`, `.venv` and `node_modules`, unless the

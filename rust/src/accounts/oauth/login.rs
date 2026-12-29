@@ -16,6 +16,7 @@ use super::device::{self, Code};
 use super::dpop::{self, Key};
 use super::http::{self, Body, CALL, Reply, Request};
 use super::pkce;
+use super::refusal::Refusal;
 use super::{App, Fault, Options, Refresh, Row, RowKind, Urls, Wants, row};
 
 /// How long an access token lives when the company does not say.
@@ -365,7 +366,7 @@ fn exchange(
         None => http::send(&Request::post_form(&urls.token, body), CALL)?,
     };
     if !reply.ok() {
-        let failure = failure_of(&reply);
+        let failure = Refusal::of(&reply);
         let message = if failure.error.eq_ignore_ascii_case("invalid_grant") {
             format!(
                 "The authorization code was refused (invalid_grant). Codes are single-use and expire quickly; start the {} sign-in again.",
@@ -637,38 +638,6 @@ fn google_claims(
         })
 }
 
-/// An error answer.
-struct Failure {
-    error: String,
-    description: Option<String>,
-}
-
-impl Failure {
-    fn text(&self, status: u16) -> String {
-        match (self.error.as_str(), self.description.as_deref()) {
-            ("", None) => format!("HTTP {status}"),
-            ("", Some(description)) => description.to_owned(),
-            (error, None) => error.to_owned(),
-            (error, Some(description)) => format!("{error}: {description}"),
-        }
-    }
-}
-
-fn failure_of(reply: &Reply) -> Failure {
-    let pairs = pairs(reply);
-    let get = |name: &str| {
-        pairs
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-    };
-    Failure {
-        error: get("error").unwrap_or_default(),
-        description: get("error_description"),
-    }
-}
-
 /// One refresh, one request: the daemon's renewal calls this. `Again` means the lineage is
 /// dead and the person signs in again; `Later` means the company did not answer and the
 /// next run tries again. A rotated refresh token replaces the old one in the answer.
@@ -756,23 +725,10 @@ fn refresh_with(row: &Row, login: &Login) -> Result<Login, Refused> {
     })
 }
 
-/// The tokens that died with the refresh, as the companies spell them.
-const DEAD: [&str; 8] = [
-    "invalid_grant",
-    "invalid_client",
-    "unauthorized_client",
-    "expired_token",
-    "refresh_token_expired",
-    "refresh_token_reused",
-    "refresh_token_invalidated",
-    "refresh token expired",
-];
-
 fn refused_by(row: &Row, reply: &Reply) -> Refused {
-    let failure = failure_of(reply);
-    let code = failure.error.to_ascii_lowercase();
-    let said = failure.text(reply.status);
-    if DEAD.contains(&code.as_str()) || (reply.status == 401 && code.is_empty()) {
+    let refusal = Refusal::of(reply);
+    let said = refusal.text(reply.status);
+    if refusal.is_final(reply.status) {
         return Refused::Again(format!(
             "{} refused the refresh token ({said}). Sign in again.",
             row.label

@@ -18,6 +18,8 @@ pub enum Does {
     Used,
     /// A setting of the session: said without a word more it shows what there is.
     Set(&'static str),
+    /// The MCP servers, and what is to be done about one.
+    Servers,
     Rename,
     Compact,
     /// A model is asked, beside the conversation.
@@ -177,9 +179,9 @@ pub static ROWS: [Row; 26] = [
     ),
     row(
         "mcp",
-        "",
-        "The MCP servers, and how each stands",
-        Does::Show(reports::mcp),
+        "[login | logout | reconnect | enable | disable <name>]",
+        "The MCP servers, and how each stands; sign in to one, or switch it here",
+        Does::Servers,
     ),
     row(
         "remember",

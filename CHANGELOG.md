@@ -4,6 +4,12 @@
 
 The program, its folder, its variables, its services and its extension are called cdeck. The repository's address stays.
 
+- Native signs in to MCP servers. `/mcp login <name>` in a session, or `cdeck setup mcp login <name>`, shows the page; the daemon keeps the login and
+  renews it for every session. Until now each hosted server that wants a sign-in was closed to Native. Claude Code's own logins are not read.
+- MCP servers in Native can ask you something, as a form or an address; keep prompts ready (`/mcp__server__prompt`); show things that you
+  point at (`@server:address`); and give back sounds and files. `headersHelper`, `oauth`, `timeout` and servers of the `sse` kind work, and one whose
+  list changes, or whose session ended, is taken up again.
+- `cdeck setup mcp list|add|remove|login|logout` and `/mcp login|logout|reconnect|enable|disable` manage them, without Claude Code.
 - Plan mode in Native is the plan skill: it begins by itself and holds the agent to its phases. Each plan needs a thesis on why it
   works, with the most that it can bring worked out from real figures, and a fresh reader who tries to bring the whole plan down. One that falls is
   not built; it comes back with other ways to the same goal.

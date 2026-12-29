@@ -24,6 +24,7 @@ use crate::accounts::api::{api_error, io_error};
 use crate::accounts::api_login::{finish, hold, take};
 use crate::accounts::binding::snapshot_login;
 use crate::accounts::clock::Now;
+use crate::accounts::oauth::issuer::bring;
 use crate::accounts::support;
 
 /// A sign-in that is still waiting after this long is ended (Claude Code's own wait is shorter).
@@ -64,6 +65,19 @@ struct Flow {
     running: Running,
 }
 
+impl Flow {
+    /// Hand it what the person pasted; `None` when it takes nothing.
+    fn hand(&mut self, code: &str) -> Option<std::io::Result<()>> {
+        match &mut self.running {
+            Running::Claude { stdin, .. } => {
+                let stdin = stdin.as_mut()?;
+                Some(writeln!(stdin, "{code}").and_then(|()| stdin.flush()))
+            }
+            Running::Ours(_) => Some(bring(self.view.url.as_ref()?, code)),
+        }
+    }
+}
+
 static FLOWS: Mutex<Option<HashMap<String, Flow>>> = Mutex::new(None);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -74,8 +88,15 @@ fn with_flows<T>(work: impl FnOnce(&mut HashMap<String, Flow>) -> T) -> T {
     work(guard.get_or_insert_with(HashMap::new))
 }
 
+/// What the name of a sign-in to an MCP server begins with; no account's name has a colon.
+pub(crate) const SERVER: &str = "mcp:";
+
 fn changed(name: &str, state: &str) {
-    announce(json!({ "kind": "profiles", "name": name, "login": state }));
+    let (kind, name) = match name.strip_prefix(SERVER) {
+        Some(server) => ("mcp", server),
+        None => ("profiles", name),
+    };
+    announce(json!({ "kind": kind, "name": name, "login": state }));
 }
 
 fn kill(child: &Mutex<Child>) {
@@ -312,30 +333,23 @@ fn judge(
     }
 }
 
-/// `{step: "code", code}`: what the person pasted from the browser's page.
+/// `{step: "code", code}`: what the person pasted: the code of the browser's page, or the address
+/// that the browser ended on, where it could not reach this machine.
 pub fn paste(name: &str, call: &Call) -> Result<Value, ApiError> {
     let code = call.field("code").map(str::trim).unwrap_or_default();
     if code.is_empty() || code.len() > CODE_MAX || code.contains(['\n', '\r']) {
         return Err(ApiError::invalid("Paste the code the browser showed."));
     }
     let wrote = with_flows(|flows| {
-        let flow = flows
-            .get_mut(name)
-            .filter(|flow| flow.view.state == "waiting")?;
-        let Running::Claude { stdin, .. } = &mut flow.running else {
-            return None;
-        };
-        let stdin = stdin.as_mut()?;
-        Some(writeln!(stdin, "{code}").and_then(|()| stdin.flush()))
+        let flow = flows.get_mut(name)?;
+        (flow.view.state == "waiting").then(|| flow.hand(code))?
     });
-    match wrote {
-        None => Err(ApiError::conflict("No sign-in is waiting for a code.")
-            .with_hint("Start the sign-in again.")),
-        Some(Err(error)) => Err(ApiError::internal(format!(
-            "The code did not reach Claude Code: {error}"
-        ))),
-        Some(Ok(())) => Ok(json!({ "sent": true })),
-    }
+    let nobody = ApiError::conflict("No sign-in is waiting for a code.")
+        .with_hint("Start the sign-in again.");
+    wrote.ok_or(nobody)?.map_err(|error| {
+        ApiError::invalid(format!("The code did not reach the sign-in: {error}"))
+    })?;
+    Ok(json!({ "sent": true }))
 }
 
 /// `{step: "cancel"}`: end a flow that waits, or drop one that is done.
@@ -410,5 +424,32 @@ mod tests {
         assert_eq!(nobody.message, "No sign-in is waiting for a code.");
         assert_eq!(view("never-started"), None);
         assert_eq!(cancel("never-started"), json!({ "cancelled": false }));
+    }
+
+    #[test]
+    fn an_address_from_another_machine_s_browser_ends_the_sign_in_that_waits_here() {
+        use crate::accounts::oauth::browser::Flow as Waiting;
+        use crate::accounts::oauth::{Options, Port};
+        for is_whole in [true, false] {
+            let waiting = Waiting::start(Port::Free, "/back", "Somebody").unwrap();
+            let url = waiting
+                .url("https://sign.example/in", "c", "", &[])
+                .unwrap();
+            let (back, state) = (waiting.redirect.clone(), waiting.state.clone());
+            let name = format!("pasted-{is_whole}");
+            let (id, _) = open(&name, Running::Ours(Arc::default()));
+            shown(&name, id, &url, None);
+            let wait = std::thread::spawn(move || {
+                let options = Options::default();
+                waiting.wait(&options, &|| false, |back| Ok(back.code.clone()))
+            });
+            let given = if is_whole {
+                format!("{back}?state={state}&code=c-1")
+            } else {
+                "c-1".to_owned()
+            };
+            assert_eq!(pasted(&name, &given).unwrap(), json!({ "sent": true }));
+            assert_eq!(wait.join().unwrap().unwrap(), "c-1");
+        }
     }
 }

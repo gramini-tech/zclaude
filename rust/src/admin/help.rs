@@ -36,7 +36,7 @@ Sync your profiles to your other machines                          cdeck help sy
   cdeck sync on|status|now|approve|deny|add|login|off ...
 
 Connect cdeck to this machine                                    cdeck help setup
-  cdeck setup [shims|editor|services|renewal|wsl] [--remove]
+  cdeck setup [shims|editor|services|renewal|mcp|wsl] [--remove]
 
 cdeck itself                                                     cdeck help self
   cdeck self info|log|doctor|update|uninstall|install
@@ -390,6 +390,18 @@ const SETUP: &str = r"Connect cdeck to this machine
                                   --restart also restarts a running service onto the binary
                                   installed now (after `self install` from a new binary)
   cdeck setup renewal           a job that renews logins while the daemon is down
+  cdeck setup mcp list          the MCP servers that Native has in this folder: Claude Code's, the
+                                  project's (.mcp.json) and those on its own list
+  cdeck setup mcp add <name> <address> | add <name> -- <command> [args...]
+                                puts one on that list; --dir <project> puts it into the project's.
+                                  --set name=value gives it headers, or a command variables;
+                                  --client-id and --callback-port name a client that is registered
+                                  with its service. `remove <name>` takes it off
+  cdeck setup mcp login <name>  signs you in to a server at an address, in your browser. The daemon
+                                  keeps and renews the login, for every session here; `logout`
+                                  ends it. In a session: /mcp login <name>
+  cdeck setup mcp               registers cdeck's own server, which hands research to Antigravity,
+                                  in Claude Code
   cdeck setup phone [<address>] the deck on a phone, over https: Tailscale passes it on, or a proxy
                                   of your own that you name. Shows the address and a code for one
                                   device; the page there can tell you when a team needs you.

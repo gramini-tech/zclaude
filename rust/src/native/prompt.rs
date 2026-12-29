@@ -8,7 +8,7 @@ use super::boot::skills::Skill;
 use super::facts::tell;
 use super::opinion::playbook;
 use super::tools::look::looked;
-use super::tools::{Cx, resolve};
+use super::tools::{Cx, more, resolve};
 use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
 use crate::session::ids::ItemId;
@@ -43,17 +43,15 @@ async fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> V
     let text = say_all(said);
     let key = key_of(item);
     let mut out = Vec::new();
-    if let Some(command) = text.trim_start().strip_prefix('/') {
-        let (name, arguments) = command
-            .split_once(char::is_whitespace)
-            .unwrap_or((command, ""));
-        if let Some(skill) = skills.iter().find(|s| s.name == name) {
-            let told = match begun(skill, arguments, cx).await {
-                Ok(text) => format!("The user has asked for this skill; follow it.\n\n{text}"),
-                Err(why) => format!("The skill {name} cannot be used: {why}"),
-            };
-            out.push(tell(&key, json!(true), told, None));
-        }
+    let called = [
+        asked_for(&text, skills, cx).await,
+        prepared(&text, cx).await,
+    ];
+    let called = called.into_iter().flatten();
+    out.extend(called.map(|told| tell(&key, json!(true), told, None)));
+    for (name, words) in resources(&text, cx).await {
+        let said = format!("The user points at {name}:");
+        out.push(tell(&key, json!(true), said, Some(words)));
     }
     let mut names = imports(&text);
     names.dedup();
@@ -64,6 +62,54 @@ async fn attached(item: &ItemId, said: &[Block], skills: &[Skill], cx: &Cx) -> V
     let files = files.await.into_iter();
     out.extend(files.map(|(text, quoted)| tell(&key, Value::Bool(true), text, quoted)));
     out
+}
+
+/// The name that a prompt begins with, after a slash, and what follows it.
+fn command(text: &str) -> Option<(&str, &str)> {
+    let line = text.trim_start().strip_prefix('/')?;
+    Some(line.split_once(char::is_whitespace).unwrap_or((line, "")))
+}
+
+/// The skill that a prompt names.
+async fn asked_for(text: &str, skills: &[Skill], cx: &Cx) -> Option<String> {
+    let (name, arguments) = command(text)?;
+    let skill = skills.iter().find(|s| s.name == name)?;
+    Some(match begun(skill, arguments, cx).await {
+        Ok(text) => format!("The user has asked for this skill; follow it.\n\n{text}"),
+        Err(why) => format!("The skill {name} cannot be used: {why}"),
+    })
+}
+
+/// What a server has ready for a prompt that calls it up.
+async fn prepared(text: &str, cx: &Cx) -> Option<String> {
+    let (name, rest) = command(text)?;
+    Some(match more::prompt(name, rest, cx).await? {
+        Ok(said) => format!(
+            "The user has called this up; do what it says.\n\n{}",
+            say_all(&said)
+        ),
+        Err(why) => format!("{name} cannot be used: {why}"),
+    })
+}
+
+/// What servers show of the things that a prompt names as `@server:uri`.
+async fn resources(text: &str, cx: &Cx) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for word in text.split_whitespace() {
+        let word = word.trim_end_matches(['.', ',', ';', ')', '?', '!']);
+        let Some((server, uri)) = word.strip_prefix('@').and_then(|w| w.split_once(':')) else {
+            continue;
+        };
+        if let Some(done) = more::resource(server, uri, cx).await {
+            let words = say_all(&done.shown);
+            let cut = words.floor_char_boundary(FILE_MAX);
+            found.push((
+                word.to_owned(),
+                words.get(..cut).unwrap_or_default().to_owned(),
+            ));
+        }
+    }
+    found
 }
 
 /// What is told of a file that the person names, and its text.

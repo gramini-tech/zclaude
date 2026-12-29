@@ -33,6 +33,7 @@ pub fn answer(ctx: &model::api::Ctx<'_>, call: &model::api::Call) -> Option<mode
     ops::api(ctx, call)
         .or_else(|| accounts::api(ctx, call))
         .or_else(|| launch::api(ctx, call))
+        .or_else(|| accounts::servers::api(ctx, call))
         .or_else(|| service::api(ctx, call))
         .or_else(|| admin::api(ctx, call))
         .or_else(|| sync::api(ctx, call))

@@ -283,12 +283,10 @@ fn say(report: &Report) {
     ));
 }
 
-/// `cdeck setup mcp [--remove] [--default]`.
+/// `cdeck setup mcp [--remove] [--default]`, and with a word more the servers that Native uses.
 pub fn command(parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.arg(1).is_some() {
-        return Err(CliError::usage(
-            "`cdeck setup mcp` takes only --remove and --default.",
-        ));
+        return super::servers::command(&parsed.shifted(), env);
     }
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     let removing = parsed.flag("remove");

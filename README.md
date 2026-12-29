@@ -911,6 +911,17 @@ Claude Code gives them. A few that change how you work:
 | `/list [item]` | all that is to be done, by the session and its children, in order; or everything that happened to one item |
 | `/agents`, `/tasks`, `/diff` | the children and how they stand; what runs in the background; every file changed |
 
+**MCP servers** are those that Claude Code has here, those of the project, and any that you add for Native alone. Claude Code is not needed for
+any of it:
+
+```sh
+cdeck setup mcp list                                  # what a session here has
+cdeck setup mcp add docs https://docs.example/mcp     # an address; for a program: add <name> -- <command>
+cdeck setup mcp login docs                            # sign in to it in your browser; in a session: /mcp login docs
+```
+
+The daemon keeps that login and renews it for every session, so you sign in once a machine. [More](docs/harness.md#servers-of-tools-mcp).
+
 **One list holds the work.** Each point of your request becomes an item that quotes your words, with a priority from 0 to 9, a
 command that shows it is done, a time and the items it needs. 0 stops everything else, also at the children. A turn ends when every item
 is verified or cancelled, or says what is still open. The list is on the disk: a session whose process ended goes on from it.

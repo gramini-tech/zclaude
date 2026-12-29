@@ -14,7 +14,7 @@ use crate::model::cipher::{self, AES_128_GCM};
 use crate::model::p256::{self, POINT, Signer};
 
 /// Who the push service may ask when something is wrong with what is sent.
-const CONTACT: &str = "https://github.com/gramini-tech/zclaude";
+pub const CONTACT: &str = "https://github.com/gramini-tech/zclaude";
 /// A push service takes 4096 bytes; what is sent is far shorter.
 const RECORD: u32 = 4096;
 /// How long a notice waits for a phone that is off.

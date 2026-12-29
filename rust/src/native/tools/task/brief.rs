@@ -197,7 +197,7 @@ fn asked(events: &[&Event]) -> String {
 
 /// What the person has written for a role.
 fn written_for(name: &str, cx: &Cx) -> Result<String, String> {
-    let roles = cx.more.roles();
+    let roles = cx.more.roles.get();
     if let Some(role) = roles.iter().find(|role| role.name == name) {
         return role.text().map_err(|error| error.to_string());
     }

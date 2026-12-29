@@ -15,6 +15,7 @@ use super::boot::Places;
 use super::drive::Asker;
 use super::goal;
 use super::tools::Cx;
+use super::tools::more::prompts_of;
 use super::window::Window;
 use crate::model::env::Env;
 use crate::session::block::{Block, say_all};
@@ -29,6 +30,7 @@ mod aside;
 mod diff;
 mod export;
 mod fork;
+mod mcp;
 mod memory;
 mod reports;
 mod settings;
@@ -159,7 +161,15 @@ impl Commands {
         let Some(line) = Line::of(order, &self.at.cx.journal) else {
             return Ok(Left::Prompt);
         };
-        if self.at.cx.more.skills().iter().any(|s| s.name == line.name) {
+        if self
+            .at
+            .cx
+            .more
+            .skills
+            .get()
+            .iter()
+            .any(|s| s.name == line.name)
+        {
             return Ok(Left::Prompt);
         }
         if self.at.cx.journal.knows(&line.id.0) || locked(&self.open).contains(&line.id) {
@@ -173,6 +183,10 @@ impl Commands {
 
     fn unknown(&self, line: &Line) -> Left {
         let name = &line.name;
+        let prompts = prompts_of(self.at.cx.more.cards());
+        if prompts.iter().any(|(known, _)| known == name) {
+            return Left::Prompt;
+        }
         let elsewhere = ELSEWHERE.iter().find(|(other, _)| other == name);
         // A path that somebody talks about.
         if elsewhere.is_none() && Path::new("/").join(name).exists() {
@@ -190,6 +204,10 @@ impl Commands {
             Does::There(how) => at.say(line, how),
             Does::Show(report) => self.show_later(line, report),
             Does::Used => self.ask_later(line, async move { reports::usage(&at).await }),
+            Does::Servers => {
+                let line = line.clone();
+                self.ask_later(&line.clone(), async move { mcp::does(&at, &line).await });
+            }
             Does::Aside => self.ask_later(line, async move { aside::ask(&at, &rest).await }),
             Does::Rename => rename(&at, line)?,
             Does::Compact => {

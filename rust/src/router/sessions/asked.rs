@@ -29,6 +29,8 @@ pub enum Asked {
     Places(SessionId),
     /// Its children at work.
     Alive(SessionId),
+    /// The person's login to an MCP server, and the token of the moment.
+    Login(SessionId),
     /// A session starts a child.
     Child(SessionId),
     /// A session says something to a child of its own.
@@ -68,6 +70,7 @@ impl Asked {
             ("GET", "children") => Self::Alive(id),
             ("POST", "work") => Self::Work(id),
             ("POST", "feed") => Self::Feed(id),
+            ("POST", "mcp") => Self::Login(id),
             ("POST", "children") => Self::Child(id),
             _ => return None,
         })
@@ -79,6 +82,7 @@ impl Asked {
         match self {
             Self::Work(id)
             | Self::Feed(id)
+            | Self::Login(id)
             | Self::Child(id)
             | Self::Tell(id, _)
             | Self::Places(id)
