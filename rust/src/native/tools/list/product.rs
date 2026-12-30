@@ -8,7 +8,7 @@ use crate::native::gate::mode::Mode;
 use crate::native::tools::{Cx, Tool as _};
 use crate::session::event::{Author, Call};
 use crate::session::ids::ItemId;
-use crate::session::list::{Added, List as Items, missing};
+use crate::session::list::{Added, List as Items, Stage, missing};
 
 /// What the item of product is called where the model gives it no name.
 const SETTLE: &str = "Settle what is wanted";
@@ -47,6 +47,15 @@ pub fn comes_first(cx: &Cx) -> Option<String> {
         return None;
     }
     let id = first(cx).unwrap_or_else(ItemId);
+    let is_complete = |list: &Items| {
+        list.get(&id)
+            .is_some_and(|item| item.stage == Stage::Complete)
+    };
+    if cx.journal.list(is_complete) {
+        return Some(format!(
+            "product goes first, and {id} is complete and not verified: `verify` it in the `list` where a child did it; else the user is asked and answers"
+        ));
+    }
     Some(format!(
         "product goes first, and {id} is open: say it `done` in the `list`, with `Outcome:`, `Scope:`, `Success:`, `Stories:`, `Journeys:` and `Approach:` in its `evidence`, a few words each where it is small"
     ))

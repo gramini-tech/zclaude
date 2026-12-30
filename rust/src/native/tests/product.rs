@@ -4,7 +4,8 @@ use super::task::{brief, start};
 use super::*;
 use crate::model::kinds::Kind;
 use crate::native::team::Brief;
-use crate::session::list::{Item, Stage};
+use crate::session::event::Level;
+use crate::session::list::{Added, Item, ListChange, Stage};
 
 const FRAME: &str = "Outcome: the list is sorted. Scope: the list; the export stays. Success: the \
                      newest stands first. Stories: a reader sees the newest first. Journeys: opens \
@@ -266,4 +267,52 @@ async fn what_a_check_opens_again_needs_only_that_check() {
     assert!(results[2].contains(still), "{}", results[2]);
     assert_eq!(item(&rig, "i1").stage, Stage::Verified);
     assert_eq!(item(&rig, "i1").add.frame.as_deref(), Some(FRAME));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_wanted_waits_for_nobody_to_look_at_it() {
+    let judged = |check: &str| json!({ "text": "what", "kind": "product", "evidence": FRAME, "check": check });
+    for (added, then) in [
+        (judged("user"), None),
+        (judged("reader"), None),
+        (json!({ "text": "what", "kind": "product" }), Some("user")),
+    ] {
+        let set = then.map(|check| json!({ "item": "i1", "check": check }));
+        let done = then.map(|_| json!({ "item": "i1", "evidence": FRAME }));
+        let mut rig = rig(vec![
+            list(json!({ "add": added })),
+            list(
+                json!({ "set": set.into_iter().collect::<Vec<_>>(), "done": done.into_iter().collect::<Vec<_>>() }),
+            ),
+            write("src/a.rs", "a\n"),
+            Says::Words("Done."),
+        ]);
+        rig.say("sort the list").await;
+        assert_eq!(item(&rig, "i1").stage, Stage::Verified);
+        assert!(rig.work.join("src/a.rs").exists(), "{:?}", rig.results());
+        assert_eq!(rig.journal.now().asks.len(), 0, "nobody is asked");
+        let said = rig.results()[0].contains("What the user has to decide you `ask`");
+        assert_eq!(said, then.is_none(), "{}", rig.results()[0]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_says_what_product_waits_for() {
+    let mut rig = rig(vec![write("src/a.rs", "a\n"), Says::Words("Done.")]);
+    let added = Added::new("what").of(Kind::Product);
+    let done = ListChange::Done {
+        evidence: "frame".into(),
+        level: Level::Observed,
+        frame: Some(FRAME.into()),
+    };
+    for change in [ListChange::Add(added), ListChange::Start, done] {
+        rig.journal.append(Body::listed("i1", change)).unwrap();
+    }
+    rig.say("sort the list").await;
+    let result = &rig.results()[0];
+    assert!(
+        result.contains("i1 is complete and not verified"),
+        "{result}"
+    );
+    assert!(!result.contains("say it `done`"), "{result}");
 }

@@ -8,17 +8,27 @@ use crate::native::tools::Cx;
 use crate::session::ids::ItemId;
 use crate::session::list::{Added, How, List};
 
+/// What is wanted holds up every change, so nobody is waited for.
+const NO_JUDGE: &str = " Without its check: `Success:` says how it is shown, and only a command can be more. What the user has to decide you `ask`.";
+
+/// The check that `new` names, and what there is to say where it is left out: the item is taken
+/// without one, as another is soon said.
+fn check_of(new: &New) -> (Option<How>, String) {
+    let is_product = new.kind.as_deref().and_then(Kind::parse) == Some(Kind::Product);
+    match prose::check_in(new.check.as_deref()) {
+        Ok(Some(How::User | How::Reader)) if is_product => (None, NO_JUDGE.to_owned()),
+        Ok(check) => (check, String::new()),
+        Err(why) => (None, format!(" Without its check: {why}")),
+    }
+}
+
 /// The item that is meant, and what there is to say of how it was read.
 pub(super) fn meant(new: New, cx: &Cx) -> Result<(Added, String), String> {
     let text = new.text.trim().to_owned();
     if text.is_empty() {
         return Err("An item needs a text.".to_owned());
     }
-    // The item is taken without a check that cannot be run: another is soon said.
-    let (check, no_check) = match prose::check_in(new.check.as_deref()) {
-        Ok(check) => (check, String::new()),
-        Err(why) => (None, format!(" Without its check: {why}")),
-    };
+    let (check, no_check) = check_of(&new);
     let check = check.or_else(|| text.ends_with('?').then_some(How::Answer));
     let found: Option<ItemId> = new.found.as_deref().map(|id| id.trim().into());
     let kind = kind_of(new.kind.as_deref(), found.as_ref(), cx)?;

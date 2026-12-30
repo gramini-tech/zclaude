@@ -78,7 +78,7 @@ There is no state of its own for this. Product is an item, and what is built nee
 | nobody has put product there                                                    | cdeck does, at the first item to be built, the first changed file or the first child                 |
 | `start` or `done` of something that waits for product                           | refused, with the id of what it waits for                                                            |
 | `done` of product without words under one of the six                            | refused; the answer names what is missing                                                            |
-| `done` of product, or `add` with `evidence`, with all six                       | complete, and verified; with `check: user` you say whether it is right, with `check: reader` a child |
+| `done` of product, or `add` with `evidence`, with all six                       | complete, and verified; a command as its check has to pass too. Nobody else is waited for: `ask` does that |
 | product is found wrong, by you, the lead, or because you want something else    | new again; what needs it and has not begun is blocked again, and no code is changed until it is done |
 | `cancel` of product                                                             | what needs it stays blocked, and the next change puts another there                                  |
 

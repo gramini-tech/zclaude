@@ -24,6 +24,8 @@ The program, its folder, its variables, its services and its extension are calle
 - A login that cannot be read for a moment, such as from a busy Keychain, stands as it was last read. Until now every plan counted as signed out until the next
   look, and requests failed with "no account has room for it".
 - `cdeck run --on claude-code` waits for the subagents that Claude Code has at work in the background, and prints their answer. It had ended with the first turn.
+- What is wanted, once Native has settled it, waits for nobody to confirm it. Where the model had named you as its judge, every change was refused until you
+  answered, and a `cdeck run` ended without its work.
 - A check that a child of Native set for itself can be mended by it, such as one that is no command; one that it was given stays. A child
   with a role of yours keeps to that where its brief asks for something else, and whoever started it hears which role answered.
 - A Claude Code session is no longer shown as at work for ever once something in its background has ended: the notice of that counted as a prompt without an answer.

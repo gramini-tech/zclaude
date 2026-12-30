@@ -34,6 +34,18 @@ pub(super) async fn settled(
     Ok(by_frame(item, anew.or(Some(before.into())), cx))
 }
 
+/// Who verifies what product settled: its words show it, so whoever leads the problem goes on with
+/// them. Waiting for somebody else would hold up every change; where the person has to agree,
+/// `ask` is there.
+fn seen(item: &Item, cx: &Cx) -> Option<How> {
+    let is_child = cx.journal.opened().parent.is_some();
+    if is_child {
+        seen_by(item, is_child)
+    } else {
+        Some(How::Look)
+    }
+}
+
 /// What product settles is its own evidence; the list refuses it where a part is missing.
 fn by_frame(item: &Item, frame: Option<String>, cx: &Cx) -> Proof {
     Proof {
@@ -42,7 +54,7 @@ fn by_frame(item: &Item, frame: Option<String>, cx: &Cx) -> Proof {
             level: Level::Observed,
             frame: frame.map(Into::into),
         },
-        by: seen_by(item, cx.journal.opened().parent.is_some()),
+        by: seen(item, cx),
         shown: "settled".to_owned(),
     }
 }

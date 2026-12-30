@@ -30,7 +30,7 @@ pub(super) async fn done(claim: Claim, cx: &Cx) -> Said {
         Unlisted::Refused(why) => format!("{why}."),
         Unlisted::Log(error) => error.to_string(),
     })?;
-    if item.add.check() == Some(&How::User) {
+    if item.add.check() == Some(&How::User) && !is_product(&item) {
         crew::person::ask(&item, cx)?;
     }
     let more = if is_product(&item) { SETTLED } else { "" };
