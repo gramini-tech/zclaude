@@ -9,6 +9,9 @@ use super::check;
 use crate::service::manager::{Platform, Run};
 
 const LOGIN_WINDOW: &str = "/Library/Preferences/com.apple.loginwindow";
+/// Where macOS keeps the password it signs in with. `sysadminctl` sets the user's name even when
+/// it could not store the password, and the Mac then stops at the login window all the same.
+const PASSWORD: &str = "/etc/kcpassword";
 
 /// The check, on a Mac without a battery; a laptop is signed in to by whoever opens it.
 pub fn after_restart(run: &dyn Run, platform: Platform) -> Option<Value> {
@@ -19,8 +22,9 @@ pub fn after_restart(run: &dyn Run, platform: Platform) -> Option<Value> {
     if !power.ok || power.stdout.contains("InternalBattery") {
         return None;
     }
-    let signs_in = run.run("defaults", &["read", LOGIN_WINDOW, "autoLoginUser"], None);
-    Some(if signs_in.ok && !signs_in.stdout.trim().is_empty() {
+    let user = run.run("defaults", &["read", LOGIN_WINDOW, "autoLoginUser"], None);
+    let named = user.ok && !user.stdout.trim().is_empty();
+    Some(if named && run.run("test", &["-f", PASSWORD], None).ok {
         check("restart", "ok", "this Mac signs in by itself", None)
     } else {
         check(
@@ -28,7 +32,7 @@ pub fn after_restart(run: &dyn Run, platform: Platform) -> Option<Value> {
             "warn",
             "after a restart cdeck waits until somebody signs in at this Mac's screen",
             Some(
-                "`sudo sysadminctl -autologin set -userName $USER -password -` lets it sign in by itself. Whoever stands at it is then signed in too, and FileVault has to be off.",
+                "Sign in at its screen (Screen Sharing will do), then choose yourself in System Settings, Users & Groups, \"Automatically log in as\". macOS refuses this over ssh while nobody is signed in. Whoever stands at the Mac is then signed in too, and FileVault has to be off.",
             ),
         )
     })
@@ -39,13 +43,24 @@ mod tests {
     use super::*;
     use crate::service::manager::fake::Fake;
 
-    fn status(power: &str, user: Option<&str>, platform: Platform) -> Option<String> {
+    fn status(
+        power: &str,
+        user: Option<&str>,
+        password: bool,
+        platform: Platform,
+    ) -> Option<String> {
         let run = Fake::default();
         run.answer(&["batt"], Fake::ok(power));
         run.answer(
             &["autoLoginUser"],
             user.map_or_else(|| Fake::failed(1, "Could not find key"), Fake::ok),
         );
+        let stored = if password {
+            Fake::ok("")
+        } else {
+            Fake::failed(1, "")
+        };
+        run.answer(&["/etc/kcpassword"], stored);
         let entry = after_restart(&run, platform)?;
         entry.get("status")?.as_str().map(str::to_owned)
     }
@@ -55,14 +70,19 @@ mod tests {
         let desk = "Now drawing from 'AC Power'\n";
         let laptop = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged;\n";
         assert_eq!(
-            status(desk, None, Platform::Darwin).as_deref(),
+            status(desk, None, false, Platform::Darwin).as_deref(),
             Some("warn")
         );
         assert_eq!(
-            status(desk, Some("ada\n"), Platform::Darwin).as_deref(),
+            status(desk, Some("ada\n"), true, Platform::Darwin).as_deref(),
             Some("ok")
         );
-        assert_eq!(status(laptop, None, Platform::Darwin), None);
-        assert_eq!(status(desk, None, Platform::Linux), None);
+        assert_eq!(
+            status(desk, Some("ada\n"), false, Platform::Darwin).as_deref(),
+            Some("warn"),
+            "a name without a stored password"
+        );
+        assert_eq!(status(laptop, None, false, Platform::Darwin), None);
+        assert_eq!(status(desk, None, false, Platform::Linux), None);
     }
 }

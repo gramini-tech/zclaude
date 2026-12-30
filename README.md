@@ -1182,7 +1182,7 @@ services, the shims and the editors' wrapper setting.
 
 On macOS the services start when you sign in at the screen, which is also when the Keychain opens. A Mac that nobody
 sits at therefore stays off the deck after a restart, unless it signs in by itself; `cdeck self doctor` warns about
-that and names the command.
+that and says where to switch it on.
 
 ### One refresher per login
 
