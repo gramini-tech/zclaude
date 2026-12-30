@@ -30,8 +30,8 @@ pub enum Way {
 impl Way {
     const fn protocol(self) -> &'static [u8] {
         match self {
-            Self::Ask => b"cdeck-ask/1",
-            Self::Serve => b"cdeck-serve/1",
+            Self::Ask => b"cdeck-ask/2",
+            Self::Serve => b"cdeck-serve/2",
         }
     }
 

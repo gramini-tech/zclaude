@@ -8,6 +8,7 @@ use std::time::UNIX_EPOCH;
 
 use crate::harness::processes;
 use crate::model::js;
+use crate::model::kept::Kept;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::model::sessions::{self, SessionRecord};
@@ -158,20 +159,9 @@ const LISTING_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 /// sessions read does (100 ms with 800 processes) and only finds sessions cdeck did not start,
 /// while every open window asks on every change. A pid in it may have gone since.
 fn recent_listing() -> String {
-    static LAST: std::sync::Mutex<Option<(std::time::Instant, String)>> =
-        std::sync::Mutex::new(None);
-    // Held while listing, so windows asking together share one.
-    let mut last = LAST
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, listing)) = last.as_ref()
-        && at.elapsed() < LISTING_FOR
-    {
-        return listing.clone();
-    }
-    let listing = processes::listing(&processes::system_ps).unwrap_or_default();
-    *last = Some((std::time::Instant::now(), listing.clone()));
-    listing
+    static LAST: Kept<String> = Kept::new();
+    let list = || processes::listing(&processes::system_ps).unwrap_or_default();
+    LAST.within(LISTING_FOR, list)
 }
 
 /// Sessions cdeck did not start, attributed by the config directory each was

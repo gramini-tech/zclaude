@@ -35,6 +35,8 @@ if [ -n "$staged_rust" ]; then
   python3 scripts/quality.py check & quality=$!
   cargo clippy --manifest-path rust/Cargo.toml --all-targets --quiet -- -D warnings
   wait "$quality"
+  # What was made from the gRPC messages belongs to them.
+  sh scripts/wire.sh check
   # The same as Windows builds it: five features were written before one was compiled there (25 Dec 2026).
   sh scripts/windows-check.sh
   sh scripts/one-test-binary.sh

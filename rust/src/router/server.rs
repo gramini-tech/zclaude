@@ -322,7 +322,7 @@ async fn beyond(router: &Arc<Router>, request: Request<Incoming>, path: &str) ->
     if let Some(links) = &router.links {
         let rest = path.strip_prefix("/__cdeck/api/").unwrap_or_default();
         if rest == "machines" && request.method() == http::Method::GET {
-            return said(Ok(links.machines(router).await));
+            return said(Ok(links.machines()));
         }
         if rest == "start" && request.method() == http::Method::POST {
             return match json_body(request).await {

@@ -273,7 +273,7 @@ pub async fn watch(router: Arc<Router>) {
         }
         let mut events = router.control.events.subscribe();
         while !devices.told_at().is_empty() {
-            let next = round(&router, &devices, now_ms()).await;
+            let next = round(&router, &devices, now_ms());
             tokio::select! {
                 () = moved(&mut events) => {}
                 () = tokio::time::sleep(next.unwrap_or(LONG)) => {}
@@ -306,13 +306,9 @@ async fn moved(events: &mut tokio::sync::broadcast::Receiver<Value>) {
 }
 
 /// Read the deck once and tell what is new in it. How long until something more is due.
-pub(crate) async fn round(
-    router: &Arc<Router>,
-    devices: &Arc<Devices>,
-    now: i64,
-) -> Option<Duration> {
+pub(crate) fn round(router: &Arc<Router>, devices: &Arc<Devices>, now: i64) -> Option<Duration> {
     let links = router.links.as_ref()?;
-    let read = notices::read(&links.machines(router).await, now);
+    let read = notices::read(&links.machines(), now);
     let mut told = devices.told();
     told.retain(|key| read.so.contains(key));
     let new: Vec<Notice> = read

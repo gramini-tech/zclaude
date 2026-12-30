@@ -1,5 +1,6 @@
 # The structure of the crate, judged by rustqual (scripts/quality.py). Complexity, size and parameters are bca.toml's.
-exclude_files = ["bench/**", "build.rs", "build/**", "win/**", "src/wire/made.rs", "wire/made.rs"]
+# made.rs is generated, and nothing else uses codec.rs.
+exclude_files = ["bench/**", "build.rs", "build/**", "win/**", "src/wire/made.rs", "wire/made.rs", "src/wire/codec.rs", "wire/codec.rs"]
 max_suppression_ratio = 0.0
 
 [complexity]
@@ -21,7 +22,7 @@ enabled = true
 paths = ["src/lib.rs", "src/main.rs", "src/carried.rs"]
 
 [architecture.layers]
-order = ["model", "clock", "wire", "providers", "session", "native", "ui", "harness", "agui", "phone", "acp", "house", "accounts", "router", "link", "service", "launch", "mcp", "ops", "host", "deck", "former", "admin", "sync"]
+order = ["model", "clock", "wire", "fleet", "providers", "session", "native", "ui", "harness", "agui", "phone", "acp", "house", "accounts", "router", "link", "service", "launch", "mcp", "ops", "host", "deck", "former", "admin", "sync"]
 unmatched_behavior = "strict_error"
 
 [architecture.layers.model]
@@ -32,6 +33,9 @@ paths = ["src/clock.rs", "src/clock/**"]
 
 [architecture.layers.wire]
 paths = ["src/wire/**"]
+
+[architecture.layers.fleet]
+paths = ["src/fleet/**"]
 
 [architecture.layers.providers]
 paths = ["src/providers/**"]

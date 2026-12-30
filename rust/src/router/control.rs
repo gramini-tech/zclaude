@@ -105,12 +105,6 @@ impl Events {
         let _ = self.tx.send(event);
     }
 
-    /// How many follow.
-    #[must_use]
-    pub fn followers(&self) -> usize {
-        self.tx.receiver_count()
-    }
-
     #[must_use]
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Value> {
         self.tx.subscribe()

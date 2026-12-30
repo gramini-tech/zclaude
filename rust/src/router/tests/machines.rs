@@ -29,6 +29,8 @@ const QUICK: Pace = Pace {
     most_ms: 200,
     offer_ms: 150,
     look_ms: 30,
+    gap_ms: 50,
+    silent_ms: 600,
 };
 
 /// A way to a daemon that can be cut and mended.
@@ -132,6 +134,18 @@ impl Joined {
         ops::round_on(drive, &self.home, &self.env).map(|_| ())
     }
 
+    fn links(&self) -> &Links {
+        self.machine.router().links.as_ref().unwrap()
+    }
+
+    /// The machine that leads, as this one shows it.
+    fn follows(&self) -> Option<String> {
+        let all = self.links().machines();
+        let mut rows = all["machines"].as_array().unwrap().iter();
+        let leader = rows.find(|row| row["leads"] == true)?;
+        leader["id"].as_str().map(ToOwned::to_owned)
+    }
+
     fn id(&self) -> String {
         state::read(&self.home, "").unwrap().machine
     }
@@ -156,6 +170,21 @@ impl Joined {
             assert!(Instant::now() < until, "{other} is not so in {all:#}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+}
+
+/// The machine that both of them say leads, once they say the same and it is as `wanted`.
+async fn leader_of(a: &Joined, b: &Joined, wanted: impl Fn(&str) -> bool) -> String {
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        let (by_a, by_b) = (a.follows(), b.follows());
+        if by_a == by_b
+            && let Some(leader) = by_a.clone().filter(|id| wanted(id))
+        {
+            return leader;
+        }
+        assert!(Instant::now() < until, "{by_a:?} and {by_b:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -205,7 +234,7 @@ async fn a_team_on_another_machine_is_led_from_here() {
     // The deck here has the team, without asking for it.
     let row = a
         .sees(&there, |row| {
-            row["is"]["teams"][0]["now"]["state"] == "idle"
+            row["is"]["teams"][0]["now"]["state"] == "idle" && row["is"]["cores"].is_u64()
         })
         .await;
     assert_eq!(row["label"], "lab");
@@ -253,6 +282,29 @@ async fn a_team_on_another_machine_is_led_from_here() {
         .call("GET", "at/nobody/sessions", TOKEN, &Value::Null)
         .await;
     assert_eq!(status, 404, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_machine_leads_and_another_takes_over_when_it_is_cut_off_or_says_goodbye() {
+    let (_drive, a, b) = two(true).await;
+    let (id_a, id_b) = (a.id(), b.id());
+    a.sees(&id_b, is_up).await;
+    b.sees(&id_a, is_up).await;
+    leader_of(&a, &b, |_| true).await;
+
+    // The network in two halves: each leads itself, and one of them leads both again after it.
+    tokio::join!(a.relay.cut(), b.relay.cut());
+    a.sees(&id_b, |row| row["up"] == false).await;
+    a.sees(&id_a, |row| row["leads"] == true).await;
+    b.sees(&id_b, |row| row["leads"] == true).await;
+    tokio::join!(a.relay.mend(), b.relay.mend());
+    a.sees(&id_b, is_up).await;
+    b.sees(&id_a, is_up).await;
+    let leader = leader_of(&a, &b, |_| true).await;
+
+    let (ends, left) = if leader == id_a { (&a, &b) } else { (&b, &a) };
+    ends.links().goodbye().await;
+    left.sees(&left.id(), |row| row["leads"] == true).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

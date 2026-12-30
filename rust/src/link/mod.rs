@@ -7,7 +7,12 @@
 //! | [`key`], [`tls`] | who is at the other end |
 //! | [`line`] | one other machine: the line on which it is asked, and what it last said |
 //! | [`keeper`] | dialling, being dialled, and dialling again |
-//! | [`served`] | what another machine may ask of this one |
+//! | [`known`] | which machines there are, and what each said |
+//! | [`murmur`] | the news between two machines |
+//! | [`own`] | what this machine says of itself |
+//! | [`lead`] | whether it leads |
+//! | [`door`], [`served`] | what another machine may call here, over gRPC, and for a page |
+//! | [`pace`] | how often, how long |
 //! | [`facts`] | what this machine is and has room for |
 //! | [`start`] | a new team, on the machine that has room for it |
 //!
@@ -15,16 +20,22 @@
 //! NAT, or listening to itself alone) is given its orders on lines that it dialled itself.
 
 pub mod book;
+pub mod dial;
+mod door;
 pub mod facts;
 pub mod keeper;
 pub mod key;
+mod known;
+mod lead;
 pub mod line;
+mod murmur;
+pub mod own;
+mod pace;
 pub mod served;
 pub mod start;
 pub mod tls;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use http::{Request, Response, Uri};
@@ -32,7 +43,9 @@ use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
 use rustls::ServerConfig;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
+use crate::fleet::rows::News;
 use crate::model::api::{ApiError, ErrorKind};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -41,31 +54,14 @@ use crate::router::sessions::piles::Shows;
 use book::{Book, Peer};
 use key::{Own, Public};
 use line::Line;
+pub use pace::Pace;
 
 /// The version of what machines ask of each other. A deck shows a machine with a lower one and
 /// says that it needs an update.
 pub const API: u32 = 1;
 
-/// What the lines are kept with. Tests are quicker.
-#[derive(Debug, Clone, Copy)]
-pub struct Pace {
-    /// The wait before dialling again, doubled up to `most_ms`.
-    pub first_ms: u64,
-    pub most_ms: u64,
-    /// How long a machine that was reached has to reach back before it is offered a line.
-    pub offer_ms: u64,
-    /// How often the list of machines is looked at.
-    pub look_ms: u64,
-}
-
-impl Pace {
-    pub const USUAL: Self = Self {
-        first_ms: 1_000,
-        most_ms: 60_000,
-        offer_ms: 5_000,
-        look_ms: 5_000,
-    };
-}
+/// What this machine is called while it is in no fleet.
+const HERE: &str = "here";
 
 /// The daemon's side of the links.
 pub struct Links {
@@ -75,8 +71,11 @@ pub struct Links {
     state: Mutex<State>,
     /// The keys that are taken, looked up in the middle of a handshake.
     known: Arc<RwLock<HashSet<Public>>>,
-    /// How many other machines follow this one's changes: they are no reason to look more often.
-    followed_by: AtomicUsize,
+    news: Arc<News>,
+    /// A line came or went.
+    moved: watch::Sender<()>,
+    /// The machine that leads.
+    leads: watch::Sender<Option<String>>,
 }
 
 #[derive(Default)]
@@ -87,6 +86,8 @@ struct State {
     lines: HashMap<String, Arc<Line>>,
     /// Why there is no key.
     fault: Option<String>,
+    /// The daemon is about to end, so this machine leads no more.
+    is_ending: bool,
 }
 
 impl Links {
@@ -98,17 +99,14 @@ impl Links {
             pace,
             state: Mutex::default(),
             known: Arc::default(),
-            followed_by: AtomicUsize::new(0),
+            news: Arc::new(News::new(HERE, crate::model::time::now_ms().unsigned_abs())),
+            moved: watch::channel(()).0,
+            leads: watch::channel(None).0,
         }
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Whether anybody looks at a deck here: a page, an editor, a terminal.
-    fn is_watched(&self, router: &Router) -> bool {
-        router.control.events.followers() > self.followed_by.load(Ordering::Relaxed)
     }
 
     /// The machine called `name`, and its line where it is another one.
@@ -120,7 +118,7 @@ impl Links {
     }
 
     /// `GET machines`: this machine, then the others, each with what it last said and when.
-    pub async fn machines(&self, router: &Arc<Router>) -> Value {
+    pub fn machines(&self) -> Value {
         let (me, lines, fault) = {
             let state = self.state();
             let mut lines: Vec<Arc<Line>> = state.lines.values().map(Arc::clone).collect();
@@ -137,17 +135,25 @@ impl Links {
         let (id, label) = me.map_or_else(
             || {
                 (
-                    "here".to_owned(),
+                    HERE.to_owned(),
                     crate::sync::state::this_machine(&self.home),
                 )
             },
             |me| (me.machine, me.label),
         );
+        let leader = self.leader();
         let mut all = vec![json!({
             "id": id, "label": label, "me": true, "up": true,
-            "seen_ms": crate::model::time::now_ms(), "why": fault, "is": served::machine(router).await,
+            "seen_ms": crate::model::time::now_ms(), "why": fault, "is": self.is(&id),
         })];
-        all.extend(lines.iter().map(|line| line.row()));
+        all.extend(
+            lines
+                .iter()
+                .map(|line| line.row(self.is(&line.peer().machine))),
+        );
+        for row in &mut all {
+            row["leads"] = json!(leader.is_some() && row["id"].as_str() == leader.as_deref());
+        }
         // What a surface proposes for a new team.
         let most = start::with_most_room(&all).and_then(|row| row.get("id").cloned());
         json!({ "api": API, "machines": all, "most_room": most })
@@ -173,7 +179,7 @@ impl Links {
         };
         let Some(line) = line else {
             *request.uri_mut() = uri;
-            return served::answer(router, request).await;
+            return served::answer(router, None, request).await;
         };
         let mut asked = Request::builder().method(request.method()).uri(uri);
         for name in ["content-type", "range", "last-event-id"] {

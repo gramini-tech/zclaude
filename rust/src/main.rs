@@ -291,18 +291,18 @@ fn upstream() -> String {
     named
 }
 
-/// The router with its lines to the other machines, which are kept from here on.
-fn with_links(mut router: Router, home: &Home) -> Arc<Router> {
-    let links = Arc::new(cdeck::link::Links::new(
-        home.clone(),
-        Env::process(),
-        cdeck::link::Pace::USUAL,
-    ));
-    router.links = Some(Arc::clone(&links));
-    let router = Arc::new(router);
-    tokio::spawn(cdeck::link::keeper::keep(links, Arc::clone(&router)));
-    tokio::spawn(cdeck::phone::watch(Arc::clone(&router)));
+/// What is left to do when no more requests are taken.
+async fn end(router: &Router, home: &Home) -> Result<()> {
+    if let Some(links) = &router.links {
+        links.goodbye().await;
+    }
     router
+        .routing
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .affinity
+        .save(&home.router_dir().join("affinity.json"));
+    RouterState::remove(home).context("could not remove the router state")
 }
 
 async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
@@ -363,8 +363,9 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             &home.router_dir().join("affinity.json"),
             state.started_at_ms,
         );
-    let router = with_links(router, &home);
+    let router = cdeck::link::keeper::begin(router, &home);
     let keep_router = Arc::clone(&router);
+    tokio::spawn(cdeck::phone::watch(Arc::clone(&router)));
     let _following = cdeck::router::ranker::start(&router, machine, &home);
     let sessions = router.sessions.clone();
     // For workers in containers, where a container can reach a socket of this machine.
@@ -392,13 +393,7 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
         () = terminate.recv() => {}
         result = served => { result??; }
     }
-    keep_router
-        .routing
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .affinity
-        .save(&home.router_dir().join("affinity.json"));
-    RouterState::remove(&home).context("could not remove the router state")?;
+    end(&keep_router, &home).await?;
     tracing::info!("router stopped");
     Ok(())
 }

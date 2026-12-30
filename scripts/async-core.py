@@ -46,7 +46,6 @@ EXCEPTED = {
     ("native/tools/look.rs", "program"): (1, "searches read the disk, each on a processor of its own"),
     ("native/boot/mod.rs", "thread"): (1, "three readers of the disk side by side, for one start"),
     ("native/opinion/gates/ask.rs", "program"): (1, A_LOOK),
-    ("native/opinion/gates/disk.rs", "program"): (1, A_LOOK),
     ("native/opinion/gates/signals.rs", "program"): (2, A_LOOK),
     ("session/container/image.rs", "program"): (5, "podman, asked by the process outside a container, which has nothing else to do"),
     ("session/log.rs", "sleep"): (1, "the lock of a log, which is somebody's for an instant only"),

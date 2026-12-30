@@ -264,11 +264,11 @@ async fn a_team_that_finished_and_stands_still_is_told_once_to_those_who_want_it
     machine.open("t1", "native").await;
     machine.say("t1", "p1", "What is here?").await;
     machine.read("t1", 0, is("ended")).await;
-    let next = round(router, devices, now_ms()).await.unwrap();
+    let next = round(router, devices, now_ms()).unwrap();
     assert!(next > Duration::from_secs(500), "{next:?}");
     let later = now_ms() + 11 * 60_000;
     for _ in 0..2 {
-        round(router, devices, later).await;
+        round(router, devices, later);
     }
     let until = std::time::Instant::now() + Duration::from_secs(5);
     while took().len() < 3 && std::time::Instant::now() < until {

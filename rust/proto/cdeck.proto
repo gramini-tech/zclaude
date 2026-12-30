@@ -1,0 +1,163 @@
+// What cdeck's programs say to each other over gRPC. `sh scripts/wire.sh` makes src/wire/made.rs of it.
+// Orders, events and blocks have one definition, that of the session's log: they are carried here as the bytes that
+// the log holds (JSON), so that a field this version does not know passes through unread.
+syntax = "proto3";
+package cdeck;
+
+// A session's worker, and the daemon of its machine.
+service Team {
+  // One stream for the worker's life. Its first message is a Hello.
+  rpc Work(stream Up) returns (stream Down);
+}
+
+// Two daemons of one fleet, on a line that is pinned to the keys of both.
+service Fleet {
+  // News, both ways, for as long as the line lives: first what the other side lacks, then every change.
+  rpc Murmur(stream Rows) returns (stream Rows);
+  // An order for a session there.
+  rpc Send(Order) returns (Outcome);
+  // A new main agent there.
+  rpc Start(NewTeam) returns (Started);
+  // To the leader: something of the store changed.
+  rpc Change(Entries) returns (Head);
+  // The sealed store, where it is newer than the one named.
+  rpc Store(Head) returns (stream Chunk);
+  // A file by what is in it.
+  rpc File(Hash) returns (stream Chunk);
+  // The inbox: what the other side lacks, then each post, and its writing while it comes.
+  rpc Chat(stream Posts) returns (stream Posts);
+}
+
+message Up {
+  oneof is {
+    Hello hello = 1;
+    Fed fed = 2;
+    Order order = 3;
+    NewChild child = 4;
+    Outcome outcome = 5;
+  }
+}
+
+message Down {
+  oneof is {
+    Order order = 1;
+    Outcome outcome = 2;
+    Started started = 3;
+  }
+}
+
+message Hello {
+  string session = 1;
+  string ticket = 2;
+  uint64 seq = 3;
+}
+
+// How a session is, told while it works. The events themselves are in its log.
+message Fed {
+  uint64 seq = 1;
+  optional string state = 2;
+  uint64 list = 3;
+  repeated string asks = 4;
+  // What is being written, as JSON.
+  repeated bytes live = 5;
+  bool busy = 6;
+}
+
+message Order {
+  string id = 1;
+  string session = 2;
+  Author by = 3;
+  oneof what {
+    // For the model.
+    bytes task = 4;
+    // For code, at the next safe point, without a request to a model.
+    bytes command = 5;
+  }
+}
+
+message Outcome {
+  string id = 1;
+  uint64 seq = 2;
+  // The blocks that show what came of it, as JSON.
+  bytes shown = 3;
+  optional string refused = 4;
+}
+
+// Written by the daemon, never taken from the sender.
+message Author {
+  string machine = 1;
+  string session = 2;
+  // What the log says of it, as JSON.
+  bytes said = 3;
+}
+
+message NewChild {
+  string id = 1;
+  bytes brief = 2;
+}
+
+message NewTeam {
+  string id = 1;
+  Author by = 2;
+  bytes brief = 3;
+}
+
+message Started {
+  string id = 1;
+  string session = 2;
+  bytes said = 3;
+  optional string refused = 4;
+}
+
+message Rows {
+  repeated Row rows = 1;
+  // What the sender has, by machine: asked for is what is newer.
+  repeated Seen have = 2;
+}
+
+message Row {
+  string machine = 1;
+  // When its daemon started, and a count from there: the higher pair is the newer row.
+  uint64 born = 2;
+  uint64 n = 3;
+  string what = 4;
+  // Empty: it is no more.
+  bytes value = 5;
+}
+
+message Seen {
+  string machine = 1;
+  uint64 born = 2;
+  uint64 n = 3;
+}
+
+message Head {
+  string fleet = 1;
+  uint64 term = 2;
+  uint64 version = 3;
+  string signer = 4;
+  bytes sha256 = 5;
+  bytes signature = 6;
+}
+
+message Entries {
+  // Sealed to the leader, as the store is.
+  bytes sealed = 1;
+}
+
+message Chunk {
+  bytes bytes = 1;
+  optional Head head = 2;
+}
+
+message Hash {
+  bytes sha256 = 1;
+}
+
+message Posts {
+  repeated bytes posts = 1;
+  // What the sender has, by writer.
+  repeated Seen have = 2;
+  // A post while it is being written; it is not kept.
+  repeated bytes writing = 3;
+}

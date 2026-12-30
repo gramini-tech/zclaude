@@ -1,0 +1,14 @@
+# Makes rust/src/wire/made.rs from rust/proto/cdeck.proto, without protoc. Run by scripts/wire.sh when the proto
+# changed; no build of cdeck needs it.
+[package]
+name = "wire"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+protox = "0.10.0"
+sha2 = "0.11.3"
+tonic-prost-build = { version = "0.14.11", default-features = false }

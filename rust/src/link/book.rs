@@ -36,6 +36,8 @@ pub struct Peer {
     /// Where its daemon can be dialled; empty when it listens to itself alone.
     pub addresses: Vec<String>,
     pub port: u16,
+    #[serde(default)]
+    pub joined_ms: i64,
 }
 
 /// A machine that was removed: neither its id nor its key is taken again.
@@ -181,6 +183,7 @@ impl Here<'_> {
             key: own.public.to_text(),
             addresses: addresses(self.home),
             port,
+            joined_ms: before.map_or(0, |peer| peer.joined_ms),
         })
     }
 }

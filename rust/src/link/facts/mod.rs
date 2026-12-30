@@ -1,23 +1,24 @@
 //! What a machine is and how much room it has now: what a person looks at before giving it work.
 //! What cannot be told is left out, never written as zero.
 
-use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
+
+mod gpu;
+mod lasting;
+
+pub use crate::model::disk::Room as Memory;
+use crate::model::disk::{self, Room};
+use crate::model::kept::Kept;
+use gpu::Gpu;
+use lasting::Lasting;
 
 /// Read again at most this often, whoever asks.
 const KEPT: Duration = Duration::from_secs(10);
 
-static LAST: LazyLock<Mutex<Option<(Instant, Facts)>>> = LazyLock::new(Mutex::default);
-
-/// Bytes of memory: all of it, and what a new program could have.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Memory {
-    pub total: u64,
-    pub free: u64,
-}
-
+/// What a team needs to work at all.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Facts {
     pub load: Option<f64>,
@@ -25,37 +26,61 @@ pub struct Facts {
     pub cores: Option<usize>,
 }
 
-#[must_use]
-pub fn read() -> Facts {
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((at, is)) = &*last
-        && at.elapsed() < KEPT
-    {
-        return *is;
-    }
-    let (load, memory) = room();
-    let cores = std::thread::available_parallelism();
-    let is = Facts {
-        load,
-        memory,
-        cores: cores.ok().map(std::num::NonZero::get),
-    };
-    *last = Some((Instant::now(), is));
-    is
+/// All that a machine tells of itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Whole {
+    pub facts: Facts,
+    pub lasting: Lasting,
+    gpus: Vec<Gpu>,
+    /// The disk of the person's own folder.
+    disk: Option<Room>,
 }
 
-impl Facts {
-    /// As the API gives it.
+#[must_use]
+pub fn read() -> Facts {
+    static LAST: Kept<Facts> = Kept::new();
+    LAST.within(KEPT, || {
+        let (load, memory) = room();
+        let cores = std::thread::available_parallelism();
+        Facts {
+            load,
+            memory,
+            cores: cores.ok().map(std::num::NonZero::get),
+        }
+    })
+}
+
+/// Takes some seconds the first time.
+#[must_use]
+pub fn whole(folder: &Path) -> Whole {
+    static GPUS: Kept<Vec<Gpu>> = Kept::new();
+    let lasting = lasting::read();
+    Whole {
+        facts: read(),
+        gpus: GPUS.within(lasting.spares_the_card(), gpu::read),
+        disk: disk::room(folder),
+        lasting,
+    }
+}
+
+impl Whole {
+    /// As the API gives it; `room`: how many more teams it takes.
     #[must_use]
-    pub fn said(&self) -> Value {
+    pub fn said(&self, room: Option<u64>) -> Value {
         json!({
             "api": super::API,
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
-            "cores": self.cores,
-            "load": self.load,
-            "memory": self.memory.map(|m| json!({ "total": m.total, "free": m.free })),
+            "cores": self.facts.cores,
+            "load": self.facts.load,
+            "memory": self.facts.memory,
+            "gpus": self.gpus,
+            "disk": self.disk,
+            "always_on": self.lasting.is_always_on,
+            "programs": self.lasting.programs,
+            "harnesses": self.lasting.harnesses,
+            "room": room,
         })
     }
 }
@@ -87,8 +112,15 @@ fn room() -> (Option<f64>, Option<Memory>) {
     said.map_or((None, None), |said| of_sysctl(&said.stdout))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// Windows counts no load.
+#[cfg(windows)]
 fn room() -> (Option<f64>, Option<Memory>) {
+    let memory = cdeck_win::memory().map(|(total, free)| Memory { total, free });
+    (None, memory)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+const fn room() -> (Option<f64>, Option<Memory>) {
     (None, None)
 }
 
@@ -151,12 +183,16 @@ mod tests {
         assert_eq!(of_sysctl(""), (None, None));
     }
 
-    #[cfg(unix)]
     #[test]
     fn this_machine_can_tell() {
-        let is = read().said();
-        assert!(is["memory"]["total"].as_u64() > Some(1 << 20), "{is}");
-        assert!(is["memory"]["free"].as_u64() <= is["memory"]["total"].as_u64());
-        assert!(is["load"].is_f64() && is["cores"].is_u64(), "{is}");
+        let is = whole(Path::new(".")).said(None);
+        for what in ["memory", "disk"] {
+            let (total, free) = (is[what]["total"].as_u64(), is[what]["free"].as_u64());
+            assert!(total > Some(1 << 20) && free <= total, "{is}");
+        }
+        assert!(is["load"].is_f64() || cfg!(windows), "{is}");
+        assert!(is["cores"].is_u64() && is["always_on"].is_boolean(), "{is}");
+        let programs = is["programs"].as_array().unwrap();
+        assert!(programs.contains(&json!("git")), "{is}");
     }
 }

@@ -23,18 +23,13 @@ pub struct Line {
     came: AtomicBool,
     /// Something of the above changed.
     pub(super) moved: Notify,
-    /// Somebody looks at what it said.
-    pub(super) wanted: Notify,
-    /// It did something since it last said how it is.
-    pub(super) stale: AtomicBool,
     said: Mutex<Said>,
     over: watch::Sender<bool>,
 }
 
 #[derive(Default)]
 struct Said {
-    /// What it is and does, as it last said.
-    is: Value,
+    /// When it was last heard of on a line to it.
     seen_ms: Option<i64>,
     /// Why it was not reached.
     why: Option<String>,
@@ -54,8 +49,6 @@ impl Line {
             served: AtomicUsize::new(0),
             came: AtomicBool::new(false),
             moved: Notify::new(),
-            wanted: Notify::new(),
-            stale: AtomicBool::new(true),
             said: Mutex::default(),
             over: watch::channel(false).0,
         }
@@ -135,28 +128,19 @@ impl Line {
         held(&self.said).why = Some(why);
     }
 
-    /// What it says of itself now. Whether that is news besides its load.
-    pub(super) fn heard(&self, is: Value) -> bool {
-        let mut said = held(&self.said);
-        let is_new = said.is.get("teams") != is.get("teams") || said.seen_ms.is_none();
-        said.is = is;
-        said.seen_ms = Some(crate::model::time::now_ms());
-        is_new
+    pub(super) fn is_heard(&self) {
+        held(&self.said).seen_ms = Some(crate::model::time::now_ms());
     }
 
-    /// Its row in the list of machines. Asked for, it is looked at again.
-    pub(super) fn row(&self) -> Value {
-        const FRESH_MS: i64 = 2_000;
+    /// Its row in the list of machines; `is`: what is known of it, from whomever.
+    pub(super) fn row(&self, mut is: Value) -> Value {
         let peer = self.peer();
         let up = self.is_up();
-        let said = held(&self.said);
-        let age = said
-            .seen_ms
-            .map(|at| crate::model::time::now_ms().saturating_sub(at));
-        if up && (self.stale.load(Ordering::Relaxed) || age.is_none_or(|age| age > FRESH_MS)) {
-            self.wanted.notify_one();
+        if up && held(&self.said).seen_ms.is_some() {
+            // Its line answers its pings.
+            self.is_heard();
         }
-        let mut is = said.is.clone();
+        let said = held(&self.said);
         // Each team says where it is, and how old what it says may be.
         let teams = is.get_mut("teams").and_then(Value::as_array_mut);
         for team in teams.into_iter().flatten().filter_map(Value::as_object_mut) {
@@ -180,6 +164,12 @@ impl Line {
         send.send_request(request)
             .await
             .map_err(|error| format!("the line broke ({error})"))
+    }
+
+    /// Take it for broken, so that it is dialled anew.
+    pub(super) fn hang_up(&self) {
+        *held(&self.ask) = None;
+        self.show();
     }
 
     /// The machine was removed: whatever runs for it ends.

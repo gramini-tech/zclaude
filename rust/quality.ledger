@@ -593,33 +593,23 @@ src/link/book.rs SRP_STRUCT Book: LCOM4=2
 src/link/book.rs exchange: halstead.effort = 116741.9
 src/link/book.rs remove: nexits = 6.0
 src/link/keeper.rs ARCHITECTURE layer link ↛ sync via crate::sync::secrets::Secrets: layer import rule
-src/link/keeper.rs Links: nom = 30.0
-src/link/keeper.rs Links: wmc = 87.0
-src/link/keeper.rs Links::attend: cognitive = 35.0
-src/link/keeper.rs Links::attend: cyclomatic = 17.0
-src/link/keeper.rs Links::attend: halstead.effort = 59950.8
-src/link/keeper.rs Links::dial: halstead.effort = 53455.2
-src/link/keeper.rs Links::dial: nexits = 8.0
-src/link/keeper.rs Links::follow: cognitive = 17.0
-src/link/keeper.rs Links::follow: halstead.effort = 60249.7
-src/link/keeper.rs Links::set: halstead.effort = 114118.1
-src/link/keeper.rs SRP_STRUCTURAL SLM  in Links::look
-src/link/keeper.rs VIOLATION logic + calls  in get
+src/link/keeper.rs Links: nom = 24.0
+src/link/keeper.rs Links: wmc = 50.0
 src/link/key.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::DeviceKey: layer import rule
-src/link/line.rs Line: nom = 26.0
+src/link/line.rs Line: nom = 25.0
 src/link/mod.rs VIOLATION logic + calls  in Links::pass
 src/link/mod.rs VIOLATION logic + calls  in handed_on
 src/link/start.rs Links: nom = 21.0
 src/link/start.rs Links: wmc = 46.0
 src/link/start.rs Links::start: abc = 56.5
-src/link/start.rs Links::start: halstead.effort = 139394.9
+src/link/start.rs Links::start: halstead.effort = 137811.6
 src/link/start.rs Links::start: nexits = 9.0
 src/link/start.rs SRP_STRUCTURAL SLM  in Links::open_here
 src/link/start.rs SRP_STRUCTURAL SLM  in Links::projects_here
 src/link/start.rs VIOLATION logic + calls  in Line::call
 src/link/tls.rs COUPLING_STRUCTURAL SIT
 src/link/tls.rs SRP_STRUCT Pinned: LCOM4=2
-src/main.rs SRP_MODULE lines = 361.0
+src/main.rs SRP_MODULE lines = 356.0
 src/main.rs TQ_UNTESTED process_of_ours  in process_of_ours
 src/main.rs TQ_UNTESTED run_command  in run_command
 src/main.rs VIOLATION logic + calls  in serve
@@ -628,8 +618,8 @@ src/main.rs main: cognitive = 20.0
 src/main.rs main: cyclomatic = 21.0
 src/main.rs main: halstead.effort = 183471.5
 src/main.rs main: nexits = 10.0
-src/main.rs run: abc = 82.6
-src/main.rs run: halstead.effort = 186964.4
+src/main.rs run: abc = 79.8
+src/main.rs run: halstead.effort = 180684.8
 src/main.rs run: nexits = 7.0
 src/main.rs run_command: cyclomatic = 22.0
 src/mcp/mod.rs TQ_UNTESTED serve_stdio  in serve_stdio

@@ -9,6 +9,7 @@ pub mod agui;
 mod carried;
 pub mod clock;
 pub mod deck;
+pub mod fleet;
 pub mod former;
 pub mod harness;
 pub mod host;
@@ -26,6 +27,7 @@ pub mod service;
 pub mod session;
 pub mod sync;
 pub mod ui;
+pub mod wire;
 
 /// The daemon's side of the one API: every call goes to the area that owns its
 /// path, in this order; `None` when no area does.

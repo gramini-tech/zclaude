@@ -5,6 +5,7 @@ use std::path::Path;
 use super::Held;
 use super::builds::is_build;
 use super::line::Run;
+use crate::model::disk;
 use crate::native::boot::project;
 
 const MIN_FREE_GIB: f64 = 10.0;
@@ -33,29 +34,9 @@ pub(super) fn full_disk(
 }
 
 /// The free space of the disk that holds the folder `at`.
-#[cfg(windows)]
+#[allow(clippy::cast_precision_loss)] // it is shown with one digit
 pub(super) fn free_gib(at: &Path) -> Option<f64> {
-    let mib = u32::try_from(cdeck_win::free_bytes(at)? >> 20).ok()?;
-    Some(f64::from(mib) / 1024.0)
-}
-
-/// The free space of the disk that holds the folder `at`, as `df` tells it.
-#[cfg(not(windows))]
-pub(super) fn free_gib(at: &Path) -> Option<f64> {
-    let mut command = std::process::Command::new("df");
-    command.arg("-Pk").arg(at);
-    let limit = std::time::Duration::from_secs(2);
-    let out = crate::model::proc::output(&mut command, limit).ok()??;
-    available(&String::from_utf8_lossy(&out))
-}
-
-/// The column before the share that is used, of the line below the heading.
-#[cfg(not(windows))]
-fn available(df: &str) -> Option<f64> {
-    let mut columns = df.lines().nth(1)?.split_whitespace().rev();
-    columns.find(|column| column.ends_with('%'))?;
-    let kib: f64 = columns.next()?.parse().ok()?;
-    Some(kib / (1024.0 * 1024.0))
+    disk::room(at).map(|room| (room.free >> 20) as f64 / 1024.0)
 }
 
 #[cfg(test)]
@@ -65,12 +46,5 @@ mod tests {
     #[test]
     fn the_free_space_of_this_disk_is_read() {
         assert!(free_gib(Path::new(".")).is_some_and(|free| free > 0.0));
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn the_free_space_is_read_from_df() {
-        let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\nmap auto home 100 90 5242880 95% /System/Volumes/Data/home\n";
-        assert_eq!(available(df), Some(5.0));
     }
 }

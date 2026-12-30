@@ -141,7 +141,7 @@ impl Links {
             let (env, folder) = (self.env.clone(), PathBuf::from(&folder));
             off(move || Ok(projects::of(&projects::whole(&env, &folder), &env))).await?
         };
-        let target = self.target(router, at, here.as_ref()).await?;
+        let target = self.target(at, here.as_ref())?;
         let mut note = None;
         match (&here, &target.line) {
             (Some(_), None) => {}
@@ -190,12 +190,7 @@ impl Links {
         Ok(opened)
     }
 
-    async fn target(
-        &self,
-        router: &Arc<Router>,
-        at: &str,
-        here: Option<&Project>,
-    ) -> Result<Target, ApiError> {
+    fn target(&self, at: &str, here: Option<&Project>) -> Result<Target, ApiError> {
         let this = Target {
             id: String::new(),
             label: String::new(),
@@ -205,7 +200,7 @@ impl Links {
         let is_bound = here.is_some_and(|project| project.from.is_none());
         let name = match at {
             "" => return Ok(this),
-            ANY => match elsewhere(&self.machines(router).await, is_bound) {
+            ANY => match elsewhere(&self.machines(), is_bound) {
                 Some(id) => id,
                 None => return Ok(this),
             },
