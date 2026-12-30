@@ -7,6 +7,8 @@ use serde_json::{Map, Value};
 use super::block::{Block, Ref, Unknown};
 use super::ids::{AskId, ItemId, SessionId};
 
+pub mod form;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ask {
     pub id: AskId,

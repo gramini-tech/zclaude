@@ -23,6 +23,7 @@ pub mod shelf;
 mod shown;
 #[cfg(test)]
 pub mod testkit;
+mod ui;
 mod workers;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};

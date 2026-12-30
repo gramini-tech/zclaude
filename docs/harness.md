@@ -402,6 +402,7 @@ or 502.
 | `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                                                                                                               | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                                                                                                                                                                                                                                                                                                                                |
 | `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                                                                                                    | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work                                                                                                                                                                                                                                                                                                                 |
 | `GET sessions/{id}/events?after=N` |                                                                                                                                                                                                               | a stream, below                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET sessions/{id}/ui?after=N` | | the same session in AG-UI, below |
 | `GET sessions/{id}/piles/{pile}`   |                                                                                                                                                                                                               | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206. `?page` opens it as a page that is locked in, `?save=<name>` saves it as a file                                                                                                                                                                                                                                                                                                                                                |
 | `POST sessions/{id}/piles`         | the bytes of a PDF or of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                                                                                                   | `pile`: name it in an `image` block of what is said next                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET sessions/{id}/commands`       |                                                                                                                                                                                                               | what can be called up in it as `/name`: `name`, `about`, and `takes`: what may follow the name                                                                                                                                                                                                                                                                                                                              |
@@ -744,6 +745,29 @@ Server-sent events. First every event after number `N`, then each as it is writt
 gone). Words of a reply on the way come as `event: live` with `{"item","text"}`, `{"item","thinking"}` or
 `{"item","again"}` (what came so far is void); they have no number, and the `replied` with that `id` brings them whole.
 `: alive` comes every 15 s. After a cut, ask again with the last number you have (or send `Last-Event-ID`).
+
+### `ui?after=N`
+
+The session in [AG-UI 1.0](https://docs.ag-ui.com/spec/1.0), for whatever shows it, as server-sent events with an AG-UI event in each `data:`.
+It opens with `RUN_STARTED`, a `MESSAGES_SNAPSHOT` of what came after event `N` and a `STATE_SNAPSHOT`, then goes on with what
+happens. After a cut, ask again: it opens anew. The number in `id:` is that of the last event of the log that was told.
+Nothing of this is stored; `agui/tell.rs` makes it from the log, and the same log always gives the same messages.
+
+| In the log | In AG-UI |
+|---|---|
+| `said` | a message: `user` for you, `user` with a `name` for another session, `system` for the harness |
+| `replied` | text as the message `<id>`, thoughts as `<id>.thought`, then its calls |
+| `ran` | `TOOL_CALL_RESULT`, in words |
+| `asked`, `answered` | an activity `cdeck.asked`, which gets an `answer` |
+| any other event | an activity `cdeck.<event>` with the event's own fields, and `say`: the same in plain words |
+| what the session is, is set to and does; its list; its children | the state: `opened`, `set`, `now`, `list`, `children` |
+
+`metadata.cdeck` holds what AG-UI has no field for: `seq` and `at_ms` of the event, who said it, how a call ended, its blocks. On the
+snapshot, `before` is how many earlier messages were left out. Words on their way that turned out void are closed with `void: true`,
+and what counts comes under `<id>~2`.
+
+A run ends when nothing goes on, and at a question on which all stands still: with `outcome: interrupt` and every open question,
+each with a JSON schema of its answers. A question of ours never lapses, so `expiresAt` is never set.
 
 ## Claude Code in a window
 

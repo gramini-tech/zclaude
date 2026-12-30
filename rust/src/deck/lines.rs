@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::agui::words::put_back;
 use crate::session::block::Block;
 use crate::session::event::{Body, Touched, WakeResult};
 
@@ -47,13 +48,6 @@ fn set(values: &BTreeMap<String, Value>) -> String {
 }
 
 pub(super) fn gone_back(undone: bool, touched: &[Touched], left: &[String]) -> String {
-    let mut text = if undone { "undone" } else { "went back" }.to_owned();
-    if !touched.is_empty() {
-        let paths: Vec<&str> = touched.iter().map(|t| t.path.as_str()).collect();
-        text = format!("{text}; files put back: {}", paths.join(", "));
-    }
-    if !left.is_empty() {
-        text = format!("{text}\nleft as they are: {}", left.join("; "));
-    }
-    text
+    let what = if undone { "undone" } else { "went back" };
+    format!("{what}{}", put_back(touched, left))
 }

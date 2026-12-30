@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod acp;
 pub mod admin;
+pub mod agui;
 mod carried;
 pub mod clock;
 pub mod deck;

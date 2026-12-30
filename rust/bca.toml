@@ -1,6 +1,8 @@
 # The limits of scripts/quality.py, judged by big-code-analysis. They are the tool's own, taken from 43 repositories;
 # nom and wmc are the ones its book gives for Rust.
 exclude_tests = true
+# Made by scripts/wire.sh.
+exclude = ["src/wire/made.rs"]
 cyclomatic_count_try = false
 
 [thresholds]

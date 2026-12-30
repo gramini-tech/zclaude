@@ -348,7 +348,8 @@ impl Glance {
         self.folding
     }
 
-    fn state(&self) -> State {
+    #[must_use]
+    pub fn state(&self) -> State {
         if self.closed {
             return State::Closed;
         }

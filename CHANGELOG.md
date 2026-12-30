@@ -4,6 +4,7 @@
 
 The program, its folder, its variables, its services and its extension are called cdeck. The repository's address stays.
 
+- A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.
 - Native signs in to MCP servers. `/mcp login <name>` in a session, or `cdeck setup mcp login <name>`, shows the page; the daemon keeps the login and
   renews it for every session. Until now each hosted server that wants a sign-in was closed to Native. Claude Code's own logins are not read.
 - MCP servers in Native can ask you something, as a form or an address; keep prompts ready (`/mcp__server__prompt`); show things that you

@@ -1,0 +1,18 @@
+{"seq":1,"at_ms":1000,"event":"opened","format":1,"version":"1","id":"s","root":"s","machine":"m","cwd":"/w","harness":"native"}
+{"seq":2,"at_ms":2000,"event":"said","id":"i1","by":{"is":"owner","at":"page"},"content":[{"kind":"text","text":"build it"}]}
+{"seq":3,"at_ms":3000,"event":"replied","id":"r1","upto":2,"stop":"calls","parts":[{"type":"thinking","thinking":"Make, then.","signature":"x"},{"type":"text","text":"I build it."},{"type":"tool_use","id":"c1","name":"run","input":{"command":"make"}}]}
+{"seq":4,"at_ms":4000,"event":"asked","id":"a1","from":"s","title":"May it run?","stops":"all","want":{"kind":"permit","grants":[{"label":"Once","what":"make","scope":"once"}]}}
+{"seq":5,"at_ms":5000,"event":"answered","ask":"a1","by":{"is":"owner","at":"page"},"value":{"allow":0}}
+{"seq":6,"at_ms":6000,"event":"ran","call":"c1","how":{"failed":{"exit":2}},"shown":[{"kind":"text","text":"built"},{"kind":"diff","file":{"to":"file","path":"a.rs"},"before":null,"after":"p1","added":3,"removed":0}]}
+{"seq":7,"at_ms":7000,"event":"told","key":"child.k","value":{"outcome":"it is read"},"text":""}
+{"seq":8,"at_ms":8000,"event":"said","id":"k#3","by":{"is":"session","session":"k"},"content":[{"kind":"text","text":"It is read."}]}
+{"seq":9,"at_ms":9000,"event":"asked","id":"a2","from":"s","title":"Which name?","stops":"nothing","want":{"kind":"text"}}
+{"seq":10,"at_ms":10000,"event":"replied","id":"r2","upto":9,"stop":"calls","parts":[{"type":"text","text":"Again."},{"type":"tool_use","id":"c2","name":"run","input":{}}]}
+{"seq":11,"at_ms":11000,"event":"ended","said":["i1","k#3"],"how":"stopped"}
+{"seq":12,"at_ms":12000,"event":"answered","ask":"a2","by":{"is":"owner","at":"page"},"value":"cdeck"}
+{"seq":13,"at_ms":13000,"event":"rewound","to":12}
+{"seq":14,"at_ms":14000,"event":"set","values":{"mode":"plan"}}
+{"seq":15,"at_ms":15000,"event":"sung","say":"la"}
+{"seq":16,"at_ms":16000,"event":"said","id":"i2","by":{"is":"owner","at":"page"},"content":[{"kind":"text","text":"again"}]}
+{"seq":17,"at_ms":17000,"event":"ended","said":["i2"],"how":{"failed":{"what":"No room."}}}
+{"seq":18,"at_ms":18000,"event":"closed"}

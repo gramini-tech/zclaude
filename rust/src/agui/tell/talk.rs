@@ -1,0 +1,147 @@
+//! Each event of a log in the stream: as a message or a call where the standard has one for it,
+//! else as an activity with all its fields and its plain words.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+
+use super::OURS;
+use super::parts::{called, marks_of, name_of, object, ran, said, show};
+use super::reply::Replies;
+use super::stream::Stream;
+use crate::agui::event::{Content, Kind};
+use crate::agui::patch::Operation;
+use crate::agui::words;
+use crate::harness::Delta;
+use crate::session::ask::{Ask, form};
+use crate::session::block::Block;
+use crate::session::event::{Body, Event, Part, calls};
+use crate::session::ids::{AskId, CallId, ItemId};
+use crate::session::list::List;
+
+#[derive(Debug, Default)]
+pub(super) struct Talk {
+    pub(super) replies: Replies,
+    /// The calls that nobody has answered.
+    calls: BTreeSet<CallId>,
+    /// Every question that was told.
+    asks: BTreeMap<AskId, Ask>,
+}
+
+impl Talk {
+    pub(super) fn word(&mut self, delta: &Delta, stream: &mut Stream) {
+        for told in self.replies.word(delta) {
+            stream.say(told);
+        }
+    }
+
+    pub(super) fn event(&mut self, event: &Event, list: &List, stream: &mut Stream) {
+        match &event.body {
+            Body::Window { .. } => {}
+            Body::Said { id, by, content } => said(id, by, content, stream),
+            Body::Replied { id, parts, .. } => self.replied(event, id, parts, stream),
+            Body::Ran { call, .. } => {
+                self.calls.remove(call);
+                ran(event, stream);
+            }
+            Body::Asked(ask) => {
+                self.asks.insert(ask.id.clone(), ask.clone());
+                let fields = object(json!(ask));
+                show(
+                    &name_of(&ask.id),
+                    "asked",
+                    fields,
+                    &form::words(ask),
+                    stream,
+                );
+            }
+            Body::Answered { ask, .. } if self.asks.contains_key(ask) => {
+                self.answered(event, stream);
+            }
+            Body::Ended { .. } => self.leave_nothing_open(stream),
+            body => {
+                let mut fields = object(serde_json::to_value(body).unwrap_or_default());
+                let kind = fields.remove("event");
+                let kind = kind.as_ref().and_then(Value::as_str).unwrap_or("other");
+                show(
+                    &stream.name(),
+                    kind,
+                    fields,
+                    &words::say(body, list),
+                    stream,
+                );
+            }
+        }
+    }
+
+    fn replied(&mut self, event: &Event, id: &ItemId, parts: &[Part], stream: &mut Stream) {
+        let (message, whole) = self.replies.whole(id, parts);
+        let marks = marks_of(event, parts);
+        for told in whole {
+            let ends = matches!(
+                told.is,
+                Kind::TextMessageEnd { .. } | Kind::ReasoningMessageEnd { .. }
+            );
+            if ends && told.metadata.is_none() {
+                stream.mark(told.is, marks.clone());
+            } else {
+                stream.say(told);
+            }
+        }
+        for call in calls(parts) {
+            self.calls.insert(call.id.clone());
+            called(call, &message, marks.clone(), stream);
+        }
+        let unknown = parts.iter().filter_map(|part| match part {
+            Part::Other(unknown) => Some(unknown.clone()),
+            _ => None,
+        });
+        for (n, unknown) in unknown.enumerate() {
+            let say = Block::Other(unknown.clone()).say();
+            show(&format!("{id}.part{n}"), "part", unknown, &say, stream);
+        }
+    }
+
+    fn answered(&self, event: &Event, stream: &mut Stream) {
+        let Body::Answered {
+            ask: id,
+            by,
+            value,
+            assumed,
+        } = &event.body
+        else {
+            return;
+        };
+        let Some(ask) = self.asks.get(id) else { return };
+        let say = format!("{} ({})", ask.say(value), words::answerer(by, *assumed));
+        let value = json!({
+            "by": by, "value": value, "assumed": assumed, "say": say,
+            "seq": event.seq, "at_ms": event.at_ms,
+        });
+        let path = "/answer".to_owned();
+        stream.say(Kind::ActivityDelta {
+            message_id: name_of(id),
+            activity_type: format!("{OURS}.asked"),
+            patch: vec![Operation::Add { path, value }],
+        });
+    }
+
+    /// A turn is over: a call that nobody has answered will not be.
+    pub(super) fn leave_nothing_open(&mut self, stream: &mut Stream) {
+        for call in std::mem::take(&mut self.calls) {
+            let result = Kind::ToolCallResult {
+                message_id: format!("{call}.none"),
+                tool_call_id: call.to_string(),
+                content: Content::Words(String::new()),
+            };
+            stream.mark(result, json!({ "how": "unknown" }));
+        }
+    }
+
+    /// End the words that are on their way.
+    pub(super) fn cut(&mut self, stream: &mut Stream) {
+        for told in self.replies.cut() {
+            stream.say(told);
+        }
+    }
+}

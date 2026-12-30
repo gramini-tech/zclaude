@@ -5,6 +5,7 @@
 use serde_json::{Map, Value, json};
 
 use super::updates::{content_of, markdown};
+use crate::session::ask::form::words as words_of;
 use crate::session::ask::{
     Ask, Choice, Field, FieldKind, Grant, Scope, Verdict, Want, allow, deny,
 };
@@ -241,13 +242,6 @@ fn permission(ask: &Ask, session: &SessionId, options: &[Value]) -> Value {
     })
 }
 
-/// The message above a form: the question and what led to it.
-fn message(ask: &Ask) -> String {
-    let mut parts = vec![ask.title.clone()];
-    parts.extend(ask.why.iter().map(Block::say));
-    parts.join("\n\n")
-}
-
 fn form(ask: &Ask, session: &SessionId, fields: &[Field]) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
@@ -258,7 +252,7 @@ fn form(ask: &Ask, session: &SessionId, fields: &[Field]) -> Value {
                 .get(&field.key)
                 .or_else(|| recommended.is_string().then_some(recommended))
         });
-        let mut schema = schema_of(&field.is);
+        let mut schema = field.is.schema();
         if let Some(schema) = schema.as_object_mut() {
             schema.insert("title".to_owned(), json!(field.label));
             if !field.help.is_empty() {
@@ -279,33 +273,11 @@ fn form(ask: &Ask, session: &SessionId, fields: &[Field]) -> Value {
         }
     }
     json!({
-        "sessionId": session, "mode": "form", "message": message(ask),
+        "sessionId": session, "mode": "form", "message": words_of(ask),
         "requestedSchema": {
             "type": "object", "properties": properties, "required": required,
         },
     })
-}
-
-fn schema_of(is: &FieldKind) -> Value {
-    match is {
-        FieldKind::Number { min, max, .. } => {
-            json!({ "type": "number", "minimum": min, "maximum": max })
-        }
-        FieldKind::Switch => json!({ "type": "boolean" }),
-        FieldKind::Choice { options, many, .. } => {
-            let all: Vec<Value> = options
-                .iter()
-                .map(|o| json!({ "const": o.value, "title": o.label, "description": o.help }))
-                .collect();
-            if *many {
-                json!({ "type": "array", "items": { "anyOf": all } })
-            } else {
-                json!({ "type": "string", "oneOf": all })
-            }
-        }
-        FieldKind::Date => json!({ "type": "string", "format": "date" }),
-        _ => json!({ "type": "string" }),
-    }
 }
 
 /// A filled form as our own: an answer in one's own words takes the place of a choice, or joins

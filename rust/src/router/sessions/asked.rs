@@ -16,6 +16,8 @@ pub enum Asked {
     Move(SessionId),
     Remove(SessionId),
     Events(SessionId),
+    /// The same in AG-UI, for a front end.
+    Ui(SessionId),
     Pile(SessionId, PileId),
     /// An image for the session, to be named in what is said next.
     Image(SessionId),
@@ -53,7 +55,8 @@ impl Asked {
             ("POST", ["sessions"]) => Self::Open,
             ("GET", ["sessions", id]) => Self::Show((*id).into()),
             ("DELETE", ["sessions", id]) => Self::Remove((*id).into()),
-            (method, ["sessions", id, what]) => return Self::of_one(method, (*id).into(), what),
+            ("GET", ["sessions", id, what]) => return Self::seen_of((*id).into(), what),
+            ("POST", ["sessions", id, what]) => return Self::done_to((*id).into(), what),
             ("GET", ["sessions", id, "piles", pile]) => Self::Pile((*id).into(), (*pile).into()),
             ("POST", ["sessions", id, "children", child]) => {
                 Self::Tell((*id).into(), (*child).into())
@@ -62,22 +65,29 @@ impl Asked {
         })
     }
 
-    fn of_one(method: &str, id: SessionId, what: &str) -> Option<Self> {
-        Some(match (method, what) {
-            ("POST", "orders") => Self::Order(id),
-            ("POST", "move") => Self::Move(id),
-            ("GET", "events") => Self::Events(id),
-            ("POST", "piles") => Self::Image(id),
-            ("GET", "commands") => Self::Commands(id),
-            ("GET", "files") => Self::Files(id),
-            ("GET", "list") => Self::List(id),
-            ("GET", "places") => Self::Places(id),
-            ("GET", "children") => Self::Alive(id),
-            ("POST", "work") => Self::Work(id),
-            ("POST", "feed") => Self::Feed(id),
-            ("POST", "mcp") => Self::Login(id),
-            ("POST", "code") => Self::Code(id),
-            ("POST", "children") => Self::Child(id),
+    fn seen_of(id: SessionId, what: &str) -> Option<Self> {
+        Some(match what {
+            "events" => Self::Events(id),
+            "ui" => Self::Ui(id),
+            "commands" => Self::Commands(id),
+            "files" => Self::Files(id),
+            "list" => Self::List(id),
+            "places" => Self::Places(id),
+            "children" => Self::Alive(id),
+            _ => return None,
+        })
+    }
+
+    fn done_to(id: SessionId, what: &str) -> Option<Self> {
+        Some(match what {
+            "orders" => Self::Order(id),
+            "move" => Self::Move(id),
+            "piles" => Self::Image(id),
+            "work" => Self::Work(id),
+            "feed" => Self::Feed(id),
+            "mcp" => Self::Login(id),
+            "code" => Self::Code(id),
+            "children" => Self::Child(id),
             _ => return None,
         })
     }

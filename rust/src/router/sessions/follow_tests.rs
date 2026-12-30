@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use serde_json::json;
+use futures_util::StreamExt as _;
+use serde_json::{Value, json};
 
 use super::{Piece, Sessions};
 use crate::model::env::Env;
@@ -12,23 +13,24 @@ use crate::session::ids::SessionId;
 use crate::session::log::{Writer, testkit::opened};
 use crate::session::worker::Feed;
 
+/// The daemon's sessions with their folder under `dir`, and nobody to work on them.
+fn sessions_in(dir: &std::path::Path) -> std::sync::Arc<Sessions> {
+    let nobody = Box::new(|_, _| -> futures_util::future::BoxFuture<'static, _> {
+        Box::pin(async { Ok(()) })
+    });
+    let env = Env::from_pairs([("HOME", dir.to_str().unwrap())]);
+    let key = "k".to_owned();
+    let sessions = Sessions::new(Home::at(dir), env, key, nobody, Box::new(|_| {}));
+    std::sync::Arc::new(sessions)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn words_that_come_after_their_reply_are_not_said_again() {
     let dir = tempfile::tempdir().unwrap();
     let home = Home::at(dir.path());
     let id: SessionId = "s".into();
     let mut log = Writer::open(&home, opened("s")).unwrap();
-    let nobody = Box::new(|_, _| -> futures_util::future::BoxFuture<'static, _> {
-        Box::pin(async { Ok(()) })
-    });
-    let env = Env::from_pairs([("HOME", dir.path().to_str().unwrap())]);
-    let sessions = std::sync::Arc::new(Sessions::new(
-        home.clone(),
-        env,
-        "k".to_owned(),
-        nobody,
-        Box::new(|_| {}),
-    ));
+    let sessions = sessions_in(dir.path());
     let mut following = sessions.hear(&id, 1, Duration::from_millis(50)).unwrap();
     let reply = json!({ "event": "replied", "id": "r1", "upto": 1, "stop": "done",
         "parts": [{ "type": "text", "text": "Hello" }] });
@@ -48,4 +50,51 @@ async fn words_that_come_after_their_reply_are_not_said_again() {
     };
     assert_eq!(word.item.0, "r2", "r1 was given whole");
     assert!(matches!(following.next().await, Some(Piece::Quiet)));
+}
+
+/// The AG-UI events of one piece of a stream, each with the number before it.
+fn told(piece: &[u8]) -> Vec<(u64, Value)> {
+    let lines = std::str::from_utf8(piece).unwrap().split_terminator("\n\n");
+    let one = |line: &str| {
+        let (id, data) = line.strip_prefix("id: ")?.split_once("\ndata: ")?;
+        Some((id.parse().ok()?, serde_json::from_str(data).ok()?))
+    };
+    lines.map(|line| one(line).unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_front_end_is_told_where_a_session_stands_and_then_what_happens() {
+    let dir = tempfile::tempdir().unwrap();
+    let id: SessionId = "s".into();
+    let mut log = Writer::open(&Home::at(dir.path()), opened("s")).unwrap();
+    let mut said = |id: &str, text: &str| {
+        let body = json!({ "event": "said", "id": id, "by": { "is": "owner", "at": "page" },
+            "content": [{ "kind": "text", "text": text }] });
+        log.append(serde_json::from_value::<Body>(body).unwrap())
+            .unwrap();
+    };
+    said("i1", "first");
+    said("i2", "second");
+    let sessions = sessions_in(dir.path());
+    let mut stream = Box::pin(sessions.view(&id, 2).await.unwrap());
+
+    let first = told(&stream.next().await.unwrap());
+    let kinds: Vec<&str> = first
+        .iter()
+        .map(|(_, e)| e["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["RUN_STARTED", "MESSAGES_SNAPSHOT", "STATE_SNAPSHOT"]
+    );
+    let messages = &first[1].1;
+    assert_eq!(messages["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(messages["messages"][0]["id"], "i2");
+    assert_eq!(messages["metadata"]["cdeck"]["before"], 2);
+
+    said("i3", "third");
+    sessions.feed(&id, serde_json::from_value(json!({ "seq": 4 })).unwrap());
+    let next = told(&stream.next().await.unwrap());
+    assert_eq!(next[0].1["messageId"], "i3");
+    assert!(next.iter().all(|(seq, _)| *seq == 4));
 }

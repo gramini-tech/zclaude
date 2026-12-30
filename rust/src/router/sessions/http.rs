@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use futures_util::StreamExt as _;
+use bytes::Bytes;
+use futures_util::stream::{Stream, StreamExt as _};
 use http::{HeaderMap, HeaderValue, Request, Response, header};
 use http_body_util::{BodyExt as _, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
@@ -72,7 +73,11 @@ pub async fn answer(
             // A browser that reconnects by itself says how far it was.
             let last = named(request.headers(), "last-event-id").and_then(|v| v.parse().ok());
             let after = last.unwrap_or_else(|| number(request.uri().query(), "after"));
-            events(sessions, &id, after)
+            events(sessions.follow(&id, after))
+        }
+        Asked::Ui(id) => {
+            let after = number(request.uri().query(), "after");
+            events(sessions.view(&id, after).await)
         }
         Asked::Pile(id, pile) => opened(sessions, (id, pile), &request).await,
         _ => match json_body(request).await {
@@ -136,8 +141,11 @@ pub(crate) async fn off<T: Send + 'static>(
         .unwrap_or_else(|_| Err(ApiError::internal("the call failed inside the daemon")))
 }
 
-fn events(sessions: &Sessions, id: &SessionId, after: u64) -> Response<Body> {
-    let stream = match sessions.follow(id, after) {
+fn events<S>(stream: Result<S, ApiError>) -> Response<Body>
+where
+    S: Stream<Item = Bytes> + Send + 'static,
+{
+    let stream = match stream {
         Ok(stream) => stream,
         Err(error) => return said(Err(error)),
     };

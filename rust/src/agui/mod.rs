@@ -1,0 +1,12 @@
+//! AG-UI 1.0, the open protocol between an agent and whatever shows it: its types, a session's log
+//! told in it, and the screen that a stream of it gives. Nothing of it is stored; the log is the truth.
+
+pub mod event;
+pub mod patch;
+pub mod rules;
+pub mod screen;
+pub mod tell;
+pub(crate) mod words;
+
+#[cfg(test)]
+mod tests;
