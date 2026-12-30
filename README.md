@@ -1180,9 +1180,8 @@ battery. It names the cdeck binary in full, since a scheduler starts its job wit
 it runs some other command, and `cdeck setup renewal` rewrites it. `cdeck self doctor` checks the same, with the
 services, the shims and the editors' wrapper setting.
 
-On macOS the services start when you sign in at the screen, which is also when the Keychain opens. A Mac that nobody
-sits at therefore stays off the deck after a restart, unless it signs in by itself; `cdeck self doctor` warns about
-that and says where to switch it on.
+On macOS the services start when you sign in at the screen. A system daemon would start before that, but macOS does not
+let one read the Keychain, where the logins are. After a restart a Mac is back on the deck once you have signed in.
 
 ### One refresher per login
 

@@ -7,7 +7,6 @@
 //! setting, the editor extension, and the kill switch (everything else reads green while no
 //! claude goes through cdeck).
 
-mod restart;
 mod versions;
 
 use std::net::{SocketAddr, TcpStream};
@@ -27,7 +26,7 @@ use crate::admin::layout::{self, Kind};
 use crate::admin::release::this_asset;
 use crate::launch::envs::vars_of;
 use crate::launch::profiles::state_flag;
-use crate::service::manager::{Platform, Run};
+use crate::service::manager::Run;
 use crate::service::setup;
 use crate::service::system::Parts;
 
@@ -582,7 +581,6 @@ pub fn run_with(home: &Home, env: &Env, exe: &Path, version: &str, probe: &Probe
         extension(probe),
         versions::newer_release(home, env, version),
     ];
-    checks.extend(restart::after_restart(probe.run, Platform::current()));
     checks.extend(versions::old_node_install(home));
     let ok = checks
         .iter()
