@@ -48,7 +48,7 @@ impl Change {
             },
             (false, Some(text), false, None) => Ok(What::Create(text)),
             (false, None, true, None) => Ok(What::Delete),
-            (false, None, false, Some(to)) => Ok(What::Move(to)),
+            (false, None, _, Some(to)) => Ok(What::Move(to)),
             _ => Err("a change has `old` and `new`, or `create`, or `delete`, or `move_to`."),
         }
     }

@@ -171,6 +171,12 @@ fn a_file_that_others_name_or_that_is_marked_is_not_deleted_unasked() {
         "a word in a sentence is no use of it"
     );
     assert_eq!(ask(&log, "not-there.py"), None);
+    // What a build wrote about a file is no use of it, also where git does not leave it out.
+    std::fs::create_dir(log.cwd.join("out")).unwrap();
+    std::fs::write(log.cwd.join("out/deps.d"), "all: lonely.py\n").unwrap();
+    assert!(ask(&log, "lonely.py").unwrap().contains("out/deps.d"));
+    std::fs::write(log.cwd.join("out/CACHEDIR.TAG"), "").unwrap();
+    assert_eq!(ask(&log, "lonely.py"), None);
     // A cache that a tool writes again may go, though a document names it; a setting may not.
     for (file, is_asked) in [("tsconfig.tsbuildinfo", false), ("tsconfig.json", true)] {
         std::fs::write(log.cwd.join(file), "{}\n").unwrap();

@@ -249,6 +249,9 @@ mod tests {
                 json!({"command": "make", "timeout": 300_000})
             )
         );
+        let moved = json!({"changes": [{"path": "a", "move_to": "b", "delete": true}]});
+        let by = ("Bash".to_owned(), json!({"command": "mv 'a' 'b'"}));
+        assert_eq!(seen("edit", moved).first(), Some(&by));
         assert_eq!(
             seen("shell", json!({"run": "ls", "seconds": 5})),
             [("Bash".to_owned(), json!({"command": "ls", "timeout": 5000}))]

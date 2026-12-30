@@ -26,6 +26,8 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck run --on claude-code` waits for the subagents that Claude Code has at work in the background, and prints their answer. It had ended with the first turn.
 - What is wanted, once Native has settled it, waits for nobody to confirm it. Where the model had named you as its judge, every change was refused until you
   answered, and a `cdeck run` ended without its work.
+- Native moves a file without asking whether it may be deleted, where the call says both; and what a build wrote about a file (a folder with a
+  `CACHEDIR.TAG`, such as Cargo's `target`) is no longer taken for a use of it.
 - A check that a child of Native set for itself can be mended by it, such as one that is no command; one that it was given stays. A child
   with a role of yours keeps to that where its brief asks for something else, and whoever started it hears which role answered.
 - A Claude Code session is no longer shown as at work for ever once something in its background has ended: the notice of that counted as a prompt without an answer.

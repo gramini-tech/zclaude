@@ -385,6 +385,9 @@ mod tests {
             (text(&cx, "a").as_str(), text(&cx, "d").as_str()),
             ("-", "1\n2\n")
         );
+        let (how, said) = edit(&cx, &json!({"path": "d", "move_to": "e", "delete": true}));
+        assert_eq!(how, RunEnd::Ok, "{said}");
+        assert_eq!(text(&cx, "e"), "1\n2\n");
     }
 
     #[test]

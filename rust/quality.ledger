@@ -827,15 +827,13 @@ src/native/opinion/checks/same.rs VIOLATION logic + calls  in Check::all
 src/native/opinion/checks/same.rs VIOLATION logic + calls  in Red::is_over
 src/native/opinion/checks/tests.rs call: nargs = 6.0
 src/native/opinion/claims.rs diff: halstead.effort = 51381.0
-src/native/opinion/gates.rs SRP_MODULE lines = 360.0
-src/native/opinion/gates.rs VIOLATION logic + calls  in references
-src/native/opinion/gates.rs references: cognitive = 21.0
-src/native/opinion/gates.rs references: halstead.effort = 56822.3
+src/native/opinion/gates.rs SRP_MODULE lines = 287.0
 src/native/opinion/gates/signals.rs VIOLATION logic + calls  in named
 src/native/opinion/gates/signals.rs named: cognitive = 20.0
 src/native/opinion/gates/signals.rs named: cyclomatic = 17.0
 src/native/opinion/gates/signals.rs named: halstead.effort = 76413.1
 src/native/opinion/gates/signals.rs named: nexits = 6.0
+src/native/opinion/gates/uses.rs VIOLATION logic + calls  in references
 src/native/opinion/mod.rs VIOLATION logic + calls  in Past::with
 src/native/opinion/mod.rs shows: abc = 64.7
 src/native/opinion/mod.rs shows: cyclomatic = 54.0

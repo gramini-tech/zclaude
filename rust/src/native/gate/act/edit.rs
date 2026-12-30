@@ -37,15 +37,16 @@ fn edit(change: &Value, cwd: &Path) -> Vec<Act> {
             json!({ "file_path": file, "content": text }),
         )];
     }
-    // Hooks know a deletion and a move as the command that does it.
-    if change.get("delete").and_then(Value::as_bool) == Some(true) {
-        let command = format!("rm {}", named(&at));
-        return vec![write(RUN, json!({ "command": command }))];
-    }
+    // Hooks know a move and a deletion as the command that does it. A move that says that the old
+    // file goes is a move.
     if let Some(to) = word("move_to") {
         let to = real(&resolve(cwd, to));
         let command = format!("mv {} {}", named(&at), named(&to));
         return vec![write(RUN, json!({ "command": command })), arrived(to)];
+    }
+    if change.get("delete").and_then(Value::as_bool) == Some(true) {
+        let command = format!("rm {}", named(&at));
+        return vec![write(RUN, json!({ "command": command }))];
     }
     let mut given = json!({ "file_path": file });
     let known = [
