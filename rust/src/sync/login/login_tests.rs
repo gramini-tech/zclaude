@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::*;
 use crate::model::testkit::{Answer, http_server};
+use crate::model::web;
 use crate::sync::devices::list_devices;
 use crate::sync::drive::memory::MemoryDrive;
 use crate::sync::testkit::{golden_drive, machine_from, meta, vault_key};
@@ -93,7 +94,7 @@ fn claude() -> Endpoints {
 /// The person at the browser: opens each link and answers the consent.
 fn consent(page: &str) {
     let page = page.replace("localhost", "127.0.0.1");
-    let http = reqwest::blocking::Client::builder()
+    let http = web::waiting()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();

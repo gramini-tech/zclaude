@@ -378,7 +378,7 @@ mod tests {
     }
 
     fn get(url: &str) -> (u16, String) {
-        let response = reqwest::blocking::get(url).unwrap();
+        let response = crate::model::testkit::fetch(url).unwrap();
         (response.status().as_u16(), response.text().unwrap())
     }
 

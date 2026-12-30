@@ -9,6 +9,7 @@ use super::tailscale::{PART, Tailscale};
 use crate::model::api::{ApiError, Client, reason};
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::paths::Home;
+use crate::model::web;
 use crate::service::manager::Run;
 
 /// The daemon, as this command asks it.
@@ -30,7 +31,7 @@ impl Daemon for Client {
 
     fn answers_at(&self, front: &str) -> Result<(), String> {
         // The first request to a new name waits for its certificate.
-        let client = reqwest::blocking::Client::builder()
+        let client = web::waiting()
             .timeout(std::time::Duration::from_secs(40))
             .build()
             .map_err(|e| reason(&e))?;

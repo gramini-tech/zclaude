@@ -177,3 +177,17 @@ pub fn http_server(handler: impl Fn(&Seen) -> Answer + Send + 'static) -> (Strin
     });
     (base, seen)
 }
+
+/// A client as it comes.
+pub fn web_client() -> reqwest::Client {
+    super::web::client().build().unwrap()
+}
+
+/// The same, for a thread that may wait.
+pub fn waiting_client() -> reqwest::blocking::Client {
+    super::web::waiting().build().unwrap()
+}
+
+pub fn fetch(url: impl reqwest::IntoUrl) -> reqwest::Result<reqwest::blocking::Response> {
+    waiting_client().get(url).send()
+}

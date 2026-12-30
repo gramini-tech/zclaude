@@ -11,6 +11,7 @@ use tokio::sync::broadcast;
 
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::web;
 use crate::session::ask::Field;
 use crate::session::event::{Body, Fault, Opened};
 use crate::session::ids::ItemId;
@@ -206,17 +207,11 @@ pub struct Models {
     pub agent: Option<String>,
 }
 
-/// For the daemon of this machine, which speaks plain HTTP: no certificate is read, so a system
-/// that has none is no obstacle.
-pub fn to_the_daemon() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().no_proxy().tls_certs_only([])
-}
-
 impl Models {
     /// A client that goes to the daemon and nowhere else.
     #[must_use]
     pub fn client(&self) -> reqwest::Client {
-        let client = to_the_daemon()
+        let client = web::to_the_daemon()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(5));
         #[cfg(unix)]

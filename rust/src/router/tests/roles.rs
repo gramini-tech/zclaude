@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::model::roles::{Role, Settings};
+use crate::model::testkit::web_client;
 use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
 use crate::router::select::{Account, RoleView, Snapshot};
@@ -82,7 +83,7 @@ fn snapshot() -> Snapshot {
 }
 
 async fn send(router: &str, body: &serde_json::Value) -> reqwest::Response {
-    reqwest::Client::new()
+    web_client()
         .post(format!("{router}/v1/messages"))
         .header("authorization", "Bearer client")
         .header("x-cdeck-token", TOKEN)

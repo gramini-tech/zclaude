@@ -34,6 +34,7 @@ use crate::providers::ProviderId;
 use serde_json::{Value, json};
 
 use crate::harness::processes::Ps;
+use crate::model::web;
 use crate::service::busy;
 use crate::service::keychain::Keychain;
 
@@ -254,7 +255,7 @@ pub fn refresh_credential(blob: &Value, token_url: &str, now_ms: f64) -> Grant {
     else {
         return Grant::Dead("no refresh token stored".into());
     };
-    let client = match reqwest::blocking::Client::builder()
+    let client = match web::waiting()
         .connect_timeout(REFRESH_CONNECT)
         .timeout(REFRESH_TIMEOUT)
         .build()

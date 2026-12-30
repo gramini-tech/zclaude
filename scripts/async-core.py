@@ -25,7 +25,7 @@ WORDS = {
     "pool": (r"\bspawn_blocking\b|\bblock_in_place\b", "model::pool, which knows its threads"),
     "condvar": (r"\bCondvar\b|\bBarrier\b", "tokio::sync::{watch, Notify}"),
     "channel": (r"\.recv_timeout\s*\(|\bblocking_(?:recv|send|lock|read|write)\s*\(|\bstd::sync::mpsc\b", "tokio::sync"),
-    "socket": (r"\bstd::net::(?:\{[^}]*)?(?:Tcp|Udp)|\bstd::os::unix::net\b|\breqwest::blocking\b", "tokio::net, reqwest"),
+    "socket": (r"\bstd::net::(?:\{[^}]*)?(?:Tcp|Udp)|\bstd::os::unix::net\b|\breqwest::blocking\b|\bweb::waiting\b", "tokio::net, reqwest"),
     "program": (r"\bproc::(?:run|output)\s*\(|\bside_by_side\s*\(|\.wait_with_output\s*\(\)|\.wait\(\)\??;"
                 r"|\bCommand::new\((?:[^;{}]|\{\})*?\.(?:status|output)\(\)", "model::proc::awaited"),
 }
@@ -132,7 +132,7 @@ PLANTS = {
     "pool": ["tokio::task::spawn_blocking(work)"],
     "condvar": ["struct Done(Condvar);"],
     "channel": ["hear.recv_timeout(LIMIT)", "hear.blocking_recv()", "use std::sync::mpsc;"],
-    "socket": ["std::net::TcpStream::connect(at)", "use std::os::unix::net::UnixStream;"],
+    "socket": ["std::net::TcpStream::connect(at)", "use std::os::unix::net::UnixStream;", "web::waiting().build()"],
     "program": ["proc::run(&mut git, None, LIMIT)", "let _ = child.wait();", 'Command::new("git")\n    .arg("x")\n    .output()'],
 }
 FINE = """// block_on( in a comment

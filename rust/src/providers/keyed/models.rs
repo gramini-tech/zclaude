@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::model::js;
 use crate::model::paths::Home;
 use crate::model::store;
+use crate::model::web;
 use crate::providers::ModelEntry;
 
 /// Where the file comes from.
@@ -258,7 +259,7 @@ fn held() -> &'static Held {
 }
 
 fn download(url: &str) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
+    let client = web::waiting()
         .timeout(FETCH_TIMEOUT)
         .user_agent(AGENT)
         .build();

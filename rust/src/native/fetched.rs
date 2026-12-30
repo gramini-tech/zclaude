@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use crate::model::web;
 use crate::model::{api, pool, proc};
 
 /// A slow line gets this long for one file.
@@ -69,7 +70,7 @@ pub async fn unpacked(at: PathBuf) -> Result<(), String> {
 pub async fn bytes(address: &str) -> Result<Vec<u8>, String> {
     let failed =
         |error: reqwest::Error| format!("{address} is not fetched: {}", api::reason(&error));
-    let client = reqwest::Client::builder()
+    let client = web::client()
         .user_agent(concat!("cdeck/", env!("CARGO_PKG_VERSION")))
         .timeout(FETCH)
         .build()

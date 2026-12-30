@@ -17,6 +17,7 @@ use crate::link::{Links, keeper};
 use crate::model::api::{Call, Ctx, Reply};
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::testkit::web_client;
 use crate::model::testkit::{Answer, http_server};
 use crate::native::tools::testkit::program;
 use crate::router::control::{App, Control};
@@ -170,7 +171,7 @@ impl Machine {
             url,
             sessions,
             router,
-            http: reqwest::Client::new(),
+            http: web_client(),
         }
     }
 

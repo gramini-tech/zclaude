@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use crate::model::env::Env;
 use crate::model::paths::hex;
+use crate::model::web;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -377,7 +378,7 @@ fn network(error: &reqwest::Error) -> ReleaseError {
 }
 
 fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, ReleaseError> {
-    reqwest::blocking::Client::builder()
+    web::waiting()
         .user_agent(concat!("cdeck/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(timeout.min(Duration::from_secs(10)))
         .timeout(timeout)

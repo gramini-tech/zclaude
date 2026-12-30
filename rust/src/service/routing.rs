@@ -13,6 +13,7 @@ use crate::model::registry::Registry;
 use crate::model::route_table::{AnthropicMode, RouteTable, Target};
 use crate::model::router_state::RouterState;
 use crate::model::tiers::Tier;
+use crate::model::web;
 use crate::providers::ProviderId;
 use crate::router::ledger;
 use serde_json::{Map, Value, json};
@@ -476,7 +477,7 @@ fn probe_up(url: &str) -> bool {
 }
 
 fn ask_up(url: &str) -> bool {
-    reqwest::blocking::Client::builder()
+    web::waiting()
         .timeout(Duration::from_millis(2500))
         .build()
         .ok()

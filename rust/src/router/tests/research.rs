@@ -25,6 +25,7 @@ use crate::harness::agent::fake::{Agy, login};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::roles::{Role, Settings};
+use crate::model::testkit::web_client;
 use crate::model::tiers::Tier;
 use crate::providers::google::prices;
 use crate::providers::{Access, Billing, Credential, ProviderId};
@@ -305,7 +306,7 @@ fn tool_round(id: &str, name: &str, result: &str) -> Vec<Value> {
 }
 
 async fn send(url: &str, body: &Value, agent: Option<&str>) -> reqwest::Response {
-    let mut request = reqwest::Client::new()
+    let mut request = web_client()
         .post(format!("{url}/v1/messages"))
         .header("authorization", "Bearer client")
         .header("x-cdeck-token", TOKEN)

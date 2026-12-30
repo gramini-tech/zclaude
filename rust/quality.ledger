@@ -1002,7 +1002,7 @@ src/providers/google/verdict.rs classify: cyclomatic = 25.0
 src/providers/google/verdict.rs classify: halstead.effort = 73370.8
 src/providers/keyed/command.rs VIOLATION logic + calls  in run
 src/providers/keyed/command.rs exchange: abc = 57.7
-src/providers/keyed/command.rs exchange: halstead.effort = 128558.2
+src/providers/keyed/command.rs exchange: halstead.effort = 128503.8
 src/providers/keyed/command.rs exchange: nexits = 7.0
 src/providers/keyed/command.rs read: halstead.effort = 56095.9
 src/providers/keyed/command.rs read: nexits = 7.0
@@ -1287,7 +1287,7 @@ src/router/tests/command_check.rs fake_claude::<anon@L45>: halstead.effort = 868
 src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
 src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::keeper: layer import rule
 src/router/tests/deck_contract.rs Machine::linked: abc = 63.6
-src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 94779.8
+src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 93946.5
 src/router/tests/goldens_node.rs row_from: abc = 44.2
 src/router/tests/helpers_route.rs REPEATED_MATCH (unknown)
 src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
@@ -1344,7 +1344,7 @@ src/service/api.rs services: halstead.effort = 71106.1
 src/service/busy.rs busy_profiles: halstead.effort = 56568.1
 src/service/lineage.rs SRP_STRUCT Machine: LCOM4=2
 src/service/lineage.rs refresh_credential: abc = 42.0
-src/service/lineage.rs refresh_credential: halstead.effort = 79925.8
+src/service/lineage.rs refresh_credential: halstead.effort = 79919.0
 src/service/lineage.rs refresh_credential: nexits = 6.0
 src/service/manager.rs Manager<'_>: nom = 51.0
 src/service/manager.rs Manager<'_>: wmc = 120.0

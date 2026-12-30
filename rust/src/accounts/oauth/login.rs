@@ -1292,7 +1292,7 @@ mod tests {
                 .unwrap()
         };
         on_show(&url);
-        let response = reqwest::blocking::get(format!(
+        let response = crate::model::testkit::fetch(format!(
             "{}?{query}&state={}",
             pair("redirect_uri"),
             pair("state")

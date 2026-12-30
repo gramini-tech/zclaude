@@ -370,7 +370,9 @@ fn a_sign_in_returns_when_the_browser_comes_back_with_the_code() {
                 assert!(q["scope"].contains("drive.appdata"));
                 *challenge.lock().unwrap() = q["code_challenge"].clone();
                 let back = format!("{}/?code=the-code&state={}", q["redirect_uri"], q["state"]);
-                std::thread::spawn(move || reqwest::blocking::get(back).unwrap().text().unwrap());
+                std::thread::spawn(move || {
+                    crate::model::testkit::fetch(back).unwrap().text().unwrap()
+                });
             },
             paste: None,
             return_to: "the terminal",
@@ -451,7 +453,7 @@ fn a_sign_in_that_does_not_match_or_is_refused_stores_nothing() {
                         .1
                         .into_owned();
                     std::thread::spawn(move || {
-                        reqwest::blocking::get(format!("{redirect}/?{query}"))
+                        crate::model::testkit::fetch(format!("{redirect}/?{query}"))
                             .unwrap()
                             .text()
                             .unwrap()
@@ -501,7 +503,9 @@ fn run_sign_in(m: &crate::sync::testkit::Machine) -> Result<SignedIn> {
                     .into_owned()
                     .collect();
                 let back = format!("{}/?code=c&state={}", q["redirect_uri"], q["state"]);
-                std::thread::spawn(move || reqwest::blocking::get(back).unwrap().text().unwrap());
+                std::thread::spawn(move || {
+                    crate::model::testkit::fetch(back).unwrap().text().unwrap()
+                });
             },
             paste: None,
             return_to: "the terminal",

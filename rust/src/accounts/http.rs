@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use crate::model::cli::CliError;
+use crate::model::web;
 use serde_json::Value;
 
 const NETWORK_HINT: &str =
@@ -47,7 +48,7 @@ pub fn request(
     body: Option<&str>,
     timeout: Duration,
 ) -> Result<Response, CliError> {
-    let client = reqwest::blocking::Client::builder()
+    let client = web::waiting()
         .build()
         .map_err(|e| network(url, &e.to_string()))?;
     let mut call = client.request(

@@ -5,6 +5,7 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
+use crate::model::testkit::web_client;
 use crate::model::tiers::Tier;
 use crate::router::attempt::Logins;
 use crate::router::select::{Account, LocalServer, Snapshot};
@@ -110,7 +111,7 @@ async fn send(router: &str) -> reqwest::Response {
 }
 
 fn to(router: &str) -> reqwest::RequestBuilder {
-    reqwest::Client::new()
+    web_client()
         .post(format!("{router}/v1/messages"))
         .header("authorization", "Bearer client")
         .header("x-cdeck-token", "zcr_test-token-0123456789abcdef")
@@ -432,7 +433,7 @@ async fn a_check_that_a_turn_waits_for_goes_to_the_owners_server_last() {
     let headers = own.headers_mut();
     headers.insert("x-cdeck-why", "claim check".parse().unwrap());
     headers.insert("x-cdeck-profile", "own".parse().unwrap());
-    let reply = reqwest::Client::new().execute(own).await.unwrap();
+    let reply = web_client().execute(own).await.unwrap();
     assert_eq!((reply.status().as_u16(), asked()), (200, (2, 1)));
 }
 

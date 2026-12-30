@@ -6,6 +6,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::model::testkit::web_client;
 use crate::router::server::{self, Router};
 use bytes::Bytes;
 use http::{Request, Response};
@@ -130,7 +131,7 @@ async fn router_with_home(
 async fn relays_a_session_request_and_its_stream_byte_for_byte() {
     let (base, seen) = fake_anthropic().await;
     let router = router_at(&base, None).await;
-    let client = reqwest::Client::new();
+    let client = web_client();
     let body = r#"{"model":"claude-opus-5","stream":true,"safeguards":{"m":1},"messages":[{"role":"user","content":"ping"}]}"#;
     let response = client
         .post(format!("{router}/v1/messages?beta=true"))
@@ -209,7 +210,7 @@ async fn relays_a_session_request_and_its_stream_byte_for_byte() {
 async fn refuses_a_foreign_host_and_an_oversized_body_with_nodes_envelope() {
     let (base, _seen) = fake_anthropic().await;
     let router = router_at(&base, Some(1_024)).await;
-    let client = reqwest::Client::new();
+    let client = web_client();
     let foreign = client
         .post(format!("{router}/v1/messages"))
         .header("host", "evil.example")
@@ -243,7 +244,7 @@ async fn ledgers_a_streamed_turn_and_a_whole_error_as_node_does() {
     let (base, _seen) = fake_anthropic().await;
     let home = tempfile::tempdir().unwrap();
     let router = router_with_home(&base, None, Some(home.path().to_owned())).await;
-    let client = reqwest::Client::new();
+    let client = web_client();
     let turn = r#"{"model":"claude-opus-5[1m]","stream":true,"messages":[{"role":"user","content":"ping"}]}"#;
     let streamed = client
         .post(format!("{router}/v1/messages"))
@@ -346,7 +347,7 @@ async fn a_reply_may_take_long_and_only_a_silent_one_is_ended_and_is_counted_by_
         let at = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(server::serve(listener, Arc::new(router)));
         let begun = std::time::Instant::now();
-        let reply = reqwest::Client::new()
+        let reply = web_client()
             .post(format!("{at}/v1/messages"))
             .body(r#"{"model":"claude-opus-5","stream":true,"messages":[]}"#)
             .send()

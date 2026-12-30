@@ -265,9 +265,13 @@ mod tests {
             "b",
         ];
         let wanted = wanted.map(str::to_owned);
-        let said = known(&Client::new(), &format!("{base}/v3/"), &wanted)
-            .await
-            .unwrap();
+        let said = known(
+            &crate::model::testkit::web_client(),
+            &format!("{base}/v3/"),
+            &wanted,
+        )
+        .await
+        .unwrap();
         let lines: Vec<&str> = said.lines().collect();
         assert_eq!(
             lines[0],
@@ -284,6 +288,10 @@ mod tests {
         assert!(lines[3].contains("no public package"), "{said}");
         assert!(lines[4].contains("says nothing of the package"), "{said}");
         assert!(lines[5].contains("write it as"), "{said}");
-        assert!(known(&Client::new(), FROM, &[]).await.is_err());
+        assert!(
+            known(&crate::model::testkit::web_client(), FROM, &[])
+                .await
+                .is_err()
+        );
     }
 }

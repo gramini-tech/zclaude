@@ -188,7 +188,7 @@ pub mod testkit {
         let (base, log) = http_server(|_| Answer::ok(&serde_json::json!({})));
         let path = up.url.split_once("://").map_or("", |(_, rest)| rest);
         let path = path.find('/').map_or("", |at| &path[at..]);
-        let mut request = reqwest::blocking::Client::new()
+        let mut request = crate::model::testkit::waiting_client()
             .request(up.method.clone(), format!("{base}{path}"))
             .body(up.body.clone());
         for (name, value) in &up.headers {

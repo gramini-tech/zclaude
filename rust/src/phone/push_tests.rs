@@ -1,5 +1,6 @@
 //! What is sent, against the example of RFC 8291 and a browser that reads it with its own key.
 
+use crate::model::testkit::web_client;
 use std::io::{Read as _, Write as _};
 
 use rustls::crypto::{ActiveKeyExchange, aws_lc_rs};
@@ -120,7 +121,7 @@ async fn the_browser_reads_the_notice_and_nobody_on_the_way_does() {
     let (at, took) = service("HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n");
     let browser = Browser::new();
     let (_, signer) = Signer::new().unwrap();
-    let client = reqwest::Client::new();
+    let client = web_client();
     let to = browser.at(&at);
     send(&client, &signer, &to, &notice("ask/1")).await.unwrap();
     let (head, body) = took.join().unwrap();
@@ -166,7 +167,7 @@ fn the_proof_names_the_push_service_and_no_person_and_ends_within_a_day() {
 #[tokio::test]
 async fn what_the_push_service_answers_says_what_to_do_next_and_the_address_is_not_told() {
     let (_, signer) = Signer::new().unwrap();
-    let client = reqwest::Client::new();
+    let client = web_client();
     for (answer, want) in [
         ("HTTP/1.1 410 Gone\r\ncontent-length: 0\r\n\r\n", "gone"),
         (

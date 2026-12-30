@@ -22,6 +22,7 @@ use sha2::{Digest, Sha256};
 use super::models::AGENT;
 use super::sigv4::Keys;
 use super::table::{Method, Style, Token};
+use crate::model::web;
 
 /// How long a command or an exchange may take before it is stopped.
 pub const LIMIT: Duration = Duration::from_secs(30);
@@ -233,7 +234,7 @@ pub fn read(argv: &[&str], stdout: &str, now_ms: f64) -> Result<Held, String> {
 /// The address could not be read, refused the key, or answered no token.
 pub fn exchange(token: &Token, address: &str, secret: &str, now_ms: f64) -> Result<Held, String> {
     let named = Source::Exchange(token, address).name();
-    let client = reqwest::blocking::Client::builder()
+    let client = web::waiting()
         .timeout(LIMIT)
         .user_agent(AGENT)
         .build()

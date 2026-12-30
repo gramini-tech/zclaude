@@ -113,7 +113,7 @@ impl Fake {
 
 /// Sends a prepared request as the attempt loop does.
 fn send(up: &Upstream) -> u16 {
-    reqwest::blocking::Client::new()
+    crate::model::testkit::waiting_client()
         .request(up.method.clone(), &up.url)
         .headers(up.headers.clone())
         .body(up.body.clone())

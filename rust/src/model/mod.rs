@@ -44,3 +44,4 @@ pub mod tiers;
 pub mod time;
 pub mod usage;
 pub mod view;
+pub mod web;

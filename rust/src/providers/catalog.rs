@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::ModelEntry;
 use crate::model::tiers::Tiers;
 use crate::model::time::iso_ms;
+use crate::model::web;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -19,7 +20,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 ///
 /// The call failed, answered something other than success, or did not answer JSON.
 pub fn get_json(url: &str, headers: &[(&str, String)]) -> Result<Value, String> {
-    let client = reqwest::blocking::Client::builder()
+    let client = web::waiting()
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|e| e.to_string())?;
@@ -40,7 +41,7 @@ pub fn get_json(url: &str, headers: &[(&str, String)]) -> Result<Value, String> 
 ///
 /// The call failed or answered something other than success.
 pub fn get_text(url: &str) -> Result<String, String> {
-    let response = reqwest::blocking::Client::builder()
+    let response = web::waiting()
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|e| e.to_string())?

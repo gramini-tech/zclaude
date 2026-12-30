@@ -176,7 +176,7 @@ async fn run_with(checker: Arc<Checker>, tokens: &[&str]) -> String {
 #[tokio::test]
 async fn a_login_renewed_while_the_reply_streamed_checks_on_its_new_token() {
     let (base, asked) = fake_claude().await;
-    let checker = Arc::new(Checker::new(reqwest::Client::new(), &base));
+    let checker = Arc::new(Checker::new(crate::model::testkit::web_client(), &base));
     let all = format!("{HELPER}{DELTA}{STOP}");
     let request =
         json!({"model":"claude-sonnet-5","messages":[{"role":"user","content":"run the tests"}]});
@@ -215,7 +215,7 @@ fn delta_of(stream: &str) -> Value {
 #[tokio::test]
 async fn judges_a_helpers_tool_calls_and_folds_the_verdicts_into_its_stream() {
     let (base, asked) = fake_claude().await;
-    let checker = Arc::new(Checker::new(reqwest::Client::new(), &base));
+    let checker = Arc::new(Checker::new(crate::model::testkit::web_client(), &base));
     let out = run(Arc::clone(&checker), "session-oauth").await;
     assert!(
         out.starts_with(HELPER),
@@ -254,7 +254,7 @@ async fn judges_a_helpers_tool_calls_and_folds_the_verdicts_into_its_stream() {
 #[tokio::test]
 async fn marks_every_call_unavailable_when_the_check_fails_never_passing_it() {
     let (base, _) = fake_claude().await;
-    let checker = Arc::new(Checker::new(reqwest::Client::new(), &base));
+    let checker = Arc::new(Checker::new(crate::model::testkit::web_client(), &base));
     let out = run(checker, "broken").await;
     let uses = delta_of(&out)["delta"]["safeguard_results"][0]["status"]["tool_uses"].clone();
     assert_eq!(uses["t1"], json!({"type":"unavailable","reason":"error"}));
@@ -264,7 +264,7 @@ async fn marks_every_call_unavailable_when_the_check_fails_never_passing_it() {
 #[tokio::test]
 async fn a_rate_limited_login_hands_the_check_to_the_next_one() {
     let (base, asked) = fake_claude().await;
-    let checker = Arc::new(Checker::new(reqwest::Client::new(), &base));
+    let checker = Arc::new(Checker::new(crate::model::testkit::web_client(), &base));
     let out = run_with(Arc::clone(&checker), &["limited", "session-oauth"]).await;
     let uses = delta_of(&out)["delta"]["safeguard_results"][0]["status"]["tool_uses"].clone();
     assert_eq!(uses["t1"]["outcome"], "not_flagged");
@@ -286,7 +286,7 @@ async fn a_rate_limited_login_hands_the_check_to_the_next_one() {
 #[tokio::test]
 async fn a_check_without_the_sessions_identity_is_refused_as_the_subscription_does() {
     let (base, _) = fake_claude().await;
-    let checker = Arc::new(Checker::new(reqwest::Client::new(), &base));
+    let checker = Arc::new(Checker::new(crate::model::testkit::web_client(), &base));
     let mut token_only = HeaderMap::new();
     token_only.insert(
         "authorization",

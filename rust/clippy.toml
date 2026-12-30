@@ -14,4 +14,13 @@ disallowed-methods = [
   { path = "std::time::SystemTime::elapsed", reason = "use model::time::system().duration_since" },
   { path = "chrono::Utc::now", reason = "use model::time::now_ms" },
   { path = "chrono::Local::now", reason = "use model::time::now_local" },
+  # A client of its own opens no `https` address on a system without certificates.
+  { path = "reqwest::Client::builder", reason = "use model::web::client" },
+  { path = "reqwest::Client::new", reason = "use model::web::client" },
+  { path = "reqwest::ClientBuilder::new", reason = "use model::web::client" },
+  { path = "reqwest::get", reason = "use model::web::client" },
+  { path = "reqwest::blocking::Client::builder", reason = "use model::web::waiting" },
+  { path = "reqwest::blocking::Client::new", reason = "use model::web::waiting" },
+  { path = "reqwest::blocking::ClientBuilder::new", reason = "use model::web::waiting" },
+  { path = "reqwest::blocking::get", reason = "use model::web::waiting" },
 ]

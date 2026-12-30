@@ -66,6 +66,8 @@ nix = { version = "0.32.0", features = ["fs", "poll", "signal", "term", "user"] 
 # The write fence of commands (native::fence): the kernel's own, without `unsafe` here.
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = { version = "0.4.8" }
+# Mozilla's root certificates, for a system that has none (model::web): about 150 KB.
+webpki-root-certs = { version = "1.0.12" }
 
 # Linux needs no dependency for the Secret Service: cdeck drives the system's own `secret-tool`
 # and `busctl` (model::keychain/secret_service.rs). The Secret Service crates (zbus underneath)

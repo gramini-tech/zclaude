@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::deck_contract::{Machine, TOKEN, is, model};
 use crate::link::{Links, Pace};
 use crate::model::env::Env;
+use crate::model::testkit::web_client;
 use crate::model::testkit::{Answer, http_server};
 use crate::model::time::now_ms;
 use crate::phone::push::{Address, tests::Browser};
@@ -34,7 +35,7 @@ impl<'a> Phone<'a> {
         assert_eq!(set["front"], format!("https://{FRONT}"));
         Self {
             machine,
-            http: reqwest::Client::new(),
+            http: web_client(),
             cookies: String::new(),
             csrf: String::new(),
         }
@@ -197,7 +198,7 @@ async fn a_phone_signs_in_once_with_a_code_and_does_there_what_a_page_does() {
 async fn the_address_with_https_leads_to_the_page_and_to_nothing_else() {
     let machine = Machine::new().await;
     assert_eq!(
-        reqwest::Client::new()
+        web_client()
             .get(format!("{}/__cdeck/app", machine.url))
             .header("host", FRONT)
             .send()

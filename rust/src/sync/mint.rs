@@ -28,7 +28,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::model::time::now_ms;
+use crate::model::{time::now_ms, web};
 use crate::sync::crypto::random_bytes;
 use crate::sync::error::{Result, SyncError};
 use crate::sync::mint_pages::{PageRow, batch_page, escape, notice, result_page, state_json};
@@ -254,7 +254,7 @@ impl<'a> Shared<'a> {
         ux: &'a MintUx<'a>,
         own: Vec<String>,
     ) -> Result<Self> {
-        let http = reqwest::blocking::Client::builder()
+        let http = web::waiting()
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| SyncError::local(e.to_string()))?;

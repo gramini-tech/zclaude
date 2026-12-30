@@ -197,6 +197,7 @@ dependencies = [
  "unicode-normalization",
  "url",
  "vt100",
+ "webpki-root-certs",
  "winreg",
 ]
 

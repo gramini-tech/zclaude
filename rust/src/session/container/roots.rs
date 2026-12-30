@@ -6,14 +6,13 @@ use std::path::{Path, PathBuf};
 
 use crate::model::env::Env;
 use crate::model::store;
+#[cfg(any(unix, test))]
+use crate::model::web;
 
 /// Where the machine's are in every box.
 pub const INSIDE: &str = "/usr/local/share/cdeck/certificates.pem";
 /// The command that a box starts everything with.
 pub const VERB: &str = "inside";
-/// Named by the person, or read by what they start: these are then used, whatever is in them.
-#[cfg(any(unix, test))]
-const NAMED: [&str; 2] = ["SSL_CERT_FILE", "SSL_CERT_DIR"];
 /// Where systems keep them in one file.
 const PLACES: [&str; 5] = [
     "/etc/ssl/certs/ca-certificates.crt",
@@ -44,10 +43,7 @@ pub fn of_the_machine(env: &Env, own: &Path) -> Option<PathBuf> {
 /// Whether what is started here needs the ones that were lent.
 #[cfg(any(unix, test))]
 fn is_without(env: &Env, lent: &Path, finds_its_own: &dyn Fn() -> bool) -> bool {
-    let is_named = NAMED
-        .iter()
-        .any(|name| env.get(name).is_some_and(|value| !value.is_empty()));
-    !is_named && lent.is_file() && !finds_its_own()
+    !web::are_named(env) && lent.is_file() && !finds_its_own()
 }
 
 /// Be the command given, in a box: with the machine's certificates where the image has none.
@@ -59,8 +55,7 @@ pub fn main(args: &[std::ffi::OsString]) -> std::process::ExitCode {
     };
     let mut command = std::process::Command::new(program);
     command.args(args);
-    let finds = || reqwest::Client::builder().build().is_ok();
-    if is_without(&Env::process(), Path::new(INSIDE), &finds) {
+    if is_without(&Env::process(), Path::new(INSIDE), &web::has_certificates) {
         command.env("SSL_CERT_FILE", INSIDE);
     }
     let error = command.exec();
@@ -93,7 +88,7 @@ mod tests {
         std::fs::write(&lent, "x").unwrap();
         assert!(is_without(&bare, &lent, &|| false));
         assert!(!is_without(&bare, &lent, &|| true), "it has its own");
-        for name in NAMED {
+        for name in ["SSL_CERT_FILE", "SSL_CERT_DIR"] {
             let named = Env::from_pairs([(name, "/its/own")]);
             assert!(!is_without(&named, &lent, &|| false), "{name}");
         }

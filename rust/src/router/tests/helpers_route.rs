@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
+use crate::model::testkit::web_client;
 use crate::providers::{Access, Credential, ProviderId};
 use crate::router::attempt::Logins;
 use crate::router::select::{LocalServer, Snapshot};
@@ -157,7 +158,7 @@ async fn haiku(router: &str, checked: bool) -> String {
     if checked {
         body["safeguards"] = json!([{"type":"dangerous_tool_use","classifier_context":{"v":1,"permission_mode":"auto"}}]);
     }
-    reqwest::Client::new()
+    web_client()
         .post(format!("{router}/v1/messages"))
         .header("authorization", "Bearer session-oauth")
         .header("x-cdeck-token", "zcr_test-token-0123456789abcdef")

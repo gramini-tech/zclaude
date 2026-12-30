@@ -26,7 +26,7 @@ use tokio::net::TcpListener;
 
 use crate::model::route_table::RouteTable;
 use crate::model::tiers::{Tier, Tiers};
-use crate::model::{pool::begin, roles::Role};
+use crate::model::{pool::begin, roles::Role, web};
 use crate::providers::body::Body as ReadBody;
 use crate::providers::{Limits, ProviderId};
 use crate::router::attempt::{Answer, Attempts, Logins, Selector, Upstream};
@@ -85,7 +85,7 @@ pub struct Router {
 const SILENCE: Duration = Duration::from_mins(10);
 
 fn client(silence: Duration) -> reqwest::Client {
-    reqwest::Client::builder()
+    web::client()
         .pool_idle_timeout(Duration::from_secs(120))
         .read_timeout(silence)
         .redirect(reqwest::redirect::Policy::none())
@@ -93,7 +93,7 @@ fn client(silence: Duration) -> reqwest::Client {
         // Local models need no certificates, and every other call then says what is missing.
         .or_else(|error| {
             tracing::error!(%error, "no provider can be reached from this system");
-            crate::harness::to_the_daemon().build()
+            web::to_the_daemon().build()
         })
         .unwrap_or_default()
 }

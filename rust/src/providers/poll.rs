@@ -9,12 +9,13 @@ use serde_json::{Map, Value};
 use super::{Window, WindowSource, WindowStatus};
 use crate::model::js;
 use crate::model::tiers::{Tier, Tiers};
+use crate::model::web;
 
 static TABLE: OnceLock<Tiers> = OnceLock::new();
 
 #[must_use]
 pub fn client(timeout: Duration) -> Option<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
+    web::waiting()
         .timeout(timeout)
         .user_agent("cdeck")
         .build()

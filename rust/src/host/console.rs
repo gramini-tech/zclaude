@@ -10,6 +10,7 @@ use crate::model::api::Client;
 use crate::model::cli;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::web;
 
 /// `cdeck open [--print] [--lan]`.
 pub fn open_app(print_only: bool, lan: bool) -> Result<()> {
@@ -71,7 +72,7 @@ fn link(runtime: &tokio::runtime::Runtime, client: &Client) -> Result<String> {
 
 /// A one-time console link from the daemon at `host`, proving the command line with the router token.
 pub async fn mint(host: &str, token: &str) -> Result<String> {
-    let response = crate::harness::to_the_daemon()
+    let response = web::to_the_daemon()
         .build()?
         .post(format!("http://{host}/__cdeck/ticket"))
         .bearer_auth(token)

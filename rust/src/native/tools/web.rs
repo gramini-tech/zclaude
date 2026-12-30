@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::look::media_type;
 use super::{Cx, Done, Tool, Touch, kept};
+use crate::model::web;
 use crate::native::drive::Asker;
 use crate::native::gate::act::Act;
 use crate::native::gate::hooks::LONGEST;
@@ -48,7 +49,7 @@ impl Net {
 
     fn client(&self) -> Result<&reqwest::Client, String> {
         let client = self.client.get_or_init(|| {
-            reqwest::Client::builder()
+            web::client()
                 .user_agent(concat!("cdeck/", env!("CARGO_PKG_VERSION")))
                 .redirect(reqwest::redirect::Policy::limited(5))
                 .connect_timeout(Duration::from_secs(15))

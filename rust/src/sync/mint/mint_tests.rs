@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::model::testkit::{Answer, Requests, Seen, http_server};
+use crate::model::web;
 
 fn binding(uuid: &str) -> Option<Binding> {
     Binding::from_value(
@@ -104,7 +105,7 @@ fn batch(
 }
 
 fn no_redirect() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
+    web::waiting()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap()

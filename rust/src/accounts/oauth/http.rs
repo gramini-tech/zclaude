@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::Fault;
+use crate::model::web;
 
 /// What came back: the status, the headers and the body as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +146,7 @@ const CONNECT: Duration = Duration::from_secs(8);
 
 /// Make the call. A transport failure or a timeout is [`Fault::Later`], naming the host only.
 pub fn send(request: &Request<'_>, timeout: Duration) -> Result<Reply, Fault> {
-    let client = reqwest::blocking::Client::builder()
+    let client = web::waiting()
         .timeout(timeout)
         .connect_timeout(CONNECT.min(timeout))
         // A token endpoint that answers with a redirect would send the body on: never follow one.

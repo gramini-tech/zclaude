@@ -16,6 +16,7 @@ use super::login::Login;
 use super::place::Place;
 use super::server::Http;
 use super::{Challenge, Host, McpError, PROBE};
+use crate::model::web;
 use crate::providers::translate::Sse;
 
 /// The largest answer that is read.
@@ -58,7 +59,7 @@ impl Web {
         inbox: Arc<Inbox>,
     ) -> Result<Self, McpError> {
         Ok(Self {
-            client: reqwest::Client::builder()
+            client: web::client()
                 .user_agent(concat!("cdeck/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(Duration::from_secs(15))
                 .build()

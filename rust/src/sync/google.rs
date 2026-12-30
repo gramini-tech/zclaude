@@ -22,7 +22,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::model::time::now_ms;
+use crate::model::{time::now_ms, web};
 use crate::sync::crypto::random_bytes;
 use crate::sync::drive::{Changes, Drive, DriveFile};
 use crate::sync::error::{Result, SyncError};
@@ -84,7 +84,7 @@ impl ClientConfig {
 }
 
 fn http() -> Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
+    web::waiting()
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|e| SyncError::Drive(format!("no HTTP client: {e}")))

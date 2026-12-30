@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::accounts::test_support::{Scratch, call};
 use crate::model::env::Env;
+use crate::model::testkit::web_client;
 use crate::model::testkit::{Answer, http_server};
 use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
@@ -113,7 +114,7 @@ impl Rig {
     async fn turn(&self) -> (u16, String, String) {
         let body = json!({ "model": "T2", "stream": true, "max_tokens": 9,
             "messages": [{ "role": "user", "content": "hello" }] });
-        let sent = reqwest::Client::new()
+        let sent = web_client()
             .post(format!("{}/v1/messages", self.url))
             .header("x-cdeck-token", &self.ticket)
             .body(body.to_string());
@@ -159,7 +160,7 @@ async fn the_key_of_another_company_is_never_sent_to_anthropic() {
     let ask = async |token: &str| {
         let body = json!({ "model": "glm-5.4", "stream": true, "max_tokens": 9,
             "messages": [{ "role": "user", "content": "hello" }] });
-        let sent = reqwest::Client::new()
+        let sent = web_client()
             .post(format!("{}/v1/messages", rig.url))
             .header("x-cdeck-token", token)
             .header("x-cdeck-profile", "glm")
@@ -213,7 +214,7 @@ async fn a_command_check_goes_to_a_claude_plan_before_a_helper() {
     let ask = async |why: &str, from: &str| {
         let body = json!({ "model": "T4", "stream": true, "max_tokens": 9,
             "messages": [{ "role": "user", "content": "hello" }] });
-        let sent = reqwest::Client::new()
+        let sent = web_client()
             .post(format!("{}/v1/messages", rig.url))
             .header("x-cdeck-token", &rig.ticket)
             .header("x-cdeck-why", why)
