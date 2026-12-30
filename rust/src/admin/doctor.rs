@@ -7,6 +7,9 @@
 //! setting, the editor extension, and the kill switch (everything else reads green while no
 //! claude goes through cdeck).
 
+mod restart;
+mod versions;
+
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::Duration;
@@ -21,11 +24,10 @@ use serde_json::{Value, json};
 
 use crate::admin::editor::{self, Editors};
 use crate::admin::layout::{self, Kind};
-use crate::admin::release::{compare_versions, this_asset};
-use crate::admin::update;
+use crate::admin::release::this_asset;
 use crate::launch::envs::vars_of;
 use crate::launch::profiles::state_flag;
-use crate::service::manager::Run;
+use crate::service::manager::{Platform, Run};
 use crate::service::setup;
 use crate::service::system::Parts;
 
@@ -543,41 +545,6 @@ fn kill_switch_check(home: &Home) -> Value {
     }
 }
 
-fn newer_release(home: &Home, env: &Env, current: &str) -> Value {
-    let latest = update::latest_version(home, env, false);
-    match latest {
-        Some(l) if compare_versions(&l, current).is_gt() => check(
-            "release",
-            "warn",
-            format!("{l} is available (this is {current})"),
-            Some("`cdeck self update`"),
-        ),
-        Some(l) => check(
-            "release",
-            "ok",
-            format!("{current} is the newest ({l})"),
-            None,
-        ),
-        None => check(
-            "release",
-            "ok",
-            "the latest release is not known (offline, or none published yet)",
-            None,
-        ),
-    }
-}
-
-fn old_node_install(home: &Home) -> Option<Value> {
-    crate::former::node::program(home).map(|app| {
-        check(
-            "node-install",
-            "warn",
-            format!("the old Node version is still at {}", app.display()),
-            Some("An open session runs on it. It goes when the daemon next starts without one: `cdeck setup services --restart`."),
-        )
-    })
-}
-
 /// Every check, in the order a person would look, against the real machine.
 #[must_use]
 pub fn run(home: &Home, env: &Env, exe: &Path, version: &str) -> Value {
@@ -613,9 +580,10 @@ pub fn run_with(home: &Home, env: &Env, exe: &Path, version: &str, probe: &Probe
         sessions(env),
         editors(env),
         extension(probe),
-        newer_release(home, env, version),
+        versions::newer_release(home, env, version),
     ];
-    checks.extend(old_node_install(home));
+    checks.extend(restart::after_restart(probe.run, Platform::current()));
+    checks.extend(versions::old_node_install(home));
     let ok = checks
         .iter()
         .all(|c| c.get("status").and_then(Value::as_str) != Some("fail"));

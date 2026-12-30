@@ -28,6 +28,8 @@ The program, its folder, its variables, its services and its extension are calle
   answered, and a `cdeck run` ended without its work.
 - cdeck reaches the web on a Linux system that has no root certificates, such as a slim container: it carries Mozilla's for that. A system that has
   its own is left with those, and so is one where `SSL_CERT_FILE` or `SSL_CERT_DIR` names them. Until now nothing could be downloaded or fetched there.
+- `cdeck self doctor` says when a Mac without a battery would leave the deck after a restart, because its services wait for somebody to sign in at the screen, and
+  names the command that lets it sign in by itself.
 - Native moves a file without asking whether it may be deleted, where the call says both; and what a build wrote about a file (a folder with a
   `CACHEDIR.TAG`, such as Cargo's `target`) is no longer taken for a use of it.
 - A check that a child of Native set for itself can be mended by it, such as one that is no command; one that it was given stays. A child
