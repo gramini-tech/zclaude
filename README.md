@@ -355,8 +355,8 @@ email apart at a glance (a personal organization is shown as `personal`).
 Keychain item after the directory path and a moved directory would sign the profile out.
 `cdeck account remove` with no name offers a picker. It refuses a profile that has a session
 running unless you pass `--force`, and without a terminal it needs `--yes`. For an Anthropic profile
-it deletes the login's Keychain item along with the directory; for a Z.ai profile it deletes the
-stored key, which still exists on your Z.ai account until you revoke it there.
+it deletes the login's Keychain item along with the directory; a key, or a sign-in of
+cdeck's own, goes from every machine of the fleet; a Z.ai key still exists on your Z.ai account until you revoke it there.
 
 ## Switching every claude at once
 
@@ -990,7 +990,7 @@ type. The first answer to a question counts, wherever it was given.
 LAN, Tailscale, another VPN), and each shows the teams of all. You read, answer, steer and start a session of another
 machine as if you sat there; it works, and keeps its history, where it was started. One that cannot be reached is shown as
 it was, with its age. Machines speak TLS 1.3 with each other, each side holding the other's key, and one may ask another
-for its teams and nothing else: no account, setting or login. A machine that nobody can dial, behind NAT or with
+for its teams, and is given the fleet's store. A machine that nobody can dial, behind NAT or with
 `CDECK_LISTEN=local`, dials out and is led over its own line.
 
 **Machines join a fleet by its name.**
@@ -1002,12 +1002,26 @@ cdeck fleet add lab                      # or from here, for a machine that you 
 cdeck fleet                              # which machine leads, and who asks
 cdeck fleet note lab "ask before you use the graphics card" --shared
 cdeck fleet remove lab                   # cuts a lost machine off; cdeck fleet leave takes this one out
+cdeck fleet drive                        # keep the fleet in your Google Drive, sealed
+cdeck fleet pick                         # on a new machine, when none of the others is on
 ```
 
 The name is called out on the local network, then the neighbours on Tailscale are asked; `--at <host>` names a machine
 where neither gets through. Which machines there are is written in one file, `~/.cdeck/fleet/store.age`, which every
 member has and only members can open: an [age](https://age-encryption.org) file, sealed to the key of each. A machine's own key is
 `~/.cdeck/keys/private`; keep it as you would an ssh key. A machine that was removed is never taken back with its old key.
+
+**An API key or a sign-in is given once, for all of them.** The keys of your accounts, and the sign-ins that cdeck makes itself, are in that
+file too. Claude logins, profiles and settings are not yet. A sign-in is good for a few hours and is then renewed with a
+token that works once, so your machines agree on which of them does it, by a file in the fleet's folder in Google Drive that only one of them can
+make. The machine that leads renews at half the life of a sign-in, any other one that cannot reach it at a quarter: none of them is
+needed for the others to go on. Without `cdeck fleet drive` only the machine that leads renews.
+
+In Drive there is one sealed copy of the store, in a folder that only cdeck sees. `cdeck fleet pick` opens it with the
+passphrase that you chose with `cdeck fleet drive`; nobody can reset that. One Google account can hold several fleets.
+
+What a removed machine has read it still knows. The fleet renews every sign-in that it had, which ends its copies; `cdeck fleet` names the
+API keys that you have to replace; and `cdeck fleet remove` leads you through a new sign-in to Google with another passphrase.
 
 **A new team goes where there is room.** Choose a machine, or leave the choice to cdeck. The project is cloned there from
 its remote when it is missing, to the same place under the home folder, with that machine's own git sign-in; you are
@@ -1253,7 +1267,7 @@ cdeck account add glm --provider zai --no-browser  # print the URL instead of op
 cdeck account add glm --provider zai --paste   # always paste the redirect URL back
 cdeck glm                              # launch it
 cdeck account login glm                # sign it in again
-cdeck account logout glm               # forget the stored key
+cdeck account logout glm               # forget the stored key, on every machine of the fleet
 cdeck --reconfigure glm                # choose the GLM models again
 ```
 
@@ -1261,8 +1275,7 @@ The sign-in is the standard OAuth authorization-code flow Z.ai's ZCode desktop a
 the request at `chat.z.ai`; on macOS the redirect is captured automatically (the browser asks once
 whether to open "cdeck OAuth Callback"), elsewhere you paste the `zcode://...` URL the browser
 lands on; cdeck exchanges the code, has a coding-plan key named `cdeck` minted on your account,
-checks it against the models endpoint and stores it in the macOS Keychain (or a 0600 file in the
-profile's directory elsewhere). On the first launch the model wizard asks for a primary model, a
+checks it against the models endpoint and keeps it in the fleet's store. On the first launch the model wizard asks for a primary model, a
 subagent model and a fast helper model, listing what your plan can use, and offers to save the
 answer per project or as your user default.
 
@@ -1511,7 +1524,7 @@ When a run fails, the error line on the terminal is followed by the path of that
 | Shared agents or commands stopped updating                                    | A write turned the symlink into a real file. `cdeck account check` names it; move the local copy aside and run `cdeck account check --fix`.                                                                                                                                                                             |
 | `cdeck` exits 2 naming a settings file, or a Z.ai profile ignores your models | A settings `env` block overrides the session. cdeck names the file and the keys; edit that block, or set `CDECK_ALLOW_SETTINGS_OVERRIDE=1`.                                                                                                                                                                             |
 | A new machine waits to join                                                   | Nobody has approved it. On a machine already syncing, `cdeck sync status` shows its label and code; `cdeck sync approve <machine>` lets it in.                                                                                                                                                                          |
-| `claude` through the shim starts cdeck for some accounts                      | The shim answers an Anthropic profile, your default login or a fresh `auto` pick from its table and runs claude itself, with no cdeck process. A Z.ai profile (its key is in the Keychain), routing on with the daemon not running, or a missing table goes through `cdeck exec`; `cdeck setup` shows what is in place. |
+| `claude` through the shim starts cdeck for some accounts                      | The shim answers an Anthropic profile, your default login or a fresh `auto` pick from its table and runs claude itself, with no cdeck process. A Z.ai profile (its key is in the fleet's store), routing on    with the daemon not running, or a missing table goes through `cdeck exec`; `cdeck setup` shows what is in place. |
 
 ## Exit codes
 
@@ -1546,11 +1559,12 @@ profile in needs a browser and so a terminal.
 - The launch table (`~/.cdeck/launch.env`) holds the account a `claude` started in each folder runs
   on and, while routing is on, the router's address and admission token. It is readable by you alone
   and is rewritten, never edited.
-- Z.ai keys: macOS Keychain, service `cdeck`, one item per profile, written over stdin to the
-  `security` tool so the secret never appears in a process listing. Elsewhere a 0600 file under the
-  profile's directory. The `cdeck` key on your Z.ai account is durable: `cdeck account logout`
-  and `cdeck account remove` delete the local copy, so revoke the key itself at
-  https://z.ai/manage-apikey/apikey-list.
+- API keys, and the sign-ins that cdeck makes itself (ChatGPT, Copilot, Grok, GitLab, MCP servers, Google Drive):
+  `~/.cdeck/fleet/store.age`, an [age](https://age-encryption.org) file sealed to the key of each machine of your fleet. Nothing of it is in a
+  Keychain or a credential manager, so commands over ssh work. `~/.cdeck/keys/private` (0600) opens it: whoever can read
+  that file has all of them, so encrypt the disk of each machine.
+- The `cdeck` key on your Z.ai account is durable: `cdeck account logout` and `cdeck account remove` take it off your machines, so
+  revoke the key itself at https://z.ai/manage-apikey/apikey-list.
 - Anthropic logins are stored by Claude Code itself, keyed by the config directory. cdeck reads one
   only to ask a plan how much quota is left, or to refresh a login nothing else holds; `cdeck account list`
   only asks whether an item exists. Every write is read back before it is called done.

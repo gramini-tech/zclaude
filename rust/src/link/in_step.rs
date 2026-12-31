@@ -27,7 +27,7 @@ impl Links {
             kept.mark_unchanged();
             if let Err(why) = self.agree(&router).await {
                 tracing::info!(%why, "the store is not in step with the leader's yet");
-                tokio::time::sleep(self.pace.gap()).await;
+                tokio::time::sleep(self.pace.gap).await;
             }
             tokio::select! {
                 _ = rows.changed() => {}

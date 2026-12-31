@@ -1,6 +1,7 @@
 //! The usage lookup against a local server standing in for Anthropic's endpoint,
 //! checked against the cache file Node's own `usageForAll` wrote for the same answer.
 
+use crate::accounts::store::{ApiKey, save_key};
 use std::path::Path;
 
 use crate::model::testkit::{Answer, http_server};
@@ -400,11 +401,7 @@ fn the_daemon_s_own_poll_refreshes_a_reading_no_client_asked_for() {
         ),
     )
     .unwrap();
-    std::fs::write(
-        root.join("zai-credentials.json"),
-        r#"{"apiKey":"id.secret"}"#,
-    )
-    .unwrap();
+    save_key(&home, "chinese", &ApiKey::made_up("id.secret")).unwrap();
     std::fs::write(
         home.usage(),
         r#"{"version":2,"accounts":{"zai:chinese":{"state":"ok","fiveHour":{"pct":50},"weekly":{"pct":91},"fetchedAt":1000}}}"#,

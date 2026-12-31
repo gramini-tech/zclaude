@@ -26,7 +26,6 @@ use crate::accounts::paths::{config_file_path, default_login_dir};
 use crate::accounts::probe::{Probe, SignedIn, account_label, probe, read_login, signed_in};
 use crate::accounts::seed::canonical;
 use crate::accounts::support;
-use crate::model::keychain::Keychain;
 use crate::model::proc::side_by_side;
 
 /// One registered profile with one read of its login.
@@ -39,15 +38,9 @@ pub struct Row {
 }
 
 /// Every registered profile, in `listRegistered` order, each read once.
-pub fn rows(
-    registry: &Registry,
-    home: &Home,
-    env: &Env,
-    security: &impl Security,
-    kc: &impl Keychain,
-) -> Vec<Row> {
+pub fn rows(registry: &Registry, home: &Home, env: &Env, security: &impl Security) -> Vec<Row> {
     side_by_side(registry.sorted(), |profile| Row {
-        probe: probe(profile, home, env, security, kc),
+        probe: probe(profile, home, env, security),
         profile: profile.clone(),
         home: home.clone(),
     })
@@ -193,6 +186,9 @@ pub fn signed_in_text(probe: &Probe, profile: &Profile, home: &Home) -> String {
         _ => {}
     }
     match probe.signed_in {
+        Some(SignedIn::Unknown(_)) if probe.service.is_none() => {
+            "unknown (the fleet's store does not open)".to_owned()
+        }
         Some(SignedIn::Unknown(_)) => "unknown (keychain locked?)".to_owned(),
         Some(SignedIn::Yes(false)) | None => sign_in_here(home, &profile.name),
         Some(SignedIn::Yes(true)) => account_label(probe.identity.as_ref())
@@ -657,15 +653,9 @@ fn notice_default_login(
 }
 
 /// Read every profile once and lay the listing out.
-pub fn listing(
-    home: &Home,
-    env: &Env,
-    security: &impl Security,
-    kc: &impl Keychain,
-    now: Now,
-) -> Listing {
+pub fn listing(home: &Home, env: &Env, security: &impl Security, now: Now) -> Listing {
     let registry = support::registry(home);
-    let rows = rows(&registry, home, env, security, kc);
+    let rows = rows(&registry, home, env, security);
     let builtin = default_login_row(home, env, security, now);
     let fallback = builtin
         .get("identity")

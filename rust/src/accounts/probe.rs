@@ -14,7 +14,8 @@ use crate::model::registry::Profile;
 use crate::providers::AuthKind;
 
 use crate::accounts::identity::{Identity, describe_identity, read_identity_block};
-use crate::accounts::store::StoredKey;
+use crate::accounts::store::ApiKey;
+use crate::fleet::entries;
 use crate::model::keychain;
 
 /// Where a login lives. `Unknown` is the only answer that means a rollback cannot be promised.
@@ -23,6 +24,8 @@ use crate::model::keychain;
 pub enum Where {
     Keychain,
     File,
+    /// The fleet's, which all its machines have.
+    Store,
     None,
     Unknown,
 }
@@ -33,6 +36,7 @@ impl Where {
         match self {
             Self::Keychain => "keychain",
             Self::File => "file",
+            Self::Store => "store",
             Self::None => "none",
             Self::Unknown => "unknown",
         }
@@ -113,7 +117,7 @@ pub struct Probe {
     pub credential: Where,
     pub service: Option<String>,
     pub secret: Option<String>,
-    pub key: Option<StoredKey>,
+    pub key: Option<ApiKey>,
 }
 
 impl Probe {
@@ -150,29 +154,17 @@ pub fn signed_in(login: &Found) -> SignedIn {
 /// without a credential; a key, not an account, for one whose credential is a key (its identity
 /// is null whatever Anthropic login its directory holds); for an OAuth lineage, the identity
 /// block in its config directory and Claude Code's login there.
-pub fn probe(
-    profile: &Profile,
-    home: &Home,
-    env: &Env,
-    security: &impl Security,
-    keychain: &impl keychain::Keychain,
-) -> Probe {
+pub fn probe(profile: &Profile, home: &Home, env: &Env, security: &impl Security) -> Probe {
     let kind = profile.scheme().map(|scheme| scheme.kind);
     if matches!(kind, None | Some(AuthKind::NoAuth)) {
         return Probe::no_login();
     }
     if matches!(kind, Some(AuthKind::MintedKey | AuthKind::ApiKey)) {
-        let key = crate::accounts::store::load_key(home, &profile.name, env, keychain)
-            .ok()
-            .flatten();
-        let credential = key
-            .as_ref()
-            .map_or(Where::None, |k| match k.source.as_str() {
-                "keychain" => Where::Keychain,
-                _ => Where::File,
-            });
+        let key = crate::accounts::store::load_key(home, &profile.name);
+        let (signed_in, credential) = found(key.as_ref().map(Option::is_some));
+        let key = key.ok().flatten();
         return Probe {
-            signed_in: Some(SignedIn::Yes(key.is_some())),
+            signed_in: Some(signed_in),
             identity: None,
             credential,
             service: None,
@@ -181,7 +173,7 @@ pub fn probe(
         };
     }
     if kind == Some(AuthKind::SubscriptionOAuth) {
-        return signed_in_here(profile, home, env, keychain);
+        return signed_in_here(profile, home);
     }
     // The vendor's own command holds its login, and cdeck does not read it.
     let Some(dir) = profile.dir() else {
@@ -205,28 +197,25 @@ pub fn probe(
     }
 }
 
+/// What the store says of a credential: whether it has one, or that it does not open.
+fn found(is_there: Result<bool, &String>) -> (SignedIn, Where) {
+    match is_there {
+        Err(_) => (SignedIn::Unknown("unknown"), Where::Unknown),
+        Ok(false) => (SignedIn::Yes(false), Where::None),
+        Ok(true) => (SignedIn::Yes(true), Where::Store),
+    }
+}
+
 /// A sign-in to a subscription that cdeck runs itself (`accounts::oauth`), as it is kept. No token
-/// leaves this read.
-fn signed_in_here(
-    profile: &Profile,
-    home: &Home,
-    env: &Env,
-    keychain: &impl keychain::Keychain,
-) -> Probe {
-    let root = home.profile_root(&profile.name).unwrap_or_default();
-    let (signed_in, credential, account) =
-        match crate::accounts::oauth::store::load(&root, env, keychain) {
-            Err(_) => (SignedIn::Unknown("unknown"), Where::Unknown, None),
-            Ok(None) => (SignedIn::Yes(false), Where::None, None),
-            Ok(Some(login)) => {
-                let kept = if crate::accounts::oauth::store::file(&root).exists() {
-                    Where::File
-                } else {
-                    Where::Keychain
-                };
-                (SignedIn::Yes(true), kept, login.account)
-            }
-        };
+/// leaves this read. One that its company has ended is none.
+fn signed_in_here(profile: &Profile, home: &Home) -> Probe {
+    let kept = crate::accounts::oauth::store::load(home, &profile.name);
+    let is_there = |kept: &Option<(entries::Login, _)>| {
+        let held = kept.as_ref();
+        held.is_some_and(|(held, _)| held.ended.is_none())
+    };
+    let (signed_in, credential) = found(kept.as_ref().map(is_there));
+    let account = kept.ok().flatten().and_then(|(_, login)| login.account);
     Probe {
         signed_in: Some(signed_in),
         identity: account.map(|email| Identity {

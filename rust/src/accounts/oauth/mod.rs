@@ -11,9 +11,8 @@
 //! to decide a flow. Z.ai's sign-in (`super::zai`) keeps its own `zcode://` callback today;
 //! [`pkce`] and [`browser::check`] are written so it can take the same parts.
 //!
-//! One lineage per machine and one refresher, the daemon: [`login::refresh`] makes one
-//! request and [`login::RefreshLocks`] holds callers of one login to that one request
-//! (`super::access` owns the locks; [`store`] keeps the login).
+//! One lineage for the whole fleet and one refresher at a time: [`login::refresh`] makes the one
+//! request, `crate::fleet::claim` says who may, and [`store`] keeps the login.
 //! Nothing starts a thread of its own, and nothing reads another program's credential file.
 
 pub mod browser;

@@ -132,7 +132,7 @@ impl Links {
     /// changed is looked at once.
     async fn until_it_moves(&self, events: &mut Receiver<Value>) {
         let until = Instant::now() + NOW_AND_THEN;
-        tokio::time::sleep(self.pace.gap()).await;
+        tokio::time::sleep(self.pace.gap).await;
         tokio::select! {
             () = tokio::time::sleep_until(until.into()) => {}
             () = of_a_session(events) => {}

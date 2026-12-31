@@ -200,7 +200,6 @@ pub fn node_value(key: &str) -> Value {
 /// A Google profile as `account add` writes it, its key in the scratch machine's file store.
 pub fn add_google(m: &Machine, name: &str, key: &str) {
     use crate::accounts::{clock::Now, model_account, store};
-    use crate::model::keychain::SystemKeychain;
     let mut registry = Registry::read(&m.home.registry(), Path::new("/")).0;
     let new = model_account::New {
         name: name.to_owned(),
@@ -212,7 +211,7 @@ pub fn add_google(m: &Machine, name: &str, key: &str) {
         email: "Me@Example.com".to_owned(),
     };
     let (home, env) = (&m.home, &m.env);
-    model_account::add(home, env, &SystemKeychain, &mut registry, &new, Now::real()).unwrap();
-    let kept = store::load_key(home, name, env, &SystemKeychain).unwrap();
+    model_account::add(home, env, &mut registry, &new, Now::real()).unwrap();
+    let kept = store::load_key(home, name).unwrap();
     assert!(kept.is_some());
 }

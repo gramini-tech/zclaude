@@ -120,6 +120,13 @@ await_holding_lock = "deny"
 large_futures = "warn"
 unimplemented = "warn"
 
+# A passphrase is worked on for a fifth of a second; without this a test waits 15 seconds for it.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3
+
 [profile.release]
 # Built for size (gate 10): fat LTO, and "z" for cdeck and for what it uses. The request path (hyper, h2, tokio,
 # rustls, http) is built with "s" and serde_json for speed, since a whole conversation goes through it: with 1 MB of

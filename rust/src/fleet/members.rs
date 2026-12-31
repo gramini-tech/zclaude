@@ -113,6 +113,19 @@ impl Entries {
         Self(along.map(|(k, e)| (k.clone(), e.clone())).collect())
     }
 
+    /// What the signature of the machine `id` is checked with, or of the key behind the passphrase.
+    fn signer(&self, id: &str) -> Option<Public> {
+        let recovery = self.recovery().filter(|recovery| recovery.id == id);
+        let member = || self.member(id).map(|member| member.line);
+        recovery.map(|recovery| recovery.line).or_else(member)
+    }
+
+    /// The same for one that may have been taken out since: those that it let in are still in.
+    fn once(&self, id: &str) -> Option<Public> {
+        let member: Option<Member> = self.get(&Kind::Member.of(id));
+        member.map(|member| member.line)
+    }
+
     /// The key of the machine `id` on a line, where this copy knows it, or `theirs` shows who let
     /// it in, and who let in that one, up to a machine that this copy knows.
     #[must_use]
@@ -124,22 +137,23 @@ impl Entries {
             if self.is_gone(&at) {
                 return None;
             }
-            if let Some(known) = self.member(&at) {
-                return Some(line.unwrap_or(known.line));
+            if let Some(known) = self.signer(&at) {
+                return Some(line.unwrap_or(known));
             }
-            let member = theirs.member(&at)?;
-            let by = member.let_in.clone()?;
-            is_let_in(theirs, &by, &said(fleet, &at)).then_some(())?;
-            line.get_or_insert(member.line);
-            at = by.by;
+            let (its_line, by) = self.let_in(&at, theirs, fleet)?;
+            line.get_or_insert(its_line);
+            at = by;
         }
         None
     }
-}
 
-fn is_let_in(all: &Entries, by: &LetIn, said: &[u8]) -> bool {
-    let signature = STANDARD.decode(&by.signature).unwrap_or_default();
-    // It may have been taken out since, and those that it let in are still in.
-    let one: Option<Member> = all.get(&Kind::Member.of(&*by.by));
-    one.is_some_and(|one| one.line.signed(said, &signature))
+    /// The key of `id` and who let it in, by the signature that `theirs` has of that one.
+    fn let_in(&self, id: &str, theirs: &Self, fleet: &str) -> Option<(Public, String)> {
+        let member = theirs.member(id)?;
+        let by = member.let_in?;
+        let signature = STANDARD.decode(&by.signature).ok()?;
+        let signer = self.signer(&by.by).or_else(|| theirs.once(&by.by))?;
+        let is_so = signer.signed(&said(fleet, id), &signature);
+        is_so.then_some((member.line, by.by))
+    }
 }

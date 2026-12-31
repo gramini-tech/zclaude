@@ -576,12 +576,7 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
     let (Some(record), Some(prepared)) = (request.profile.login(), prepared) else {
         return Err(CliError::internal("a Z.ai profile without a directory"));
     };
-    let key = match crate::accounts::store::load_key(
-        ctx.home,
-        &record.name,
-        ctx.env,
-        &crate::model::keychain::SystemKeychain,
-    ) {
+    let key = match crate::accounts::store::load_key(ctx.home, &record.name) {
         Ok(Some(key)) => key.api_key,
         Ok(None) => {
             return Err(CliError::new(

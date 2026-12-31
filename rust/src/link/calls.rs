@@ -8,13 +8,14 @@ use hyper::body::Incoming;
 use serde_json::{Value, json};
 
 use super::Links;
-use crate::fleet::entries::Kind;
+use crate::accounts::login_flow;
+use crate::fleet::entries::{Entries, Kind};
 use crate::model::api::{ApiError, Reply};
 use crate::router::server::{Body, Router, json_body, said};
 
 const KNOCKS: &str = "knocks/";
 
-fn text<'a>(body: &'a Value, of: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(body: &'a Value, of: &str) -> Option<&'a str> {
     let text = body.get(of)?.as_str()?.trim();
     Some(text).filter(|text| !text.is_empty())
 }
@@ -25,6 +26,13 @@ fn is_yes(body: &Value, of: &str) -> bool {
 
 fn none_knocks() -> ApiError {
     ApiError::not_found("That machine does not ask to join any more.")
+}
+
+/// What a machine that was taken out still knows, and the fleet has not replaced.
+fn known_outside(entries: &Entries) -> Value {
+    let known = entries.known_outside().into_iter();
+    let known = known.map(|(key, by)| json!({ "what": key.to_string(), "by": by }));
+    known.collect()
 }
 
 impl Links {
@@ -70,6 +78,8 @@ impl Links {
             "remove" => self.remove(router, text(body, "name")).await,
             "leave" => self.leave(router).await,
             "note" => self.note(router, body).await,
+            "drive" => self.about_drive(router, body).await,
+            "pick" => self.about_picking(router, body).await,
             _ => Err(ApiError::not_found("no such endpoint")),
         }
     }
@@ -95,6 +105,13 @@ impl Links {
                     ("machines", json!(kept.book.peers.len() + 1)),
                     ("waiting", json!(kept.held.waiting.0.len())),
                     ("knocks", json!(self.knocking())),
+                    ("drive", self.folder().said()),
+                    ("signing", json!(login_flow::view(login_flow::DRIVE))),
+                    (
+                        "has_passphrase",
+                        json!(kept.held.entries.recovery().is_some()),
+                    ),
+                    ("known_outside", known_outside(&kept.held.entries)),
                 ]
                 .map(|(name, value)| (name.to_owned(), value)),
             );
@@ -123,26 +140,13 @@ impl Links {
         is_asked.then(|| json!({})).ok_or_else(none_knocks)
     }
 
-    fn named(&self, name: Option<&str>) -> Result<(String, String), ApiError> {
+    pub(super) fn named(&self, name: Option<&str>) -> Result<(String, String), ApiError> {
         let name = name.ok_or_else(|| ApiError::invalid("Name the machine."))?;
         let (peer, _) = self.find(name).ok_or_else(|| {
             ApiError::not_found(format!("There is no machine {name:?} here."))
                 .with_hint("`cdeck machines` lists them.")
         })?;
         Ok((peer.machine, peer.is.label))
-    }
-
-    /// Take a machine out: its key is never taken again.
-    async fn remove(self: &Arc<Self>, router: &Arc<Router>, name: Option<&str>) -> Reply {
-        let (id, label) = self.named(name)?;
-        if Some(&id) == self.me().as_ref() {
-            return Err(ApiError::invalid("That is this machine.")
-                .with_hint("It leaves with `cdeck fleet leave`."));
-        }
-        let gone = (Kind::Gone.of(id), Some(json!({ "label": label })));
-        let done = self.change(router, vec![gone]).await;
-        done.map_err(ApiError::internal)?;
-        Ok(json!({ "removed": label }))
     }
 
     /// What every main agent is told about a machine before it uses it.

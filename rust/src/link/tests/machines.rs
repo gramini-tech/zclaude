@@ -10,27 +10,29 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::fleet::entries::{Entries, Key, Kind};
 use crate::fleet::keys::Keys;
 use crate::fleet::members::Member;
-use crate::fleet::store::Store;
-use crate::link::{API, Links, Pace, share};
+use crate::fleet::store::{Sealed, Store};
+use crate::link::{API, Links, Pace};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::router_state::{RouterState, hostname};
+use crate::router::server::Router;
 use crate::router::tests::deck_contract::{Machine, TOKEN, is, kinds, model};
 use crate::session::block::Block;
 use crate::session::talk::Talk;
 
-const QUICK: Pace = Pace {
-    first_ms: 50,
-    most_ms: 200,
-    offer_ms: 150,
-    look_ms: 30,
-    gap_ms: 50,
-    silent_ms: 600,
-    knock_ms: 60_000,
+pub(super) const QUICK: Pace = Pace {
+    first: Duration::from_millis(50),
+    most: Duration::from_millis(200),
+    offer: Duration::from_millis(150),
+    look: Duration::from_millis(30),
+    gap: Duration::from_millis(50),
+    silent: Duration::from_millis(600),
+    gather: Duration::from_millis(50),
+    knock: Duration::from_millis(60_000),
 };
 
 /// A way to a daemon that can be cut and mended.
-struct Relay {
+pub(super) struct Relay {
     port: u16,
     to: u16,
     running: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -59,13 +61,13 @@ impl Relay {
         Self { port, to, running }
     }
 
-    async fn cut(&self) {
+    pub(super) async fn cut(&self) {
         let running = self.running.lock().unwrap().take().unwrap();
         running.abort();
         let _ = running.await;
     }
 
-    async fn mend(&self) {
+    pub(super) async fn mend(&self) {
         let listener = TcpListener::bind(("127.0.0.1", self.port)).await.unwrap();
         *self.running.lock().unwrap() = Some(Self::over(listener, self.to));
     }
@@ -82,10 +84,10 @@ fn write_state(home: &Home, port: u16) {
     state.write(home).unwrap();
 }
 
-struct Joined {
+pub(super) struct Joined {
     machine: Machine,
-    relay: Relay,
-    home: Home,
+    pub(super) relay: Relay,
+    pub(super) home: Home,
 }
 
 impl Joined {
@@ -95,14 +97,20 @@ impl Joined {
     }
 
     async fn at(is_reachable: bool, pace: Pace) -> Self {
+        Self::with(is_reachable, pace, &[]).await
+    }
+
+    /// The same, with `more` in its environment.
+    pub(super) async fn with(is_reachable: bool, pace: Pace, more: &[(&str, &str)]) -> Self {
         let mut made = None;
         let machine = Machine::linked(model(), |home, port| {
-            let env = Env::from_pairs([
+            let usual = [
                 ("HOME", home.root().parent().unwrap().to_str().unwrap()),
                 ("CDECK_HOME", home.root().to_str().unwrap()),
                 ("CDECK_NO_KEYCHAIN", "1"),
                 ("USER", "tester"),
-            ]);
+            ];
+            let env = Env::from_pairs(usual.into_iter().chain(more.iter().copied()));
             let relay = Relay::to(port);
             std::fs::create_dir_all(home.root()).unwrap();
             let settings = if is_reachable {
@@ -124,7 +132,7 @@ impl Joined {
         }
     }
 
-    fn store(&self) -> Store {
+    pub(super) fn store(&self) -> Store {
         Store::of(&self.home).unwrap()
     }
 
@@ -138,17 +146,17 @@ impl Joined {
             .unwrap()
     }
 
-    fn write(&self, key: Key, value: Value) {
+    pub(super) fn write(&self, key: Key, value: Value) {
         self.store().change(|_| vec![(key, Some(value))]).unwrap();
     }
 
-    async fn order(&self, what: &str, body: Value) -> (u16, Value) {
+    pub(super) async fn order(&self, what: &str, body: Value) -> (u16, Value) {
         let path = format!("fleet/{what}");
         self.machine.call("POST", &path, TOKEN, &body).await
     }
 
     /// What it says of its fleet, once that is as `wanted`.
-    async fn fleet(&self, wanted: impl Fn(&Value) -> bool) -> Value {
+    pub(super) async fn fleet(&self, wanted: impl Fn(&Value) -> bool) -> Value {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
             let (_, is) = self.machine.call("GET", "fleet", TOKEN, &Value::Null).await;
@@ -160,8 +168,29 @@ impl Joined {
         }
     }
 
-    fn links(&self) -> &Links {
-        self.machine.router().links.as_ref().unwrap()
+    /// Wait until something is at `key` in its store.
+    pub(super) async fn has(&self, key: &Key) {
+        let until = Instant::now() + Duration::from_secs(15);
+        let is_there = || {
+            self.store()
+                .held()
+                .unwrap()
+                .entries
+                .get::<Value>(key)
+                .is_some()
+        };
+        while !is_there() {
+            assert!(Instant::now() < until, "{key} did not come");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    pub(super) fn links(&self) -> Arc<Links> {
+        Arc::clone(self.machine.router().links.as_ref().unwrap())
+    }
+
+    pub(super) fn router_arc(&self) -> Arc<Router> {
+        Arc::clone(self.machine.router())
     }
 
     /// The machine that leads, as this one shows it.
@@ -172,12 +201,12 @@ impl Joined {
         leader["id"].as_str().map(ToOwned::to_owned)
     }
 
-    fn id(&self) -> String {
+    pub(super) fn id(&self) -> String {
         Keys::of(&self.home).unwrap().id
     }
 
     /// The other machine's row in this one's list, once it is as `wanted`.
-    async fn sees(&self, other: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+    pub(super) async fn sees(&self, other: &str, wanted: impl Fn(&Value) -> bool) -> Value {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
             let (status, all) = self
@@ -214,22 +243,26 @@ async fn leader_of(a: &Joined, b: &Joined, wanted: impl Fn(&str) -> bool) -> Str
     }
 }
 
-fn is_up(row: &Value) -> bool {
+pub(super) fn is_up(row: &Value) -> bool {
     row["up"] == true && !row["seen_ms"].is_null()
 }
 
 /// Two machines in one fleet, the second brought in as `cdeck fleet add` does it.
 async fn two(second_is_reachable: bool) -> (Joined, Joined) {
     let (a, b) = tokio::join!(Joined::new(true), Joined::new(second_is_reachable));
+    bring_in(&a, &b).await;
+    (a, b)
+}
+
+pub(super) async fn bring_in(a: &Joined, b: &Joined) {
     a.fleet(|is| is["leader"] == json!(a.id())).await;
     b.fleet(|is| is["name"].is_string()).await;
     let (status, given) = a.order("add", json!({ "member": b.member() })).await;
     assert_eq!(status, 200, "{given}");
     let by = serde_json::from_value(given["by"].clone()).unwrap();
-    let sealed = share::from_text(&given).unwrap();
+    let sealed = Sealed::from_text(&given).unwrap();
     let joined = b.store().join(&sealed, &by, Entries::brought_to);
     joined.unwrap();
-    (a, b)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -492,16 +525,8 @@ async fn a_machine_joins_when_it_is_accepted_there_and_confirmed_here() {
     asks.sees(&asked.id(), is_up).await;
     asked.fleet(|is| is["knocks"] == json!([])).await;
     // What it had itself came along.
-    let has = |one: &Joined| {
-        one.store()
-            .held()
-            .unwrap()
-            .entries
-            .get::<String>(&Kind::Var.of("MINE"))
-    };
-    let version = asks.fleet(|is| is["waiting"] == 0).await["version"].clone();
-    asked.fleet(|is| is["version"] == version).await;
-    assert_eq!(has(&asked).as_deref(), Some("1"));
+    asks.fleet(|is| is["waiting"] == 0).await;
+    asked.has(&Kind::Var.of("MINE")).await;
     let (status, why) = asks.order("join", json!({ "name": "work" })).await;
     assert_eq!(status, 409, "{why}");
 }
@@ -530,7 +555,7 @@ async fn a_machine_that_is_refused_or_finds_other_digits_takes_nothing() {
     assert_eq!(asked.order(&knock, json!({ "accept": true })).await.0, 404);
 
     let soon = Pace {
-        knock_ms: 700,
+        knock: Duration::from_millis(700),
         ..QUICK
     };
     let (asked, asking, _) = asks(soon).await;

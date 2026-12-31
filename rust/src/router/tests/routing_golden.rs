@@ -7,6 +7,7 @@
 //!
 //! Re-record with `ZC_RECORD=1`.
 
+use crate::accounts::store::{ApiKey, save_key};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::roles::Settings;
@@ -37,8 +38,7 @@ const ACCOUNTS: [(&str, &str, &[&str], bool); 5] = [
 fn glm_with_a_key(dir: &std::path::Path) -> serde_json::Value {
     let home = dir.join("glm/home");
     std::fs::create_dir_all(&home).unwrap();
-    let key = serde_json::json!({ "apiKey": "made-up-key" }).to_string();
-    std::fs::write(dir.join("glm/zai-credentials.json"), key).unwrap();
+    save_key(&Home::at(dir), "glm", &ApiKey::made_up("made-up-key")).unwrap();
     serde_json::json!({ "name": "glm", "provider": "zai", "login": { "dir": home.to_str() } })
 }
 

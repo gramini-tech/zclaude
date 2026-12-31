@@ -468,7 +468,6 @@ impl Machine {
     /// model server held to the tier it stands in for.
     fn other_account(
         &self,
-        registry: &Registry,
         profile: &Profile,
         state: Option<&str>,
         entry: Option<&Value>,
@@ -507,7 +506,7 @@ impl Machine {
             (driver(profile.provider).billing(&Value::Null), serves)
         };
         let signed_out = state.is_some_and(|s| SIGNED_OUT.contains(&s))
-            || in_place(|| self.keeper().signed_out(registry, profile));
+            || in_place(|| self.keeper().signed_out(profile));
         AccountState {
             name: profile.name.clone(),
             provider: profile.provider,
@@ -542,7 +541,7 @@ impl Machine {
                 .filter(|s| s.account_key.as_deref() == Some(key.as_str()))
                 .count() as u64;
             if profile.provider != ProviderId::Anthropic {
-                out.push(self.other_account(&registry, &profile, state, entry, live_sessions, now));
+                out.push(self.other_account(&profile, state, entry, live_sessions, now));
                 continue;
             }
             let Some(dir) = profile.dir().map(str::to_owned) else {
@@ -1048,7 +1047,7 @@ impl Logins for Machine {
             _ => {
                 let registry = self.registry();
                 let profile = Self::profile_of(&registry, provider, profile)?;
-                in_place(|| self.keeper().access(&registry, &profile))
+                in_place(|| self.keeper().access(&profile))
             }
         }
     }
@@ -1056,7 +1055,7 @@ impl Logins for Machine {
     fn again(&self, provider: ProviderId, profile: Option<&str>, refused: &str) -> bool {
         let registry = self.registry();
         Self::profile_of(&registry, provider, profile)
-            .is_ok_and(|profile| in_place(|| self.keeper().again(&registry, &profile, refused)))
+            .is_ok_and(|profile| in_place(|| self.keeper().again(&profile, refused)))
     }
 
     /// Z.ai's selectors (`latest`, `latest:fast`) resolve through its catalogue.
@@ -1166,6 +1165,7 @@ fn observed_of(windows: &[Window], fetched_at_ms: f64) -> Option<Observed> {
 
 #[cfg(test)]
 mod tests {
+    use crate::accounts::store::{ApiKey, save_key};
     use std::time::Duration;
 
     use super::*;
@@ -1441,9 +1441,7 @@ mod tests {
         } });
         std::fs::write(home.registry(), registry.to_string()).unwrap();
         // One that has no key is signed out, and ranks nowhere.
-        std::fs::create_dir(dir.path().join("g")).unwrap();
-        let key = serde_json::json!({ "apiKey": "zai-key" }).to_string();
-        std::fs::write(dir.path().join("g/zai-credentials.json"), key).unwrap();
+        save_key(&home, "glm", &ApiKey::made_up("zai-key")).unwrap();
         let ahead = crate::model::time::iso_js(crate::model::time::now_js() + 3_600_000.0);
         let usage = serde_json::json!({ "version": 2, "backoffUntil": 0, "buckets": {}, "claims": {},
             "accounts": {

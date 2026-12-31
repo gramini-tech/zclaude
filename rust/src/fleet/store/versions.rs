@@ -1,5 +1,9 @@
 //! The versions of the store, between the leader and the others.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use prost::Message as _;
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use super::{Done, STORE, Sealed, Store, Trouble, WAITING, is_signed, seal, version};
@@ -9,7 +13,36 @@ use crate::fleet::keys::Public;
 use crate::fleet::members::Member;
 use crate::wire::made::Head;
 
+impl Sealed {
+    /// As it goes through a pipe, or lies in Drive, with the fields of `beside`.
+    #[must_use]
+    pub fn to_text(&self, mut beside: Value) -> Value {
+        if let Some(fields) = beside.as_object_mut() {
+            let head = STANDARD.encode(self.head.encode_to_vec());
+            fields.insert("head".to_owned(), json!(head));
+            fields.insert("file".to_owned(), json!(STANDARD.encode(&self.file)));
+        }
+        beside
+    }
+
+    #[must_use]
+    pub fn from_text(text: &Value) -> Option<Self> {
+        let part = |of| STANDARD.decode(text.get(of)?.as_str()?).ok();
+        Some(Self {
+            head: Head::decode(&*part("head")?).ok()?,
+            file: part("file")?,
+        })
+    }
+}
+
 impl Store {
+    /// What is in `theirs`, which one of the fleet has to have signed.
+    pub fn look_into(&self, theirs: &Sealed) -> Done<Entries> {
+        let mine = self.sealed()?;
+        let known = self.open(STORE, &mine.file)?;
+        self.checked(theirs, &mine.head.fleet, &known)
+    }
+
     /// Entries that another machine changed, sealed to this one as they travel.
     pub fn received(&self, sealed: &[u8]) -> Done<Entries> {
         self.open(WAITING, sealed)

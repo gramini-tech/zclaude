@@ -99,7 +99,7 @@ impl Links {
     /// Answer calls for this machine's fleet, for as long as the daemon runs.
     pub(super) async fn answer_calls(self: Arc<Self>, router: Arc<Router>) {
         while router.port() == 0 {
-            tokio::time::sleep(self.pace.gap()).await;
+            tokio::time::sleep(self.pace.gap).await;
         }
         let port = router.port();
         if let Err(why) = self.answers(port).await {

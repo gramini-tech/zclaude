@@ -91,8 +91,12 @@ fn with_flows<T>(work: impl FnOnce(&mut HashMap<String, Flow>) -> T) -> T {
 /// What the name of a sign-in to an MCP server begins with; no account's name has a colon.
 pub(crate) const SERVER: &str = "mcp:";
 
+/// The fleet's sign-in to Google.
+pub const DRIVE: &str = "fleet:google";
+
 fn changed(name: &str, state: &str) {
     let (kind, name) = match name.strip_prefix(SERVER) {
+        _ if name == DRIVE => ("fleet", name),
         Some(server) => ("mcp", server),
         None => ("profiles", name),
     };
@@ -335,8 +339,8 @@ fn judge(
 
 /// `{step: "code", code}`: what the person pasted: the code of the browser's page, or the address
 /// that the browser ended on, where it could not reach this machine.
-pub fn paste(name: &str, call: &Call) -> Result<Value, ApiError> {
-    let code = call.field("code").map(str::trim).unwrap_or_default();
+pub fn paste(name: &str, code: &str) -> Result<Value, ApiError> {
+    let code = code.trim();
     if code.is_empty() || code.len() > CODE_MAX || code.contains(['\n', '\r']) {
         return Err(ApiError::invalid("Paste the code the browser showed."));
     }
@@ -407,20 +411,13 @@ pub fn logout(ctx: &Ctx<'_>, profile: &Profile) -> Result<Value, ApiError> {
 mod tests {
     use super::*;
 
-    fn pasted(name: &str, code: &str) -> Result<Value, ApiError> {
-        paste(
-            name,
-            &Call::new("POST", "login", json!({ "step": "code", "code": code })),
-        )
-    }
-
     #[test]
     fn a_code_is_refused_when_it_is_empty_or_not_one_line_or_no_sign_in_waits_for_it() {
-        let empty = pasted("never-started", "  ").unwrap_err();
+        let empty = paste("never-started", "  ").unwrap_err();
         assert_eq!(empty.message, "Paste the code the browser showed.");
-        let two_lines = pasted("never-started", "abc\ndef").unwrap_err();
+        let two_lines = paste("never-started", "abc\ndef").unwrap_err();
         assert_eq!(two_lines.message, "Paste the code the browser showed.");
-        let nobody = pasted("never-started", "abc#def").unwrap_err();
+        let nobody = paste("never-started", "abc#def").unwrap_err();
         assert_eq!(nobody.message, "No sign-in is waiting for a code.");
         assert_eq!(view("never-started"), None);
         assert_eq!(cancel("never-started"), json!({ "cancelled": false }));
@@ -448,7 +445,7 @@ mod tests {
             } else {
                 "c-1".to_owned()
             };
-            assert_eq!(pasted(&name, &given).unwrap(), json!({ "sent": true }));
+            assert_eq!(paste(&name, &given).unwrap(), json!({ "sent": true }));
             assert_eq!(wait.join().unwrap().unwrap(), "c-1");
         }
     }

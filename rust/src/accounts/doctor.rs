@@ -16,7 +16,6 @@ use crate::accounts::list::{Row, rows, same_account_groups};
 use crate::accounts::probe::Where;
 use crate::accounts::server::{list_models, timeouts};
 use crate::accounts::share::detached_shares;
-use crate::model::keychain::Keychain;
 
 /// One thing wrong, and how to fix it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,9 +91,13 @@ pub fn check_profile(profile: &Profile, probed: &crate::accounts::probe::Probe) 
         Where::File => problems.push(Problem::new(format!(
             "{name}: credentials are in a plaintext file, not the Keychain"
         ))),
-        Where::Unknown => problems.push(Problem::new(format!(
+        Where::Unknown if probed.service.is_some() => problems.push(Problem::new(format!(
             "{name}: the Keychain could not be read (locked, or running over SSH)"
         ))),
+        Where::Unknown => problems.push(
+            Problem::new(format!("{name}: the fleet's store does not open here"))
+                .with("`cdeck fleet` says why."),
+        ),
         _ => {}
     }
     let holds_key = profile
@@ -235,10 +238,9 @@ pub fn check_all(
     home: &Home,
     env: &Env,
     security: &impl Security,
-    kc: &impl Keychain,
     environment: Vec<Problem>,
 ) -> Vec<Problem> {
-    let rows = rows(registry, home, env, security, kc);
+    let rows = rows(registry, home, env, security);
     let mut found = environment;
     found.extend(check_shared_accounts(&rows));
     found.extend(check_drift(&rows));

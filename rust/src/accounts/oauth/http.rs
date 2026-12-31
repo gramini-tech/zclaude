@@ -1,6 +1,7 @@
 //! The one blocking call every flow here makes, with a timeout and cdeck's own name on it.
 //! Nothing below reads a credential or names one in an error.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -144,18 +145,25 @@ pub const CALL: Duration = Duration::from_secs(20);
 /// How long connecting alone may take.
 const CONNECT: Duration = Duration::from_secs(8);
 
+/// The one client of all of them, so that a call finds the line that the one before it opened.
+fn client() -> Result<&'static reqwest::blocking::Client, Fault> {
+    static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
+    let made = CLIENT.get_or_init(|| {
+        let client = web::waiting()
+            .connect_timeout(CONNECT)
+            // A token endpoint that answers with a redirect would send the body on: never follow one.
+            .redirect(reqwest::redirect::Policy::none());
+        client.build().map_err(|why| why.to_string())
+    });
+    let failed = |why: &String| Fault::Later(format!("No HTTP client could be made: {why}"));
+    made.as_ref().map_err(failed)
+}
+
 /// Make the call. A transport failure or a timeout is [`Fault::Later`], naming the host only.
 pub fn send(request: &Request<'_>, timeout: Duration) -> Result<Reply, Fault> {
-    let client = web::waiting()
-        .timeout(timeout)
-        .connect_timeout(CONNECT.min(timeout))
-        // A token endpoint that answers with a redirect would send the body on: never follow one.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| Fault::Later(format!("No HTTP client could be made: {e}")))?;
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|_| Fault::Later("Not a request method".to_owned()))?;
-    let mut call = client.request(method, request.url);
+    let mut call = client()?.request(method, request.url).timeout(timeout);
     call = call.header("user-agent", crate::providers::wire::USER_AGENT);
     call = call.header("accept", "application/json");
     for (name, value) in &request.headers {

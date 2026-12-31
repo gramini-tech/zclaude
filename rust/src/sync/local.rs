@@ -23,7 +23,6 @@ use crate::providers::{ProviderId, Way, scheme};
 use serde_json::{Map, Value};
 
 use crate::model::collate::locale_compare;
-use crate::model::keychain::SystemKeychain;
 
 /// The profile fields that describe it on any machine; `dir` and credential service names are this machine's.
 /// The machine-wide default account.
@@ -122,12 +121,7 @@ impl<'a> Local<'a> {
         if !syncs_key(profile.provider, profile.auth) {
             return None;
         }
-        let key = match crate::accounts::store::load_key(
-            self.home,
-            &profile.name,
-            self.env,
-            &SystemKeychain,
-        ) {
+        let key = match crate::accounts::store::load_key(self.home, &profile.name) {
             Ok(found) => found?,
             Err(why) => {
                 tracing::warn!(profile = %profile.name, %why, "the key store is unreadable; its key is not synced");
@@ -152,7 +146,7 @@ impl<'a> Local<'a> {
             .profiles
             .iter()
             .filter(|p| syncs_key(p.provider, p.auth))
-            .map(|p| crate::accounts::store::key_home(self.home, &registry, &p.name).1)
+            .map(|p| crate::accounts::before::key_home(self.home, &registry, &p.name))
             .collect()
     }
 }

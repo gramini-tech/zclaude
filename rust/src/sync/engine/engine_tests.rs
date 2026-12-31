@@ -695,14 +695,9 @@ fn a_round_that_cannot_apply_stops_before_pushing_anything() {
 }
 
 fn key_of(m: &Machine, name: &str) -> Option<String> {
-    crate::accounts::store::load_key(
-        &m.home,
-        name,
-        &m.env,
-        &crate::model::keychain::SystemKeychain,
-    )
-    .unwrap()
-    .map(|k| k.api_key)
+    crate::accounts::store::load_key(&m.home, name)
+        .unwrap()
+        .map(|k| k.api_key)
 }
 
 #[test]
@@ -748,13 +743,12 @@ fn a_google_profile_syncs_with_its_key_and_its_removal_takes_the_key_away() {
     let mut gone = Registry::read(&a.home.registry(), std::path::Path::new("/")).0;
     gone.remove("research");
     crate::accounts::create::save_registry(&a.home, &gone).unwrap();
-    crate::accounts::store::delete_key(
+    crate::fleet::store::put(
         &a.home,
-        &gone,
-        "research",
-        &a.env,
-        &crate::model::keychain::SystemKeychain,
-    );
+        crate::fleet::entries::Kind::ApiKey.of("research"),
+        None,
+    )
+    .unwrap();
     let deleted = run(&a, &drive, NOW + 4000);
     assert_eq!(deleted.pushed, ["profile/research", "secret/research"]);
     let followed = run(&b, &drive, NOW + 5000);

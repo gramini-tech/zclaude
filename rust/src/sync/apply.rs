@@ -8,10 +8,8 @@ use crate::model::api::Client;
 use crate::model::route_table::RouteTable;
 use serde_json::{Map, Value, json};
 
-use crate::accounts::clock::Now;
-use crate::accounts::store::GivenKey;
+use crate::accounts::store::ApiKey;
 use crate::model::active::{Accounts, real_folder};
-use crate::model::keychain::SystemKeychain;
 use crate::model::time::{iso, now_ms};
 use crate::providers::ProviderId;
 use crate::sync::error::{Result, SyncError};
@@ -69,13 +67,7 @@ impl Local<'_> {
             // The daemon takes a profile's key with it; a key left over (a tombstone for the
             // secret finds no profile to hang on) would be an orphan nothing reads.
             if let Some(profile) = registry.get(name).filter(|p| syncs_key(p.provider, p.auth)) {
-                crate::accounts::store::delete_key(
-                    self.home,
-                    &registry,
-                    &profile.name,
-                    self.env,
-                    &SystemKeychain,
-                );
+                let _ = profile;
             }
             return Ok(format!("{name} removed"));
         }
@@ -138,15 +130,6 @@ impl Local<'_> {
         };
         let syncs = syncs_key(profile.provider, profile.auth);
         if value.is_null() {
-            if syncs {
-                crate::accounts::store::delete_key(
-                    self.home,
-                    &registry,
-                    name,
-                    self.env,
-                    &SystemKeychain,
-                );
-            }
             return Ok(format!("{name}'s synced credential removed"));
         }
         let Some(secret) = SyncedKey::read(value) else {
@@ -166,18 +149,14 @@ impl Local<'_> {
         }
         crate::accounts::store::save_key(
             self.home,
-            &registry,
             name,
-            &GivenKey {
+            &ApiKey {
                 api_key: secret.api_key,
                 email: secret.email,
                 user_id: String::new(),
                 key_name: String::new(),
                 source: "sync".to_owned(),
             },
-            self.env,
-            &SystemKeychain,
-            Now::real(),
         )
         .map_err(|e| SyncError::local(format!("could not store the key: {e}")))?;
         Ok(format!("{name}'s {} key stored", secret.provider))

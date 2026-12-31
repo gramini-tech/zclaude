@@ -48,7 +48,7 @@ pub fn signed_in(seen: &Seen, looks: &AtomicUsize) -> Answer {
         "look" => json!({ "flow": { "state": "done", "result": { "ok": true } } }),
         "logout" => {
             looks.store(0, Ordering::SeqCst);
-            json!({ "removed": ["file"] })
+            json!({ "removed": true })
         }
         _ => json!({}),
     })

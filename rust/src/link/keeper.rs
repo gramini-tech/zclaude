@@ -3,7 +3,7 @@
 //! line on which it may ask. Dead lines are found by the pings of HTTP/2.
 
 use std::sync::{Arc, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
@@ -17,7 +17,9 @@ use super::pace::Wait;
 use super::share::Kept;
 use super::tls::Way;
 use super::{Links, Pace, served};
+use crate::fleet::store;
 use crate::model::env::Env;
+use crate::model::keychain::SystemKeychain;
 use crate::model::paths::Home;
 use crate::model::pool;
 use crate::router::server::{Body, Router};
@@ -47,18 +49,27 @@ pub fn begin(mut router: Router, home: &Home, fleet: Option<String>) -> Arc<Rout
     router
 }
 
-/// Keep the lines of `router` until the task is dropped.
-pub async fn keep(links: Arc<Links>, router: Arc<Router>) {
-    let of = || (Arc::clone(&links), Arc::clone(&router));
+/// Everything that goes on beside the lines, for as long as it is held.
+fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 8] {
+    let of = || (Arc::clone(links), Arc::clone(router));
     let (told, shared, called) = (of(), of(), of());
-    let _all = [
+    let (renews, offsite) = (of(), of());
+    [
         tokio::spawn(told.0.tell_of_itself(told.1)),
         tokio::spawn(shared.0.share(shared.1)),
-        tokio::spawn(Arc::clone(&links).choose()),
-        tokio::spawn(Arc::clone(&links).dial_after_sleep()),
+        tokio::spawn(Arc::clone(links).choose()),
+        tokio::spawn(Arc::clone(links).dial_after_sleep()),
         tokio::spawn(called.0.answer_calls(called.1)),
+        tokio::spawn(renews.0.renew_logins(renews.1)),
+        tokio::spawn(offsite.0.keep_offsite(offsite.1)),
+        tokio::spawn(take_over(links.home.clone(), links.env.clone())),
     ]
-    .map(Task);
+    .map(Task)
+}
+
+/// Keep the lines of `router` until the task is dropped.
+pub async fn keep(links: Arc<Links>, router: Arc<Router>) {
+    let _all = begun(&links, &router);
     let mut stamp = None;
     let mut asked = Instant::now();
     loop {
@@ -70,18 +81,27 @@ pub async fn keep(links: Arc<Links>, router: Arc<Router>) {
             asked = Instant::now();
             links.read_again(&router).await;
         }
-        tokio::time::sleep(Duration::from_millis(links.pace.look_ms)).await;
+        tokio::time::sleep(links.pace.look).await;
+    }
+}
+
+/// What this machine kept by itself before there was a store in common goes into it, once. The
+/// system's secure store may be shut until its owner signs in.
+async fn take_over(home: Home, env: Env) {
+    loop {
+        let (at, of) = (home.clone(), env.clone());
+        let taken = move || crate::accounts::before::take_over(&at, &of, &SystemKeychain);
+        match pool::blocking(taken).await {
+            Ok(()) => return,
+            Err(why) => tracing::warn!(%why, "the keys of before are not in the store yet"),
+        }
+        tokio::time::sleep(AGAIN).await;
     }
 }
 
 /// Tells whether the store, or where this machine can be dialled, is another than before.
-fn stamp_of(home: &Home) -> (Vec<Option<(SystemTime, u64)>>, Vec<String>) {
-    let written = |name: &str| {
-        let is = std::fs::metadata(home.fleet().join(name)).ok()?;
-        Some((is.modified().ok()?, is.len()))
-    };
-    let files = ["store.age", "waiting.age"].map(written).to_vec();
-    (files, super::book::addresses(home))
+fn stamp_of(home: &Home) -> impl PartialEq + Send + use<> {
+    (store::stamp(home), super::book::addresses(home))
 }
 
 async fn ended_after(gap: Duration, line: Arc<Line>) {
@@ -150,7 +170,7 @@ impl Links {
             let stays = peers.iter().any(|p| p.machine == *id && *p.key() == key);
             if !stays {
                 // The answer to its own goodbye still goes out on it.
-                tokio::spawn(ended_after(self.pace.gap(), Arc::clone(line)));
+                tokio::spawn(ended_after(self.pace.gap, Arc::clone(line)));
             }
             stays
         });
@@ -211,7 +231,7 @@ impl Links {
         if !is_wanted() {
             return;
         }
-        tokio::time::sleep(Duration::from_millis(self.pace.offer_ms)).await;
+        tokio::time::sleep(self.pace.offer).await;
         if is_wanted()
             && let Ok(stream) = self.dial(line, Way::Serve).await
         {

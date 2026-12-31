@@ -18,7 +18,7 @@ use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use serde_json::json;
 
-use crate::accounts::store::GivenKey;
+use crate::accounts::store::ApiKey;
 use crate::ui::wizard;
 
 /// Where Z.ai's console lists a plan's keys.
@@ -101,7 +101,7 @@ fn warn_on_check(check: &api::KeyCheck, fresh: bool) {
 }
 
 /// Hand the key to the daemon, which stores it under the profile.
-fn store(client: &Client, name: &str, given: &GivenKey) -> Result<&'static str, CliError> {
+fn store(client: &Client, name: &str, given: &ApiKey) -> Result<(), CliError> {
     let body = json!({ "key": {
         "apiKey": given.api_key,
         "email": given.email,
@@ -109,13 +109,8 @@ fn store(client: &Client, name: &str, given: &GivenKey) -> Result<&'static str, 
         "keyName": given.key_name,
         "source": given.source,
     }});
-    let stored = client.post(&format!("profiles/{name}/login"), &body)?;
-    Ok(
-        match stored.get("location").and_then(serde_json::Value::as_str) {
-            Some("keychain") => "keychain",
-            _ => "file",
-        },
-    )
+    client.post(&format!("profiles/{name}/login"), &body)?;
+    Ok(())
 }
 
 /// A key handed over outside the browser flow, checked and stored.
@@ -123,70 +118,67 @@ fn store_key(
     client: &Client,
     name: &str,
     key: &str,
-    given: &GivenKey,
+    given: &ApiKey,
     config: &Config,
     rejected: &dyn Fn(&api::KeyCheck) -> CliError,
-    said: &dyn Fn(&str, &str),
+    said: &dyn Fn(&str),
 ) -> Outcome {
     let check = api::check_key(key, config)?;
     if check.status == api::KeyStatus::Rejected {
         return Err(rejected(&check));
     }
     warn_on_check(&check, true);
-    let location = store(client, name, given)?;
-    said(&given.api_key, location);
+    store(client, name, given)?;
+    said(&given.api_key);
     Ok(exit::OK)
+}
+
+/// The key that `ZAI_API_KEY` names.
+fn from_the_environment(client: &Client, name: &str, key: String, config: &Config) -> Outcome {
+    let given = ApiKey {
+        api_key: key,
+        source: "manual".into(),
+        ..ApiKey::default()
+    };
+    let rejected = |check: &_| {
+        let why = format!("Z.ai rejected ZAI_API_KEY ({}).", http_detail(check));
+        CliError::new(exit::KEY_REJECTED, why)
+            .with_hint(format!("Check the key at {CONSOLE_KEYS_URL}."))
+    };
+    let stored = |key: &str| {
+        let key = cli::mask(key);
+        cli::success(&format!(
+            "Key {key} from ZAI_API_KEY stored for \"{name}\"."
+        ));
+    };
+    store_key(
+        client,
+        name,
+        &given.api_key,
+        &given,
+        config,
+        &rejected,
+        &stored,
+    )
 }
 
 /// `cdeck account login <zai profile>`: a pasted key with `--api-key`,
 /// `ZAI_API_KEY` when there is no terminal, and the browser flow otherwise.
 pub fn sign_in(name: &str, parsed: &Parsed, env: &Env, client: &Client) -> Outcome {
     let config = Config::from_env(env);
-    let interactive = cli::interactive();
-    if let Some(key) = crate::accounts::store::explicit_zai_key(env)
-        && (!interactive || !parsed.flag("apiKey"))
-    {
-        let given = GivenKey {
-            api_key: key,
-            email: String::new(),
-            user_id: String::new(),
-            key_name: String::new(),
-            source: "manual".into(),
-        };
-        let console = CONSOLE_KEYS_URL;
-        return store_key(
-            client,
-            name,
-            &given.api_key,
-            &given,
-            &config,
-            &|check| {
-                CliError::new(
-                    exit::KEY_REJECTED,
-                    format!("Z.ai rejected ZAI_API_KEY ({}).", http_detail(check)),
-                )
-                .with_hint(format!("Check the key at {console}."))
-            },
-            &|key, location| {
-                cli::success(&format!(
-                    "Key {} from ZAI_API_KEY stored in {location} for \"{name}\".",
-                    cli::mask(key)
-                ));
-            },
-        );
-    }
-    if !interactive {
-        return Err(CliError::usage(
+    let (is_asked, is_typed) = (cli::interactive(), parsed.flag("apiKey"));
+    let key = crate::accounts::store::explicit_zai_key(env);
+    match key.filter(|_| !is_asked || !is_typed) {
+        Some(key) => from_the_environment(client, name, key, &config),
+        None if !is_asked => Err(CliError::usage(
             "Signing in to Z.ai needs a terminal, or a key in ZAI_API_KEY.",
         )
         .with_hint(format!(
             "Example: ZAI_API_KEY=... cdeck account login {name}"
-        )));
+        ))),
+        None if is_typed => manual_key(client, name, &config),
+        None => login_with_retries(client, name, parsed, env, &config),
     }
-    if parsed.flag("apiKey") {
-        return manual_key(client, name, &config);
-    }
-    login_with_retries(client, name, parsed, env, &config)
 }
 
 /// A pasted key, checked against the coding-plan API and stored like a given one.
@@ -194,12 +186,10 @@ fn manual_key(client: &Client, name: &str, config: &Config) -> Outcome {
     let api_key = wizard::ask_secret(&mut wizard::api_key(), "The Z.ai key")?
         .trim()
         .to_owned();
-    let given = GivenKey {
+    let given = ApiKey {
         api_key: api_key.clone(),
-        email: String::new(),
-        user_id: String::new(),
-        key_name: String::new(),
         source: "manual".into(),
+        ..ApiKey::default()
     };
     let console = CONSOLE_KEYS_URL;
     store_key(
@@ -217,7 +207,7 @@ fn manual_key(client: &Client, name: &str, config: &Config) -> Outcome {
                 "Copy a coding-plan key from {console} and try again."
             ))
         },
-        &|key, location| cli::success(&format!("Key {} stored in {location}.", cli::mask(key))),
+        &|key| cli::success(&format!("Key {} stored.", cli::mask(key))),
     )
 }
 
@@ -317,21 +307,21 @@ fn oauth_login(
         ));
     }
     warn_on_check(&check, true);
-    let given = GivenKey {
+    let given = ApiKey {
         api_key: key,
         email: token.email.clone(),
         user_id: token.user_id.clone(),
         key_name: minted.key_name.clone(),
         source: "oauth".into(),
     };
-    let location = store(client, name, &given)?;
+    store(client, name, &given)?;
     let who = if token.email.is_empty() {
         String::new()
     } else {
         format!(" as {}", token.email)
     };
     cli::success(&format!(
-        "Signed in{who}. Key \"{}\" {} and stored in {location}.",
+        "Signed in{who}. Key \"{}\" {} and stored.",
         minted.key_name,
         if minted.created { "created" } else { "reused" }
     ));

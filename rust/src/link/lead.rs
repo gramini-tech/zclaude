@@ -40,7 +40,7 @@ impl Links {
         if self.leader() == self.me() && !self.up().is_empty() {
             // Its lines are still up, and it may be the best of all: nobody is to wait for it.
             self.news.say(LEADS, Some(&json!({ "goes": true })));
-            tokio::time::sleep(self.pace.gap()).await;
+            tokio::time::sleep(self.pace.gap).await;
         }
     }
 
@@ -57,7 +57,7 @@ impl Links {
             tokio::select! {
                 _ = rows.changed() => {}
                 _ = lines.changed() => {}
-                () = tokio::time::sleep(LOOK.min(self.pace.silent())) => {}
+                () = tokio::time::sleep(LOOK.min(self.pace.silent)) => {}
             }
         }
     }
@@ -76,8 +76,7 @@ impl Links {
         let missed = followed.missed.map(|at| {
             // A test does not wait half a minute.
             let usual = Duration::from_secs(leader::SILENT_S).as_secs_f64();
-            at.elapsed()
-                .mul_f64(usual / self.pace.silent().as_secs_f64())
+            at.elapsed().mul_f64(usual / self.pace.silent.as_secs_f64())
         });
         let whom = leader::leader(&reached, missed).map(ToOwned::to_owned);
         if let Some(whom) = &whom {

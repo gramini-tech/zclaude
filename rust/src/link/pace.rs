@@ -16,43 +16,34 @@ const AWAKE: Duration = Duration::from_secs(5);
 /// What the lines are kept with. Tests are quicker.
 #[derive(Debug, Clone, Copy)]
 pub struct Pace {
-    /// The wait before dialling again, doubled up to `most_ms`.
-    pub first_ms: u64,
-    pub most_ms: u64,
+    /// The wait before dialling again, doubled up to `most`.
+    pub first: Duration,
+    pub most: Duration,
     /// How long a machine that was reached has to reach back before it is offered a line.
-    pub offer_ms: u64,
+    pub offer: Duration,
     /// How often the list of machines is looked at.
-    pub look_ms: u64,
+    pub look: Duration,
     /// How long changes are gathered before they are told.
-    pub gap_ms: u64,
+    pub gap: Duration,
     /// How long a leader may be silent.
-    pub silent_ms: u64,
+    pub silent: Duration,
+    /// How long new versions of the store are gathered before one goes to Drive.
+    pub gather: Duration,
     /// How long it is asked whether a machine may join.
-    pub knock_ms: u64,
+    pub knock: Duration,
 }
 
 impl Pace {
     pub const USUAL: Self = Self {
-        first_ms: 1_000,
-        most_ms: 60_000,
-        offer_ms: 5_000,
-        look_ms: 5_000,
-        gap_ms: 1_000,
-        silent_ms: 1_000 * leader::SILENT_S,
-        knock_ms: 15 * 60 * 1_000,
+        first: Duration::from_secs(1),
+        most: Duration::from_mins(1),
+        offer: Duration::from_secs(5),
+        look: Duration::from_secs(5),
+        gap: Duration::from_secs(1),
+        silent: Duration::from_secs(leader::SILENT_S),
+        gather: Duration::from_secs(30),
+        knock: Duration::from_mins(15),
     };
-
-    pub(super) const fn gap(self) -> Duration {
-        Duration::from_millis(self.gap_ms)
-    }
-
-    pub(super) const fn knock(self) -> Duration {
-        Duration::from_millis(self.knock_ms)
-    }
-
-    pub(super) const fn silent(self) -> Duration {
-        Duration::from_millis(self.silent_ms)
-    }
 }
 
 /// How long until a machine is dialled again.
@@ -64,11 +55,10 @@ pub(super) struct Wait {
 
 impl Wait {
     pub(super) const fn of(pace: Pace) -> Self {
-        let first = Duration::from_millis(pace.first_ms);
         Self {
-            now: first,
-            first,
-            most: Duration::from_millis(pace.most_ms),
+            now: pace.first,
+            first: pace.first,
+            most: pace.most,
         }
     }
 
@@ -119,6 +109,8 @@ impl Links {
             if before.ago() > AWAKE + PING {
                 let state = self.state();
                 state.lines.values().for_each(|line| line.hang_up());
+                drop(state);
+                self.look_there_again();
             }
         }
     }

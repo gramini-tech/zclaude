@@ -10,12 +10,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use crate::accounts::access::Keeper;
 use crate::accounts::clock::Now;
 use crate::accounts::create::save_registry;
 use crate::accounts::google;
-use crate::accounts::store::{self, GivenKey};
+use crate::accounts::store::{ApiKey, save_key};
 use crate::model::env::Env;
-use crate::model::keychain::Keychain;
 use crate::model::paths::{Home, PathError, validate_profile_name};
 use crate::model::registry::{Profile, Registry};
 use crate::model::roles::Role;
@@ -53,8 +53,6 @@ pub enum AddError {
 #[derive(Debug)]
 pub struct Added {
     pub profile: Profile,
-    /// `keychain` or `file`; `None` where no key was stored.
-    pub location: Option<&'static str>,
     pub warnings: Vec<String>,
 }
 
@@ -129,6 +127,26 @@ fn own_identity(registry: &Registry, provider: ProviderId, name: &str) -> String
         .unwrap_or(first)
 }
 
+/// Put `entry` into the registry. If that is not written, what was stored for it goes too.
+fn entered(
+    home: &Home,
+    env: &Env,
+    registry: &mut Registry,
+    entry: &Value,
+    now: Now,
+) -> Result<Profile, AddError> {
+    let put = registry.put(entry, &now.iso(), &crate::accounts::support::cwd(), None);
+    let profile = put.map_err(|e| AddError::Store(e.to_string()))?;
+    let Err(why) = save_registry(home, registry) else {
+        return Ok(profile);
+    };
+    registry.remove(&profile.name);
+    if let Err(why) = (Keeper { home, env }).sign_out(&profile) {
+        tracing::warn!(name = %profile.name, %why, "its key stays in the store");
+    }
+    Err(AddError::Store(why.to_string()))
+}
+
 /// Create the profile and store its key: the key first, the registry entry second, and the key
 /// taken away again if the registry refuses, so nothing half-made lingers.
 ///
@@ -139,7 +157,6 @@ fn own_identity(registry: &Registry, provider: ProviderId, name: &str) -> String
 pub fn add(
     home: &Home,
     env: &Env,
-    kc: &impl Keychain,
     registry: &mut Registry,
     asked: &New,
     now: Now,
@@ -172,19 +189,15 @@ pub fn add(
     if terms.identity.is_none() && way != Way::Subscription {
         terms.identity = Some(own_identity(registry, asked.provider, &name));
     }
-    let location = (way == Way::Key)
-        .then(|| {
-            let given = GivenKey {
-                api_key: api_key.to_owned(),
-                email: asked.email.trim().to_lowercase(),
-                user_id: String::new(),
-                key_name: String::new(),
-                source: "manual".to_owned(),
-            };
-            store::save_key(home, registry, &name, &given, env, kc, now)
-        })
-        .transpose()
-        .map_err(|e| AddError::Store(e.to_string()))?;
+    if way == Way::Key {
+        let given = ApiKey {
+            api_key: api_key.to_owned(),
+            email: asked.email.trim().to_lowercase(),
+            source: "manual".to_owned(),
+            ..ApiKey::default()
+        };
+        save_key(home, &name, &given).map_err(AddError::Store)?;
+    }
     let roles: Vec<&str> = terms.roles.iter().map(|role| role.as_str()).collect();
     let entry = json!({
         "name": name,
@@ -196,19 +209,7 @@ pub fn add(
         "limits": asked.limits,
         "roles": roles,
     });
-    let profile = registry
-        .put(&entry, &now.iso(), &crate::accounts::support::cwd(), None)
-        .map_err(|e| AddError::Store(e.to_string()))
-        .and_then(|profile| {
-            save_registry(home, registry).map_err(|e| AddError::Store(e.to_string()))?;
-            Ok(profile)
-        })
-        .inspect_err(|_| {
-            registry.remove(&name);
-            if location.is_some() {
-                let _ = store::delete_key(home, registry, &name, env, kc);
-            }
-        })?;
+    let profile = entered(home, env, registry, &entry, now)?;
     tracing::info!(
         target: "profile",
         "model account added; name = {name}, provider = {}, way = {}",
@@ -217,7 +218,6 @@ pub fn add(
     );
     Ok(Added {
         profile,
-        location,
         warnings: terms.warnings,
     })
 }

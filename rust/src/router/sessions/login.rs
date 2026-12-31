@@ -17,7 +17,7 @@ impl Sessions {
     pub async fn signs_in(self: &Arc<Self>, step: Value) -> Result<Value, ApiError> {
         let step = read(step)?;
         let sessions = Arc::clone(self);
-        off(move || servers::step(&sessions.home, &sessions.env, step)).await
+        off(move || servers::step(&sessions.home, step)).await
     }
 
     /// What language servers say to a session's question.

@@ -29,9 +29,8 @@ export function rolesText(profile) {
 /** The facts of one profile, from its detail and its row in the list. */
 export function profileFacts(profile, row) {
   const binding = profile.binding ?? {};
-  const credential = profile.credential
-    ? `${profile.credential}, keychain item ${profile.credentialService ?? "none"}`
-    : "";
+  const item = profile.credentialService;
+  const credential = item ? `${profile.credential}, keychain item ${item}` : (profile.credential ?? "");
   return facts([
     ["Provider", providerText(profile)],
     ["Account", row?.account ?? ""],

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::accounts::{shadow, store as keys};
+use crate::accounts::{before, shadow};
 use crate::admin::editor::Editors;
 use crate::model::credentials::credential_account;
 use crate::model::env::Env;
@@ -621,7 +621,7 @@ fn items(home: &Home, env: &Env) -> Vec<(String, String)> {
     let mut roots: Vec<PathBuf> = registry
         .profiles
         .iter()
-        .map(|p| keys::key_home(home, &registry, &p.name).0)
+        .map(|p| before::key_home(home, &registry, &p.name))
         .collect();
     // A folder whose profile is no longer in the registry may still have its key.
     roots.extend(
@@ -633,7 +633,7 @@ fn items(home: &Home, env: &Env) -> Vec<(String, String)> {
     );
     let mut out: Vec<(String, String)> = roots
         .iter()
-        .map(|root| (String::new(), keys::key_account(root)))
+        .map(|root| (String::new(), before::key_account(root)))
         .collect();
     out.extend(
         registry

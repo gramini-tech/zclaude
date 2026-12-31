@@ -260,8 +260,9 @@ async fn of_another(world: &impl World, held: &Login, name: &str, found: Found) 
 /// Which part of the life of its token is left, in hundredths.
 #[must_use]
 pub fn share_left(login: &Login, now: i64) -> i64 {
-    let life = (login.until_ms - login.from_ms).max(1);
-    (login.until_ms - now).max(0).saturating_mul(100) / life
+    let life = i128::from(login.until_ms) - i128::from(login.from_ms);
+    let left = i128::from(login.until_ms) - i128::from(now);
+    (left * 100 / life.max(1)).clamp(0, 100) as i64
 }
 
 /// Leave in the file what came of the claim. Where Drive is not reached, the machine that has the

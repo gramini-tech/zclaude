@@ -9,31 +9,22 @@
 //! (`providers::google::rule`) and one Google account should hold one free project: two free
 //! profiles stated under the same email get a warning.
 
-use std::path::Path;
-
 use serde_json::Value;
 
 use crate::accounts::model_account::{New, Terms};
-use crate::accounts::store;
+use crate::accounts::store::load_key;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::roles::Role;
-use crate::model::store::{Read, read_json};
 use crate::providers::ProviderId;
 use crate::providers::google;
 use crate::providers::limits::{Limits, Plan};
 
 /// The Google account email a profile was added under (kept beside its key), lowercased.
-pub(crate) fn email_of(home: &Home, registry: &Registry, name: &str) -> Option<String> {
-    let (_, file) = store::key_home(home, registry, name);
-    match read_json(Path::new(&file)) {
-        Read::Json(value) => value
-            .get("email")
-            .and_then(Value::as_str)
-            .map(|e| e.trim().to_lowercase())
-            .filter(|e| !e.is_empty()),
-        _ => None,
-    }
+pub(crate) fn email_of(home: &Home, name: &str) -> Option<String> {
+    let email = load_key(home, name).ok().flatten()?.email;
+    let email = email.trim().to_lowercase();
+    (!email.is_empty()).then_some(email)
 }
 
 fn is_free(profile: &Profile) -> bool {
@@ -73,9 +64,8 @@ pub fn terms(
     let mut warnings = Vec::new();
     if limits.plan == Plan::Free {
         let email = asked.email.trim().to_lowercase();
-        let same = |p: &&Profile| {
-            is_free(p) && email_of(home, registry, &p.name).as_deref() == Some(email.as_str())
-        };
+        let same =
+            |p: &&Profile| is_free(p) && email_of(home, &p.name).as_deref() == Some(email.as_str());
         for other in others().filter(same) {
             warnings.push(format!(
                 "\"{}\" is also a free project of {email}. Google allows one free project per account; spreading free quota over several risks the account (Google APIs terms, section 2.d).",

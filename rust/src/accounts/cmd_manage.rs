@@ -47,12 +47,8 @@ pub fn remove(parsed: &Parsed, env: &Env) -> Outcome {
     confirm_removal(parsed, &record, &name)?;
     let body = json!({ "force": parsed.flag("force") });
     let done = client::delete_with(&client, &format!("profiles/{name}"), &body)?;
-    let removed = done.get("removedKeyFrom");
-    if removed
-        .and_then(Value::as_array)
-        .is_some_and(|from| !from.is_empty())
-    {
-        crate::accounts::cmd_model::said_removed(&name, &record, removed);
+    if done.get("removedCredential") == Some(&Value::Bool(true)) {
+        crate::accounts::cmd_model::said_removed(&name, &record, true);
     }
     if done.get("removedLogin") == Some(&Value::Bool(true)) {
         cli::info(&format!(

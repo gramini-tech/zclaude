@@ -390,13 +390,15 @@ or 502.
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET machines`                     |                                                                                                                                                                                                               | `api` (the version of the link), `machines`: `id`, `label`, `me`, `up`, `leads`, `seen_ms`, `why`, `is` (`api`, `version`, `os`, `arch`, `cores`, `load`, `memory`, `disk`, `gpus`, `always_on`, `programs`, `harnesses`, `teams`, `room`: how many more teams it takes), and `most_room`, the id of the machine with the most of it. What a machine cannot tell is null; `is` of one that is away is what it last said, and each of its `teams` has `at` (`id`, `label`, `up`, `seen_ms`). `note` (`text`, `shared`): what the person says of that machine |
 | `… at/{machine}/{path}`            | as there                                                                                                                                                                                                      | a call to another machine, by its id or label: everything under `sessions`, `harnesses`, `projects` and `stats`. 502 when it is not reached                                                                                                                                                                                                                                                                                 |
-| `GET fleet` |  | `id`, `name`, `me`, `leader`, `machines`: how many, `version`, `waiting`: changes that the leader does not have yet, `knocks`: the machines that ask to join (`id`, `at`, `label`, `digits`, `at_ms`, `until_ms`), `joining` where this one asks (`fleet`, `host`, `digits`, `confirm`, `stage`: `asks`, `in` or `failed`, `why`), `fault`, `taken_out_of` |
+| `GET fleet` |  | `id`, `name`, `me`, `leader`, `machines`: how many, `version`, `waiting`: changes that the leader does not have yet, `knocks`: the machines that ask to join (`id`, `at`, `label`, `digits`, `at_ms`, `until_ms`), `joining` where this one asks (`fleet`, `host`, `digits`, `confirm`, `stage`: `asks`, `in` or `failed`, `why`), `fault`, `taken_out_of`, `drive` (`email`, `kept_ms`, `fault`) where it is kept in Google Drive, `has_passphrase`, `signing`: the sign-in to Google that goes on, `known_outside`: what a removed machine still knows (`what`, `by`) |
 | `POST fleet/join` | `name`, `at?`: a machine of that fleet | `host`: the machine that is asked; or `new`: nobody answered, and this machine's own fleet has the name; or `in`. 409 where this machine is with others already, or two fleets have the name |
 | `POST fleet/confirm` | `yes`: the digits are the same there | `{}` |
 | `POST fleet/knocks/{id}` | `accept` | `{}`; on any machine of the fleet |
 | `POST fleet/add` | `member`, as `cdeck fleet key` prints it on that machine | the store for it, which `cdeck fleet take` reads there. The caller has to know whose key it is |
 | `POST fleet/remove` | `name` | `removed`: that machine's label. Its key is never taken again |
 | `POST fleet/leave` |  | `left`: the name, `told`: whether another machine wrote it down |
+| `POST fleet/drive` | `step`: `start` (`passphrase?`, needed the first time; `anew?`: end the sign-in there is first), `code` (the address that a browser ended on elsewhere), `cancel`, `out` (`erase?`) | how the sign-in stands; its result is `signing.result` of `GET fleet`. `out`: `was`, `fault` |
+| `POST fleet/pick` | `step`: `start`, `code`, `cancel`, `take` (`fleet`, `passphrase`) | `start` ends with `fleets` (`id`, `name`, `version`, `can_be_picked`); `take`: `name`. 409 where this machine is with others |
 | `POST fleet/note` | `machine`, `text`, `shared?` | `machine`, `note`; nothing given takes it away |
 | `GET stats?days=N&session=id`      |                                                                                                                                                                                                               | `since_ms` and `blocks`: what was used, by whom, what for, who waited, and how the checks of children ended. `days` is 1 to 90 (7, and with `session` all that is kept), `session` one session with its children                                                                                                                                                                                                            |
 | `GET harnesses`                    |                                                                                                                                                                                                               | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                                                                                                                                                                                                                                                                                                                                           |
@@ -440,12 +442,22 @@ one that joined first. A network in two halves has two leaders until the halves 
 
 A machine that says goodbye while it leads is not waited for, though its lines may stand for a moment longer.
 
-**The store** (`~/.cdeck/fleet/store.age`) holds what the machines share: which they are, and the notes about them. Every
+**The store** (`~/.cdeck/fleet/store.age`) holds what the machines share: which they are, the notes about them, API keys, and the logins that cdeck made. Every
 member has the whole of it, as an age v1 file sealed to all of them, with a head beside it that the leader signed. Only the
 leader makes a new version. What is changed elsewhere counts there at once, lies in `waiting.age`, is brought to the leader
 and dropped once the leader has written it. Entries are merged by the time of their change, and what was deleted stays as
 an entry that says so. A version is taken from whichever machine has it, if one that was in the fleet signed it. Two halves
 that led themselves lose nothing when they meet.
+
+**Renewing a login.** A refresh token works once, and a second use ends the login everywhere. So each login names the file
+in Google Drive that its next renewal has to make, by an id that Drive gave out beforehand and accepts once. A machine first reads what is there (a
+newer login ends the matter), makes the file, opens its connection to the company, and asks only if less than a
+minute has gone since; the new login, with the id for the renewal after it, is sealed into that file and into the store. A machine that finds the file
+made waits for its result, and goes on with a second id that stands in it only when a tenth of the token's life is left and the claim is
+10 minutes old by Google's clock. `cdeck account logout` ends a login on every machine. A machine that was taken out makes every login it knew due at once.
+
+**In Google Drive** the leader keeps one copy of the store, gathering changes for 30 seconds. It is also sealed to a key
+that only the passphrase opens (scrypt), by which a machine that picks the fleet up lets itself in; it then replaces the copy with one that it can open.
 
 **Joining.** A machine without a key in the store may ask two things on a line, `Gate.Find` and `Gate.Knock`. The one that
 knocks sends its keys and the hash of a random number; the one that is asked answers with a random number of its own, and
@@ -526,8 +538,8 @@ minutes after the last use; what it offers is remembered, so nothing starts for 
 It is spoken to by the version of 2026-07-28, else by those of 2025 and 2024.
 
 **Signing in.** A server that refuses is asked whom it trusts, and `/mcp login <name>` shows the page to sign in on (PKCE; the client is
-registered by itself where the service allows that). The daemon alone holds and renews the login, in the system's keychain or a
-file for you alone under `~/.cdeck/mcp/`; a session's worker asks for the token of the moment and no surface is told one. Two sessions that find
+registered by itself where the service allows that). The login is kept in the fleet's store, so one sign-in serves all
+your machines, and only a daemon renews it; a session's worker asks for the token of the moment and no surface is told one. Two sessions that find
 a token out of date cause one renewal. When a server wants more rights, the next sign-in asks for them too. A login goes only to an `https` address or
 to this machine, an answer that names another service is refused, and logins that Claude Code holds are neither read nor copied.
 

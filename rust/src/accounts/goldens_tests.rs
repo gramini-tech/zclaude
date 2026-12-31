@@ -131,33 +131,6 @@ fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> 
             registry.remove(text(step, "name"));
             crate::accounts::create::save_registry(&home, &registry).map_err(|e| e.to_string())
         }
-        "saveCredential" => {
-            let credential = step
-                .get("credential")
-                .ok_or("saveCredential needs a credential")?;
-            let given = crate::accounts::store::GivenKey {
-                api_key: text(credential, "apiKey").to_owned(),
-                email: text(credential, "email").to_owned(),
-                user_id: text(credential, "userId").to_owned(),
-                key_name: text(credential, "keyName").to_owned(),
-                source: text(credential, "source").to_owned(),
-            };
-            crate::accounts::store::save_key(
-                &home,
-                &registry,
-                text(step, "profile"),
-                &given,
-                env,
-                &kc,
-                now,
-            )
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-        }
-        "deleteCredential" => {
-            crate::accounts::store::delete_key(&home, &registry, text(step, "profile"), env, &kc);
-            Ok(())
-        }
         "writeIdentityBlock" => {
             crate::accounts::identity::write_identity_block(text(step, "dir"), step.get("account"))
                 .map_err(|e| e.to_string())

@@ -137,9 +137,8 @@ fn profile_label_class(profile: &Profile) -> Option<Tier> {
 #[allow(clippy::unnecessary_wraps)]
 fn list(ctx: &Ctx<'_>) -> Reply {
     let security = crate::model::credentials::SystemSecurity;
-    let kc = support::keychain();
     Ok(Value::Array(
-        listing(ctx.home, ctx.env, &security, &kc, Now::real()).json(),
+        listing(ctx.home, ctx.env, &security, Now::real()).json(),
     ))
 }
 
@@ -161,7 +160,6 @@ fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let registry = support::registry(ctx.home);
     let profile = require(&registry, name, None)?;
     let security = crate::model::credentials::SystemSecurity;
-    let kc = support::keychain();
     let auth = if profile.provider == ProviderId::Anthropic {
         crate::accounts::claude_bin::find(ctx.env).and_then(|bin| {
             crate::accounts::claude_bin::auth_status(&bin, profile.dir().unwrap_or_default())
@@ -170,7 +168,7 @@ fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         None
     };
     let _ = call;
-    let mut shown = show::payload(&profile, ctx.home, ctx.env, &security, &kc, auth.as_ref());
+    let mut shown = show::payload(&profile, ctx.home, ctx.env, &security, auth.as_ref());
     if let Some(shown) = shown.as_object_mut() {
         let runs = crate::accounts::api_harness::runs(&profile);
         shown.insert("runs".to_owned(), runs);
@@ -249,28 +247,25 @@ fn add_model_account(ctx: &Ctx<'_>, call: &Call, name: &str, provider: ProviderI
         email: call.field("email").unwrap_or_default().to_owned(),
     };
     let mut registry = support::registry(ctx.home);
-    let kc = support::keychain();
-    let added =
-        add(ctx.home, ctx.env, &kc, &mut registry, &new, Now::real()).map_err(|e| match e {
-            AddError::Name(p) => path_error(&p),
-            AddError::Store(message) => ApiError::internal(message),
-            AddError::Refused(message) => ApiError::invalid(message),
-        })?;
+    let added = add(ctx.home, ctx.env, &mut registry, &new, Now::real()).map_err(|e| match e {
+        AddError::Name(p) => path_error(&p),
+        AddError::Store(message) => ApiError::internal(message),
+        AddError::Refused(message) => ApiError::invalid(message),
+    })?;
     if call.flag("check")
-        && let Err(refused) = crate::accounts::api_login::accepted(ctx, &registry, &added.profile)
+        && let Err(refused) = crate::accounts::api_key::accepted(ctx, &added.profile)
     {
         let keeper = Keeper {
             home: ctx.home,
             env: ctx.env,
         };
-        let _ = keeper.sign_out(&registry, &added.profile);
+        let _ = keeper.sign_out(&added.profile);
         delete_profile(ctx.home, &mut registry, &added.profile).map_err(|e| io_error(&e))?;
         return Err(refused);
     }
     (ctx.emit)(json!({ "kind": "profiles", "name": added.profile.name }));
     Ok(json!({
         "profile": added.profile.to_value(),
-        "location": added.location,
         "warnings": added.warnings,
     }))
 }
@@ -375,7 +370,7 @@ fn move_to_name(
     };
     crate::accounts::login_flow::cancel(&record.name);
     keeper
-        .moved(registry, record, name)
+        .moved(&record.name, name)
         .map_err(ApiError::internal)?;
     let Some(renamed) = registry.rename(&record.name, name) else {
         return Err(ApiError::not_found(format!(
@@ -385,7 +380,7 @@ fn move_to_name(
     };
     save_registry(ctx.home, registry).map_err(|e| {
         // The registry on disk still has the old name, so what it holds goes back under it.
-        if let Err(kept) = keeper.moved(registry, &renamed, &record.name) {
+        if let Err(kept) = keeper.moved(name, &record.name) {
             tracing::warn!(target: "profile", "{kept}");
         }
         io_error(&e)
@@ -572,32 +567,38 @@ fn routes_naming(home: &Home, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// The sessions that run on an account now.
+fn running_on(home: &Home, name: &str) -> Vec<u32> {
+    let sessions = crate::model::sessions::read_sessions(home);
+    let alive = crate::model::sessions::running(&sessions);
+    let on_it = sessions.iter().zip(&alive);
+    let on_it = on_it.filter(|(session, running)| session.profile == name && **running);
+    on_it.map(|(session, _)| session.pid).collect()
+}
+
+fn is_in_use(name: &str, pids: &[u32]) -> ApiError {
+    let (sessions, it) = match pids {
+        [_] => ("session", "it"),
+        _ => ("sessions", "them"),
+    };
+    let listed: Vec<String> = pids.iter().map(u32::to_string).collect();
+    let (n, listed) = (pids.len(), listed.join(", "));
+    ApiError::conflict(format!(
+        "\"{name}\" has {n} {sessions} running (pid {listed})."
+    ))
+    .with_hint(format!(
+        "Quit {it} first, or pass --force to remove it anyway."
+    ))
+}
+
 /// `DELETE profiles/{name}`: its login, its directory and its registry entry. A
 /// profile with a session running is refused without `force`.
 fn remove(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let mut registry = support::registry(ctx.home);
     let record = require(&registry, name, None)?;
-    let sessions = crate::model::sessions::read_sessions(ctx.home);
-    let alive = crate::model::sessions::running(&sessions);
-    let running: Vec<u32> = sessions
-        .iter()
-        .zip(&alive)
-        .filter(|(s, running)| s.profile == record.name && **running)
-        .map(|(s, _)| s.pid)
-        .collect();
+    let running = running_on(ctx.home, &record.name);
     if !running.is_empty() && !call.flag("force") {
-        let plural = if running.len() == 1 { "" } else { "s" };
-        let it = if running.len() == 1 { "it" } else { "them" };
-        let pids: Vec<String> = running.iter().map(u32::to_string).collect();
-        return Err(ApiError::conflict(format!(
-            "\"{}\" has {} session{plural} running (pid {}).",
-            record.name,
-            running.len(),
-            pids.join(", ")
-        ))
-        .with_hint(format!(
-            "Quit {it} first, or pass --force to remove it anyway."
-        )));
+        return Err(is_in_use(&record.name, &running));
     }
     let kc = support::keychain();
     // Whatever its scheme keeps for it goes (a key, a sign-in of ours); a login under its own
@@ -607,7 +608,7 @@ fn remove(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         home: ctx.home,
         env: ctx.env,
     };
-    let removed_key_from = keeper.sign_out(&registry, &record);
+    let had_credential = keeper.sign_out(&record).map_err(ApiError::internal)?;
     let mut removed_login = false;
     let mut service = None;
     if let Some(dir) = record.dir() {
@@ -620,7 +621,7 @@ fn remove(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     Ok(json!({
         "name": record.name,
         "root": deleted.root.map(|r| r.display().to_string()),
-        "removedKeyFrom": removed_key_from,
+        "removedCredential": had_credential,
         "removedLogin": removed_login,
         "service": service,
     }))
@@ -646,12 +647,11 @@ fn check(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         })
         .unwrap_or_default();
     let security = crate::model::credentials::SystemSecurity;
-    let kc = support::keychain();
     let problems = if name == "*" {
-        doctor::check_all(&registry, ctx.home, ctx.env, &security, &kc, environment)
+        doctor::check_all(&registry, ctx.home, ctx.env, &security, environment)
     } else {
         let profile = require(&registry, name, None)?;
-        let rows = crate::accounts::list::rows(&registry, ctx.home, ctx.env, &security, &kc);
+        let rows = crate::accounts::list::rows(&registry, ctx.home, ctx.env, &security);
         environment
             .into_iter()
             .chain(doctor::check_shared_accounts(&rows))

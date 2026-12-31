@@ -7,6 +7,8 @@
 //! | [`share`] | what this machine holds of the fleet, and the store as it travels |
 //! | [`in_step`], [`fetch`] | the leader's new versions, and everybody's changes |
 //! | [`gate`], [`join`], [`find`] | a machine that asks to be let in, on both sides, and how it finds a fleet |
+//! | [`renew`], [`renewal`] | the logins, renewed for everybody by one machine |
+//! | [`drive`], [`offsite`], [`pick`] | the sign-in to Google Drive, the store there, and a fleet picked up from it |
 //! | [`leave`] | a machine that goes, or was taken out |
 //! | [`calls`] | the daemon's calls about the fleet |
 //! | [`key`], [`tls`] | who is at the other end |
@@ -28,6 +30,7 @@ pub mod book;
 mod calls;
 pub mod dial;
 mod door;
+mod drive;
 pub mod facts;
 mod fetch;
 mod find;
@@ -41,8 +44,12 @@ mod lead;
 mod leave;
 pub mod line;
 mod murmur;
+mod offsite;
 pub mod own;
 mod pace;
+mod pick;
+mod renew;
+mod renewal;
 pub mod served;
 pub mod share;
 pub mod start;
@@ -66,6 +73,7 @@ use crate::fleet::rows::News;
 use crate::model::api::{ApiError, ErrorKind};
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::pool;
 use crate::model::router_state::hostname;
 use crate::router::server::{Body, Router, said};
 use crate::router::sessions::piles::Shows;
@@ -106,6 +114,8 @@ pub struct Links {
     reading: tokio::sync::Mutex<()>,
     /// Places for machines that are not known.
     gate: Semaphore,
+    folder: Mutex<offsite::Folder>,
+    turns: renew::Turns,
 }
 
 #[derive(Default)]
@@ -140,6 +150,8 @@ impl Links {
             renewed: watch::channel(()).0,
             reading: tokio::sync::Mutex::default(),
             gate: Semaphore::new(gate::MOST_AT_THE_GATE),
+            folder: Mutex::default(),
+            turns: renew::Turns::default(),
         }
     }
 

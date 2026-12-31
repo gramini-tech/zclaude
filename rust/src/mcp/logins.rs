@@ -66,8 +66,7 @@ fn signed_in(
 pub fn logout(name: &str, env: &Env) -> Outcome {
     let url = web(name, env)?.url;
     let done = connect(env)?.post("mcp/login", &json!({ "step": "logout", "url": url }))?;
-    let removed = done.get("removed").and_then(Value::as_array);
-    if removed.is_some_and(|from| !from.is_empty()) {
+    if done.get("removed") == Some(&Value::Bool(true)) {
         cli::success(&format!("Signed out of {name}."));
     } else {
         cli::info(&format!("Nobody was signed in to {name}."));

@@ -1,9 +1,9 @@
 //! `cdeck machines`: every machine of the deck, whether it is reached, what room it has and what
 //! waits there; and `cdeck machines remove`, which takes one out.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{connect, is_wanted, text};
+use super::{connect, fleet_out, text};
 use crate::model::cli::{self, CliError, Outcome, Parsed, Style, exit};
 use crate::model::env::Env;
 use crate::model::view::{self, style};
@@ -12,7 +12,7 @@ use crate::ops::when::elapsed;
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     match (parsed.arg(0), parsed.arg(1), parsed.arg(2)) {
         (None, ..) => list(parsed, env),
-        (Some("remove"), Some(name), None) => remove(parsed, env, name),
+        (Some("remove"), Some(name), None) => fleet_out::remove(parsed, env, name),
         _ => Err(CliError::usage("That is not a way to use it.")
             .with_hint("cdeck machines [remove <name>]")),
     }
@@ -128,24 +128,10 @@ fn list(parsed: &Parsed, env: &Env) -> Outcome {
     Ok(exit::OK)
 }
 
-pub(super) fn remove(parsed: &Parsed, env: &Env, name: &str) -> Outcome {
-    let client = connect(env)?;
-    let question = format!(
-        "Remove {name} from the deck? No other machine talks to it from then on, and it leaves the fleet. Its teams and files stay on it."
-    );
-    is_wanted(parsed, &question, ["Yes, remove it", "No, keep it"])?;
-    let done = client.post("fleet/remove", &json!({ "name": name }))?;
-    cli::success(&format!("Removed {}.", text(&done, "removed")));
-    // The link is cut; what the machine already holds is beyond this one's reach.
-    cli::info(
-        "Was it lost or stolen? What it has read it still knows: sign in anew to the accounts that it \
-         used, and replace their keys.",
-    );
-    Ok(exit::OK)
-}
-
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]

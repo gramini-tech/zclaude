@@ -325,9 +325,8 @@ pub(crate) fn add(
     let label = driver.label();
     match way {
         Way::Key => cli::success(&format!(
-            "Added \"{name}\" ({label}), key {} stored in {}.",
-            cli::mask(&key),
-            client::text(&made, "location")
+            "Added \"{name}\" ({label}), key {} stored.",
+            cli::mask(&key)
         )),
         Way::Subscription => cli::success(&format!("Created \"{name}\" ({label}).")),
         Way::Command => cli::success(&format!(
@@ -363,7 +362,7 @@ pub(crate) fn sign_in_key(
     client: &Client,
 ) -> Outcome {
     let key = key(scheme, driver(provider), parsed, env)?;
-    let stored = client.post(
+    client.post(
         &format!("profiles/{name}/login"),
         &json!({ "check": true, "key": {
             "apiKey": key,
@@ -371,11 +370,7 @@ pub(crate) fn sign_in_key(
             "source": "manual",
         }}),
     )?;
-    cli::success(&format!(
-        "Key {} stored in {} for \"{name}\".",
-        cli::mask(&key),
-        client::text(&stored, "location")
-    ));
+    cli::success(&format!("Key {} stored for \"{name}\".", cli::mask(&key)));
     Ok(exit::OK)
 }
 
@@ -431,18 +426,22 @@ pub(crate) fn sign_in_subscription(name: &str, parsed: &Parsed, client: &Client)
     Ok(crate::accounts::cmd_login::ended(name, &result))
 }
 
-/// Take what an account holds off this machine, and say where it still stands.
+/// End what lets an account in, on every machine of the fleet, and say where it still stands.
 pub(crate) fn sign_out(name: &str, record: &Value, client: &Client) -> Outcome {
     let done = client.post(
         &format!("profiles/{name}/login"),
         &json!({ "step": "logout" }),
     )?;
-    said_removed(name, record, done.get("removed"));
+    said_removed(
+        name,
+        record,
+        done.get("removed") == Some(&Value::Bool(true)),
+    );
     Ok(exit::OK)
 }
 
 /// What was removed of an account's credential, and where the key itself is still good.
-pub(crate) fn said_removed(name: &str, record: &Value, removed: Option<&Value>) {
+pub(crate) fn said_removed(name: &str, record: &Value, is_removed: bool) {
     let Some((provider, scheme)) = scheme_of(record) else {
         return;
     };
@@ -460,17 +459,12 @@ pub(crate) fn said_removed(name: &str, record: &Value, removed: Option<&Value>) 
         AuthKind::OAuthLineage | AuthKind::NoAuth => return,
     };
     let label = driver.label();
-    let from: Vec<&str> = removed
-        .and_then(Value::as_array)
-        .map(|places| places.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    if from.is_empty() {
+    if !is_removed {
         cli::info(&format!("\"{name}\" had no stored {label} {what}."));
         return;
     }
     cli::success(&format!(
-        "Removed the {label} {what} for \"{name}\" from: {}.",
-        from.join(", ")
+        "Removed the {label} {what} for \"{name}\" from all your machines."
     ));
     if what == "key" {
         cli::info(&match driver.keys_page() {

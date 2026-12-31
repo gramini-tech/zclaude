@@ -17,6 +17,28 @@ use crate::router::server::Router;
 use crate::wire::made::Named;
 
 impl Links {
+    /// Take a machine out: its key is never taken again.
+    pub(super) async fn remove(
+        self: &Arc<Self>,
+        router: &Arc<Router>,
+        name: Option<&str>,
+    ) -> Reply {
+        let (id, label) = self.named(name)?;
+        let label_there = label.clone();
+        if Some(&id) == self.me().as_ref() {
+            return Err(ApiError::invalid("That is this machine.")
+                .with_hint("It leaves with `cdeck fleet leave`."));
+        }
+        let out = move |entries: &Entries| {
+            let gone = entries.taken_out(&label_there);
+            vec![(Kind::Gone.of(id), Some(gone))]
+        };
+        let done = self.with_store(router, move |store| store.change(out));
+        let done = done.await;
+        done.map_err(ApiError::internal)?;
+        Ok(json!({ "removed": label }))
+    }
+
     /// Go out of the fleet: the others are told, and this machine has a fleet and a key of its own
     /// again. The answer says whether they heard it.
     pub(super) async fn leave(self: &Arc<Self>, router: &Arc<Router>) -> Reply {
@@ -45,7 +67,7 @@ impl Links {
                 let _ = rows.changed().await;
             }
         };
-        let Ok(leader) = tokio::time::timeout(self.pace.silent(), other).await else {
+        let Ok(leader) = tokio::time::timeout(self.pace.silent, other).await else {
             return false;
         };
         let mut gone = Entries::default();

@@ -77,6 +77,12 @@ pub struct Key {
 }
 
 impl Kind {
+    /// Whether what stands there is a [`Login`].
+    #[must_use]
+    pub const fn is_a_login(self) -> bool {
+        matches!(self, Self::Login | Self::McpLogin)
+    }
+
     #[must_use]
     pub fn of(self, name: impl Into<String>) -> Key {
         let name = name.into();
@@ -137,12 +143,15 @@ pub struct Entry {
     pub value: Option<Secret>,
 }
 
+/// The end of a token that has none.
+pub const NEVER: i64 = i64::MAX;
+
 /// The login of an account. What is newer goes by `sign_in` and `renewed`, whatever the clocks say.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Login {
     /// The provider's answer, as the account's own code keeps it.
     pub grant: Value,
-    /// When the token that is used ends.
+    /// When the token that is used ends; [`NEVER`] where it does not.
     pub until_ms: i64,
     /// When it was given.
     pub from_ms: i64,
@@ -190,8 +199,8 @@ impl Entry {
 
     /// A deletion counts from its time, and as the last of what a sign-in before it became.
     fn rank(&self, kind: Kind) -> Rank {
-        let login = Some(kind).filter(|kind| *kind == Kind::Login);
-        let (first, second) = match login.map(|_| self.read::<Login>()) {
+        let login = kind.is_a_login().then(|| self.read::<Login>());
+        let (first, second) = match login {
             None => (self.at, 0),
             Some(None) => (self.at, u64::MAX),
             Some(Some(login)) => (login.sign_in, login.renewed),
@@ -229,16 +238,48 @@ impl Entries {
         of.filter_map(|(key, entry)| Some((key.name.as_str(), entry.read()?)))
     }
 
-    /// Write `value` at `key` now, or delete it. The new entry comes after the one it replaces,
-    /// also where that one's writer had a clock that runs ahead.
+    /// Write `value` at `key` now, or delete it.
     pub fn put(&mut self, key: Key, value: Option<Value>, by: &str, now: i64) {
-        let least = self.0.get(&key).map_or(i64::MIN, Entry::after);
         let entry = Entry {
-            at: now.max(least),
+            at: self.time_at(&key, now),
             by: by.to_owned(),
             value: value.map(Secret),
         };
         self.0.insert(key, entry);
+    }
+
+    /// The time of what is written at `key` now. It is later than what is there, also where that
+    /// one's writer had a clock that runs ahead.
+    #[must_use]
+    pub fn time_at(&self, key: &Key, now: i64) -> i64 {
+        let least = self.0.get(key).map_or(i64::MIN, Entry::after);
+        now.max(least)
+    }
+
+    /// Whether `login` comes after what is at `key`, or is the same one with more known of it.
+    #[must_use]
+    pub fn takes(&self, key: &Key, login: &Login) -> bool {
+        self.0
+            .get(key)
+            .is_none_or(|entry| match entry.read::<Login>() {
+                Some(held) => !held.is_after(login),
+                None => entry.at < login.sign_in,
+            })
+    }
+
+    /// What makes the value of `from` that of `to`; nothing where there is none.
+    #[must_use]
+    pub fn moved(&self, from: &Key, to: &Key) -> Vec<(Key, Option<Value>)> {
+        let Some(mut value) = self.get::<Value>(from) else {
+            return Vec::new();
+        };
+        // It comes after what was at `to` once, also where that was a later sign-in.
+        if let Some(login) = self.get::<Login>(from).filter(|_| from.kind.is_a_login())
+            && let Some(sign_in) = value.get_mut("sign_in")
+        {
+            *sign_in = self.time_at(to, login.sign_in).into();
+        }
+        vec![(to.clone(), Some(value)), (from.clone(), None)]
     }
 
     /// Both together: of two entries the later one. Whether anything of `theirs` was taken.

@@ -312,6 +312,14 @@ const USAGE: &str = r"See usage and what is running
   cdeck fleet note <machine> <words>
                                   what every main agent has to know before it uses the machine;
                                   --shared: other people use it too. No words: the note goes
+  cdeck fleet drive             keep the fleet in your Google Drive, sealed: the machine that leads
+                                  does it, and any machine can then renew a login. You sign in to
+                                  Google and choose a passphrase
+  cdeck fleet drive anew        end that sign-in everywhere and make another, with a new passphrase:
+                                  after a machine was taken out that others could now use
+  cdeck fleet drive out         sign the fleet out of it; --erase removes it from there too
+  cdeck fleet pick [<name>]     take a fleet up from Google Drive, with its passphrase, when none of
+                                  its machines is on
   cdeck fleet leave             out of the fleet, with a new key (--yes)
 
   A session is kept for 90 days after its last event, and the whole of what its commands printed

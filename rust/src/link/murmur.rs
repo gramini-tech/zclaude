@@ -83,7 +83,7 @@ impl Links {
             changed: self.news.changes(),
             upto: BTreeMap::new(),
             next: Instant::now(),
-            gap: self.pace.gap(),
+            gap: self.pace.gap,
         };
         stream::unfold(telling, Telling::next)
     }

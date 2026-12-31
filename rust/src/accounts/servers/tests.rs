@@ -5,7 +5,11 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 use super::*;
+use crate::accounts::company::Lineage;
 use crate::accounts::test_support::Scratch;
+use crate::fleet::claim;
+use crate::fleet::entries::Login;
+use crate::fleet::logins::{Wanted, keep, renews};
 use crate::model::testkit::{Answer, Seen, http_server};
 
 /// A server, and the service that signs people in for it.
@@ -54,14 +58,47 @@ struct Bed {
     url: String,
 }
 
+/// Renew what is asked for, as the daemon does.
+fn renew(home: &Home) {
+    let (home, mut wanted) = (home.clone(), renews(home));
+    std::thread::spawn(move || {
+        while let Some(Wanted { key, held, done }) = wanted.blocking_recv() {
+            let later = match Lineage::of(key.kind, &held.grant).unwrap().renewed() {
+                claim::Answer::New {
+                    grant, until_ms, ..
+                } => Login {
+                    grant,
+                    until_ms,
+                    renewed: held.renewed + 1,
+                    ..held
+                },
+                claim::Answer::Refused(why) => Login {
+                    ended: Some(why),
+                    ..held
+                },
+                claim::Answer::Unclear => held,
+            };
+            keep(&home, &key, &later).unwrap();
+            done.try_send(()).unwrap();
+        }
+    });
+}
+
 impl Bed {
+    fn at(base: &str) -> Self {
+        let scratch = Scratch::new();
+        renew(&scratch.home);
+        let url = format!("{base}/mcp");
+        Self { scratch, url }
+    }
+
     fn does(&self, what: Value) -> Value {
         let mut what = what;
         what.as_object_mut()
             .unwrap()
             .insert("url".into(), self.url.clone().into());
         let read = serde_json::from_value(what).unwrap();
-        step(&self.scratch.home, &self.scratch.env, read).unwrap()
+        step(&self.scratch.home, read).unwrap()
     }
 
     fn token(&self, need: Value) -> Value {
@@ -105,10 +142,7 @@ impl Bed {
 fn a_login_is_made_told_to_sessions_renewed_widened_and_ended() {
     let given = Mutex::new(0);
     let (base, seen) = http_server(move |seen| service(&given, seen));
-    let bed = Bed {
-        scratch: Scratch::new(),
-        url: format!("{base}/mcp"),
-    };
+    let bed = Bed::at(&base);
     assert_eq!(bed.token(json!({})), Value::Null, "nobody has signed in");
 
     let (_, refused) = bed.sign_in("https://other.example");
@@ -132,10 +166,7 @@ fn a_login_is_made_told_to_sessions_renewed_widened_and_ended() {
     assert_eq!(asked["scope"], "read write");
     assert_eq!(bed.token(json!({})), "a-3");
 
-    assert_eq!(
-        bed.does(json!({ "step": "logout" }))["removed"],
-        json!(["file"])
-    );
+    assert_eq!(bed.does(json!({ "step": "logout" }))["removed"], true);
     assert_eq!(bed.token(json!({})), Value::Null);
     let seen = seen.lock().unwrap();
     let ended = seen.iter().find(|s| s.path() == "/revoke").unwrap();
@@ -146,10 +177,7 @@ fn a_login_is_made_told_to_sessions_renewed_widened_and_ended() {
 fn a_login_that_the_service_has_ended_asks_for_a_sign_in_and_keeps_its_client() {
     let given = Mutex::new(1);
     let (base, seen) = http_server(move |seen| service(&given, seen));
-    let bed = Bed {
-        scratch: Scratch::new(),
-        url: format!("{base}/mcp"),
-    };
+    let bed = Bed::at(&base);
     bed.sign_in(&base);
     assert_eq!(bed.token(json!({ "refused": "a-2" })), Value::Null);
     assert_eq!(bed.does(json!({ "step": "look" }))["signedIn"], false);

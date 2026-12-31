@@ -217,7 +217,7 @@ impl Asked {
         let (_shown, answer) = self.show(id, member, digits)?;
         let answer = tokio::select! {
             answer = answer => answer.ok(),
-            () = tokio::time::sleep(self.links.pace.knock()) => None,
+            () = tokio::time::sleep(self.links.pace.knock) => None,
             () = tell.closed() => None,
         };
         match answer {
@@ -245,7 +245,8 @@ impl Asked {
             state.knocks.insert(id.to_owned(), decide);
         }
         let now = now_ms();
-        let until = self.links.pace.knock_ms.saturating_add_signed(now);
+        let until =
+            i64::try_from(self.links.pace.knock.as_millis()).map_or(i64::MAX, |ms| now + ms);
         let row = json!({
             "label": member.label, "digits": digits, "at_ms": now, "until_ms": until,
         });
@@ -309,7 +310,7 @@ impl Links {
             .max_concurrent_streams(2)
             .serve_connection(TokioIo::new(stream), answers);
         // Whoever stays longer than anybody has to is cut off.
-        let ended = tokio::time::timeout(self.pace.knock() + 2 * WRITTEN, connection).await;
+        let ended = tokio::time::timeout(self.pace.knock + 2 * WRITTEN, connection).await;
         tracing::debug!(?ended, "a machine left the gate");
     }
 

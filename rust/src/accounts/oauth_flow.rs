@@ -9,16 +9,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 
-use crate::accounts::access::Keeper;
 use crate::accounts::api::io_error;
 use crate::accounts::create::save_registry;
 use crate::accounts::login_flow::{self, Running, ended};
 use crate::accounts::oauth::login::{Login, Step, sign_in};
 use crate::accounts::oauth::{App, ClientId, Fault, Options, Row, row, store as logins};
-use crate::accounts::store::{key_home, patch_state, read_state};
+use crate::accounts::store::{patch_state, read_state};
 use crate::accounts::support;
 use crate::model::api::{ApiError, Call, Ctx, ErrorKind, Reply};
-use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Profile;
 use crate::providers::keyed;
@@ -78,9 +76,8 @@ fn client(
 
 /// The login a profile holds, in date or not.
 fn held(ctx: &Ctx<'_>, profile: &Profile) -> Option<Login> {
-    let root = key_home(ctx.home, &support::registry(ctx.home), &profile.name).0;
-    let login = logins::load(&root, ctx.env, &support::keychain());
-    login.ok().flatten()
+    let kept = logins::load(ctx.home, &profile.name).ok().flatten();
+    kept.map(|(_, login)| login)
 }
 
 /// What the person has to agree to before this profile's first sign-in. Signing it in again is
@@ -121,7 +118,7 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
     let urls = row.urls(site(profile).as_deref());
     let stop = Arc::new(AtomicBool::new(false));
     let (id, started_at_ms) = login_flow::open(&profile.name, Running::Ours(Arc::clone(&stop)));
-    let (home, env, name) = (ctx.home.clone(), ctx.env.clone(), profile.name.clone());
+    let (home, name) = (ctx.home.clone(), profile.name.clone());
     let had_login = held.is_some();
     std::thread::spawn(move || {
         let cancelled = || stop.load(Ordering::Relaxed);
@@ -153,7 +150,7 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
             return;
         }
         let mut result = match signed {
-            Ok(login) => keep(&home, &env, &name, &login).unwrap_or_else(|why| ended(&why)),
+            Ok(login) => keep(&home, &name, &login).unwrap_or_else(|why| ended(&why)),
             Err(why) => ended(&why.to_string()),
         };
         if let Some(fields) = result.as_object_mut() {
@@ -166,7 +163,7 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
 
 /// Keep the login a sign-in ended with, if it is the account this profile is for: the first one it
 /// was signed in to. Another account's is not kept, and what the profile held stays.
-pub(crate) fn keep(home: &Home, env: &Env, name: &str, login: &Login) -> Result<Value, String> {
+pub(crate) fn keep(home: &Home, name: &str, login: &Login) -> Result<Value, String> {
     let mut registry = support::registry(home);
     let profile = registry
         .get(name)
@@ -201,8 +198,7 @@ pub(crate) fn keep(home: &Home, env: &Env, name: &str, login: &Login) -> Result<
             );
         }
     }
-    let root = key_home(home, &registry, name).0;
-    Keeper { home, env }.signed_in(&root, login)?;
+    logins::signed_in(home, name, login)?;
     let binds = profile.identity.is_none() && found.is_some();
     if binds {
         registry
@@ -222,6 +218,7 @@ pub fn account_of(identity: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::access::Keeper;
     use crate::accounts::test_support::{Scratch, call};
 
     fn login(who: &str) -> Login {
@@ -243,8 +240,7 @@ mod tests {
         let scratch = Scratch::new();
         add(&scratch, "grok");
         add(&scratch, "other");
-        let keep =
-            |name: &str, who: &str| keep(&scratch.home, &scratch.env, name, &login(who)).unwrap();
+        let keep = |name: &str, who: &str| keep(&scratch.home, name, &login(who)).unwrap();
         let first = keep("grok", "Me@example.com");
         assert_eq!(
             (&first["ok"], &first["bound"]),
@@ -260,10 +256,7 @@ mod tests {
         assert!(taken["why"].as_str().unwrap().contains("already \"grok\""));
         let elsewhere = keep("grok", "you@example.com");
         assert_eq!(elsewhere["ok"], false);
-        let root = scratch.home.profile_root("grok").unwrap();
-        let kept = logins::load(&root, &scratch.env, &support::keychain())
-            .unwrap()
-            .unwrap();
+        let (_, kept) = logins::load(&scratch.home, "grok").unwrap().unwrap();
         assert_eq!(
             kept.account.as_deref(),
             Some("me@example.com"),
@@ -306,7 +299,7 @@ mod tests {
         );
         let mut signed = login("me@example.com");
         signed.company = "google".to_owned();
-        keep(&scratch.home, &scratch.env, "ultra", &signed).unwrap();
+        keep(&scratch.home, "ultra", &signed).unwrap();
         assert_eq!(shown(), Value::Null, "they said yes once");
         let again = start(json!({ "step": "start" }));
         assert!(again.message.contains("CDECK_GOOGLE_AI_CLIENT_SECRET"));
@@ -316,7 +309,7 @@ mod tests {
     fn a_rename_takes_the_login_and_the_key_along_and_a_sign_out_takes_them_away() {
         let scratch = Scratch::new();
         add(&scratch, "grok");
-        keep(&scratch.home, &scratch.env, "grok", &login("me")).unwrap();
+        keep(&scratch.home, "grok", &login("me")).unwrap();
         let body = json!({ "name": "metered", "provider": "xai", "apiKey": "xai-not-real-000",
             "limits": { "plan": "metered", "dailyBudgetUsd": 2 } });
         call(&scratch, "POST", "profiles", body).0.unwrap();
@@ -340,9 +333,7 @@ mod tests {
             env: &scratch.env,
         };
         let token = |name: &str| {
-            let access = keeper
-                .access(&registry, registry.get(name).unwrap())
-                .unwrap();
+            let access = keeper.access(registry.get(name).unwrap()).unwrap();
             access.credential.token().unwrap().to_owned()
         };
         assert_eq!(token("plan"), "t-me");
@@ -357,8 +348,8 @@ mod tests {
             let done = call(&scratch, "POST", &path, json!({ "step": "logout" }))
                 .0
                 .unwrap();
-            assert_eq!(done["removed"], json!(["file"]), "{name}");
-            assert!(keeper.signed_out(&registry, registry.get(name).unwrap()));
+            assert_eq!(done["removed"], true, "{name}");
+            assert!(keeper.signed_out(registry.get(name).unwrap()));
         }
     }
 }

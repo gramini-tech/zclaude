@@ -1,11 +1,10 @@
 //! A [`Login`] is what one sign-in leaves: the tokens, the client they were issued to,
 //! the account and the API they belong to, and when they stop working. One refresher keeps
-//! it alive, the daemon's renewal: [`refresh`] makes the one request, and
-//! [`RefreshLocks`] holds every caller of one login to that request. Nothing here starts a
-//! thread, and nothing reads another program's credential file.
+//! it alive, the daemon's renewal, by the one request that [`refresh`] makes. Nothing here starts
+//! a thread, and nothing reads another program's credential file.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -33,8 +32,6 @@ const PER_USER_QUOTA: &str = "https://www.googleapis.com/auth/generative-languag
 const LEEWAY_SECS: i64 = 60;
 /// How long a company is told of a sign-out.
 const REVOKE: Duration = Duration::from_secs(5);
-/// Finished refreshes remembered, so a caller arriving late gets its result.
-const REMEMBERED: usize = 64;
 
 /// One sign-in, as it is stored (camelCase on disk and on the wire).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -755,67 +752,9 @@ fn renewed(login: &Login, tokens: Tokens) -> Login {
     }
 }
 
-/// One refresh in flight per login, whoever asks. The daemon's renewal owns one; a usage
-/// poller that finds a token about to expire calls the same one and waits.
-#[derive(Debug, Default)]
-pub struct RefreshLocks {
-    state: Mutex<RefreshState>,
-}
-
-#[derive(Debug, Default)]
-struct RefreshState {
-    held: HashMap<String, Arc<Mutex<()>>>,
-    /// `(lineage, result)`: what the last refresh of each lineage came to, oldest first.
-    done: VecDeque<(String, Result<Login, Refused>)>,
-}
-
-impl RefreshLocks {
-    /// Refresh `login` through `work`, once: a caller that arrives while another is
-    /// refreshing the same lineage waits, then gets that caller's answer.
-    pub fn refresh(
-        &self,
-        login: &Login,
-        work: impl FnOnce(&Login) -> Result<Login, Refused>,
-    ) -> Result<Login, Refused> {
-        let lineage = login.lineage();
-        let lock = {
-            let mut state = self.lock();
-            Arc::clone(state.held.entry(lineage.clone()).or_default())
-        };
-        let _turn = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        // What the lineage last came to answers this caller, unless it is the very token the
-        // caller holds and finds old (a company that keeps the refresh token keeps the lineage).
-        if let Some((_, done)) = self.lock().done.iter().find(|(at, _)| at == &lineage)
-            && done
-                .as_ref()
-                .map_or(true, |last| last.access_token != login.access_token)
-        {
-            return done.clone();
-        }
-        let result = work(login);
-        // A company that did not answer said nothing about the lineage: the next caller asks again.
-        if matches!(result, Err(Refused::Later(_))) {
-            return result;
-        }
-        let mut state = self.lock();
-        state.done.retain(|(at, _)| at != &lineage);
-        while state.done.len() >= REMEMBERED {
-            state.done.pop_front();
-        }
-        state.done.push_back((lineage, result.clone()));
-        result
-    }
-}
-
-impl RefreshLocks {
-    fn lock(&self) -> std::sync::MutexGuard<'_, RefreshState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
     use base64::Engine as _;
@@ -1204,49 +1143,6 @@ mod tests {
         assert_eq!(asked.len(), 1);
         assert_eq!(asked[0].path(), "/revoke");
         assert_eq!(asked[0].form("token"), google.refresh_token);
-    }
-
-    #[test]
-    fn two_callers_that_want_one_refresh_at_once_get_one_request() {
-        // A slow company: its first answer takes long enough for a second caller to arrive.
-        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (base, seen) = http_server(move |_| {
-            if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                std::thread::sleep(Duration::from_millis(400));
-            }
-            Answer::ok(
-                &serde_json::json!({ "access_token": "glb_new", "refresh_token": "glrt_new", "expires_in": 7200 }),
-            )
-        });
-        let login = gitlab_login(&format!("{base}/oauth/token"));
-        let locks = Arc::new(RefreshLocks::default());
-        let (first, second) = std::thread::scope(|scope| {
-            let one = scope.spawn(|| locks.refresh(&login, refresh));
-            std::thread::sleep(Duration::from_millis(100));
-            let two = scope.spawn(|| locks.refresh(&login, refresh));
-            (one.join().unwrap(), two.join().unwrap())
-        });
-        assert_eq!(first, second);
-        assert_eq!(first.unwrap().access_token, "glb_new");
-        assert_eq!(saw(&seen, "/oauth/token").len(), 1, "one request for both");
-        let again = locks
-            .refresh(&login, |_| {
-                panic!("a late caller is answered from the first refresh")
-            })
-            .unwrap();
-        assert_eq!(again.access_token, "glb_new");
-        assert_eq!(saw(&seen, "/oauth/token").len(), 1);
-        let fresh = locks.refresh(&again, refresh).unwrap();
-        assert_ne!(
-            fresh.lineage(),
-            login.lineage(),
-            "the rotated token is a new lineage"
-        );
-        assert_eq!(
-            saw(&seen, "/oauth/token").len(),
-            2,
-            "and is refreshed on its own"
-        );
     }
 
     fn fast() -> Options {

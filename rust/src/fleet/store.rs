@@ -6,7 +6,11 @@
 //! The store opens without cdeck: `age -d -i ~/.cdeck/keys/private ~/.cdeck/fleet/store.age`.
 
 mod files;
+mod now;
+mod picked;
 mod versions;
+
+pub use now::{now, put, stamp};
 
 use std::fs;
 use std::io;
@@ -100,7 +104,9 @@ fn is_signed(head: &Head, by: Option<Public>) -> bool {
 
 fn seal(keys: &Keys, mut head: Head, entries: &Entries) -> Done<Sealed> {
     let members = entries.members();
-    let to: Vec<_> = members.iter().filter_map(|(_, m)| m.recipient()).collect();
+    let of_members = members.iter().filter_map(|(_, m)| m.recipient());
+    let of_words = entries.recovery().and_then(|recovery| recovery.recipient());
+    let to: Vec<_> = of_members.chain(of_words).collect();
     let plain = serde_json::to_vec(entries).map_err(|e| Trouble::File(STORE, e.into()))?;
     let file = age::seal(&plain, &to).ok_or(NoKey::Random)?;
     head.sha256 = Sha256::digest(&file).to_vec().into();

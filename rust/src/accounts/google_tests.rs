@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use crate::accounts::store;
 use crate::accounts::test_support::{Scratch, call};
 use crate::model::api::ErrorKind;
-use crate::model::keychain::SystemKeychain;
 use crate::model::registry::Registry;
 use crate::providers::{Billing, ProviderId, driver};
 
@@ -50,19 +49,13 @@ fn a_google_profile_is_added_with_its_key_project_and_declared_limits() {
         profile.get("login").is_none(),
         "no config directory, no Claude Code login"
     );
-    assert_eq!(
-        made["location"], "file",
-        "the scratch home has no secure store"
-    );
     assert!(
         made["warnings"].as_array().unwrap().is_empty(),
         "a paid plan has nothing to warn about: {made}"
     );
     // The key is in the store the router reads, the project's email beside it.
     let reg = registry(&scratch);
-    let kept = store::load_key(&scratch.home, "research", &scratch.env, &SystemKeychain)
-        .unwrap()
-        .unwrap();
+    let kept = store::load_key(&scratch.home, "research").unwrap().unwrap();
     assert_eq!(kept.api_key, KEY);
     assert_eq!(kept.email, "owner@example.com");
     // The driver reads the billing off what the registry kept.
@@ -78,19 +71,6 @@ fn a_google_profile_is_added_with_its_key_project_and_declared_limits() {
         crate::accounts::list::usage_key(reg.get("research").unwrap(), None),
         "google:research-aaa-111",
         "the project is the account"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn the_key_file_is_private() {
-    use std::os::unix::fs::PermissionsExt;
-    let scratch = Scratch::new();
-    add(&scratch, "g", &json!({})).unwrap();
-    let file = store::credentials_file(&scratch.home.profile_root("g").unwrap());
-    assert_eq!(
-        std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
-        0o600
     );
 }
 
@@ -206,18 +186,13 @@ fn replacing_a_key_keeps_the_stated_email_and_removing_the_profile_takes_the_key
         json!({"key": {"apiKey": "AIzaSyFAKE-second-key-not-real-0000", "source": "manual"}}),
     );
     reply.unwrap();
-    let kept = store::load_key(&scratch.home, "g", &scratch.env, &SystemKeychain)
-        .unwrap()
-        .unwrap();
+    let kept = store::load_key(&scratch.home, "g").unwrap().unwrap();
     assert_eq!(kept.api_key, "AIzaSyFAKE-second-key-not-real-0000");
     assert_eq!(kept.email, "me@example.com");
     let (reply, _) = call(&scratch, "DELETE", "profiles/g", json!({}));
     reply.unwrap();
     assert!(registry(&scratch).get("g").is_none());
-    assert!(
-        !scratch.home.profile_root("g").unwrap().exists(),
-        "the key and its folder are gone"
-    );
+    assert!(store::load_key(&scratch.home, "g").unwrap().is_none());
 }
 
 #[test]

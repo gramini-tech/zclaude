@@ -2,10 +2,7 @@
 
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use futures_util::stream::{Stream, StreamExt as _};
-use prost::Message as _;
 use rustls::ServerConfig;
 use rustls::sign::CertifiedKey;
 use serde_json::{Value, json};
@@ -69,19 +66,7 @@ pub(super) async fn joined(
 
 /// A version as it goes through a pipe to another machine, with the key of the one that gives it.
 pub(super) fn as_text(sealed: &Sealed, by: Option<&key::Public>) -> Value {
-    let head = STANDARD.encode(sealed.head.encode_to_vec());
-    json!({ "head": head, "file": STANDARD.encode(&sealed.file), "by": by })
-}
-
-/// The same, read there.
-#[must_use]
-pub fn from_text(text: &Value) -> Option<Sealed> {
-    let part = |of| STANDARD.decode(text.get(of)?.as_str()?).ok();
-    let head = Head::decode(&*part("head")?).ok()?;
-    Some(Sealed {
-        head,
-        file: part("file")?,
-    })
+    sealed.to_text(json!({ "by": by }))
 }
 
 impl Links {

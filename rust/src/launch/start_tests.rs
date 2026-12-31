@@ -1,6 +1,7 @@
 //! A launch on a scratch home with a fake `claude` that records its argv and
 //! environment: what cdeck hands Claude Code, per profile kind.
 
+use crate::accounts::store::{ApiKey, save_key};
 use crate::model::router_state::{RouterState, hostname};
 use serde_json::json;
 
@@ -155,12 +156,7 @@ fn a_zai_profile_gets_its_key_models_and_endpoint_and_never_the_router() {
     let w = world();
     registry(&w, &[login(&w, "glm", "zai")]);
     let root = w.home.root().join("profiles/glm");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(
-        root.join("zai-credentials.json"),
-        r#"{"apiKey":"id.secret"}"#,
-    )
-    .unwrap();
+    save_key(&w.home, "glm", &ApiKey::made_up("id.secret")).unwrap();
     std::fs::write(w.home.root().join("settings"), "CDECK_MODEL=glm-5.1\n").unwrap();
     let mut w = w;
     w.vars.insert("CDECK_NO_KEYCHAIN".into(), "1".into());

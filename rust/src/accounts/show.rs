@@ -13,7 +13,6 @@ use crate::accounts::list::{binding_summary, describe_share, usage_key};
 use crate::accounts::local::{describe_model, describe_network};
 use crate::accounts::probe::probe;
 use crate::accounts::share::detached_shares;
-use crate::model::keychain::Keychain;
 
 /// The whole profile as `account show --json` prints it.
 #[must_use]
@@ -22,7 +21,6 @@ pub fn payload(
     home: &Home,
     env: &Env,
     security: &impl Security,
-    kc: &impl Keychain,
     auth: Option<&serde_json::Value>,
 ) -> serde_json::Value {
     use serde_json::json;
@@ -40,14 +38,14 @@ pub fn payload(
             "roles": crate::model::roles::to_value(&profile.roles),
             "locked": crate::accounts::list::lock_view(
                 profile,
-                &probe(profile, home, env, security, kc),
+                &probe(profile, home, env, security),
                 &crate::model::renew_state::RenewState::read(home),
                 home,
             ),
         });
         return crate::accounts::list::with_harness(out, profile);
     }
-    let probed = probe(profile, home, env, security, kc);
+    let probed = probe(profile, home, env, security);
     let dir = profile.dir().unwrap_or_default();
     let zai = probed.key.as_ref().map(|key| {
         json!({

@@ -7,6 +7,10 @@ The program, its folder, its variables, its services and its extension are calle
 - **Fleets.** Your machines form a fleet with a name: `cdeck fleet home` on each, one yes on a machine that is in it, and six digits that both show. `cdeck fleet add <host>`
   does it over ssh. The deck over all machines rests on that now and needs no sync vault: machines that shared one have to join a fleet once. `cdeck fleet note` tells
   every main agent what it has to know about a machine. `cdeck machines remove` takes a machine out of the fleet.
+- **API keys and cdeck's own sign-ins are given once for the whole fleet.** They are in the fleet's sealed store, no longer in the Keychain or in files of each
+  profile, and `cdeck account logout` ends one on every machine. What you have is taken over at the first start; the old items stay where they are. Any machine can
+  renew a sign-in, and never two with the same token.
+- `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.
 - Your machines tell each other what is new as it happens, where each had asked every other one again and again. `GET machines` also names the
   graphics cards with their free memory, the free disk, the programs that are there, and which machine leads. All machines need this version to see each other.
