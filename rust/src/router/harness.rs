@@ -199,6 +199,8 @@ impl Host {
             profile: Some(login.profile.clone()),
             tier: None,
             born: None,
+            begun: None,
+            title: None,
             image: Some(crate::session::container::NONE.to_owned()),
             path: None,
             room: None,

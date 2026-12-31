@@ -7,11 +7,13 @@ mod children;
 pub mod door;
 mod files;
 pub mod http;
+pub mod letters;
 mod line;
 mod lists;
 mod login;
 mod looks;
 mod moving;
+mod peers;
 pub mod piles;
 mod placed;
 pub mod projects;
@@ -38,7 +40,7 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::Stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Notify, broadcast, watch};
 
 use crate::harness::seen::Seen;
 use crate::harness::{Delta, Place};
@@ -53,6 +55,7 @@ use crate::native::team::Brief;
 use crate::native::tools::look::kind_of;
 use crate::session::container::{self, Room};
 use crate::session::event::{Author, Body, Fault, Opened};
+use crate::session::fleet::Begun;
 use crate::session::ids::{ItemId, OrderId, PileId, SessionId};
 use crate::session::list::Added;
 use crate::session::log::{self, LogError, Tail, Writer};
@@ -96,6 +99,8 @@ pub struct Sessions {
     changed: Box<dyn Fn(Value) + Send + Sync>,
     /// What memory the machine has.
     memory: fn() -> Option<Memory>,
+    /// There is a letter to another main agent.
+    pub letters: Notify,
 }
 
 /// What a harness is set to by the first facts of a log.
@@ -136,6 +141,11 @@ pub struct Open {
     /// The session that starts it, and what for: never a surface's to say.
     #[serde(skip)]
     pub born: Option<(SessionId, Brief, Added)>,
+    /// The main agent that starts it, and what it needs: never a surface's to say either.
+    #[serde(skip)]
+    pub begun: Option<Begun>,
+    #[serde(skip)]
+    pub title: Option<String>,
 }
 
 /// What a surface sends to order something.
@@ -190,6 +200,7 @@ impl Sessions {
             tidied: Mutex::default(),
             changed,
             memory,
+            letters: Notify::new(),
         }
     }
 
@@ -213,7 +224,7 @@ impl Sessions {
 
     /// Open a session: its log's first line is written, and that is all there is to it.
     pub fn open(&self, mut open: Open) -> Reply {
-        let first = Self::first_facts(&mut open);
+        let mut first = Self::first_facts(&mut open);
         let harness = open
             .harness
             .unwrap_or_else(|| crate::harness::DEFAULT.to_owned());
@@ -225,19 +236,8 @@ impl Sessions {
         options::check_tier(open.tier.as_deref())
             .and_then(|()| options::check(&known.options(Place::Headless), &set_in(&first)))
             .map_err(ApiError::invalid)?;
-        open.cwd = projects::whole(&self.env, &open.cwd);
-        if let Some(from) = &open.from
-            && open.cwd.is_absolute()
-            && !open.cwd.exists()
-        {
-            projects::clone(from, &open.cwd, &self.env)?;
-        }
-        if !open.cwd.is_absolute() || !open.cwd.is_dir() {
-            return Err(ApiError::invalid(format!(
-                "{} is not a folder here.",
-                open.cwd.display()
-            )));
-        }
+        first.extend(open.title.map(children::titled));
+        open.cwd = projects::folder(&self.env, &open.cwd, open.from.as_ref())?;
         self.check_account(known.id(), open.profile.as_deref(), &open.cwd)?;
         let works_in = match open.room {
             Some(room) => Some(room),
@@ -261,6 +261,7 @@ impl Sessions {
             tier: open.tier,
             image: works_in.as_ref().map(|room| room.image.clone()),
             path: open.path,
+            begun: open.begun,
             ..Opened::here(open.id.clone(), known.id(), open.cwd)
         };
         match Writer::open(&self.home, opened) {

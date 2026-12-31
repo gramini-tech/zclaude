@@ -3,9 +3,8 @@
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use reqwest::RequestBuilder;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::places::Places;
 use crate::harness::Models;
@@ -17,6 +16,9 @@ use crate::wire::made::{Child, Look, down, up};
 
 /// How long the daemon may take: it lets the first of several children go ahead.
 const LIMIT: Duration = Duration::from_secs(60);
+
+/// How long another machine may take to fetch a project that it does not have.
+const FETCHED: Duration = Duration::from_mins(31);
 
 /// Why there is no answer.
 const AWAY: &str = "the cdeck daemon does not answer";
@@ -45,15 +47,22 @@ impl Team {
         }
     }
 
-    /// Have the daemon answer what `asks` makes of a client and the address of its API.
+    /// Have the daemon answer `path` of its API: a question, or what `body` says.
     async fn call(
         &self,
-        asks: impl FnOnce(&reqwest::Client, String) -> RequestBuilder,
+        limit: Duration,
+        path: &str,
+        body: Option<&Value>,
     ) -> Result<Value, String> {
         let client = self.client.get_or_init(|| self.models.client());
-        let sent = asks(client, format!("{}/__cdeck/api", self.models.base))
+        let url = format!("{}/__cdeck/api/{path}", self.models.base);
+        let request = match body {
+            Some(body) => client.post(url).json(body),
+            None => client.get(url),
+        };
+        let sent = request
             .bearer_auth(&self.models.ticket)
-            .timeout(LIMIT)
+            .timeout(limit)
             .send()
             .await
             .map_err(|_| AWAY.to_owned())?;
@@ -68,18 +77,15 @@ impl Team {
 
     /// What the session and its children have used, as the daemon has it on record.
     pub async fn used(&self, own: &SessionId) -> Result<Vec<Block>, String> {
-        let mut said = self
-            .call(|client, api| client.get(format!("{api}/stats?session={own}")))
-            .await?;
+        let path = format!("stats?session={own}");
+        let mut said = self.call(LIMIT, &path, None).await?;
         let blocks = said.get_mut("blocks").map(Value::take);
         serde_json::from_value(blocks.unwrap_or_default()).map_err(|error| error.to_string())
     }
 
     async fn ask<T: DeserializeOwned>(&self, own: &SessionId, what: &str) -> Result<T, String> {
-        let asks = |client: &reqwest::Client, api: String| {
-            client.get(format!("{api}/sessions/{own}/{what}"))
-        };
-        let said = self.call(asks).await?;
+        let path = format!("sessions/{own}/{what}");
+        let said = self.call(LIMIT, &path, None).await?;
         serde_json::from_value(said).map_err(|error| error.to_string())
     }
 
@@ -100,21 +106,21 @@ impl Team {
 
     /// One step of the person's login to an MCP server (`accounts::servers::Step`).
     pub async fn server_login(&self, own: &SessionId, step: &Value) -> Result<Value, String> {
-        let asks = |client: &reqwest::Client, api: String| {
-            client.post(format!("{api}/sessions/{own}/mcp")).json(step)
-        };
-        self.call(asks).await
+        let path = format!("sessions/{own}/mcp");
+        self.call(LIMIT, &path, Some(step)).await
+    }
+
+    /// Something of the fleet: its machines, a word to another main agent, a new one. It may have to
+    /// fetch a project first, so it takes as long as it takes, unless the turn is stopped.
+    pub async fn fleet(&self, own: &SessionId, asked: &Value) -> Result<Value, String> {
+        let path = format!("sessions/{own}/fleet");
+        self.call(FETCHED, &path, Some(asked)).await
     }
 
     /// What language servers say to a question about the code, unless it takes longer than `limit`.
     pub async fn knows(&self, own: &SessionId, asks: &Question, limit: Duration) -> Option<Value> {
-        let post = |client: &reqwest::Client, api: String| {
-            client.post(format!("{api}/sessions/{own}/code")).json(asks)
-        };
-        tokio::time::timeout(limit, self.call(post))
-            .await
-            .ok()?
-            .ok()
+        let path = format!("sessions/{own}/code");
+        self.call(limit, &path, Some(&json!(asks))).await.ok()
     }
 
     /// The last sign of life of each child at work.

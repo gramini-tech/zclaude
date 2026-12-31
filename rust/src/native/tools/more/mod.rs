@@ -16,6 +16,7 @@ use crate::session::block::Block;
 
 mod asks;
 mod called;
+mod fleet;
 mod form;
 mod search;
 mod shelf;
@@ -49,7 +50,7 @@ impl Tool for More {
     }
 
     fn about(&self) -> &'static str {
-        "All else that is here. `find` searches the tools of MCP servers and the skills by words, and gives each tool's input; empty, it lists all by name. `use` calls such a tool, as server.tool, with `input`. `skill` opens one by name, to follow."
+        "`find` searches all else by words: skills, MCP tools, `fleet` (the user's other machines, GPUs, agents there). It gives each tool's input; empty, it lists all by name. `use` calls such a tool, as server.tool, with `input`. `skill` opens one by name, to follow."
     }
 
     fn input(&self) -> Value {
@@ -66,16 +67,22 @@ impl Tool for More {
 
     fn touch(&self, input: &Value) -> Touch {
         // What another program's tool does, nobody here knows.
-        if input.get("use").is_some() {
-            Touch::Run
-        } else {
-            Touch::Read
+        match input.get("use").and_then(Value::as_str) {
+            Some(tool) if fleet::called(tool).is_none() => Touch::Run,
+            _ => Touch::Read,
         }
     }
 
     fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
         let input: Input = serde_json::from_value(input.clone()).unwrap_or_default();
         match (input.tool, input.skill) {
+            // What a session does that it starts is judged there, as here.
+            (Some(tool), _) if fleet::called(&tool).is_some() => {
+                vec![Act::harmless(
+                    "Fleet",
+                    json!({ "use": tool, "input": input.args }),
+                )]
+            }
             (Some(tool), _) => {
                 // As hooks and rules know it.
                 let name = format!("mcp__{}", tool.replacen('.', "__", 1));

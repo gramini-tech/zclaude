@@ -9,7 +9,7 @@ use hyper::body::Incoming;
 use serde_json::json;
 
 use super::control::send;
-use super::server::{Body, Router, api};
+use super::server::{Body, Router, api, json_body, said};
 use super::sessions::Sessions;
 use super::sessions::http::{Asked, answer as about_a_session};
 use crate::session::ids::SessionId;
@@ -45,7 +45,14 @@ pub async fn answer(
             let why = json!({ "error": "only that session's worker may ask this" });
             return ControlFlow::Break(send(StatusCode::UNAUTHORIZED, &why));
         }
-        return ControlFlow::Break(about_a_session(sessions, asked, request).await);
+        let answer = match (&asked, &router.links) {
+            (Asked::Fleet(id), Some(links)) => match json_body(request).await {
+                Ok(body) => said(links.asked_by(router, id, body).await),
+                Err(refused) => refused,
+            },
+            _ => about_a_session(sessions, asked, request).await,
+        };
+        return ControlFlow::Break(answer);
     }
     if worker.is_some_and(|own| is_own_use(&request, path, &own)) {
         return ControlFlow::Break(api(router, request, path).await);

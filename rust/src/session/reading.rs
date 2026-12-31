@@ -386,7 +386,7 @@ impl Reading for Glance {
         self.seq = event.seq;
         self.at_ms = event.at_ms;
         self.account.take(event);
-        self.aside.take(&event.body);
+        self.aside.take(event);
         self.rang = Rang::of(event).or_else(|| self.rang.take());
         if let Some(title) = title_in(&event.body) {
             self.title = title;

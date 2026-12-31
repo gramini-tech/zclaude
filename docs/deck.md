@@ -24,7 +24,7 @@ is built.
 3. **Open a team.** The whole history and the live turn, as if you sat at that machine. Type, steer, stop, rewind.
 4. **Give work.** A project, a brief, a machine. The deck proposes the machine with the most room; the
    project is cloned there when it is missing. A machine takes as many teams as its memory carries, and the others wait
-   in line with what they were told.
+   in line with what they were told. A main agent can do the same, by what the work needs; what it started is a team of its own on the deck.
 5. **Check in.** A team's list, its last milestone and what it assumed without you, read from its log. No model is asked.
 
 ## Phases

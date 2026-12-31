@@ -176,6 +176,24 @@ pub fn only_here(folder: &Path) -> Option<String> {
     (!both.is_empty()).then(|| both.join(" and "))
 }
 
+/// The folder that a session is to work in, cloned `from` where it says if it is not there yet.
+pub fn folder(env: &Env, named: &Path, from: Option<&Origin>) -> Result<PathBuf, ApiError> {
+    let folder = whole(env, named);
+    if let Some(from) = from
+        && folder.is_absolute()
+        && !folder.exists()
+    {
+        clone(from, &folder, env)?;
+    }
+    if folder.is_absolute() && folder.is_dir() {
+        return Ok(folder);
+    }
+    Err(ApiError::invalid(format!(
+        "{} is not a folder here.",
+        folder.display()
+    )))
+}
+
 /// Clone a project to `to`. One at a time; two who ask for the same one get it once.
 pub fn clone(from: &Origin, to: &Path, env: &Env) -> Result<(), ApiError> {
     static ONE: Mutex<()> = Mutex::new(());

@@ -77,6 +77,8 @@ impl Sessions {
             path: from.path,
             set: start.set.into_iter().collect(),
             born: Some((from.id, start.brief, start.item)),
+            begun: None,
+            title: None,
         })?;
         if let Some(opened) = opened.as_object_mut() {
             opened.insert("placed".to_owned(), json!(placed));

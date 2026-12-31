@@ -86,6 +86,7 @@ fn opened() -> Body {
         tier: None,
         image: None,
         path: None,
+        begun: None,
     })
 }
 

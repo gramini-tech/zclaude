@@ -33,6 +33,8 @@ pub enum Asked {
     Code(SessionId),
     /// The person's login to an MCP server, and the token of the moment.
     Login(SessionId),
+    /// What its main agent wants of the fleet.
+    Fleet(SessionId),
 }
 
 impl Asked {
@@ -73,6 +75,7 @@ impl Asked {
             "piles" => Self::Image(id),
             "mcp" => Self::Login(id),
             "code" => Self::Code(id),
+            "fleet" => Self::Fleet(id),
             _ => return None,
         })
     }
@@ -96,7 +99,7 @@ impl Asked {
     #[must_use]
     pub const fn worker_of(&self) -> Option<&SessionId> {
         match self {
-            Self::Login(id) | Self::Code(id) | Self::Places(id) => Some(id),
+            Self::Login(id) | Self::Code(id) | Self::Places(id) | Self::Fleet(id) => Some(id),
             _ => None,
         }
     }

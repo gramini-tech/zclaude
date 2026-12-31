@@ -34,6 +34,7 @@ use crate::session::reading::{CHILD, Glance, live};
 mod asks;
 mod brief;
 mod orders;
+pub mod peer;
 pub mod places;
 mod way;
 
@@ -61,6 +62,36 @@ pub struct Answer {
     pub content: Vec<Block>,
 }
 
+/// A turn that is over.
+struct Turn<'a> {
+    /// The event that ended it.
+    seq: u64,
+    events: &'a [&'a Event],
+    how: &'a TurnEnd,
+}
+
+impl<'a> Turn<'a> {
+    /// The last one of `events`, where nothing was said since.
+    fn last(glance: &Glance, events: &'a [&'a Event]) -> Option<Self> {
+        if !glance.unanswered().is_empty() {
+            return None;
+        }
+        let is_end = |event: &&Event| matches!(event.body, Body::Ended { .. });
+        let last = events.iter().rposition(is_end)?;
+        let (before, rest) = events.split_at(last);
+        let end = rest.first()?;
+        let Body::Ended { how, .. } = &end.body else {
+            return None;
+        };
+        let from = before.iter().rposition(is_end).map_or(0, |at| at + 1);
+        Some(Self {
+            seq: end.seq,
+            events: before.get(from..).unwrap_or_default(),
+            how,
+        })
+    }
+}
+
 /// The answer of a child whose events are `events`, those that a rewind took back left out.
 /// `None` while it is at work, and before it was.
 #[must_use]
@@ -71,35 +102,26 @@ pub fn answer(
     others: &[PathBuf],
 ) -> Option<Answer> {
     let glance = Glance::of(events.iter().copied());
-    if !glance.unanswered().is_empty() {
-        return None;
-    }
-    let is_end = |event: &&Event| matches!(event.body, Body::Ended { .. });
-    let last = events.iter().rposition(is_end)?;
-    let (before, rest) = events.split_at(last);
-    let end = rest.first()?;
-    let Body::Ended { how, .. } = &end.body else {
-        return None;
-    };
-    let from = before.iter().rposition(is_end).map_or(0, |at| at + 1);
-    let turn = before.get(from..).unwrap_or_default();
+    let Turn {
+        seq,
+        events: turn,
+        how,
+    } = Turn::last(&glance, events)?;
     let (id, cwd) = (&opened.id, &opened.cwd);
     let brief = Brief::of(events.iter().copied());
     let words = words(turn, how, brief.as_ref(), cwd);
+    let called = brief
+        .as_ref()
+        .map_or_else(|| name.to_owned(), |brief| called(name, brief));
     let shown = format!(
         "{} {}{}",
-        ended(
-            &brief
-                .as_ref()
-                .map_or_else(|| name.to_owned(), |brief| called(name, brief)),
-            how
-        ),
+        ended(&format!("The child {called}"), how),
         did(turn, brief.as_ref(), glance.list(), others, cwd),
         climbed(&tries(events))
     );
     let content = [Some(shown), words, undecided(&glance)];
     Some(Answer {
-        id: ItemId(format!("{id}#{}", end.seq)),
+        id: ItemId(format!("{id}#{seq}")),
         content: content.into_iter().flatten().map(Block::text).collect(),
     })
 }
@@ -123,17 +145,14 @@ pub fn called(name: &str, brief: &Brief) -> String {
     role.map_or_else(|| name.to_owned(), |role| format!("{name}, your {role},"))
 }
 
-fn ended(id: &str, how: &TurnEnd) -> String {
+fn ended(who: &str, how: &TurnEnd) -> String {
     match how {
-        TurnEnd::Done => format!("The child {id} has answered."),
-        TurnEnd::Stopped => format!("The child {id} was stopped before it was done."),
-        TurnEnd::Refused => format!("The model of the child {id} refused to go on."),
+        TurnEnd::Done => format!("{who} has answered."),
+        TurnEnd::Stopped => format!("{who} was stopped before it was done."),
+        TurnEnd::Refused => format!("{who} did not go on: its model refused."),
         TurnEnd::Failed(fault) => {
             let why = fault.to_string();
-            format!(
-                "The child {id} could not go on: {}.",
-                why.trim_end_matches('.')
-            )
+            format!("{who} could not go on: {}.", why.trim_end_matches('.'))
         }
     }
 }
@@ -492,7 +511,7 @@ mod tests {
         };
         let called = called("a", &of_a_role);
         assert_eq!(
-            ended(&called, &TurnEnd::Done),
+            ended(&format!("The child {called}"), &TurnEnd::Done),
             "The child a, your counter, has answered."
         );
         // The next turn is another answer, of what was done in it.

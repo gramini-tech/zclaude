@@ -35,28 +35,3 @@ fn any_is_the_machine_with_the_most_room_unless_the_project_is_only_here() {
     }
     assert_eq!(elsewhere(&all(Value::Null), false), None);
 }
-
-#[test]
-fn a_project_goes_where_it_is_already_else_to_the_same_place_from_its_remote() {
-    let project = |path: &str, home: Option<&str>, within: &str, url: Option<&str>| Project {
-        path: path.into(),
-        home: home.map(Into::into),
-        within: within.into(),
-        from: url.map(|url| Origin {
-            url: url.into(),
-            branch: Some("main".into()),
-        }),
-    };
-    let web = project(
-        "/Users/a/work/shop/web",
-        Some("~/work/shop/web"),
-        "web",
-        Some("git@example.com:a/shop.git"),
-    );
-    let same = project("/srv/shop", None, "", Some("https://example.com/a/shop"));
-    assert_eq!(place_of(&web, &[same]), ("/srv/shop/web".into(), None));
-    let (path, from) = place_of(&web, &[]);
-    assert_eq!((path.as_str(), from), ("~/work/shop/web", web.from.clone()));
-    let plain = project("/Users/a/notes", Some("~/notes"), "", None);
-    assert_eq!(place_of(&plain, &[web]), ("~/notes".into(), None));
-}

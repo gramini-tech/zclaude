@@ -14,6 +14,7 @@ pub(super) fn said(id: &ItemId, by: &Author, content: &[Block], stream: &mut Str
     let (role, name) = match by {
         Author::Owner { .. } => (Role::User, None),
         Author::Session { session } => (Role::User, Some(session.to_string())),
+        Author::Peer(peer) => (Role::User, Some(peer.name.clone())),
         Author::Harness => (Role::System, Some(OURS.to_owned())),
     };
     let message_id = id.to_string();

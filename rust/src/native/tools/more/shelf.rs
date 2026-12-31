@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use super::search::{Known, names};
 use super::slot::Slot;
 use super::way::Way;
-use super::{Cx, Done, locked};
+use super::{Cx, Done, fleet, locked};
 use crate::native::boot::Boot;
 use crate::native::boot::roles::Role;
 use crate::native::boot::skills::Skill;
@@ -154,9 +154,12 @@ impl Shelf {
     /// What fits `words`, best first; without any, everything by name.
     pub fn find(&self, words: &str) -> String {
         self.servers.get().iter().for_each(Slot::look_again);
-        let cards = self.cards();
+        let mut cards = self.cards();
         let mut unknown = self.stands();
         unknown.retain(|name, _| !cards.contains_key(name));
+        if self.way.is_some() && self.slot(fleet::FLEET).is_none() {
+            cards.insert(fleet::FLEET.to_owned(), fleet::card());
+        }
         let skills = self.skills.get();
         let known = Known {
             skills: skills.iter().filter(|s| s.offered).collect(),

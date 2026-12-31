@@ -7,6 +7,7 @@ use futures_util::stream::{self, Stream};
 use tonic::{Request, Response, Status, Streaming};
 
 use super::Links;
+use super::line::Line;
 use super::share::{parts, pieces};
 use crate::model::pool;
 use crate::router::server::Router;
@@ -18,6 +19,8 @@ use crate::wire::made::{
 pub struct Door {
     pub links: Arc<Links>,
     pub router: Arc<Router>,
+    /// Who calls: the machine at the other end.
+    pub line: Arc<Line>,
 }
 
 type Told<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -34,12 +37,18 @@ impl Fleet for Door {
         Ok(Response::new(Box::pin(self.links.tells(asks.into_inner()))))
     }
 
-    async fn send(&self, _: Request<Order>) -> Answer<Outcome> {
-        Err(Status::unimplemented(""))
+    async fn send(&self, order: Request<Order>) -> Answer<Outcome> {
+        let machine = self.line.peer();
+        let taken = Links::takes_letter(&self.router, &machine, order.into_inner());
+        Ok(Response::new(taken.await?))
     }
 
-    async fn start(&self, _: Request<NewTeam>) -> Answer<Started> {
-        Err(Status::unimplemented(""))
+    async fn start(&self, new: Request<NewTeam>) -> Answer<Started> {
+        let machine = self.line.peer();
+        let started = self
+            .links
+            .takes_team(&self.router, &machine, new.into_inner());
+        Ok(Response::new(started.await?))
     }
 
     async fn change(&self, changed: Request<Entries>) -> Answer<Head> {

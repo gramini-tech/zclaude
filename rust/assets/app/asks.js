@@ -20,6 +20,7 @@ const ADVISED = /\s*\(recommended\)\s*$/iu;
 export function authorText(by) {
   if (by?.is === "owner") return by.at ? `you, at the ${by.at}` : "you";
   if (by?.is === "session") return `team ${by.session}`;
+  if (by?.is === "peer") return by.name;
   return "the harness";
 }
 

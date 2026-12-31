@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::ask::Ask;
 use super::block::{Block, Unknown};
+use super::fleet::{Begun, Peer};
 use super::ids::{AskId, CallId, ItemId, PileId, RequestId, SessionId};
 use super::list::ListChange;
 
@@ -199,6 +200,9 @@ pub struct Opened {
     /// The `PATH` of the terminal that opened it on this machine: its commands find the same programs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Another main agent of the fleet started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub begun: Option<Begun>,
 }
 
 impl Opened {
@@ -219,6 +223,7 @@ impl Opened {
             tier: None,
             image: None,
             path: None,
+            begun: None,
         }
     }
 
@@ -228,6 +233,7 @@ impl Opened {
         Self {
             image: self.image.clone(),
             path: self.path.clone(),
+            begun: self.begun.clone(),
             ..Self::here(id, harness, self.cwd.clone())
         }
     }
@@ -249,6 +255,8 @@ pub enum Author {
     Session {
         session: SessionId,
     },
+    /// The main agent of another session of the fleet, which leads nobody here.
+    Peer(Peer),
     Harness,
 }
 
@@ -259,7 +267,7 @@ impl Author {
         match self {
             Self::Owner { .. } => true,
             Self::Session { session } => parent == Some(session),
-            Self::Harness => false,
+            Self::Peer(_) | Self::Harness => false,
         }
     }
 }
@@ -552,6 +560,7 @@ mod tests {
                 tier: None,
                 image: None,
                 path: None,
+                begun: None,
             }),
             Body::Window {
                 system: "a".into(),

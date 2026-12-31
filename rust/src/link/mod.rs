@@ -23,7 +23,9 @@
 //! | [`door`], [`served`] | what another machine may call here, over gRPC, and for a page |
 //! | [`pace`] | how often, how long |
 //! | [`facts`] | what this machine is and has room for |
-//! | [`start`] | a new team, on the machine that has room for it |
+//! | [`start`], [`placing`] | a new team, on the machine that has room for it, and its project there |
+//! | [`together`], [`who`], [`letters`] | what a main agent sees of the others, and what they write to each other |
+//! | [`team`], [`newcomer`], [`fit`], [`roster`] | one that a main agent starts, on the machine that has what it needs |
 //!
 //! A machine asks another on a line that either of them dialled. One that nobody can dial (behind
 //! NAT, or listening to itself alone) is given its orders on lines that it dialled itself.
@@ -38,6 +40,7 @@ pub mod facts;
 mod fetch;
 mod files;
 mod find;
+mod fit;
 mod gate;
 mod holds;
 mod in_step;
@@ -48,21 +51,28 @@ mod knocks;
 mod known;
 mod lead;
 mod leave;
+mod letters;
 pub mod line;
 mod murmur;
+mod newcomer;
 mod offsite;
 pub mod own;
 mod pace;
 mod pick;
+mod placing;
 mod renew;
 mod renewal;
+mod roster;
 pub mod served;
 pub mod settle;
 mod share;
 pub mod start;
 pub mod tailscale;
+mod team;
 pub mod tls;
+mod together;
 mod usage;
+mod who;
 
 #[cfg(test)]
 mod tests;
@@ -125,6 +135,8 @@ pub struct Links {
     gate: Semaphore,
     folder: Mutex<offsite::Folder>,
     turns: renew::Turns,
+    /// One session is started here at a time for the main agents, each after a look at what is left.
+    starting: tokio::sync::Mutex<()>,
     /// Tells the person beside the decks.
     notify: fn(&str),
 }
@@ -167,6 +179,7 @@ impl Links {
             gate: Semaphore::new(gate::MOST_AT_THE_GATE),
             folder: Mutex::default(),
             turns: renew::Turns::default(),
+            starting: tokio::sync::Mutex::default(),
             notify: |_| {},
         }
     }

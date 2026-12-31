@@ -8,7 +8,7 @@ use super::asks::Questions;
 use super::search::names;
 use super::shown::{said_in, schema, shown};
 use super::slot::Slot;
-use super::{Cx, Done, locked};
+use super::{Cx, Done, fleet, locked};
 use crate::native::mcp::{Card, McpError, Prompt};
 use crate::session::block::{Block, say_all};
 use crate::session::event::RunEnd;
@@ -17,9 +17,10 @@ use crate::session::event::RunEnd;
 pub async fn call(name: &str, input: &Value, cx: &Cx) -> Done {
     let found = name.split_once('.');
     let slot = found.and_then(|(server, tool)| Some((cx.more.slot(server)?, tool)));
-    match slot {
-        Some((slot, tool)) => called(&slot, tool, input, cx).await,
-        None => Done::failed(format!(
+    match (slot, fleet::called(name)) {
+        (Some((slot, tool)), _) => called(&slot, tool, input, cx).await,
+        (None, Some(what)) => fleet::call(what, input, cx).await,
+        (None, None) => Done::failed(format!(
             "There is no {name:?}: name it as server.tool. The servers are: {}.",
             names(cx.more.servers.get().iter().map(|s| &*s.server.name))
         )),

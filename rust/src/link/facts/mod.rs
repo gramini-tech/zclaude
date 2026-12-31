@@ -12,7 +12,7 @@ mod lasting;
 pub use crate::model::disk::Room as Memory;
 use crate::model::disk::{self, Room};
 use crate::model::kept::Kept;
-use gpu::Gpu;
+pub use gpu::Gpu;
 use lasting::Lasting;
 
 /// Read again at most this often, whoever asks.

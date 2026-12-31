@@ -6,3 +6,5 @@ mod google;
 mod holds;
 #[cfg(unix)]
 mod machines;
+#[cfg(unix)]
+mod together;

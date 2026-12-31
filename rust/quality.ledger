@@ -223,10 +223,8 @@ src/deck/run.rs plain: halstead.effort = 51211.2
 src/deck/run.rs screen: halstead.effort = 53391.3
 src/deck/view.rs VIOLATION logic + calls  in View::take
 src/deck/view.rs View: nom = 31.0
-src/deck/view.rs View: wmc = 90.0
-src/deck/view.rs View::lines: abc = 42.4
-src/deck/view.rs View::lines: cyclomatic = 17.0
-src/deck/view.rs View::lines: halstead.effort = 85703.3
+src/deck/view.rs View: wmc = 82.0
+src/deck/view.rs View::lines: halstead.effort = 74764.6
 src/deck/view.rs View::other: halstead.effort = 52358.9
 src/deck/view.rs ran: abc = 48.1
 src/deck/view.rs ran: cyclomatic = 20.0
@@ -510,13 +508,10 @@ src/launch/table_build.rs rebuild: halstead.effort = 93201.0
 src/link/keeper.rs Links: wmc = 44.0
 src/link/line.rs Line: nom = 25.0
 src/link/mod.rs VIOLATION logic + calls  in handed_on
-src/link/start.rs Links: nom = 21.0
-src/link/start.rs Links: wmc = 46.0
-src/link/start.rs Links::start: abc = 56.5
-src/link/start.rs Links::start: halstead.effort = 137811.6
-src/link/start.rs Links::start: nexits = 9.0
+src/link/start.rs Links::start: abc = 40.3
+src/link/start.rs Links::start: halstead.effort = 79222.2
+src/link/start.rs Links::start: nexits = 6.0
 src/link/start.rs SRP_STRUCTURAL SLM  in Links::open_here
-src/link/start.rs SRP_STRUCTURAL SLM  in Links::projects_here
 src/link/start.rs VIOLATION logic + calls  in Line::call
 src/link/tls.rs COUPLING_STRUCTURAL SIT
 src/link/tls.rs SRP_STRUCT Pinned: LCOM4=2
@@ -1119,11 +1114,10 @@ src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door
 src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
 src/router/sessions/mod.rs Following::next: halstead.effort = 65656.5
 src/router/sessions/mod.rs Sessions: nom = 36.0
-src/router/sessions/mod.rs Sessions: wmc = 74.0
-src/router/sessions/mod.rs Sessions::open: abc = 54.4
-src/router/sessions/mod.rs Sessions::open: cyclomatic = 16.0
-src/router/sessions/mod.rs Sessions::open: halstead.effort = 144225.2
-src/router/sessions/mod.rs Sessions::open: nexits = 10.0
+src/router/sessions/mod.rs Sessions: wmc = 69.0
+src/router/sessions/mod.rs Sessions::open: abc = 49.5
+src/router/sessions/mod.rs Sessions::open: halstead.effort = 111865.8
+src/router/sessions/mod.rs Sessions::open: nexits = 9.0
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::check_account
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::holder
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::open
@@ -1291,7 +1285,7 @@ src/session/log.rs ends: nexits = 7.0
 src/session/reading.rs Glance: nom = 23.0
 src/session/reading.rs Glance::take: abc = 49.2
 src/session/reading.rs Glance::take: cyclomatic = 20.0
-src/session/reading.rs Glance::take: halstead.effort = 105547.2
+src/session/reading.rs Glance::take: halstead.effort = 104501.5
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Live: layer import rule

@@ -72,7 +72,7 @@ fn are_like(was: &Map<String, Value>, is: &Map<String, Value>) -> bool {
 }
 
 /// This machine, and the room that it has.
-fn facts_of(home: &Home, router: &Router) -> Value {
+pub(super) fn facts_of(home: &Home, router: &Router) -> Value {
     let whole = facts::whole(home.root());
     let (at_work, waiting) = router
         .sessions

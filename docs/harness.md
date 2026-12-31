@@ -70,7 +70,7 @@ format number.
 
 | `event`    | Fields                                                                                                                      | Meaning                                                                                                                                                                                                                                                 |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `opened`   | `format` (1), `version`, `id`, `parent?`, `root`, `moved_from?`, `machine`, `cwd`, `harness`, `profile?`, `tier?`, `image?` | always line 1, and only there. `root` is the session a person talks to                                                                                                                                                                                  |
+| `opened`   | `format` (1), `version`, `id`, `parent?`, `root`, `moved_from?`, `machine`, `cwd`, `harness`, `profile?`, `tier?`, `image?`, `begun?` | always line 1, and only there. `root` is the session a person talks to. `begun` (`by`, `needs`): the main agent that started it, and what it asked for                                                                                                                                                                                  |
 | `window`   | `system`, `tools` (piles), `carried?` (pile), `upto`                                                                        | a frozen prefix: every request until the next one starts with it. `carried` holds the messages taken over, up to event `upto`                                                                                                                           |
 | `folded`   | `summary`                                                                                                                   | the conversation up to here was folded up, and the harness goes on with this in its place                                                                                                                                                               |
 | `folding`  | `off?`                                                                                                                      | the conversation is being folded up, until the next `window`; `off`: nothing came of it                                                                                                                                                                 |
@@ -103,7 +103,7 @@ A turn that no account had room for sets a wake by itself, whose `id` starts wit
 
 | Type             | JSON                                                                                                                                                     |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `by`             | `{"is":"owner","at":"terminal"}`, `{"is":"session","session":id}` or `{"is":"harness"}`                                                                  |
+| `by`             | `{"is":"owner","at":"terminal"}`, `{"is":"session","session":id}`, `{"is":"peer","machine":id,"session":id,"name":"den/1a2b3c4d","reply":true}` for the main agent of another session, or `{"is":"harness"}`                                                                  |
 | part of a reply  | `{"type":"text","text"}`, `{"type":"thinking","thinking","signature"}`, `{"type":"redacted_thinking","data"}`, `{"type":"tool_use","id","name","input"}` |
 | `stop`           | `calls`, `done`, `length`, `cut` (you stopped it), `paused`, `too_long`, `refused`, `empty`                                                              |
 | `how` of `ran`   | `"ok"`, `{"failed":{"exit":2}}` (`exit` may be `null`), `{"denied":"why"}`, `"stopped"`, `"timed_out"`, `"unknown"` (its worker ended while it ran)      |
@@ -422,7 +422,7 @@ A session's worker holds one stream to the daemon for as long as it lives, `cdec
 the daemon's own port, or its socket in a container. Its ticket opens that stream for its own session alone. On it the daemon sends orders
 and the worker says how far its log is, what came of each order, and what it wants of its children. When the stream breaks,
 the worker dials again, says how things stand and asks anew for what nobody answered; an order or a child that arrives twice has
-one effect. `places`, `mcp`, `code` and `GET stats?session=<its own id>` are the worker's calls beside it, and model calls go to the router
+one effect. `places`, `mcp`, `code`, `fleet` and `GET stats?session=<its own id>` are the worker's calls beside it, and model calls go to the router
 with the same ticket.
 
 ### Between machines
@@ -491,6 +491,30 @@ out of the queue. `room` counts by the same rule, and by the load: one team for 
 
 Heavy commands of Native (whole test suites, builds of everything, and what `heavy = ["make release"]` in the project's
 `.cdeck/project.toml` names) run one at a time on a machine. One that waits says so in its output.
+
+### Main agents of a fleet
+
+A main agent of Native finds `fleet` with `more`: `who`, `tell` and `start` (`rust/assets/fleet.json`). The worker sends each to its daemon
+(`POST sessions/{id}/fleet`, with its ticket) and gets words back. A child does not have it: only its lead speaks with others. No model is woken by news,
+and an agent that uses none of it pays for one sentence in the text of `more`.
+
+`who` shows each machine with what is free on it now, the person's rule for it, and its main agents with their item in hand and last sign of life. An
+agent is called by its machine and the first 8 letters of its session's id.
+
+**Words to another one.** What `tell` writes lies in a file of the sender's machine (`fleet/letters/`) until the session it is for has it in its log. It goes over the
+direct line, and again whenever that machine is back or 30 seconds have passed; its id makes a second one harmless. The reader is told by the harness
+who wrote and whether an answer is wanted, ahead of the words, which are never shown as a person's. A letter that can never arrive is told to its writer.
+
+**The answer comes by itself.** Where one was asked for (`reply`), the last words of the turn go back once nothing of it is open: no child at work, no wake
+to come. They say how the turn ended and what the log shows of it: files changed, commands run. A turn that failed is told, and the answer stays owed; so
+does one after which a command still runs. `answered.json` beside the log says how far the answers went.
+
+**A new one.** `start` takes an outcome, the evidence for it, a brief, and what the work cannot do without: free memory of a graphics card, memory, disk, cores, a
+system, programs, a machine by name. First what must hold, then in this order: the card's own memory before memory shared with the processor, a machine that
+nobody else uses, room for one more, no other work there with the same need, more left over, less load, this machine. What a session at work asked for counts as
+taken. Where none fits, the answer names what each lacks. The machine that is chosen looks once more before it begins, and the next one is asked if the
+room is gone. The new session has the harness, tier, effort and mode of its starter, works in the project's clone there or in an
+empty folder under `~/cdeck/`, and is nobody's child: its starter can write to it and not command it. Its last words come back as an answer.
 
 ### What is not done twice
 

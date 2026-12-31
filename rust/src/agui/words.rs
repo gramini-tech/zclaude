@@ -113,6 +113,7 @@ pub(super) fn answerer(by: &Author, assumed: bool) -> String {
         Author::Owner { at } if at.is_empty() => "answered".to_owned(),
         Author::Owner { at } => format!("answered in the {at}"),
         Author::Session { session } => format!("answered by session {session}"),
+        Author::Peer(peer) => format!("answered by {}", peer.name),
         Author::Harness => "answered by the harness".to_owned(),
     }
 }

@@ -16,7 +16,7 @@ use crate::session::reading::live;
 fn heading(by: &Author) -> &'static str {
     match by {
         Author::Owner { .. } => "You",
-        Author::Session { .. } => "Another session",
+        Author::Session { .. } | Author::Peer(_) => "Another session",
         Author::Harness => "cdeck",
     }
 }

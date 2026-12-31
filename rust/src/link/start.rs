@@ -2,30 +2,29 @@
 //! the project there or says where to clone it from, and opens the session; every surface sends the
 //! same one call.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bytes::Bytes;
 use http::Request;
 use http_body_util::{BodyExt as _, Full};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::line::Line;
 use super::{API, Links};
 use crate::model::api::{ApiError, ErrorKind, Reply};
 use crate::router::server::Router;
 use crate::router::sessions::http::off;
-use crate::router::sessions::projects::{self, Origin, Project};
+use crate::router::sessions::projects::Project;
 
 /// In place of a machine's name: the one with the most room.
 pub const ANY: &str = "any";
 
 /// Where a team is to work.
-struct Target {
-    id: String,
-    label: String,
+pub(super) struct Target {
+    pub id: String,
+    pub label: String,
     /// `None`: this machine.
-    line: Option<Arc<Line>>,
+    pub line: Option<Arc<Line>>,
 }
 
 /// The machine of the list with the most room, this one before others that have as much. One that
@@ -92,36 +91,6 @@ impl Line {
     }
 }
 
-/// The projects a machine named.
-fn projects_in(said: &Value) -> Vec<Project> {
-    let all = said.get("projects").cloned().unwrap_or_default();
-    serde_json::from_value(all).unwrap_or_default()
-}
-
-fn is_at(project: &Project, folder: &str) -> bool {
-    project.path == Path::new(folder) || project.home.as_deref() == Some(folder)
-}
-
-/// Where `project` is, or goes, on a machine that has the projects `theirs`.
-fn place_of(project: &Project, theirs: &[Project]) -> (String, Option<Origin>) {
-    let join = |root: String| match project.within.as_str() {
-        "" => root,
-        within => format!("{root}/{within}"),
-    };
-    let Some(from) = &project.from else {
-        let there = project.home.clone();
-        let whole = || project.path.to_string_lossy().into_owned();
-        return (there.unwrap_or_else(whole), None);
-    };
-    let same = theirs
-        .iter()
-        .find(|one| one.from.as_ref().is_some_and(|f| f.key() == from.key()));
-    match same {
-        Some(one) => (join(one.root()), None),
-        None => (join(project.root()), Some(from.clone())),
-    }
-}
-
 impl Links {
     /// `POST start`: what `POST sessions` takes, and `at`, a machine's name or [`ANY`]. The answer
     /// is the session's, with `at` where it works on another machine, and `note` for what is not
@@ -137,36 +106,11 @@ impl Links {
         if folder.is_empty() {
             return Err(ApiError::invalid("Name the folder to work in."));
         }
-        let here = {
-            let (env, folder) = (self.env.clone(), PathBuf::from(&folder));
-            off(move || Ok(projects::of(&projects::whole(&env, &folder), &env))).await?
-        };
+        let here = self.project_here(&folder).await?;
         let target = self.target(at, here.as_ref())?;
-        let mut note = None;
-        match (&here, &target.line) {
-            (Some(_), None) => {}
-            (Some(project), Some(line)) => {
-                let theirs = projects_in(&line.call("GET", "projects", &Value::Null).await?);
-                let path = project.path.clone();
-                let only = off(move || Ok(projects::only_here(&path))).await?;
-                note = only.map(|what| {
-                    format!("{} works without what is only here: {what}.", target.label)
-                });
-                goes_to(&mut open, place_of(project, &theirs));
-            }
-            (None, line) => {
-                let theirs = match line {
-                    Some(line) => projects_in(&line.call("GET", "projects", &Value::Null).await?),
-                    None => self.projects_here(router).await?,
-                };
-                // Unknown there too: a machine that knows it says where it comes from.
-                if !theirs.iter().any(|one| is_at(one, &folder))
-                    && let Some(project) = self.known_elsewhere(&target, &folder).await
-                {
-                    goes_to(&mut open, place_of(&project, &theirs));
-                }
-            }
-        }
+        let placed = self.place(router, &target, here.as_ref(), &folder).await?;
+        open.insert("cwd".to_owned(), json!(placed.cwd));
+        open.extend(placed.from.map(|from| ("from".to_owned(), json!(from))));
         let open = Value::Object(open);
         let opened = match &target.line {
             Some(line) => line.call("POST", "sessions", &open).await,
@@ -185,9 +129,14 @@ impl Links {
                 let at = json!({ "id": target.id, "label": target.label });
                 opened.insert("at".to_owned(), at);
             }
-            opened.extend(note.map(|note| ("note".to_owned(), json!(note))));
+            opened.extend(placed.note.map(|note| ("note".to_owned(), json!(note))));
         }
         Ok(opened)
+    }
+
+    /// The machine with the id `machine`.
+    pub(super) fn target_of(&self, machine: &str) -> Result<Target, ApiError> {
+        self.target(machine, None)
     }
 
     fn target(&self, at: &str, here: Option<&Project>) -> Result<Target, ApiError> {
@@ -217,30 +166,6 @@ impl Links {
         })
     }
 
-    async fn projects_here(&self, router: &Arc<Router>) -> Result<Vec<Project>, ApiError> {
-        let Some(sessions) = router.sessions.clone() else {
-            return Ok(Vec::new());
-        };
-        Ok(projects_in(&off(move || sessions.projects()).await?))
-    }
-
-    /// The project that another machine than `target` has in `folder`.
-    async fn known_elsewhere(&self, target: &Target, folder: &str) -> Option<Project> {
-        let lines: Vec<Arc<Line>> = {
-            let state = self.state();
-            let others = state.lines.iter().filter(|(id, _)| **id != target.id);
-            others.map(|(_, line)| Arc::clone(line)).collect()
-        };
-        for line in lines.iter().filter(|line| line.is_up()) {
-            let said = line.call("GET", "projects", &Value::Null).await;
-            let theirs = projects_in(&said.unwrap_or_default());
-            if let Some(found) = theirs.into_iter().find(|one| is_at(one, folder)) {
-                return Some(found);
-            }
-        }
-        None
-    }
-
     async fn open_here(&self, router: &Arc<Router>, open: Value) -> Reply {
         let Some(sessions) = router.sessions.clone() else {
             return Err(ApiError::internal("this daemon keeps no sessions"));
@@ -257,11 +182,6 @@ fn elsewhere(all: &Value, is_bound: bool) -> Option<String> {
     let most = all.get("most_room").filter(|_| !is_bound)?;
     let is_here = Some(most) == all.pointer("/machines/0/id");
     most.as_str().filter(|_| !is_here).map(ToOwned::to_owned)
-}
-
-fn goes_to(open: &mut Map<String, Value>, (path, from): (String, Option<Origin>)) {
-    open.insert("cwd".to_owned(), json!(path));
-    open.extend(from.map(|from| ("from".to_owned(), json!(from))));
 }
 
 #[cfg(test)]

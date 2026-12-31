@@ -48,7 +48,7 @@ impl Sessions {
         let opened = log::ends(&log::dir_of(&self.home, child)?, 0)?.0;
         match &opened.parent {
             Some(parent) => self.report_to(parent, child, &opened),
-            None => Ok(()),
+            None => self.answer_peers(child, &opened),
         }
     }
 

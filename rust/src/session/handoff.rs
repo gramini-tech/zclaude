@@ -227,7 +227,7 @@ fn step(body: &Body) -> String {
         Body::Said { by, content, .. } => {
             let who = match by {
                 Author::Owner { .. } => "The user",
-                Author::Session { .. } => "Another session",
+                Author::Session { .. } | Author::Peer(_) => "Another session",
                 Author::Harness => "The program",
             };
             format!("{who} said:\n{}", say_all(content))

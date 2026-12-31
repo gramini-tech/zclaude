@@ -245,6 +245,7 @@ impl List {
         match by {
             Some(Author::Owner { .. }) => "you".to_owned(),
             Some(Author::Harness) => "cdeck".to_owned(),
+            Some(Author::Peer(peer)) => peer.name.clone(),
             Some(Author::Session { session }) => self
                 .children
                 .get(session)

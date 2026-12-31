@@ -1,0 +1,109 @@
+{
+  "tools": [
+    {
+      "name": "who",
+      "about": "The user's machines (GPU, memory, disk, cores, programs, what is free now, the user's rule for each) and the main agents at work on them.",
+      "input": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "tell",
+      "about": "Write to main agents of other sessions, on any machine. One that is asleep gets it later. They are no children of yours: ask, do not order.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "machine/id, as `who` names them"
+          },
+          "text": {
+            "type": "string"
+          },
+          "reply": {
+            "type": "boolean",
+            "description": "You need an answer: it wakes you when it comes"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "start",
+      "about": "Start a session of its own for work that this machine is not fit for, such as training or testing a model on a GPU, or that belongs on another system. The machine is chosen by what is needed and free. It knows nothing of your conversation. Its last words come back to you by themselves.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "description": "What is to be true at the end"
+          },
+          "evidence": {
+            "type": "string",
+            "description": "What it has to run and show for that"
+          },
+          "brief": {
+            "type": "string",
+            "description": "All that it has to know: data, limits, what was tried"
+          },
+          "needs": {
+            "type": "object",
+            "description": "Only what the work cannot do without",
+            "properties": {
+              "gpu_gb": {
+                "type": "integer",
+                "description": "Free memory on one graphics processor"
+              },
+              "memory_gb": {
+                "type": "integer",
+                "description": "Free memory"
+              },
+              "disk_gb": {
+                "type": "integer",
+                "description": "Free disk"
+              },
+              "cores": {
+                "type": "integer",
+                "description": "Cores"
+              },
+              "os": {
+                "enum": [
+                  "linux",
+                  "macos",
+                  "windows"
+                ]
+              },
+              "has": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Programs, or part of a GPU's name, as `who` lists them"
+              },
+              "machine": {
+                "type": "string",
+                "description": "Only where the user names one, or it has to be that one"
+              }
+            }
+          },
+          "project": {
+            "type": "string",
+            "description": "Its folder here (\".\" for yours), to work on it there from its remote; without it, an empty folder"
+          }
+        },
+        "required": [
+          "outcome",
+          "evidence",
+          "brief"
+        ]
+      }
+    }
+  ]
+}

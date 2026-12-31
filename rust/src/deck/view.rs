@@ -83,6 +83,30 @@ fn note(look: Look, mark: &str, text: &str, face: Face) -> Vec<String> {
     wrap(look, &[Span::new(text, face)], &format!("{mark} "), &pad)
 }
 
+/// What nobody at a screen said: another session, or the harness.
+fn said_by_another(look: Look, by: &Author, text: &str) -> Vec<String> {
+    let from = look.mark("↳", ">");
+    match by {
+        Author::Session { session } => {
+            note(look, from, &format!("from session {session}: {text}"), DIM)
+        }
+        // The harness's words ahead of it name who wrote.
+        Author::Peer(_) => note(look, from, text, DIM),
+        _ => note(look, look.mark("·", "-"), text, DIM),
+    }
+}
+
+/// Who answered an ask.
+fn answered_by(by: &Author) -> String {
+    match by {
+        Author::Owner { at } if at.is_empty() => "answered".to_owned(),
+        Author::Owner { at } => format!("answered in the {at}"),
+        Author::Session { session } => format!("answered by session {session}"),
+        Author::Peer(peer) => format!("answered by {}", peer.name),
+        Author::Harness => "answered by the harness".to_owned(),
+    }
+}
+
 /// What a change says of its item, where that is worth a line.
 fn said_of_item(look: Look, list: &List, listed: &Listed) -> Vec<String> {
     let line = list.get(&listed.item);
@@ -386,11 +410,7 @@ impl View {
                         text,
                     }),
                     Author::Owner { .. } => out = said_line(look, &text),
-                    Author::Session { session } => {
-                        let text = format!("from session {session}: {text}");
-                        out = note(look, look.mark("↳", ">"), &text, DIM);
-                    }
-                    Author::Harness => out = note(look, look.mark("·", "-"), &text, DIM),
+                    _ => out = said_by_another(look, by, &text),
                 }
             }
             Body::Replied {
@@ -475,12 +495,10 @@ impl View {
         let Some(ask) = self.asked.get(id) else {
             return Vec::new();
         };
-        let who = match by {
-            _ if assumed => "assumed by the team".to_owned(),
-            Author::Owner { at } if at.is_empty() => "answered".to_owned(),
-            Author::Owner { at } => format!("answered in the {at}"),
-            Author::Session { session } => format!("answered by session {session}"),
-            Author::Harness => "answered by the harness".to_owned(),
+        let who = if assumed {
+            "assumed by the team".to_owned()
+        } else {
+            answered_by(by)
         };
         let text = format!(
             "{} {} {} ({who})",

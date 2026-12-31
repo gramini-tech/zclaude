@@ -2,6 +2,7 @@
 //! harness, the account and the container. Its parent leads it, and what it answers is said to
 //! its parent here, once, whichever of the two was at work at that moment.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use crate::session::ids::{AskId, SessionId};
 use crate::session::list::ListChange;
 use crate::session::log;
 use crate::session::order::What;
-use crate::session::reading::{Glance, live};
+use crate::session::reading::{Glance, TITLE, live};
 
 /// The first child on a model is let go ahead this long at most: once its reply begins, the others
 /// find what all of them start with in the provider's cache.
@@ -33,6 +34,13 @@ pub(super) struct First {
     at: Instant,
     /// Whether words of its reply have come.
     spoke: watch::Receiver<bool>,
+}
+
+/// What it is called by who starts it: no option, so it is not checked as one.
+pub(super) fn titled(title: String) -> Body {
+    Body::Set {
+        values: BTreeMap::from([(TITLE.to_owned(), title.into())]),
+    }
 }
 
 impl Sessions {

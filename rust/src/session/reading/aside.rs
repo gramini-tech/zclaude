@@ -2,7 +2,7 @@
 //! its harness's own go on beside its turn.
 
 use super::Glance;
-use crate::session::event::{Author, Body};
+use crate::session::event::{Author, Body, Event};
 use crate::session::ids::ItemId;
 
 /// The key of the fact that says how full the window is, in percent.
@@ -17,17 +17,25 @@ pub(super) struct Aside {
     helpers: u64,
     /// What the harness said by itself and no turn has ended yet.
     own: Vec<ItemId>,
+    /// The event in which another main agent asked for an answer last.
+    peer_asked_at: u64,
 }
 
 impl Aside {
-    pub(super) fn take(&mut self, body: &Body) {
-        match body {
+    pub(super) fn take(&mut self, event: &Event) {
+        match &event.body {
             Body::Window { .. } | Body::Folded { .. } => self.room = None,
             Body::Told { key, value, .. } if key == ROOM => self.room = value.as_u64(),
             Body::Told { key, value, .. } if key == HELPERS => {
                 self.helpers = value.as_u64().unwrap_or(0);
             }
             Body::Said { id, by, .. } if *by == Author::Harness => self.own.push(id.clone()),
+            Body::Said {
+                by: Author::Peer(peer),
+                ..
+            } if peer.reply => {
+                self.peer_asked_at = event.seq;
+            }
             _ => {}
         }
     }
@@ -53,6 +61,12 @@ impl Glance {
     #[must_use]
     pub const fn helpers(&self) -> u64 {
         self.aside.helpers
+    }
+
+    /// The event in which another main agent asked for an answer last; 0: none did.
+    #[must_use]
+    pub const fn peer_asked_at(&self) -> u64 {
+        self.aside.peer_asked_at
     }
 
     /// How many work for it now.

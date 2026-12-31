@@ -154,6 +154,8 @@ impl Machine {
             room: None,
             set: std::collections::BTreeMap::new(),
             born: parent.map(|parent| (parent.into(), brief, Added::new("look"))),
+            begun: None,
+            title: None,
         };
         self.sessions.open(open).unwrap();
     }

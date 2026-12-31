@@ -92,7 +92,7 @@ fn write_state(home: &Home, port: u16) {
 }
 
 pub(super) struct Joined {
-    machine: Machine,
+    pub(super) machine: Machine,
     pub(super) relay: Relay,
     pub(super) home: Home,
 }

@@ -235,6 +235,7 @@ impl List {
         match by {
             Some(Author::Owner { .. }) => true,
             Some(Author::Session { session }) => !self.children.contains_key(session),
+            Some(Author::Peer(_)) => false,
             Some(Author::Harness) | None => match owner {
                 Owner::Here => self.parent.is_none(),
                 Owner::Child(_) => false,
@@ -248,7 +249,7 @@ impl List {
             Some(Author::Owner { .. }) => return Who::Person,
             Some(Author::Harness) => return Who::Harness,
             Some(Author::Session { session }) => Some(session),
-            None => None,
+            Some(Author::Peer(_)) | None => None,
         };
         match &item.owner {
             Owner::Child(child) if session != Some(child) => Who::Lead,
