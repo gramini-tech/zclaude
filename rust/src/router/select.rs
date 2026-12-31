@@ -1329,7 +1329,7 @@ mod tests {
             now_ms: 10_000_000_000,
         };
         [false, true].map(|is_left| {
-            let plan = picker.plan_for_native(ask, is_left, prefer);
+            let plan = picker.plan_for_native(ask, is_left, prefer, &[]);
             plan.unwrap_or_else(|| {
                 let direct = picker.choose(ask, &[], prefer);
                 keys(&direct).first().cloned().unwrap_or_default()

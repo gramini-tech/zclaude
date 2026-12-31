@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::cancel::Cancel;
 use super::model::{Model, NoReply, Reply};
+use super::silent::{Asked, Silent};
 use super::window::{Message, Role, Window, fact};
 use crate::harness::plan::{PlanProgram, Reach, Wanted};
 use crate::harness::{Delta, DeltaOf, Live};
@@ -71,15 +72,18 @@ pub struct Asker {
     reach: Option<Reach>,
     /// The person wants no other model where a safeguard flags a request.
     stays: bool,
+    /// Plans whose program gave nothing, for everybody who asks in this session.
+    pub silent: Silent,
 }
 
 impl Asker {
     #[must_use]
-    pub const fn new(model: Model, reach: Option<Reach>) -> Self {
+    pub fn new(model: Model, reach: Option<Reach>) -> Self {
         Self {
             model,
             reach,
             stays: false,
+            silent: Silent::default(),
         }
     }
 
@@ -103,16 +107,14 @@ impl Asker {
         body: &Value,
         cancel: &Cancel,
     ) -> Result<Reply, NoReply> {
-        let (item, id, nobody) = (ItemId::fresh(), RequestId::fresh(), Live::default());
-        let model = self.model.clone().for_a(why);
-        let asked = model.ask(streamed(body), &item, &id, &nobody, cancel);
-        match asked.await {
-            Err(NoReply::Program(plan)) => {
-                let mut program = self.start(self.wanted(plan, why, body)).await?;
-                program.say(said_in(body));
-                program.reply(&item, &nobody, cancel).await
+        loop {
+            let (plan, said) = match asked_once(self, why, body, cancel).await? {
+                Asked::Answered(reply) => return Ok(reply),
+                Asked::ByProgram(plan, said) => (plan, said),
+            };
+            if !self.silent.gives_way(&plan, &said) {
+                return said;
             }
-            told => told,
         }
     }
 
@@ -165,6 +167,41 @@ impl Asker {
             .await
             .map_err(NoReply::Failed)
     }
+}
+
+/// A question that is no part of a conversation, asked of whom the router chooses.
+async fn asked_once(
+    asker: &Asker,
+    why: &'static str,
+    body: &Value,
+    cancel: &Cancel,
+) -> Result<Asked<Reply>, NoReply> {
+    let (item, id, nobody) = (ItemId::fresh(), RequestId::fresh(), Live::default());
+    let mut model = asker.model.clone().for_a(why);
+    model.without = asker.silent.named();
+    let reply = model.ask(streamed(body), &item, &id, &nobody, cancel);
+    match reply.await {
+        Err(NoReply::Program(plan)) => {
+            let said = by_program(asker, &plan, why, body, cancel).await;
+            Ok(Asked::ByProgram(plan, said))
+        }
+        told => told.map(Asked::Answered),
+    }
+}
+
+/// A question that is no part of a conversation, answered by the program of `plan`.
+async fn by_program(
+    asker: &Asker,
+    plan: &str,
+    why: &str,
+    body: &Value,
+    cancel: &Cancel,
+) -> Result<Reply, NoReply> {
+    let wanted = asker.wanted(plan.to_owned(), why, body);
+    let mut program = asker.start(wanted).await?;
+    program.say(said_in(body));
+    let (item, nobody) = (ItemId::fresh(), Live::default());
+    program.reply(&item, &nobody, cancel).await
 }
 
 /// The request as one whose reply comes in parts: one in one piece is read as one that broke off.
@@ -225,27 +262,41 @@ impl Drive {
                 }
             }
         }
-        let mut refused: Vec<(String, Fault)> = Vec::new();
+        self.ask_the_router(window, request, live, cancel).await
+    }
+
+    /// Ask whoever the router chooses, and another one where a plan's program gives nothing.
+    async fn ask_the_router(
+        &mut self,
+        window: &mut Window,
+        request: &Request<'_>,
+        live: &Live,
+        cancel: &Cancel,
+    ) -> Result<Reply, NoReply> {
+        let mut first: Option<Fault> = None;
         let mut model = self.asker.model.clone().of_size(request.size);
         if let Some(why) = request.why {
             model = model.for_a(why);
         }
         loop {
             let body = window.request_with(request.wish, request.limit, request.say);
+            model.without = self.asker.silent.named();
             let asked = model.ask(body, &request.item, &request.id, live, cancel);
-            let plan = match asked.await {
-                Err(NoReply::Program(plan)) => plan,
+            let told = match asked.await {
+                Err(NoReply::Program(plan)) if first.is_none() || !self.asker.silent.has(&plan) => {
+                    let told = self.begin(&plan, window, request, live, cancel).await;
+                    if !self.asker.silent.gives_way(&plan, &told) {
+                        return told;
+                    }
+                    told
+                }
+                // Why nobody else had room is of less use than why the first one gave nothing.
+                Err(why) => return Err(first.map_or(why, NoReply::Failed)),
                 told => return told,
             };
-            if let Some(at) = refused.iter().position(|(name, _)| *name == plan) {
-                return Err(NoReply::Failed(refused.swap_remove(at).1));
-            }
-            match self.begin(&plan, window, request, live, cancel).await {
-                Err(NoReply::Failed(fault)) => {
-                    again(live, request, &fault);
-                    refused.push((plan, fault));
-                }
-                told => return told,
+            if let Err(NoReply::Failed(fault)) = told {
+                again(live, request, &fault);
+                first.get_or_insert(fault);
             }
         }
     }

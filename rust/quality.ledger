@@ -642,8 +642,6 @@ src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::Li
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::PlanProgram: layer import rule
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::Reach: layer import rule
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::Wanted: layer import rule
-src/native/drive.rs Drive::ask: cognitive = 16.0
-src/native/drive.rs Drive::ask: halstead.effort = 75895.3
 src/native/drive.rs content: abc = 42.8
 src/native/drive.rs content: cognitive = 17.0
 src/native/drive.rs content: cyclomatic = 16.0
@@ -1100,8 +1098,8 @@ src/router/server.rs commit_whole: nargs = 6.0
 src/router/server.rs control: halstead.effort = 94439.2
 src/router/server.rs control: nexits = 6.0
 src/router/server.rs handle: nexits = 6.0
-src/router/server.rs relay: abc = 55.9
-src/router/server.rs relay: halstead.effort = 138933.4
+src/router/server.rs relay: abc = 55.0
+src/router/server.rs relay: halstead.effort = 137020.2
 src/router/server.rs state_of: abc = 42.1
 src/router/server.rs state_of: halstead.effort = 88245.1
 src/router/sessions/door.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Facts: layer import rule
@@ -1176,7 +1174,7 @@ src/router/tests/research.rs FRAGMENT stmts  in an_agent_that_is_not_there_falls
 src/router/tests/research.rs FRAGMENT stmts  in nothing_but_a_research_subagent_ever_reaches_google_or_a_harness = 3.0
 src/router/tests/research.rs rig_at: abc = 45.3
 src/router/tests/research.rs rig_at: halstead.effort = 51150.8
-src/router/tests/routing_golden.rs machine: halstead.effort = 103108.7
+src/router/tests/routing_golden.rs machine: halstead.effort = 93599.2
 src/router/tests/routing_research.rs lines: halstead.effort = 54939.0
 src/router/translated.rs into_anthropic: halstead.effort = 54107.7
 src/service/api.rs VIOLATION logic + calls  in api

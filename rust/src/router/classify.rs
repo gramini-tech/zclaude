@@ -35,6 +35,8 @@ pub struct Request {
     pub needs_tools: bool,
     /// `x-cdeck-profile`: the profile the session started on.
     pub session_profile: Option<String>,
+    /// `x-cdeck-without`: plans whose program gave the session that asks nothing a moment ago.
+    pub without: Vec<String>,
     /// `x-cdeck-request`: the id a session's log knows this request by.
     pub id: Option<String>,
     /// The session that asks: `x-cdeck-session`, the one a worker's ticket is for, or Claude
@@ -99,6 +101,14 @@ fn fallback_check(user_id: Option<&str>) -> bool {
         .is_some_and(|v| v == 1 || v == true)
 }
 
+fn left_out(headers: &HeaderMap) -> Vec<String> {
+    let said = headers.get("x-cdeck-without");
+    let said = said.and_then(|names| names.to_str().ok());
+    let names = said.unwrap_or_default().split(',').map(str::trim);
+    let names = names.filter(|name| !name.is_empty());
+    names.map(str::to_owned).collect()
+}
+
 impl Request {
     /// Read a request; `body` is `None` when it did not parse as JSON.
     #[must_use]
@@ -131,6 +141,7 @@ impl Request {
                 || betas.iter().any(|b| b.starts_with("dangerous-tool-use-")),
             needs_tools: shape.tools > 0,
             session_profile: ours("x-cdeck-profile"),
+            without: left_out(headers),
             id: ours("x-cdeck-request"),
             team: ours("x-cdeck-session").or_else(|| {
                 let key = crate::providers::session_key(headers, "");

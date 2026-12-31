@@ -866,7 +866,7 @@ async fn relay(
         own_login_only: !admitted || request.command_check,
         conversation: conversation.clone(),
         prefer,
-        why: request.why.as_deref(),
+        request: &request,
     };
     let attempts = Attempts {
         client: &router.client,

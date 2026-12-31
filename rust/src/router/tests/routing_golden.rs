@@ -7,7 +7,11 @@
 //!
 //! Re-record with `ZC_RECORD=1`.
 
+use crate::accounts::oauth::claude;
+use crate::accounts::oauth::login::Login;
+use crate::accounts::oauth::store::signed_in;
 use crate::accounts::store::{ApiKey, save_key};
+use crate::accounts::test_support::identity;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::roles::Settings;
@@ -42,6 +46,15 @@ fn glm_with_a_key(dir: &std::path::Path) -> serde_json::Value {
     serde_json::json!({ "name": "glm", "provider": "zai", "login": { "dir": home.to_str() } })
 }
 
+/// The login of the Claude account `name`.
+fn login(name: &str, tier: &str, now: f64) -> Login {
+    let kept = serde_json::json!({ "claudeAiOauth": {
+        "accessToken": format!("tok-{name}"), "refreshToken": format!("ref-{name}"),
+        "expiresAt": hours(now, 5.0), "refreshTokenExpiresAt": hours(now, 500.0),
+        "scopes": ["user:inference", "user:profile"], "rateLimitTier": tier } });
+    claude::from_claude_code(&kept.to_string(), Some(identity(name, "o"))).unwrap()
+}
+
 pub(super) fn machine(dir: &std::path::Path, roles: bool) -> Machine {
     let home = Home::at(dir);
     let now = crate::model::time::now_js();
@@ -49,11 +62,7 @@ pub(super) fn machine(dir: &std::path::Path, roles: bool) -> Machine {
     for (name, tier, assigned, locked) in ACCOUNTS {
         let config = dir.join(name);
         std::fs::create_dir_all(&config).unwrap();
-        let login = serde_json::json!({ "claudeAiOauth": {
-            "accessToken": format!("tok-{name}"), "refreshToken": format!("ref-{name}"),
-            "expiresAt": hours(now, 5.0), "refreshTokenExpiresAt": hours(now, 500.0),
-            "rateLimitTier": tier } });
-        std::fs::write(config.join(".credentials.json"), login.to_string()).unwrap();
+        signed_in(&home, name, &login(name, tier, now)).unwrap();
         let mut record = serde_json::json!({ "name": name, "provider": "anthropic",
             "login": { "dir": config.to_str() } });
         if roles && !assigned.is_empty() {
@@ -280,6 +289,16 @@ fn only_the_intended_rows_differ_from_the_class_keyed_base() {
 
 /// Which plan's program our own harness has to ask, by the session's account and the tier.
 fn plan_of(session: Option<&'static str>, tier: Tier, is_left: bool) -> Option<String> {
+    plan_without(&[], session, tier, is_left)
+}
+
+/// The same where the programs of some plans gave nothing.
+fn plan_without(
+    without: &[String],
+    session: Option<&'static str>,
+    tier: Tier,
+    is_left: bool,
+) -> Option<String> {
     let dir = tempfile::tempdir().unwrap();
     let machine = machine(dir.path(), false);
     let mut picker = Picker {
@@ -298,7 +317,7 @@ fn plan_of(session: Option<&'static str>, tier: Tier, is_left: bool) -> Option<S
         direct.iter().all(|t| !t.kind().contains("anthropic")),
         "a plan's login is never sent for our own harness: {direct:?}"
     );
-    picker.plan_for_native(&ask, is_left, None)
+    picker.plan_for_native(&ask, is_left, None, without)
 }
 
 #[test]
@@ -315,4 +334,11 @@ fn our_own_harness_asks_a_plans_program_for_its_session_or_when_nobody_else_is_l
     assert_eq!(plan_of(Some("a5"), Tier::T3, false), None);
     // Whoever else there is has refused.
     assert!(plan_of(None, Tier::T2, true).is_some());
+    // The session that asks got nothing from the program of its own plan, and then from no plan's.
+    let mut without = vec!["a1".to_owned()];
+    while let Some(plan) = plan_without(&without, Some("a1"), Tier::T3, true) {
+        assert!(!without.contains(&plan), "{plan} is named again");
+        without.push(plan);
+    }
+    assert!(without.len() > 2, "{without:?}");
 }

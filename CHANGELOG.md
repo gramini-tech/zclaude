@@ -25,6 +25,7 @@ The program, its folder, its variables, its services and its extension are calle
 - **`cdeck sync` is gone**; `cdeck fleet` does its work, and the console and VS Code have the fleet in its place, with who asks to join, what each machine is for, and
   Google Drive. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
 - `cdeck auto` starts on the account that the router ranks first. It had fallen back to the first one with a login, since it read a field that is no longer there.
+- Native goes on with another account where a Claude plan cannot be used, for example on a machine without Claude Code. The turn had ended there with an error.
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
 - `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
 - **A lead of Native can command its children, without asking their model**: run a shell command there, set tier, effort or mode, fold the

@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 use super::{Cx, Done, LIMIT};
 use crate::model::api::reason;
 use crate::native::drive::{Asker, SEARCH};
-use crate::native::model::NoReply;
+use crate::native::model::{NoReply, WITHOUT};
+use crate::native::silent::Asked;
 use crate::session::block::Block;
+use crate::session::event::Fault;
 
 /// The tier that turns a query into a search: the work is the provider's.
 const TIER: &str = "T4";
@@ -19,6 +21,28 @@ pub async fn search(query: &str, cx: &Cx) -> Result<Done, String> {
 }
 
 async fn asked(query: &str, cx: &Cx) -> Result<Value, String> {
+    let asker = cx.net.asker.as_ref().ok_or("nobody here can be asked")?;
+    loop {
+        let (plan, said) = match asked_once(query, asker, cx).await? {
+            Asked::Answered(reply) => return Ok(reply),
+            Asked::ByProgram(plan, said) => (plan, said),
+        };
+        if !asker.silent.gives_way(&plan, &said) {
+            return said.map_err(unmade);
+        }
+    }
+}
+
+/// Why a plan's program searched for nothing.
+fn unmade(why: NoReply) -> String {
+    match why {
+        NoReply::Failed(fault) => fault.what,
+        NoReply::Cancelled(_) => "it was stopped".to_owned(),
+        _ => "the account cannot be used now".to_owned(),
+    }
+}
+
+async fn asked_once(query: &str, asker: &Asker, cx: &Cx) -> Result<Asked<Value>, String> {
     let body = json!({
         "model": TIER,
         "max_tokens": 4000,
@@ -27,7 +51,6 @@ async fn asked(query: &str, cx: &Cx) -> Result<Value, String> {
             "Search the web for this and report what the results say, briefly, each fact with its address:\n{query}"
         ) }],
     });
-    let asker = cx.net.asker.as_ref().ok_or("nobody here can be asked")?;
     let models = asker.model().at();
     let response = models
         .client()
@@ -35,6 +58,7 @@ async fn asked(query: &str, cx: &Cx) -> Result<Value, String> {
         .header("anthropic-version", "2023-06-01")
         .header("x-cdeck-token", &models.ticket)
         .header("x-cdeck-why", SEARCH)
+        .header(WITHOUT, asker.silent.named().unwrap_or_default())
         .json(&body)
         .timeout(LIMIT * 2)
         .send()
@@ -42,12 +66,13 @@ async fn asked(query: &str, cx: &Cx) -> Result<Value, String> {
         .map_err(|error| reason(&error))?;
     let plan = response.headers().get("x-cdeck-program");
     if let Some(plan) = plan.and_then(|name| name.to_str().ok()) {
-        return by_its_program(asker, plan.to_owned(), &body, query, cx).await;
+        let said = by_its_program(asker, plan, &body, query, cx).await;
+        return Ok(Asked::ByProgram(plan.to_owned(), said));
     }
     let status = response.status();
     let reply: Value = response.json().await.map_err(|error| reason(&error))?;
     if status.is_success() {
-        return Ok(reply);
+        return Ok(Asked::Answered(reply));
     }
     let why = reply.pointer("/error/message").and_then(Value::as_str);
     Err(why.unwrap_or(status.as_str()).to_owned())
@@ -56,19 +81,16 @@ async fn asked(query: &str, cx: &Cx) -> Result<Value, String> {
 /// The search on a plan that only its maker's program may use.
 async fn by_its_program(
     asker: &Asker,
-    plan: String,
+    plan: &str,
     request: &Value,
     query: &str,
     cx: &Cx,
-) -> Result<Value, String> {
-    let search = asker.search(plan, request, query, &cx.cancel);
-    match tokio::time::timeout(LIMIT * 2, search).await {
-        Ok(Ok(reply)) => Ok(reply),
-        Ok(Err(NoReply::Failed(fault))) => Err(fault.what),
-        Ok(Err(NoReply::Cancelled(_))) => Err("it was stopped".to_owned()),
-        Ok(Err(_)) => Err("the account cannot be used now".to_owned()),
-        Err(_) => Err("nothing came for too long".to_owned()),
-    }
+) -> Result<Value, NoReply> {
+    let search = asker.search(plan.to_owned(), request, query, &cx.cancel);
+    let late = |_| NoReply::Failed(Fault::new("nothing came for too long"));
+    tokio::time::timeout(LIMIT * 2, search)
+        .await
+        .map_err(late)?
 }
 
 /// A search that was not made is no search that found nothing, and is not to be read as one.

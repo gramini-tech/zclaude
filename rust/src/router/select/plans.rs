@@ -10,16 +10,18 @@ impl Picker<'_> {
     /// those that hold the role which places it, the one the session was started on, or, where
     /// nobody else can take the request without being paid by the token for it, the best one. A
     /// session that nobody placed leaves its account for a plan whose quota would be wasted.
+    /// `without`: plans whose program does not answer where the request comes from.
     pub fn plan_for_native(
         &mut self,
         ask: &Ask<'_>,
         is_left: bool,
         prefer: Option<&str>,
+        without: &[String],
     ) -> Option<String> {
-        if let ControlFlow::Break(placed) = self.plan_for_role(ask, is_left, prefer) {
+        if let ControlFlow::Break(placed) = self.plan_for_role(ask, is_left, prefer, without) {
             return placed;
         }
-        let plans = self.ranked(ask, &[], None);
+        let plans = self.ranked(ask, without, None);
         let direct = self.for_native(ask, &[], prefer);
         let mut names = plans.iter().filter_map(Resolved::owner);
         let chosen = names
@@ -42,6 +44,7 @@ impl Picker<'_> {
         ask: &Ask<'_>,
         is_left: bool,
         prefer: Option<&str>,
+        without: &[String],
     ) -> ControlFlow<Option<String>> {
         let Some(role) = self.placed_by(ask) else {
             return ControlFlow::Continue(());
@@ -51,7 +54,7 @@ impl Picker<'_> {
             .into_iter()
             .filter(|target| self.is_for_role(target, role))
             .collect();
-        let Some(plan) = self.plan_of_role(role, ask) else {
+        let Some(plan) = self.plan_of_role(role, ask, without) else {
             let is_served = !holders.is_empty() && !is_left;
             return if is_served {
                 ControlFlow::Break(None)
@@ -73,10 +76,11 @@ impl Picker<'_> {
     }
 
     /// The best plan with room for the request that holds `role`.
-    fn plan_of_role(&mut self, role: Role, ask: &Ask<'_>) -> Option<String> {
+    fn plan_of_role(&mut self, role: Role, ask: &Ask<'_>, without: &[String]) -> Option<String> {
         let names = self.snapshot.ranked_anthropic(ask.tier);
         names.into_iter().find(|name| {
             self.snapshot.roles.holds(name, role)
+                && !without.contains(name)
                 && !self.penalties.penalised(name, self.now_ms, Some(ask.tier))
         })
     }

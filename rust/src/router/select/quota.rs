@@ -143,7 +143,7 @@ mod tests {
             account.map(ModelAccount::key)
         };
         let prefer = key(held);
-        if let Some(plan) = picker.plan_for_native(&ask, false, prefer.as_deref()) {
+        if let Some(plan) = picker.plan_for_native(&ask, false, prefer.as_deref(), &[]) {
             return plan;
         }
         let order = picker.choose(&ask, &[], prefer.as_deref());

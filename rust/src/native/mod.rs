@@ -52,6 +52,7 @@ mod recover;
 mod rewind;
 pub mod screen;
 pub mod shell_env;
+mod silent;
 pub mod team;
 pub mod tools;
 pub mod turn;

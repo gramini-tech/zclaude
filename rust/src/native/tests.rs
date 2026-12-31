@@ -45,8 +45,11 @@ mod task;
 /// What only a request that checks a final message holds.
 const CHECK: &str = r#""tool_choice":{"type":"tool","name":"record_claims"}"#;
 
-/// In the calls about where work of each kind goes, which this daemon does not know.
-const PLACES: &str = "/places";
+/// Whether a call asks where work of each kind goes or which machines there are, which this daemon
+/// does not know.
+fn is_unknown(target: &str) -> bool {
+    target.ends_with("/places") || target.ends_with("/fleet")
+}
 
 /// What the model says next.
 #[derive(Clone)]
@@ -174,7 +177,7 @@ fn replied(request: &Seen, script: &Script, checks: &Script) -> Answer {
         let none = Says::Call("record_claims", json!({ "claims": [] }));
         return stream(&next.unwrap_or(none));
     }
-    if request.target.contains(PLACES) {
+    if is_unknown(&request.target) {
         return Answer::status(404, "{}");
     }
     let next = script.lock().unwrap().pop_front();
@@ -624,7 +627,7 @@ async fn the_end_of_a_background_command_wakes_the_model_and_a_lost_one_is_said(
         words.contains("has ended: exit code 0") && words.contains("built"),
         "{words}"
     );
-    let asked = |rig: &Rig| rig.seen.lock().unwrap().len();
+    let asked = |rig: &Rig| rig.requests().len();
     assert_eq!(asked(&rig), 3);
     let content = vec![Block::text("run it")];
     rig.order(What::Say { content }).unwrap();

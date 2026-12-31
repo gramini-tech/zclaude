@@ -287,6 +287,23 @@ async fn stopping_a_reply_stops_the_program_and_a_failing_one_ends_the_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn where_a_plans_program_is_not_installed_the_work_goes_on_with_another_account() {
+    let another = || Says::Words("I am another");
+    let mut rig = rig(vec![Says::Program("max"), another(), another()], &[]);
+    let missing = "#!/bin/bash\ncd \"${0%/*}\"\necho \"$*\" >>args\necho 'not found on this machine' >&2\nexit 1\n";
+    std::fs::write(rig.dir.path().join("plan"), missing).unwrap();
+    for text in ["one", "two"] {
+        say(&mut rig, text).await;
+        assert_eq!(rig.end(), TurnEnd::Done);
+    }
+    assert_eq!(lines(&rig, "args").len(), 1, "it is not tried each time");
+    let seen = rig.seen.lock().unwrap();
+    let turns = seen.iter().filter(|one| !is_unknown(&one.target));
+    let without: Vec<_> = turns.map(|one| one.header("x-cdeck-without")).collect();
+    assert_eq!(without, [None, Some("max"), Some("max")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_question_of_the_harness_itself_goes_the_same_way() {
     let verdicts = json!({ "verdicts": [] });
     let rig = rig(

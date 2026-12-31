@@ -4,6 +4,7 @@ use super::{HOLD_PAST_MS, Routing};
 use crate::model::tiers::Tier;
 use crate::providers::{Burst, ProviderId};
 use crate::router::attempt::Selector;
+use crate::router::classify::Request as Classified;
 use crate::router::select::{Ask, Picker, Resolved};
 
 /// The selector for one request: the whole table when admitted, the session's
@@ -15,8 +16,7 @@ pub(super) struct Choosing<'a> {
     /// The conversation, and where its cache was (looked up once, before the first pick, as Node does).
     pub(super) conversation: String,
     pub(super) prefer: Option<String>,
-    /// What the request is for, where it is no turn of the session's own.
-    pub(super) why: Option<&'a str>,
+    pub(super) request: &'a Classified,
 }
 
 /// The owner's own servers after everyone else: how fast one answers is not known, and a plan
@@ -37,12 +37,12 @@ fn own_servers_last(targets: &mut [Resolved], ask: &Ask<'_>) {
 impl Choosing<'_> {
     /// Somebody waits for this answer and goes on without it.
     pub(super) fn waits(&self) -> bool {
-        self.why == Some(crate::native::opinion::claims::WHY)
+        self.request.why.as_deref() == Some(crate::native::opinion::claims::WHY)
     }
 
     /// Our own harness's command check: a Claude plan with room judges it before any helper does.
     fn is_judged(&self) -> bool {
-        self.why == Some(crate::native::gate::check::WHY)
+        self.request.why.as_deref() == Some(crate::native::gate::check::WHY)
     }
 
     /// Where somebody waits for the answer, a throttled account is not paced: another can give it.
@@ -116,7 +116,9 @@ impl Choosing<'_> {
             now_ms: crate::model::time::now_ms().unsigned_abs(),
         };
         ask.native
-            .then(|| picker.plan_for_native(ask, is_left, self.prefer.as_deref()))
+            .then(|| {
+                picker.plan_for_native(ask, is_left, self.prefer.as_deref(), &self.request.without)
+            })
             .flatten()
     }
 }

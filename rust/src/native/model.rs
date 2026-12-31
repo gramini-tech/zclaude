@@ -26,6 +26,9 @@ const SOON_MS: u64 = 120_000;
 /// Those that were held back together do not all come back in the same moment.
 const SPREAD_MS: u64 = 5000;
 
+/// The header that names plans whose program cannot be used now.
+pub const WITHOUT: &str = "x-cdeck-without";
+
 #[derive(Debug, Clone)]
 pub struct Model {
     client: reqwest::Client,
@@ -35,6 +38,8 @@ pub struct Model {
     why: Option<&'static str>,
     /// The tokens of what is asked, where the session has counted them.
     size: Option<u64>,
+    /// The plans whose program gave nothing here a moment ago, so that others are asked.
+    pub without: Option<String>,
 }
 
 /// A model's whole reply.
@@ -93,6 +98,7 @@ impl Model {
             silence: SILENCE,
             why: None,
             size: None,
+            without: None,
         }
     }
 
@@ -222,6 +228,7 @@ impl Model {
             ("x-cdeck-why", self.why),
             ("x-cdeck-agent", self.at.agent.as_deref()),
             ("x-cdeck-size", size.as_deref()),
+            (WITHOUT, self.without.as_deref()),
         ]
         .into_iter()
         .filter_map(|(name, said)| Some((name.parse().ok()?, said?.parse().ok()?)))
