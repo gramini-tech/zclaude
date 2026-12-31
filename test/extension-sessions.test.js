@@ -437,6 +437,7 @@ describe("the Sessions list", () => {
   it("asks which machine when several are reached, this one first and then the one with the most room, and opens the page there", async () => {
     const machine = (id, more) => ({ id, label: id, me: false, up: true, is: { teams: [], room: 2 }, ...more });
     const machines = [machine("slow"), machine("away", { up: false }), machine("mac", { me: true }), machine("lab")];
+    machines[3].is.gpus = [{ name: "A6000", memory: { free: 9 * 2 ** 30, total: 48 * 2 ** 30 } }];
     state.daemon = fakeDaemon({
       machines: { api: 1, most_room: "lab", machines },
       "POST start": { at: { id: "lab", label: "lab" }, note: "lab works without 1 commit" },
@@ -448,7 +449,7 @@ describe("the Sessions list", () => {
       choices.map((one) => [one.label, one.description, one.at]),
       [
         ["mac (this machine)", "room for 2 more teams", ""],
-        ["lab", "the most room: room for 2 more teams", "lab"],
+        ["lab", "the most room: room for 2 more teams, A6000 with 9 of 48 GB free", "lab"],
         ["slow", "room for 2 more teams", "slow"],
       ],
     );

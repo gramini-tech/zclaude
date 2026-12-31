@@ -64,7 +64,7 @@ export function accountCard(account, now = rightNow(), lock = null) {
   if (account.windows?.length > 0) for (const win of account.windows) card.append(windowRow(win, now));
   else card.append(el("p", { class: "empty", text: "No usage seen yet." }));
   const sessions = account.sessions === 1 ? "1 session open" : `${account.sessions ?? 0} sessions open`;
-  const perWeek = account.windowsPerWeek ? `, ${account.windowsPerWeek} windows a week` : "";
+  const perWeek = account.windowsPerWeek ? `, about ${Math.round(account.windowsPerWeek)} windows a week` : "";
   card.append(el("div", { class: "card-foot", text: `${sessions}${perWeek}` }));
   if (lock) card.append(lock.controls(account, now));
   return card;

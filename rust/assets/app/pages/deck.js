@@ -105,12 +105,19 @@ export function cardBody(team, overview, now) {
 
 const gigabytes = (bytes) => Math.round(bytes / 2 ** 30);
 
+const freeOf = ({ free, total }) => `${gigabytes(free)} of ${gigabytes(total)} GB free`;
+
+/** A graphics card, and what is free on it where it has a memory of its own. */
+const cardText = ({ name, memory }) => (memory ? `${name} with ${freeOf(memory)}` : name);
+
 /** What a machine has room for, in words; what is not known is left out. */
-export function roomText({ load, cores, memory, room } = {}) {
+export function roomText({ load, cores, memory, disk, gpus = [], room } = {}) {
   return [
     load === null || load === undefined ? "" : `load ${load < 10 ? load.toFixed(1) : Math.round(load)}`,
     cores ? `${cores} cores` : "",
-    memory ? `${gigabytes(memory.free)} of ${gigabytes(memory.total)} GB free` : "",
+    memory ? `memory ${freeOf(memory)}` : "",
+    disk ? `disk ${gigabytes(disk.free)} GB free` : "",
+    ...gpus.map(cardText),
     Number.isSafeInteger(room) ? `room for ${room || "no"} more ${room === 1 ? "team" : "teams"}` : "",
   ]
     .filter(Boolean)

@@ -49,7 +49,7 @@ const OVERVIEW = {
       plan: "Max 5x",
       signedOut: true,
       sessions: 2,
-      windowsPerWeek: 5,
+      windowsPerWeek: 5.0293,
       windows: [{ name: "fiveHour", pct: 93, critical: false, resetsAtMs: at(30) }],
     },
   ],
@@ -138,7 +138,7 @@ test("overview: pills, who goes next, sitting out and the next re-rank", () => {
   assert.match(text, /side T2, until 10:05 \(in 5m\) rate limited by Anthropic/u);
   assert.match(text, /work Max 5x signed out/u);
   assert.match(text, /5-hour 93% resets in 30m/u);
-  assert.match(text, /2 sessions open, 5 windows a week/u);
+  assert.match(text, /2 sessions open, about 5 windows a week/u);
   assert.match(text, /glm Z\.ai/u);
   assert.match(text, /daemon 0\.1\.0/u);
   assert.doesNotMatch(text, /switched off/u);

@@ -31,7 +31,7 @@ The program, its folder, its variables, its services and its extension are calle
 - **A lead of Native can command its children, without asking their model**: run a shell command there, set tier, effort or mode, fold the
   window with a summary of the lead's, rewind, end. The command passes the child's own checks, and what came of it is the answer.
 - **Main agents of your machines work together.** One of Native sees the others of the fleet and what each machine has free, writes to them, and starts a new
-  one where the work fits, such as training a model on the machine with a free graphics card. It knows your machines from its first request on. A message to a machine that is asleep arrives when it is back, and
+  one where the work fits, such as training a model on the machine with a free graphics card. The deck, the Fleet page and VS Code show each card and what is free on it. It knows your machines from its first request on. A message to a machine that is asleep arrives when it is back, and
   the answer comes to whoever asked by itself.
 - A session's worker and the daemon speak over one gRPC stream, where the worker had asked again and again. After a break
   both go on where they were. Sessions that run during the update end after their step and go on from their log.

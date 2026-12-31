@@ -248,8 +248,13 @@ test("deck: a machine says its room, that it is older, or that it was never reac
       .map((node) => node.textContent)
       .join("");
   const memory = { total: 64 * 2 ** 30, free: 12 * 2 ** 30 };
-  const one = { ...there("lab", []), is: { api: 1, version: "0.8.0", load: 37.2, cores: 18, memory } };
-  assert.equal(says(one), "● lab reached load 37, 18 cores, 12 of 64 GB free");
+  const gpus = [{ name: "A6000", memory: { total: 48 * 2 ** 30, free: 9 * 2 ** 30 } }, { name: "Built in", shares: true }];
+  const is = { api: 1, version: "0.8.0", load: 37.2, cores: 18, memory, disk: { total: 2 ** 40, free: 2 ** 39 }, gpus };
+  const one = { ...there("lab", []), is };
+  assert.equal(
+    says(one),
+    "● lab reached load 37, 18 cores, memory 12 of 64 GB free, disk 512 GB free, A6000 with 9 of 48 GB free, Built in",
+  );
   assert.match(says(one, 2), /needs an update \(it runs 0\.8\.0\)$/u);
   assert.equal(says({ ...one, is: { api: 1, load: null, memory: null } }), "● lab reached reading…");
   assert.equal(says({ label: "new", up: false, seen_ms: null, is: null }), "○ new not reached not reached yet");

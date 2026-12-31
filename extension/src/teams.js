@@ -207,12 +207,14 @@ function pickRows({ rows, folder = null, now = rightNow() }) {
 
 /**
  * What a machine has room for, in words; what is not known is left out.
- * @param {{load?: number | null, cores?: number | null, room?: number | null}} [is]
+ * @param {{load?: number | null, cores?: number | null, room?: number | null, gpus?: {name: string, memory?: {free: number, total: number}}[]}} [is]
  */
-function roomOf({ load, cores, room } = {}) {
+function roomOf({ load, cores, room, gpus = [] } = {}) {
+  const gb = (/** @type {number} */ bytes) => Math.round(bytes / 2 ** 30);
   return [
     Number.isSafeInteger(room) ? `room for ${room || "no"} more ${room === 1 ? "team" : "teams"}` : "",
     cores && Number.isFinite(load) ? `load ${load.toFixed(1)} on ${cores} cores` : "",
+    ...gpus.map(({ name, memory }) => (memory ? `${name} with ${gb(memory.free)} of ${gb(memory.total)} GB free` : name)),
   ]
     .filter(Boolean)
     .join(", ");
