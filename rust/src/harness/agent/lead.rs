@@ -22,10 +22,12 @@ use super::permit::{Held, Ruled};
 use super::prompt::prompt;
 use super::updates::Turn;
 use super::{Agent, SIGNED_OUT};
-use crate::harness::{Live, Start};
+use crate::harness::{Live, Start, desk};
+use crate::model::door::Door;
 use crate::model::env::Env;
 use crate::native::boot::Boot;
 use crate::native::cancel::Cancel;
+use crate::native::speaker::{self, Speaker};
 use crate::native::tools::shell::Keeper;
 use crate::native::tools::{Cx, Done};
 use crate::session::block::Block;
@@ -64,6 +66,8 @@ pub(super) struct Lead {
     /// The gate and what its hooks may need.
     pub(super) cx: Cx,
     pub(super) boot: Boot,
+    /// Where its calls to the fleet come in.
+    pub(super) door: Door,
     /// The login's root, where the session has one of its own.
     pub(super) root: Option<PathBuf>,
     pub(super) client: Option<Client>,
@@ -88,6 +92,24 @@ pub(super) struct Lead {
     pub(super) ending: bool,
 }
 
+/// A door for what its session says to the fleet, judged like everything else that it does.
+fn opened_to(cx: &Cx) -> Result<Door, Fault> {
+    let cx = Cx {
+        cancel: Cancel::default(),
+        ..cx.clone()
+    };
+    let door = desk::open(move |call| {
+        let cx = cx.clone();
+        async move {
+            let acts = speaker::acts(&call.fleet, &call.input, &cx.cwd);
+            let judged = cx.gate.foreign(acts, None, &cx).await;
+            judged.map_err(Done::why)?;
+            Speaker::from(&cx).called(call.fleet, call.input).await
+        }
+    });
+    door.map_err(|error| Fault::new(error.to_string()))
+}
+
 impl Lead {
     pub(super) fn new(start: Start, agent: Agent) -> Result<Self, Fault> {
         let journal = Arc::clone(&start.journal);
@@ -95,6 +117,7 @@ impl Lead {
             crate::native::prepare(&start, Keeper::Program(start.program.clone()))?;
         let root = Self::login(&start, &agent)?;
         let lead = Self {
+            door: opened_to(&cx)?,
             journal,
             agent,
             live: start.live,

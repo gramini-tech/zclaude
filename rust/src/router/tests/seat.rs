@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::deck_contract::{Machine, TOKEN, is, kinds};
 use crate::harness::Place;
+use crate::harness::desk::{Call, GONE};
 use crate::harness::seat::{Dialog, Hands, Input, Seat, Taken};
 use crate::harness::slug_of;
 use crate::model::door;
@@ -588,4 +589,37 @@ async fn a_tool_does_not_wait_for_what_the_seat_is_reading() {
     let ended = world.shown(UUID, |shown| shown["now"]["state"] != "working");
     ended.await;
     assert!(begun.elapsed() > Duration::from_secs(1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_an_agent_in_a_window_says_to_its_owner_stands_in_the_inbox_and_leave_is_not_its_to_give()
+ {
+    let mut world = World::new(Place::Terminal).await;
+    let calls = |world: &World, input: Value| {
+        let at = world.at.clone();
+        let call = Call {
+            fleet: "tell".to_owned(),
+            input,
+        };
+        crate::model::pool::begin(move || call.passed_on(Some(&at)))
+    };
+    let hello = json!({ "to": "owner", "text": "The build is through." });
+    let early = calls(&world, hello.clone()).await.unwrap();
+    assert_eq!(early, Err(GONE.to_owned()), "it has no session yet");
+    world.hook(UUID, "SessionStart", json!({})).await;
+    world
+        .shown(UUID, |shown| shown["place"] == "terminal")
+        .await;
+    let said = calls(&world, hello.clone()).await.unwrap();
+    assert!(
+        said.as_ref().is_ok_and(|said| said.contains("inbox")),
+        "{said:?}"
+    );
+    let events = world.machine.read(UUID, 0, is("rang")).await;
+    assert_eq!(events.last().unwrap()["text"], "The build is through.");
+    let allow = json!({ "to": "den/t1", "question": "q", "allow": "Run: ./build" });
+    let said = calls(&world, allow).await.unwrap();
+    assert!(said.unwrap_err().starts_with("Only the user"));
+    world.leave().await;
+    assert_eq!(calls(&world, hello).await.unwrap(), Err(GONE.to_owned()));
 }

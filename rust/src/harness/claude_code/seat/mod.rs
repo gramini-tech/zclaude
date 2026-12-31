@@ -17,6 +17,8 @@ use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::harness::Place;
+use crate::harness::claude_code::fleet;
+use crate::harness::desk::VAR;
 use crate::model::door::{self, Door};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -29,12 +31,10 @@ mod handed;
 mod sitting;
 
 use clerk::Desk;
-use handed::{Ear, Noted};
+use handed::{Ear, Noted, Speaks};
 
 pub use super::screen::input;
 
-/// Says to a hook where its session's seat is.
-const VAR: &str = "CDECK_SEAT";
 /// The hooks we need, with the seconds each may take and the tools it is for. A permission waits
 /// as long as a person does.
 const HOOKS: [(&str, u32, &str); 6] = [
@@ -120,10 +120,13 @@ pub struct Seat {
     door: Door,
     hooked: mpsc::UnboundedReceiver<Heard>,
     plugin: PathBuf,
+    /// This one.
+    program: PathBuf,
     home: Home,
     env: Env,
     profile: String,
     noted: Noted,
+    speaks: Speaks,
 }
 
 impl Seat {
@@ -133,7 +136,14 @@ impl Seat {
         write_plugin(&plugin, program)?;
         let (tell, hooked) = mpsc::unbounded_channel();
         let noted = Noted::default();
-        let ear = Arc::new(Ear::new(home.clone(), env.clone(), noted.clone(), tell));
+        let speaks = Speaks::default();
+        let ear = Ear::new(
+            home.clone(),
+            env.clone(),
+            (noted.clone(), speaks.clone()),
+            tell,
+        );
+        let ear = Arc::new(ear);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -147,20 +157,21 @@ impl Seat {
             door,
             hooked,
             plugin,
+            program: program.to_owned(),
             home: home.clone(),
             env: env.clone(),
             profile: profile.to_owned(),
             noted,
+            speaks,
         })
     }
 
     /// What Claude Code is started with, ahead of what the person asked for.
     #[must_use]
-    pub fn args(&self) -> [String; 2] {
-        [
-            "--plugin-dir".to_owned(),
-            self.plugin.to_string_lossy().into_owned(),
-        ]
+    pub fn args(&self) -> Vec<String> {
+        let plugin = self.plugin.to_string_lossy().into_owned();
+        let flags = fleet::flags(&self.home, &self.program);
+        [vec!["--plugin-dir".to_owned(), plugin], flags.to_vec()].concat()
     }
 
     #[must_use]
@@ -180,6 +191,7 @@ impl Seat {
             env,
             profile,
             noted,
+            speaks,
             ..
         } = self;
         let (orders, ordered) = mpsc::unbounded_channel();
@@ -190,6 +202,7 @@ impl Seat {
             hands,
             orders,
             noted,
+            speaks,
         };
         let thread = std::thread::spawn(move || {
             runtime.block_on(clerk::work(desk, hooked, ordered, left));

@@ -86,6 +86,9 @@ pub trait Host: Send + Sync {
     ) -> BoxFuture<'a, Result<BTreeMap<String, String>, String>>;
 }
 
+/// How the id of a question begins that a server asks the person.
+pub const ASKED: &str = "server.";
+
 /// Who answers when a server has a question of its own.
 pub trait Person: Send + Sync {
     /// The answer to an `elicitation/create` with these `params`.

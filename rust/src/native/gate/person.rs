@@ -58,6 +58,11 @@ impl Case<'_> {
             match heard.decision {
                 Some(Decision::Allow) => {}
                 Some(Decision::Deny) => return Err(denied(heard.reason)),
+                _ if one.act.is_unasked => {
+                    let why =
+                        format!("only the user can allow it, and they have the question ({why})");
+                    return Err(denied(why));
+                }
                 _ => open.push((one, why)),
             }
         }

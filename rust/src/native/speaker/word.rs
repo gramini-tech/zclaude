@@ -7,8 +7,10 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Cx, Done, resolve};
+use super::Speaker;
+use crate::native::fence::is_a_login;
 use crate::native::gate::act::Act;
+use crate::native::tools::resolve;
 use crate::session::block::{Block, Ref};
 use crate::session::event::Body;
 use crate::session::pile::keep_file;
@@ -43,10 +45,10 @@ struct Outcome {
 }
 
 impl Passage {
-    fn quote(&self, cx: &Cx) -> Result<Quote, String> {
+    fn quote(&self, own: &Speaker) -> Result<Quote, String> {
         let (from, to) = self.lines;
         let path = self.of.clone();
-        let text = std::fs::read_to_string(resolve(&cx.cwd, &path));
+        let text = std::fs::read_to_string(resolve(&own.cwd, &path));
         let text = text.map_err(|error| format!("{path} is not read ({error})."))?;
         let lines = text.lines().skip(from.saturating_sub(1) as usize);
         let lines: Vec<&str> = lines.take((to + 1).saturating_sub(from) as usize).collect();
@@ -82,14 +84,19 @@ fn name_of(path: &str) -> String {
 }
 
 /// The file as it is now, kept with the session.
-fn kept(path: &str, cx: &Cx) -> Result<Block, String> {
-    let at = resolve(&cx.cwd, path);
+pub(super) fn kept(path: &str, own: &Speaker) -> Result<Block, String> {
+    let at = resolve(&own.cwd, path);
     if at.is_dir() {
         return Err(format!(
             "{path} is a folder. Name its files, or pack them into one."
         ));
     }
-    let kept = keep_file(&cx.piles, &at);
+    if is_a_login(own.journal.home(), &at) {
+        return Err(format!(
+            "{path} is a login or a key, and stays where it is."
+        ));
+    }
+    let kept = keep_file(own.journal.piles(), &at);
     let (pile, len) = kept.map_err(|error| format!("{path} is not read ({error})."))?;
     let path = at.to_string_lossy().into_owned();
     Ok(Block::File {
@@ -100,11 +107,11 @@ fn kept(path: &str, cx: &Cx) -> Result<Block, String> {
 }
 
 /// A document by its first heading.
-fn draft(path: &str, cx: &Cx) -> Result<Draft, String> {
-    let Block::File { pile, .. } = kept(path, cx)? else {
+fn draft(path: &str, own: &Speaker) -> Result<Draft, String> {
+    let Block::File { pile, .. } = kept(path, own)? else {
         return Err(format!("{path} is no file."));
     };
-    let text = cx.piles.text(&pile);
+    let text = own.journal.piles().text(&pile);
     let text = text.map_err(|error| format!("{path} is no text ({error})."))?;
     let heading = text.lines().find_map(|line| line.strip_prefix("# "));
     Ok(Draft {
@@ -133,10 +140,10 @@ impl Given {
 
     /// Everything that is read for it, and that it is sent.
     #[must_use]
-    pub fn acts(&self) -> Vec<Act> {
+    pub fn acts(&self, cwd: &Path) -> Vec<Act> {
         let quoted = self.quotes.iter().map(|passage| &passage.of);
         let read = self.files.iter().chain(&self.plan).chain(quoted);
-        let reads: Vec<Act> = read.map(|path| Act::read(path)).collect();
+        let reads: Vec<Act> = read.map(|path| Act::read(path, cwd)).collect();
         let sent = if reads.is_empty() {
             Act::harmless("PushNotification", json!({ "message": self.text }))
         } else {
@@ -146,12 +153,12 @@ impl Given {
         reads.into_iter().chain([sent]).collect()
     }
 
-    fn word(self, cx: &Cx) -> Result<Word, String> {
-        let files = self.files.iter().map(|path| kept(path, cx));
+    fn word(self, own: &Speaker) -> Result<Word, String> {
+        let files = self.files.iter().map(|path| kept(path, own));
         let files = files.collect::<Result<Vec<Block>, String>>()?;
-        let quotes = self.quotes.iter().map(|passage| passage.quote(cx));
+        let quotes = self.quotes.iter().map(|passage| passage.quote(own));
         let quotes = quotes.collect::<Result<Vec<Quote>, String>>()?;
-        let plan = self.plan.as_deref().map(|path| draft(path, cx));
+        let plan = self.plan.as_deref().map(|path| draft(path, own));
         let mut text = self.text.trim().to_owned();
         if text.is_empty() && !files.is_empty() {
             let names: Vec<String> = self.files.iter().map(|path| name_of(path)).collect();
@@ -176,31 +183,26 @@ impl Given {
             .ok_or_else(|| "there is nothing in it.".to_owned())
     }
 
-    /// Say it.
-    #[must_use]
-    pub fn told(self, cx: &Cx) -> Done {
-        let word = match self.word(cx) {
-            Ok(word) => word,
-            Err(why) => return Done::failed(format!("Nothing was sent: {why}")),
-        };
+    /// Say it; what the agent is told of that.
+    pub fn told(self, own: &Speaker) -> Result<String, String> {
+        let word = self.word(own);
+        let word = word.map_err(|why| format!("Nothing was sent: {why}"))?;
         let has_files = !word.files.is_empty() || word.plan.is_some();
-        match cx.journal.append(Body::Rang(word)) {
-            Ok(_) if has_files => Done::ok(vec![Block::text(
-                "Given, as it is now: they can open it on every device. Give it again after a change.",
-            )]),
-            Ok(_) => Done::ok(vec![Block::text(
-                "It stands in their inbox, on every device.",
-            )]),
-            Err(error) => Done::failed(error.to_string()),
-        }
+        let said = own.journal.append(Body::Rang(word));
+        said.map_err(|error| error.to_string())?;
+        let told = if has_files {
+            "Given, as it is now: they can open it on every device. Give it again after a change."
+        } else {
+            "It stands in their inbox, on every device."
+        };
+        Ok(told.to_owned())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::testkit;
     use super::*;
-    use crate::session::event::RunEnd;
+    use crate::native::tools::{Cx, testkit};
 
     fn rang(cx: &Cx) -> Vec<Word> {
         let events = cx.journal.events().unwrap();
@@ -211,8 +213,8 @@ mod tests {
         rang.collect()
     }
 
-    fn tell(input: &Value, cx: &Cx) -> RunEnd {
-        Given::of(input).told(cx).how
+    fn tell(input: &Value, cx: &Cx) -> bool {
+        Given::of(input).told(&cx.into()).is_ok()
     }
 
     #[test]
@@ -221,11 +223,11 @@ mod tests {
         let report = cx.cwd.join("report.html");
         std::fs::write(&report, "<h1>one</h1>").unwrap();
         let give = json!({ "files": ["report.html"], "text": " The comparison. " });
-        assert_eq!(tell(&give, &cx), RunEnd::Ok);
+        assert!(tell(&give, &cx));
         std::fs::write(&report, "<h1>two</h1>").unwrap();
-        assert_eq!(tell(&json!({ "files": ["report.html"] }), &cx), RunEnd::Ok);
+        assert!(tell(&json!({ "files": ["report.html"] }), &cx));
         for wrong in [json!([]), json!(["."]), json!(["report.html", "gone.html"])] {
-            assert_ne!(tell(&json!({ "files": wrong }), &cx), RunEnd::Ok);
+            assert!(!tell(&json!({ "files": wrong }), &cx));
         }
         let was = |word: &Word| match word.files.as_slice() {
             [
@@ -250,8 +252,8 @@ mod tests {
             ]
         );
         // The gate reads it like any other file: a rule that hides one holds here too.
-        let acts = Given::of(&give).acts();
-        assert_eq!(acts[0], Act::read("report.html"));
+        let acts = Given::of(&give).acts(&cx.cwd);
+        assert_eq!(acts[0], Act::read("report.html", &cx.cwd));
         assert_eq!((acts.len(), acts[1].tool.as_str()), (2, "SendUserFile"));
     }
 
@@ -268,9 +270,9 @@ mod tests {
                 { "comment": "ef56ab78", "how": "it has one caller" },
             ],
         });
-        assert_eq!(tell(&given, &cx), RunEnd::Ok);
+        assert!(tell(&given, &cx));
         let gone = json!({ "text": "x", "quotes": [{ "of": "start.md", "lines": [9, 9] }] });
-        assert_ne!(tell(&gone, &cx), RunEnd::Ok);
+        assert!(!tell(&gone, &cx));
         let [word] = rang(&cx).try_into().unwrap();
         let plan = word.plan.unwrap();
         assert_eq!(
@@ -292,6 +294,6 @@ mod tests {
                 ("ef56ab78".to_owned(), left)
             ]
         );
-        assert_eq!(Given::of(&given).acts().len(), 3);
+        assert_eq!(Given::of(&given).acts(&cx.cwd).len(), 3);
     }
 }

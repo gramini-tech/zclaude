@@ -21,7 +21,7 @@ use super::team::Team;
 use super::undo::Undo;
 use crate::model::pool::blocking;
 use crate::session::ask::Ask;
-use crate::session::block::Block;
+use crate::session::block::{Block, say_all};
 use crate::session::event::{RunEnd, Touched};
 use crate::session::ids::PileId;
 use crate::session::journal::Journal;
@@ -40,7 +40,6 @@ pub mod notebook;
 pub mod shell;
 pub mod task;
 pub mod web;
-pub mod word;
 
 pub trait Tool: Sync {
     fn name(&self) -> &'static str;
@@ -232,6 +231,16 @@ impl Done {
         Self {
             how: RunEnd::Failed { exit: None },
             ..Self::ok(vec![Block::text(why)])
+        }
+    }
+
+    /// Why it was not done, in plain words.
+    #[must_use]
+    pub fn why(self) -> String {
+        match self.how {
+            RunEnd::Denied(why) => why,
+            RunEnd::Stopped => "the session was stopped".to_owned(),
+            _ => say_all(&self.shown),
         }
     }
 

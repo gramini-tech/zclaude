@@ -16,7 +16,7 @@ impl Joined {
     }
 
     /// What the worker of `session` hears when its model calls the tool.
-    async fn fleet_tool(&self, session: &str, asked: Value) -> (u16, Value) {
+    pub(super) async fn fleet_tool(&self, session: &str, asked: Value) -> (u16, Value) {
         let path = format!("sessions/{session}/fleet");
         let ticket = self.ticket(session);
         self.machine.call("POST", &path, &ticket, &asked).await
@@ -42,7 +42,7 @@ impl Joined {
             .collect()
     }
 
-    async fn hears_within(&self, session: &str, count: usize) -> Vec<(Value, String)> {
+    pub(super) async fn hears_within(&self, session: &str, count: usize) -> Vec<(Value, String)> {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
             let heard = self.heard(session);

@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::future::{BoxFuture, ready};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpStream;
@@ -15,15 +14,13 @@ use super::{Dialog, Input, WRITING};
 use crate::harness::claude_code::asks::{self, Pending};
 use crate::harness::claude_code::transcript::{self, Calls, Line, Lines, Record};
 use crate::harness::claude_code::{BEHIND, SOON, content_of, text, uuid_of};
-use crate::harness::{self, Running};
-use crate::model::router_state::RouterState;
+use crate::harness::{self};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Fault, Part, Stop, TurnEnd, calls};
 use crate::session::ids::{AskId, CallId, ItemId, SessionId};
 use crate::session::journal::Journal;
 use crate::session::log::{self, LogError};
-use crate::session::order::{self, Refused, What};
-use crate::session::worker::{self, Attended, Dial};
+use crate::session::worker::Attended;
 
 /// How often it is looked whether the daemon is there, and is the same.
 const DAEMON: Duration = Duration::from_secs(5);
@@ -49,6 +46,7 @@ const UNTOLD: Duration = Duration::from_secs(3);
 const BY_ITSELF: &str = "It went on by itself.";
 
 mod down;
+mod met;
 
 /// An order that the log has.
 pub enum Order {
@@ -174,34 +172,6 @@ impl Sitting {
             Some((Stop::Calls, _)) | None => TurnEnd::Stopped,
             Some(_) => TurnEnd::Done,
         }
-    }
-
-    /// Be reachable through the daemon that runs now.
-    fn meet_daemon(&mut self) {
-        self.ask_daemon = Instant::now() + DAEMON;
-        let Some(state) = RouterState::read(&self.desk.home) else {
-            return;
-        };
-        if self
-            .attended
-            .as_ref()
-            .is_some_and(|(port, _)| *port == state.port)
-        {
-            return;
-        }
-        let dial = Dial {
-            daemon: format!("http://127.0.0.1:{}", state.port),
-            ticket: worker::ticket(&state.token, self.id()),
-            socket: None,
-            place: self.desk.hands.place(),
-            idle_ms: None,
-        };
-        let running = Box::new(Reached {
-            desk: self.desk.clone(),
-            journal: Arc::clone(&self.journal),
-        });
-        let attended = Attended::at(&dial, &self.journal, running);
-        self.attended = Some((state.port, attended));
     }
 
     /// What changed since the last look.
@@ -694,65 +664,5 @@ fn typed(words: &str) -> String {
         format!(" {words}")
     } else {
         words.to_owned()
-    }
-}
-
-/// The session as the deck reaches it.
-struct Reached {
-    desk: Desk,
-    journal: Arc<Journal>,
-}
-
-impl Running for Reached {
-    fn can_take(&self, order: &order::Order) -> Result<(), Refused> {
-        let cannot = |why: &str| Err(Refused::Cannot(why.to_owned()));
-        match &order.what {
-            What::Say { content } if self.desk.hands.place() == harness::Place::Terminal => {
-                if content.iter().any(|b| matches!(b, Block::Image { .. })) {
-                    return cannot("A picture or a PDF can only be given in its own window.");
-                }
-                self.desk.hands.has_room()
-            }
-            What::Say { .. } | What::Compact { .. } => self.desk.hands.has_room(),
-            // The log refuses what nobody knows.
-            What::Answer { .. } | What::Note { .. } | What::Stop | What::Other(_) => Ok(()),
-            What::End => cannot("It ends where it runs."),
-            What::Set { .. } | What::Rewind { .. } | What::List { .. } | What::Run { .. } => {
-                cannot("Claude Code does that in its own window.")
-            }
-        }
-    }
-
-    fn order<'a>(&'a mut self, order: &'a order::Order) -> BoxFuture<'a, Result<(), Refused>> {
-        Box::pin(ready(self.pass_on(order)))
-    }
-
-    fn is_busy(&self) -> bool {
-        true
-    }
-}
-
-impl Reached {
-    fn pass_on(&self, order: &order::Order) -> Result<(), Refused> {
-        let order = match &order.what {
-            What::Say { content } => Order::Say {
-                id: ItemId(order.id.0.clone()),
-                content: content.clone(),
-                seq: self.journal.now().seq,
-            },
-            What::Answer { ask, value } => Order::Answer {
-                ask: ask.clone(),
-                value: value.clone(),
-            },
-            What::Compact { keep } => Order::Compact(keep.clone()),
-            What::Note { text } => {
-                self.desk.noted.add(text.clone());
-                return Ok(());
-            }
-            _ => Order::Stop,
-        };
-        let id = self.journal.opened().id.clone();
-        let sent = self.desk.orders.send((id, order));
-        sent.map_err(|_| Refused::Cannot("It is not open there any more.".to_owned()))
     }
 }

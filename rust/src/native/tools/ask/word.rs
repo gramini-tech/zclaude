@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::native::tools::word::Given;
+use crate::native::speaker::word::Given;
 use crate::native::tools::{Cx, Done};
 use crate::session::ask::Want;
 use crate::session::block::Block;
@@ -22,6 +22,11 @@ pub(super) fn word(input: &Value) -> Given {
 
 fn text<'a>(input: &'a Value, key: &str) -> &'a str {
     input.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// What came of saying it.
+pub(super) fn said(told: Result<String, String>) -> Done {
+    told.map_or_else(Done::failed, |told| Done::ok(vec![Block::text(told)]))
 }
 
 /// An open question that nobody has to answer any more.

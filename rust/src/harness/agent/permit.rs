@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::harness::desk;
 use crate::model::pool::blocking;
 use crate::model::proc::sh_quote;
 use crate::native::files;
@@ -253,6 +254,15 @@ fn write_act(at: &Path, content: &str) -> Act {
     )
 }
 
+/// A call of a kind that is not known here. One to the fleet is judged where it comes in.
+fn unknown(name: &str, input: Value) -> Act {
+    if desk::is_ours(name) {
+        Act::harmless(name, input)
+    } else {
+        Act::other(name, input)
+    }
+}
+
 /// What a call does, in the words the gate's rules and hooks are written in. A call that names
 /// files acts on each. One that names none, or whose kind is not known here, is asked about as
 /// a whole: what it does is known only to who made it.
@@ -321,7 +331,7 @@ pub(super) fn acts_of(call: &Value, cwd: &Path) -> Vec<Act> {
         }
         // Thinking changes nothing outside the agent.
         Some("think") => return vec![Act::harmless(name, input.clone())],
-        _ => return vec![Act::other(name, input.clone())],
+        _ => return vec![unknown(name, input)],
     };
     if acts.is_empty() {
         acts.push(Act::other(name, input));

@@ -39,7 +39,9 @@ impl Fleet for Door {
 
     async fn send(&self, order: Request<Order>) -> Answer<Outcome> {
         let machine = self.line.peer();
-        let taken = Links::takes_letter(&self.router, &machine, order.into_inner());
+        let taken = self
+            .links
+            .takes_letter(&self.router, &machine, order.into_inner());
         Ok(Response::new(taken.await?))
     }
 

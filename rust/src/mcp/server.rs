@@ -1,4 +1,4 @@
-//! The MCP server's protocol loop (JSON-RPC 2.0, one message per line over stdio): the
+//! A server's protocol loop (JSON-RPC 2.0, one message per line over stdio): the
 //! `initialize` handshake with version negotiation, `ping`, `tools/list`, `tools/call`, and the
 //! notifications `notifications/cancelled` (in) and `notifications/progress` (out).
 //!
@@ -11,60 +11,44 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-use super::task::{Backend, Call, ToolResult, run};
+use super::ToolResult;
 use crate::native::cancel::Cancel;
 
 /// The protocol revisions spoken, newest first. A client asking for one of these gets it; any
 /// other request is answered with the newest.
 pub const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// The tool's name; with the server's name it is `mcp__cdeck__antigravity_task` in Claude Code.
-pub const TOOL: &str = "antigravity_task";
-/// The name the server is registered under.
-pub const SERVER_NAME: &str = crate::native::mcp::own::CDECK;
+/// A message about how far a call is.
+pub type Progress = Box<dyn FnMut(String)>;
+
+/// What a server has to offer.
+pub trait Offers: 'static {
+    const NAME: &'static str;
+    /// How to use it, in a line for the model.
+    const ABOUT: &'static str;
+
+    fn tools(&self) -> Vec<Value>;
+
+    /// Begin the call of a tool; an error where it is none, or its input makes no sense. It comes
+    /// to nothing when it was cancelled.
+    fn call(
+        self: Rc<Self>,
+        name: &str,
+        input: &Value,
+        cancel: Cancel,
+        progress: Progress,
+    ) -> Result<LocalBoxFuture<'static, Option<ToolResult>>, String>;
+}
 
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
 /// How long a closing server waits for cancelled tasks to wind down.
 const CLOSE_GRACE: Duration = Duration::from_secs(8);
-
-#[must_use]
-pub fn tool_definition() -> Value {
-    json!({
-        "name": TOOL,
-        "title": "Antigravity task",
-        "description": "Hand one whole, self-contained research or planning task to Google \
-            Antigravity (the `agy` agent, on the owner's own login). It reads files and searches \
-            the web in its own loop under a read-only policy (it never writes or runs commands) \
-            and returns its final answer, which can take many minutes. Phrase the prompt so it \
-            stands alone: Antigravity sees none of this conversation.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "prompt": {
-                    "type": "string",
-                    "description": "The complete, self-contained question or task."
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": ["research", "plan"],
-                    "default": "research",
-                    "description": "research: investigate and answer. plan: answer with a step-by-step plan."
-                },
-                "cwd": {
-                    "type": "string",
-                    "description": "Directory the task works in (default: the server's working directory)."
-                }
-            },
-            "required": ["prompt"]
-        },
-        "annotations": { "readOnlyHint": true, "openWorldHint": true }
-    })
-}
 
 fn reply(id: &Value, result: &Value) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
@@ -74,7 +58,7 @@ fn failure(id: &Value, code: i64, message: &str) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string()
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize<S: Offers>(params: &Value) -> Value {
     let asked = params.get("protocolVersion").and_then(Value::as_str);
     let version = VERSIONS
         .iter()
@@ -83,19 +67,18 @@ fn initialize(params: &Value) -> Value {
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": SERVER_NAME, "title": "cdeck", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "One tool, antigravity_task: delegate a whole research or planning task to \
-            Antigravity. It takes minutes; progress is reported while it runs."
+        "serverInfo": { "name": S::NAME, "title": "cdeck", "version": env!("CARGO_PKG_VERSION") },
+        "instructions": S::ABOUT,
     })
 }
 
 type InFlight = Rc<RefCell<HashMap<String, Cancel>>>;
 
 /// Serve until the input ends. Must run inside a `tokio::task::LocalSet`.
-pub async fn serve(
+pub async fn serve<S: Offers>(
     mut input: UnboundedReceiver<Option<String>>,
     output: UnboundedSender<String>,
-    backend: Rc<Backend>,
+    server: Rc<S>,
 ) {
     let in_flight: InFlight = Rc::default();
     while let Some(Some(line)) = input.recv().await {
@@ -121,15 +104,15 @@ pub async fn serve(
         };
         match method {
             "initialize" => {
-                let _ = output.send(reply(&id, &initialize(&params)));
+                let _ = output.send(reply(&id, &initialize::<S>(&params)));
             }
             "ping" => {
                 let _ = output.send(reply(&id, &json!({})));
             }
             "tools/list" => {
-                let _ = output.send(reply(&id, &json!({ "tools": [tool_definition()] })));
+                let _ = output.send(reply(&id, &json!({ "tools": server.tools() })));
             }
-            "tools/call" => call_tool(&id, &params, &backend, &in_flight, &output),
+            "tools/call" => call_tool(&id, &params, &server, &in_flight, &output),
             other => {
                 let _ = output.send(failure(
                     &id,
@@ -139,7 +122,11 @@ pub async fn serve(
             }
         }
     }
-    // The client closed the pipe: stop what runs (the agent's process goes with its task).
+    wind_down(&in_flight).await;
+}
+
+/// The client closed the pipe: stop what runs (an agent's process goes with its task).
+async fn wind_down(in_flight: &InFlight) {
     for token in in_flight.borrow().values() {
         token.cancel();
     }
@@ -151,55 +138,48 @@ pub async fn serve(
     .await;
 }
 
-fn call_tool(
+/// Says how far a call is to whoever asked to hear it.
+fn progress(params: &Value, output: &UnboundedSender<String>) -> Progress {
+    let token = params.pointer("/_meta/progressToken").cloned();
+    let (mut count, output) = (0u64, output.clone());
+    Box::new(move |message| {
+        let Some(token) = &token else { return };
+        count += 1;
+        let note = json!({
+            "jsonrpc": "2.0", "method": "notifications/progress",
+            "params": { "progressToken": token, "progress": count, "message": message },
+        });
+        let _ = output.send(note.to_string());
+    })
+}
+
+fn call_tool<S: Offers>(
     id: &Value,
     params: &Value,
-    backend: &Rc<Backend>,
+    server: &Rc<S>,
     in_flight: &InFlight,
     output: &UnboundedSender<String>,
 ) {
-    if params.get("name").and_then(Value::as_str) != Some(TOOL) {
-        let _ = output.send(failure(id, INVALID_PARAMS, "unknown tool"));
-        return;
-    }
-    let call = match Call::from_args(params.get("arguments").unwrap_or(&Value::Null)) {
-        Ok(call) => call,
+    let name = params.get("name").and_then(Value::as_str);
+    let input = params.get("arguments").unwrap_or(&Value::Null);
+    let (cancel, progress) = (Cancel::default(), progress(params, output));
+    let called = Rc::clone(server).call(name.unwrap_or_default(), input, cancel.clone(), progress);
+    let work = match called {
+        Ok(work) => work,
         Err(why) => {
             let _ = output.send(failure(id, INVALID_PARAMS, &why));
             return;
         }
     };
-    let token = params
-        .get("_meta")
-        .and_then(|m| m.get("progressToken"))
-        .cloned();
-    let cancel = Cancel::default();
     let key = id.to_string();
-    in_flight.borrow_mut().insert(key.clone(), cancel.clone());
-    let (id, backend, in_flight, output) = (
-        id.clone(),
-        Rc::clone(backend),
-        Rc::clone(in_flight),
-        output.clone(),
-    );
+    in_flight.borrow_mut().insert(key.clone(), cancel);
+    let (id, in_flight, output) = (id.clone(), Rc::clone(in_flight), output.clone());
     tokio::task::spawn_local(async move {
-        let mut count = 0u64;
-        let mut progress = |message: String| {
-            let Some(token) = &token else { return };
-            count += 1;
-            let _ = output.send(
-                json!({
-                    "jsonrpc": "2.0", "method": "notifications/progress",
-                    "params": { "progressToken": token, "progress": count, "message": message },
-                })
-                .to_string(),
-            );
-        };
-        let result = run(&backend, &call, &cancel, &mut progress).await;
+        let result = work.await;
         in_flight.borrow_mut().remove(&key);
         // A cancelled request gets no answer (the specification's rule).
         if let Some(result) = result {
-            let _ = output.send(reply(&id, &ToolResult::to_value(&result)));
+            let _ = output.send(reply(&id, &result.to_value()));
         }
     });
 }

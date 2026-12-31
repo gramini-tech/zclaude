@@ -10,7 +10,7 @@ use tonic::Status;
 
 use super::book::Peer as Machine;
 use super::fit::lacks;
-use super::letters::{bad, hear, peer_of, sessions_of};
+use super::letters::{bad, peer_of, sessions_of};
 use super::own::facts_of;
 use super::parcel::Packed;
 use super::{Links, roster};
@@ -141,7 +141,7 @@ impl Links {
         let cwd = self.open_for(sessions, &id, begun, team).await;
         let cwd = cwd.map_err(|error| bad(error.message))?;
         // It waits where there is no place yet, and is said as soon as there is one.
-        hear(sessions, machine, &work).await?;
+        self.hear(sessions, machine, &work).await?;
         Ok(Started {
             id: id.0.clone(),
             session: id.0,

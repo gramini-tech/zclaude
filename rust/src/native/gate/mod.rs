@@ -30,7 +30,7 @@ pub mod act;
 mod case;
 pub mod check;
 mod fixed;
-mod grants;
+pub mod grants;
 mod hear;
 pub mod hooks;
 pub mod lent;

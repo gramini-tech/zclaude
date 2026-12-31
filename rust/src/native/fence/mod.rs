@@ -28,9 +28,12 @@ use crate::model::proc::{self, Ran};
 
 #[cfg(target_os = "linux")]
 mod landlock;
+mod logins;
 mod quiet;
 #[cfg(any(target_os = "macos", test))]
 mod seatbelt;
+
+pub use logins::{LOGIN, is_a_login};
 
 /// Set within a fence, by us and by the write fence of `ai-rules`: a second one is not put up.
 pub const MARK: &str = "AI_RULES_FENCED";
@@ -159,9 +162,8 @@ impl Fence {
         }
         let kept = [own.as_path(), home.root()];
         let quiet = quiet(places, env, kept);
-        let mut hidden = logins(home, places);
         let denied = settings.names("/sandbox/filesystem/denyRead").into_iter();
-        hidden.extend(denied.map(|p| user(&p)));
+        let hidden = denied.map(|p| user(&p)).chain(logins::all(home, places));
         let how = if contained || std::env::var_os(MARK).is_some() {
             How::Around
         } else {
@@ -177,7 +179,10 @@ impl Fence {
             named: whole(named),
             quiet: whole(quiet),
             theirs: ask_theirs(places, settings, env),
-            hidden: whole(hidden).into_iter().filter(|p| p.exists()).collect(),
+            hidden: whole(hidden.collect())
+                .into_iter()
+                .filter(|p| p.exists())
+                .collect(),
             home: real(home.root()),
             shut: vec![],
         }
@@ -339,25 +344,6 @@ fn make_first(own: &Path, env: &Env, kept: &[&Path]) {
     }
 }
 
-/// Where cdeck and Claude Code keep logins, and what opens the router.
-fn logins(home: &Home, places: &Places) -> Vec<PathBuf> {
-    let root = home.root();
-    let mut all = vec![
-        root.join("launch.env"),
-        home.router_dir().join("token"),
-        home.router_dir().join("state.json"),
-        places.config.join(".credentials.json"),
-    ];
-    let profiles = std::fs::read_dir(root.join("profiles"));
-    for entry in profiles.into_iter().flatten().flatten() {
-        let folder = entry.path();
-        for inner in [folder.join("home"), folder] {
-            all.push(inner.join(".credentials.json"));
-        }
-    }
-    all
-}
-
 /// The folders that the write fence of the person's `ai-rules` leaves open: one list, which that
 /// file keeps. Asked beside everything else, since it is a program that has to start.
 fn ask_theirs(places: &Places, settings: &Settings, env: &Env) -> Arc<SetOnce<Vec<PathBuf>>> {
@@ -497,6 +483,10 @@ mod tests {
         let home = Home::at(at.places.root.join("deck"));
         std::fs::create_dir_all(home.router_dir()).unwrap();
         std::fs::write(home.router_dir().join("token"), "x").unwrap();
+        let of_the_fleet = [home.keys(), home.fleet()];
+        for folder in &of_the_fleet {
+            std::fs::create_dir_all(folder).unwrap();
+        }
         let mut fence = fence(&at.places, &home);
         // The scratch folder is within the temporary ones.
         fence.only_named();
@@ -505,6 +495,9 @@ mod tests {
         assert!(!fence.may_write(&base.join("other")));
         assert!(!fence.may_write(&home.root().join("sessions/s/log.jsonl")));
         assert!(fence.hides(&real(&home.router_dir().join("token"))));
+        for folder in &of_the_fleet {
+            assert!(fence.hides(&real(&folder.join("a"))), "{folder:?}");
+        }
         assert!(!fence.hides(&at.places.root.join("a")));
     }
 

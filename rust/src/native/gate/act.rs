@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::native::tools::resolve;
 use crate::native::tools::shell::whole_seconds;
 
 mod edit;
@@ -27,6 +28,8 @@ pub struct Act {
     pub part: usize,
     /// It is only written down now, and run once the work is done.
     pub is_later: bool,
+    /// Leave for it is never asked of the person: they have that question already.
+    pub is_unasked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +57,7 @@ impl Act {
             kind,
             part: 0,
             is_later: false,
+            is_unasked: false,
         }
     }
 
@@ -88,8 +92,18 @@ impl Act {
         self.with(&limit, &[("ms", "timeout")])
     }
 
+    /// `path` as a call has it that is made in `cwd`.
     #[must_use]
-    pub fn read(path: &str) -> Self {
+    pub fn read(path: &str, cwd: &Path) -> Self {
+        let at = real(&resolve(cwd, path));
+        let input = json!({ "file_path": at.to_string_lossy() });
+        Self::new("Read", input, Kind::Read(at))
+    }
+
+    /// `path` as it is written, on whatever system.
+    #[cfg(test)]
+    #[must_use]
+    pub fn reads(path: &str) -> Self {
         Self::new(
             "Read",
             json!({ "file_path": path }),

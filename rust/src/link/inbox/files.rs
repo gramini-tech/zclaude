@@ -38,7 +38,7 @@ pub(super) fn shares(from: &Piles, to: &Piles, named: &[PileId]) -> bool {
 }
 
 /// The content that `blocks` name.
-fn named(blocks: &[Block]) -> Vec<PileId> {
+pub(in crate::link) fn named(blocks: &[Block]) -> Vec<PileId> {
     let all = blocks.iter().flat_map(Block::piles);
     all.filter(|pile| pile.sum().is_some()).cloned().collect()
 }

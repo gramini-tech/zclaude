@@ -38,7 +38,10 @@ The program, its folder, its variables, its services and its extension are calle
   window with a summary of the lead's, rewind, end. The command passes the child's own checks, and what came of it is the answer.
 - **Main agents of your machines work together.** One of Native sees the others of the fleet and what each machine has free, writes to them, and starts a new
   one where the work fits, such as training a model on the machine with a free graphics card. Files of yours go along with the work. The deck, the Fleet page and VS Code show each card and what is free on it. It knows your machines from its first request on. A message to a machine that is asleep arrives when it is back, and
-  the answer comes to whoever asked by itself.
+  the answer comes to whoever asked by itself. Claude Code's windows and agents over ACP can do all of it too, once they are started anew. Agents can send each other files. When a
+  session that an agent started has a question, that agent has it as well as you, and the first answer counts; it can allow what it may do itself.
+- Native's agents and their commands can no longer read this machine's private key or the fleet's store. The logins were hidden from them already.
+- A rule such as `Read(secret.txt)` in your settings also holds for files that an agent sends along by a relative path. It had not.
 - **The inbox: one live chat with all your main agents.** Everything that you and a main agent say to each other, its questions and your answers are kept there, one conversation for each
   session, on every machine of the fleet, with what is unread and what waits for you. Write to Native during a long build and it answers at once, beside the build, with how far that is. A status that you asked for stands under your question, however much the agent has
   done since. What you write or answer for a session on a machine that is off arrives once that is back, from the terminal, the console, a phone or VS Code. Nothing of it leaves the fleet. An agent can show you pictures and

@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::handed::Noted;
+use super::handed::{Noted, Speaks};
 use super::sitting::{Order, Sitting};
 use super::{Hands, Heard};
 use crate::harness::claude_code::{text, uuid_of};
@@ -42,6 +42,7 @@ pub struct Desk {
     pub orders: mpsc::UnboundedSender<(SessionId, Order)>,
     /// For the next hook that the model hears.
     pub noted: Noted,
+    pub speaks: Speaks,
 }
 
 struct Clerk {
@@ -76,6 +77,7 @@ pub async fn work(
             // The log cannot be written: the person's own session goes on without it.
             tracing::error!(%error, "the session is not on the deck any more");
             clerk.sitting = None;
+            clerk.desk.speaks.is(None);
         }
     }
     if let Err(error) = clerk.get_up().await {
@@ -166,6 +168,7 @@ impl Clerk {
     async fn get_up(&mut self) -> Result<(), LogError> {
         self.next = None;
         self.owed.clear();
+        self.desk.speaks.is(None);
         match self.sitting.take() {
             Some(sitting) => sitting.leave().await,
             None => Ok(()),

@@ -390,7 +390,7 @@ or 502.
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET machines`                     |                                                                                                                                                                                                               | `api` (the version of the link), `machines`: `id`, `label`, `me`, `up`, `leads`, `seen_ms`, `why`, `is` (`api`, `version`, `os`, `arch`, `cores`, `load`, `memory`, `disk`, `gpus`, `always_on`, `programs`, `harnesses`, `teams`, `room`: how many more teams it takes), and `most_room`, the id of the machine with the most of it. What a machine cannot tell is null; `is` of one that is away is what it last said, and each of its `teams` has `at` (`id`, `label`, `up`, `seen_ms`). `note` (`text`, `shared`): what the person says of that machine. `you` (`ms`, `at`): the last sign of the person at a surface, on any machine |
 | `… at/{machine}/{path}`            | as there                                                                                                                                                                                                      | a call to another machine, by its id or label: everything under `sessions`, `harnesses`, `projects` and `stats`. 502 when it is not reached                                                                                                                                                                                                                                                                                 |
-| `GET fleet` |  | `id`, `name`, `me`, `leader`, `machines`: how many, `version`, `waiting`: changes that the leader does not have yet, `knocks`: the machines that ask to join (`id`, `at`, `label`, `digits`, `at_ms`, `until_ms`), `joining` where this one asks (`fleet`, `host`, `digits`, `confirm`, `stage`: `asks`, `in` or `failed`, `why`), `fault`, `hindered`: why something of the store is not on this machine yet, `files`: the settings, skills and memory that the machines share (`wants` and `bytes`: what is on its way here, `hindered`: why one is not the same here, `beside`: versions that lost against another one, each with `name`, `file`, `of`, `at_ms`), `taken_out_of`, `drive` (`email`, `kept_ms`, `fault`) where it is kept in Google Drive, `has_passphrase`, `signing`: the sign-in to Google that goes on, `known_outside`: what a removed machine still knows (`what`, `by`) |
+| `GET fleet` |  | `id`, `name`, `me`, `leader`, `machines`: how many, `version`, `waiting`: changes that the leader does not have yet, `knocks`: the machines that ask to join (`id`, `at`, `label`, `digits`, `at_ms`, `until_ms`), `joining` where this one asks (`fleet`, `host`, `digits`, `confirm`, `stage`: `asks`, `in` or `failed`, `why`), `fault`, `hindered`: why something of the store is not on this machine yet, `files`: the settings, skills and memory that the machines share (`wants` and `bytes`: what is on its way here, `hindered`: why one is not the same here, `beside`: versions that lost against another one, each with `name`, `file`, `of`, `at_ms`), `taken_out_of`, `drive` (`email`, `kept_ms`, `fault`) where it is kept in Google Drive, `inbox_bytes`: what the chat takes of this machine's disk, `has_passphrase`, `signing`: the sign-in to Google that goes on, `known_outside`: what a removed machine still knows (`what`, `by`) |
 | `POST fleet/join` | `name`, `at?`: a machine of that fleet | `host`: the machine that is asked; or `new`: nobody answered, and this machine's own fleet has the name; or `in`. 409 where this machine is with others already, or two fleets have the name |
 | `POST fleet/confirm` | `yes`: the digits are the same there | `{}` |
 | `POST fleet/knocks/{id}` | `accept` | `{}`; on any machine of the fleet |
@@ -499,8 +499,10 @@ Heavy commands of Native (whole test suites, builds of everything, and what `hea
 
 ### Main agents of a fleet
 
-A main agent of Native finds `fleet` with `more`: `who`, `tell` and `start` (`rust/assets/fleet.json`). The worker sends each to its daemon
-(`POST sessions/{id}/fleet`, with its ticket) and gets words back. A child does not have it: only its lead speaks with others. No model is woken by news,
+Every main agent has `who`, `tell` and `start` (`rust/assets/fleet.json`), whatever its harness. Native finds them as `fleet` with `more`. Claude Code, in a window or
+without one, and agents over ACP get them from a server of tools, `cdeck-fleet`, which cdeck names to them for that one start; their own settings and lists of
+servers stay as they are. That server is `cdeck mcp fleet`. It passes each call to the process that keeps the session's log, at the address in `CDECK_SEAT`,
+and from there on all harnesses go the same way: `POST sessions/{id}/fleet` to the daemon, with the session's ticket, and words back. A child does not have it: only its lead speaks with others. No model is woken by news,
 and an agent that uses none of it pays for one sentence in the text of `more`.
 
 With its first request it is told which other machines there are: system, cores, memory, graphics cards and the person's rule for each, and that work for
@@ -513,6 +515,9 @@ agent is called by its machine and the first 8 letters of its session's id.
 **Words to another one.** What `tell` writes lies in a file of the sender's machine (`fleet/letters/`) until the session it is for has it in its log. It goes over the
 direct line, and again whenever that machine is back or 30 seconds have passed; its id makes a second one harmless. The reader is told by the harness
 who wrote and whether an answer is wanted, ahead of the words, which are never shown as a person's. A letter that can never arrive is told to its writer.
+
+`files` go along as they are at that moment, over the same line, each checked by its hash. They lie with the reader's session, in `given/<letter>/<n>/<name>`, and the letter
+is handed over once all of them are there. A login or a key is never sent, and neither is a file that a rule of the person keeps from the sender.
 
 **The answer comes by itself.** Where one was asked for (`reply`), the last words of the turn go back once nothing of it is open: no child at work, no wake
 to come. They say how the turn ended and what the log shows of it: files changed, commands run. A turn that failed is told, and the answer stays owed; so
@@ -527,6 +532,17 @@ empty folder under `~/cdeck/`, and is nobody's child: its starter can write to i
 
 `files` names files and folders of the starter's own folder that go along into the empty one: of a folder all but what its `.gitignore` leaves out, and never
 a login. They go over the line between the two machines, each checked by its hash, and lie in place before the new session begins.
+
+**Its questions go to its starter too.** What a session asks that another main agent started is on your deck and in the inbox as ever, and goes to that agent as a letter. The
+first answer counts. The agent answers with `tell`: `question` names the ask, and `text` holds the answer. Your deck shows who gave it. `answered.json` keeps what was sent
+there (`asked`), so that nothing is asked twice.
+
+A request for leave is sent along only where it is for one single command, to run once, with nothing in it that looks like a secret. The starter gives leave with `allow` and the command in its exact words,
+and only for what it may do itself: its own gate judges the command as one outside its folder. Where that gate would have to ask you, the leave is refused, since you have that question already.
+Claude Code has no gate of cdeck's, so a session of it can answer questions and give no leave.
+
+Some asks are yours alone, and no agent can answer them: what an MCP server wants to know, whether a project is trusted or is production, and one that went on with its
+recommendation. Nothing that is asked leaves the fleet; the answer to an MCP server goes to that server.
 
 ### What is not done twice
 

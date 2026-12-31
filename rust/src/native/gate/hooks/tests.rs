@@ -55,7 +55,7 @@ fn a_hook_reads_what_claude_code_would_send_and_the_strictest_wins() {
         (Some(Decision::Ask), "sure?")
     );
     assert_eq!(heard.context, ["mind the gap"]);
-    assert_eq!(before(&hooks, &Act::read("/a")), Heard::default());
+    assert_eq!(before(&hooks, &Act::reads("/a")), Heard::default());
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn a_hook_that_was_never_there_is_told_and_one_that_goes_away_refuses() {
         ["A hook on PreToolUse is left out: /nowhere/status is not there."]
     );
     std::fs::remove_file(guard).unwrap();
-    assert!(before(&hooks, &Act::read("/a")).denies());
+    assert!(before(&hooks, &Act::reads("/a")).denies());
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn a_guard_that_fails_or_hangs_refuses_and_another_hook_does_not() {
         }),
     );
     let began = std::time::Instant::now();
-    for act in [Act::run("ls", None), Act::read("/a")] {
+    for act in [Act::run("ls", None), Act::reads("/a")] {
         let heard = before(&hooks, &act);
         assert!(
             heard.denies() && heard.reason.contains("What it guards"),
@@ -158,7 +158,7 @@ fn an_address_is_sent_the_moment_and_only_the_variables_that_it_may_have() {
         first.body
     );
     assert!(
-        before(&hooks, &Act::read("/a")).denies(),
+        before(&hooks, &Act::reads("/a")).denies(),
         "a guard that broke refuses"
     );
     let stop = heard(&hooks, STOP, "", &json!({}));

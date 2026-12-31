@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::{Asks, Can, GateBy, Harness, Live, Place, Ready, Rewind, Running, Start, Steer};
-use crate::launch::SESSION;
+use crate::model::door::Door;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::tiers::{Tier, Tiers};
@@ -35,6 +35,7 @@ use crate::session::reading::{Glance, read};
 
 mod asks;
 mod ending;
+mod fleet;
 mod hearing;
 mod helpers;
 pub mod plan;
@@ -279,6 +280,8 @@ struct Team {
     /// This program, for `keep` and for the launch of Claude Code on an account.
     cdeck: PathBuf,
     stays: Arc<AtomicBool>,
+    /// Where its calls to the fleet come in.
+    door: Door,
     program: Option<Program>,
     record: Record,
     /// What it is told ahead of the first thing said, while it has no record.
@@ -326,6 +329,7 @@ impl Team {
         Ok(Self {
             left,
             opening,
+            door: fleet::door(&start)?,
             journal: start.journal,
             live: start.live,
             env: start.env,
@@ -545,8 +549,8 @@ impl Team {
             )
             .current_dir(&opened.cwd)
             .env_clear()
-            .envs(vars)
-            .env(SESSION, opened.id.as_str());
+            .envs(vars);
+        fleet::reaches(&mut command, &self.journal, &self.cdeck, &self.door);
         let program = Program::start(command)
             .map_err(|error| Fault::new(format!("Claude Code could not be started: {error}")))?;
         self.program = Some(program);

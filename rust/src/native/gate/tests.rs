@@ -356,3 +356,23 @@ async fn another_programs_call_is_granted_only_the_once_and_a_plan_refuses_it() 
     assert_ne!(why(&done), "");
     assert_eq!(rig.asks(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leave_for_another_session_is_given_only_where_this_one_needs_none_itself() {
+    let give = |command: &str| {
+        let allow = format!("Run outside the fence: {command}");
+        json!({ "use": "fleet.tell", "input": { "to": "den/t1", "question": "q", "allow": allow } })
+    };
+    let rig = Rig::new(&json!({}), Mode::Ask, None);
+    rig.answer(allow(0));
+    let done = rig.call("more", give("make all")).await;
+    assert!(
+        why(&done).contains("only the user can allow it"),
+        "{done:?}"
+    );
+    assert_eq!(rig.asks(), 0, "they have that question already");
+    // What it may do goes on to the daemon, which is not there.
+    let rig = Rig::new(&json!({}), Mode::Bypass, None);
+    let done = rig.call("more", give("make all")).await;
+    assert!(matches!(done.how, RunEnd::Failed { .. }), "{done:?}");
+}

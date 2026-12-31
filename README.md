@@ -1458,7 +1458,7 @@ profile in needs a browser and so a terminal.
   is open to commands everywhere, so a command can send what it can read. A project's box with `network = false` closes that on Linux, and `cdeck run --in <image>` does.
 - **A project's `.cdeck/` folder is committed**, so nothing goes into it that holds a secret, a name, a mail address or a
   path of yours. What fails that check stays on the machine.
-- **In Google Drive**, where you turned that on, are the fleet's store and shared files, sealed, in a folder that only cdeck sees. [The cdeck privacy
+- **In Google Drive**, where you turned that on, are the fleet's store, its shared files and the inbox, sealed, in a folder that only cdeck sees. [The cdeck privacy
   policy](https://gramini.com/privacy/zclaude) says what sits where. Secrets are masked in every log
   line and error message.
 

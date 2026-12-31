@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use super::search::{Known, names};
 use super::slot::Slot;
 use super::way::Way;
-use super::{Cx, Done, fleet, locked};
+use super::{Cx, Done, locked};
 use crate::native::boot::Boot;
 use crate::native::boot::roles::Role;
 use crate::native::boot::skills::Skill;
 use crate::native::mcp::{Card, Server, kit};
 use crate::native::prompt::begun;
+use crate::native::speaker;
 use crate::session::block::Block;
 
 /// What is there now, and is read anew while a session runs.
@@ -157,8 +158,8 @@ impl Shelf {
         let mut cards = self.cards();
         let mut unknown = self.stands();
         unknown.retain(|name, _| !cards.contains_key(name));
-        if self.way.is_some() && self.slot(fleet::FLEET).is_none() {
-            cards.insert(fleet::FLEET.to_owned(), fleet::card());
+        if self.way.is_some() && self.slot(speaker::FLEET).is_none() {
+            cards.insert(speaker::FLEET.to_owned(), speaker::card());
         }
         let skills = self.skills.get();
         let known = Known {

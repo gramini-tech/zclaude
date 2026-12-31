@@ -11,8 +11,8 @@ use crate::model::api::ApiError;
 use crate::model::store::write_atomic;
 use crate::native::team::peer::{self, Reply};
 use crate::session::event::{Author, Event, Opened};
-use crate::session::fleet::{Address, Letter, Peer, Why};
-use crate::session::ids::{OrderId, SessionId};
+use crate::session::fleet::{Letter, Peer, Why};
+use crate::session::ids::{AskId, OrderId, SessionId};
 use crate::session::log::{self, LogError};
 use crate::session::options::Chosen;
 use crate::session::reading::live;
@@ -20,16 +20,19 @@ use crate::session::reading::live;
 /// Beside a session's log: how far those that asked it have been answered.
 const ANSWERED: &str = "answered.json";
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-struct Answered {
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Answered {
     /// Whoever asked up to this event waits for nothing more.
     upto: u64,
     /// The end of the last turn that was told.
     told: u64,
+    /// The open questions that went to the one that started it.
+    #[serde(default)]
+    pub(super) asked: Vec<AskId>,
 }
 
 impl Answered {
-    fn of(dir: &Path) -> Self {
+    pub(super) fn of(dir: &Path) -> Self {
         let read = std::fs::read(dir.join(ANSWERED)).ok();
         let read = read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
         read.unwrap_or_default()
@@ -40,6 +43,7 @@ impl Answered {
         Self {
             upto: asked.filter(|_| reply.is_last).unwrap_or(self.upto),
             told: reply.seq,
+            asked: self.asked,
         }
     }
 }
@@ -48,16 +52,18 @@ fn letter(from: &SessionId, to: &Peer, reply: &Reply) -> Letter {
     Letter {
         id: OrderId(format!("{from}#{}", reply.seq)),
         from: from.clone(),
-        to: Address {
-            machine: to.machine.clone(),
-            session: to.session.clone(),
-            name: to.name.clone(),
-        },
+        to: to.into(),
         why: Why::Answer {
             ended: reply.ended.clone(),
         },
         content: reply.content.clone(),
     }
+}
+
+/// Remember it beside the log in `dir`.
+pub(super) fn remember(answered: &Answered, dir: &Path) -> std::io::Result<()> {
+    let kept = serde_json::to_vec(answered).unwrap_or_default();
+    write_atomic(&dir.join(ANSWERED), &kept, 0o600)
 }
 
 impl Sessions {
@@ -84,8 +90,7 @@ impl Sessions {
         for (_, to) in &reply.to {
             letters::keep(&self.home, &letter(id, to, &reply))?;
         }
-        let answered = serde_json::to_vec(&answered.after(&reply)).unwrap_or_default();
-        write_atomic(&dir.join(ANSWERED), &answered, 0o600)?;
+        remember(&answered.after(&reply), &dir)?;
         self.letters.notify_one();
         Ok(())
     }

@@ -62,9 +62,9 @@ fn main() -> std::process::ExitCode {
     if let Some(code) = process_of_ours(&argv, &env) {
         return code;
     }
-    // The MCP server owns stdout for protocol: no banner, no run log on it.
-    if verb == Some("mcp") && argv.len() == 1 {
-        return cdeck::mcp::serve_stdio(&env);
+    // An MCP server owns stdout for protocol: no banner, no run log on it.
+    if let Some(code) = cdeck::mcp::served(&argv, &env) {
+        return code;
     }
     if daemon {
         // The daemon's run log, with its events also on stderr (launchd keeps that stream).

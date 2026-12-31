@@ -1,8 +1,10 @@
 //! `cdeck mcp`: a stdio MCP server with one tool, `antigravity_task`, that hands a whole
-//! research task to an agent in a session of its own; `cdeck setup mcp`, which registers it (and a subagent
+//! research task to an agent in a session of its own; `cdeck mcp fleet`, the one for the other
+//! machines and main agents, which cdeck gives to each harness itself; `cdeck setup mcp`, which registers it (and a subagent
 //! that uses it) in Claude Code's config.
 
 mod entry;
+mod fleet;
 mod logins;
 mod plugins;
 pub(crate) mod register;
@@ -11,30 +13,78 @@ mod servers;
 mod task;
 
 use std::io::{BufRead as _, BufReader, Write as _};
+use std::process::ExitCode;
 use std::rc::Rc;
 
+use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 
+use crate::harness::desk;
 use crate::model::cli::{Outcome, Parsed};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 
 pub use register::{AgentFile, SERVER_KEY};
-pub use server::{SERVER_NAME, TOOL};
+pub use task::{SERVER_NAME, TOOL};
 
-/// `cdeck mcp`: serve MCP on stdin and stdout until the client closes the pipe. Nothing but
-/// protocol goes to stdout.
-pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
+/// What a call returns to the MCP client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolResult {
+    pub text: String,
+    pub is_error: bool,
+}
+
+impl ToolResult {
+    pub(super) const fn ok(text: String) -> Self {
+        Self {
+            text,
+            is_error: false,
+        }
+    }
+
+    pub(super) fn error(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_error: true,
+        }
+    }
+
+    /// The `tools/call` result body.
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        json!({ "content": [{ "type": "text", "text": self.text }], "isError": self.is_error })
+    }
+}
+
+/// `cdeck mcp` and `cdeck mcp fleet`: serve MCP on stdin and stdout until the client closes the
+/// pipe. `None`: `argv` asks for something else.
+#[must_use]
+pub fn served(argv: &[String], env: &Env) -> Option<ExitCode> {
+    let (verb, rest) = argv.split_first()?;
+    match rest {
+        _ if verb != desk::VERB[0] => None,
+        [] => Some(antigravity(env)),
+        [which] if which == desk::VERB[1] => Some(on_stdio(Rc::new(fleet::Fleet::live(env)))),
+        _ => None,
+    }
+}
+
+fn antigravity(env: &Env) -> ExitCode {
     let home = match Home::from_env(env) {
         Ok(home) => home,
-        Err(error) => {
-            eprintln!("cdeck mcp: {error}");
-            return std::process::ExitCode::FAILURE;
-        }
+        Err(error) => return failed(&error),
     };
     let cwd = std::env::current_dir().unwrap_or_default();
-    let backend = Rc::new(task::Backend::live(home, env.clone(), cwd));
+    on_stdio(Rc::new(task::Backend::live(home, env.clone(), cwd)))
+}
 
+fn failed(why: &dyn std::fmt::Display) -> ExitCode {
+    eprintln!("cdeck mcp: {why}");
+    ExitCode::FAILURE
+}
+
+/// Nothing but protocol goes to stdout.
+fn on_stdio(server: Rc<impl server::Offers>) -> ExitCode {
     let (in_tx, in_rx) = unbounded_channel::<Option<String>>();
     std::thread::spawn(move || {
         for line in BufReader::new(std::io::stdin()).lines() {
@@ -62,15 +112,12 @@ pub fn serve_stdio(env: &Env) -> std::process::ExitCode {
         .build()
     {
         Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("cdeck mcp: {error}");
-            return std::process::ExitCode::FAILURE;
-        }
+        Err(error) => return failed(&error),
     };
     let local = tokio::task::LocalSet::new();
-    local.block_on(&runtime, server::serve(in_rx, out_tx, backend));
+    local.block_on(&runtime, server::serve(in_rx, out_tx, server));
     let _ = writer.join();
-    std::process::ExitCode::SUCCESS
+    ExitCode::SUCCESS
 }
 
 /// Whether a `cdeck setup` is about something of these.

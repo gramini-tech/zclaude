@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::harness::Models;
+use crate::harness::desk::{Call, GONE};
 use crate::harness::seen::Seen;
 use crate::session::ask::allow;
 use crate::session::daemon::Daemon;
@@ -348,4 +349,44 @@ async fn subagents_are_gone_with_the_program_that_had_them() {
     drop(journal);
     let (journal, _running) = world.open();
     until(&journal, |j| j.now().children == 0).await;
+}
+
+#[tokio::test]
+async fn it_reaches_the_fleet_through_a_server_of_ours_as_long_as_its_session_is_open() {
+    let world = World::new();
+    let (journal, mut running) = world.open();
+    say(&journal, running.as_mut(), "p", "hang").await;
+    until(&journal, |_| {
+        world.dir.path().join("seat").exists() && world.dir.path().join("args").exists()
+    })
+    .await;
+    let args = world.args().remove(0);
+    for flag in [
+        r#"--mcp-config={"mcpServers":{"cdeck-fleet":"#,
+        "--allowedTools=mcp__cdeck-fleet",
+    ] {
+        assert!(args.contains(flag), "{flag} is not in {args}");
+    }
+    let at = std::fs::read_to_string(world.dir.path().join("seat")).unwrap();
+    let calls = |input: Value| {
+        let call = Call {
+            fleet: "tell".to_owned(),
+            input,
+        };
+        let at = at.clone();
+        crate::model::pool::begin(move || call.passed_on(Some(&at)))
+    };
+    let said = calls(json!({ "to": "owner", "text": "Half is done." }))
+        .await
+        .unwrap();
+    assert!(said.is_ok(), "{said:?}");
+    assert_eq!(journal.now().rang.unwrap().text, "Half is done.");
+    let allow = json!({ "to": "den/t1", "question": "q", "allow": "Run: ./build" });
+    assert!(
+        calls(allow).await.unwrap().is_err(),
+        "no gate of ours has judged it"
+    );
+    drop(running);
+    let late = calls(json!({ "to": "owner", "text": "x" })).await.unwrap();
+    assert_eq!(late, Err(GONE.to_owned()));
 }

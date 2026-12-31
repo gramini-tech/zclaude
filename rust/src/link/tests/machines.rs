@@ -104,13 +104,17 @@ impl Joined {
     }
 
     async fn at(is_reachable: bool, pace: Pace) -> Self {
-        Self::with(is_reachable, pace, &[]).await
+        Self::with(model(), (is_reachable, pace), &[]).await
     }
 
-    /// The same, with `more` in its environment.
-    pub(super) async fn with(is_reachable: bool, pace: Pace, more: &[(&str, &str)]) -> Self {
+    /// The same, where the model at `model` does the work, with `more` in its environment.
+    pub(super) async fn with(
+        model: String,
+        (is_reachable, pace): (bool, Pace),
+        more: &[(&str, &str)],
+    ) -> Self {
         let mut made = None;
-        let machine = Machine::linked(model(), |home, port| {
+        let machine = Machine::linked(model, |home, port| {
             let usual = [
                 ("HOME", home.root().parent().unwrap().to_str().unwrap()),
                 ("CDECK_HOME", home.root().to_str().unwrap()),

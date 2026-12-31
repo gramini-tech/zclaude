@@ -19,13 +19,11 @@ use super::share::{PIECE, parts};
 use crate::model::paths::hex;
 use crate::model::pool;
 use crate::model::spelling::real;
+use crate::native::fence::LOGIN;
 use crate::session::ids::{PileId, SessionId};
 use crate::wire::made::Chunk;
 
 mod laying;
-
-/// A login of Claude Code, wherever its folder is.
-const LOGIN: &str = ".credentials.json";
 
 pub(super) type Pieces = Pin<Box<dyn Stream<Item = Result<Chunk, Status>> + Send>>;
 
@@ -217,6 +215,10 @@ impl Links {
     pub(super) async fn gives(&self, sha: &[u8]) -> Result<Pieces, Status> {
         let sha_hex = hex(sha);
         let path = self.ready.path(&sha_hex).or_else(|| self.file_of(&sha_hex));
+        let path = match path {
+            Some(path) => Some(path),
+            None => self.posted(&sha_hex).await,
+        };
         if let Some(path) = path {
             let file = pool::blocking(move || File::open(path)).await;
             let file = file.map_err(|why| Status::not_found(why.to_string()))?;

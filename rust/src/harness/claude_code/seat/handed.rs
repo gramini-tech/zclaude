@@ -13,13 +13,15 @@ use tokio::sync::mpsc;
 
 use super::Heard;
 use crate::harness::claude_code::text;
+use crate::harness::desk::{self, Call};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::pool::blocking;
 use crate::native::boot::Places;
 use crate::native::boot::taught::{Entry, Taught};
 use crate::native::opinion::rules::Book;
-use crate::session::event::{Body, Call};
+use crate::native::speaker::Speaker;
+use crate::session::event::{self, Body};
 
 /// The hook that Claude Code runs before a tool.
 const BEFORE: &str = "PreToolUse";
@@ -41,35 +43,60 @@ impl Noted {
     }
 }
 
-/// Hears the hooks. What Claude Code waits for is answered here, in the task of
+/// Who speaks to the fleet for the session that is open, once that is on the deck.
+#[derive(Clone, Default)]
+pub struct Speaks(Arc<Mutex<Option<Speaker>>>);
+
+impl Speaks {
+    pub fn is(&self, who: Option<Speaker>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = who;
+    }
+
+    async fn says(&self, call: Call) -> desk::Said {
+        let who = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let who = who.ok_or(desk::GONE)?;
+        who.called(call.fleet, call.input).await
+    }
+}
+
+/// Hears the hooks and the calls to the fleet. What Claude Code waits for is answered here, in the task of
 /// its call, however long the clerk has to read; the clerk is told of it.
 pub struct Ear {
     home: Home,
     env: Env,
     clerk: mpsc::UnboundedSender<Heard>,
     noted: Noted,
+    speaks: Speaks,
     /// What the project taught, for the session that is open.
     handed: Mutex<Option<Handed>>,
 }
 
 impl Ear {
     #[must_use]
-    pub const fn new(
+    pub fn new(
         home: Home,
         env: Env,
-        noted: Noted,
+        (noted, speaks): (Noted, Speaks),
         clerk: mpsc::UnboundedSender<Heard>,
     ) -> Self {
         Self {
             home,
             env,
             noted,
+            speaks,
             clerk,
             handed: Mutex::new(None),
         }
     }
 
     pub async fn hear(self: Arc<Self>, event: Value, mut stream: TcpStream) {
+        if let Some(call) = desk::called(&event) {
+            return desk::answer(&self.speaks.says(call).await, stream).await;
+        }
         let kind = text(&event, "hook_event_name").to_owned();
         let ear = Arc::clone(&self);
         let (event, told, answer) = blocking(move || {
@@ -187,7 +214,7 @@ impl Handed {
 }
 
 /// The call as Native's own tools would have it.
-fn call_of(event: &Value) -> Option<Call> {
+fn call_of(event: &Value) -> Option<event::Call> {
     let input = event.get("tool_input")?;
     let (name, input) = match text(event, "tool_name") {
         "Bash" | "PowerShell" => ("shell", json!({ "run": text(input, "command") })),
@@ -195,7 +222,7 @@ fn call_of(event: &Value) -> Option<Call> {
         "Edit" | "Write" | "MultiEdit" => ("edit", json!({ "path": text(input, "file_path") })),
         _ => return None,
     };
-    Some(Call {
+    Some(event::Call {
         id: text(event, "tool_use_id").into(),
         name: name.to_owned(),
         input,

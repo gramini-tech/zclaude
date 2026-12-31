@@ -28,6 +28,14 @@
             "type": "boolean",
             "description": "You need an answer: it wakes you when it comes"
           },
+          "question": {
+            "type": "string",
+            "description": "The question of a session that you started, which `text` answers"
+          },
+          "allow": {
+            "type": "string",
+            "description": "In place of `text`: leave for what the question waits for, in its exact words"
+          },
           "answers": {
             "type": "boolean",
             "description": "To the owner: it is your answer to what they said last"
@@ -37,7 +45,7 @@
             "items": {
               "type": "string"
             },
-            "description": "To the owner: files as they are now"
+            "description": "Files that go along as they are now"
           },
           "quotes": {
             "type": "array",
@@ -92,8 +100,7 @@
           }
         },
         "required": [
-          "to",
-          "text"
+          "to"
         ]
       }
     },

@@ -10,7 +10,7 @@ use crate::harness::agent::permit::{self, Held, Ruled};
 use crate::harness::agent::updates;
 use crate::native::tools::Done;
 use crate::session::block::say_all;
-use crate::session::event::{Body, RunEnd};
+use crate::session::event::Body;
 use crate::session::ids::CallId;
 use crate::session::log::LogError;
 
@@ -178,11 +178,7 @@ impl Lead {
     /// The gate refused a call (or nobody answered, or the session was stopped): the agent is
     /// told it may not, and the log says why.
     fn denied(&mut self, call: &CallId, done: Done) -> Result<(), LogError> {
-        let why = match done.how {
-            RunEnd::Denied(why) => why,
-            RunEnd::Stopped => "the session was stopped".to_owned(),
-            _ => say_all(&done.shown),
-        };
+        let why = done.why();
         let Some(turn) = &mut self.turn else {
             return Ok(());
         };

@@ -53,6 +53,15 @@ impl Team {
         }
     }
 
+    /// For a session of a harness that leads its children itself: what it says goes to the fleet.
+    #[must_use]
+    pub fn speaking(models: &Models) -> Self {
+        Self {
+            models: models.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Have the daemon answer `path` of its API: a question, or what `body` says.
     async fn call(
         &self,

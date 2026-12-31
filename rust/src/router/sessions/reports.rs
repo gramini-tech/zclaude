@@ -46,10 +46,11 @@ impl Sessions {
     fn try_report(self: &Arc<Self>, child: &SessionId) -> Result<(), log::LogError> {
         self.learn(child, &self.line(child))?;
         let opened = log::ends(&log::dir_of(&self.home, child)?, 0)?.0;
-        match &opened.parent {
-            Some(parent) => self.report_to(parent, child, &opened),
-            None => self.answer_peers(child, &opened),
+        if let Some(parent) = &opened.parent {
+            return self.report_to(parent, child, &opened);
         }
+        self.asks_starter(child, &opened)?;
+        self.answer_peers(child, &opened)
     }
 
     fn report_to(

@@ -23,6 +23,7 @@ mod resume;
 mod schedule;
 pub mod shelf;
 mod shown;
+pub mod starter;
 #[cfg(test)]
 pub mod testkit;
 mod ui;
@@ -66,7 +67,8 @@ use crate::session::reading::{Glance, Now, Reading as _, State};
 use crate::session::wired::unpacked;
 use crate::session::worker::{self, Dial};
 use crate::wire::made::Fed;
-use line::{Line, Settled};
+use line::Line;
+pub use line::Settled;
 use projects::Origin;
 pub use work::answer as answer_worker;
 pub use workers::spawn_worker;

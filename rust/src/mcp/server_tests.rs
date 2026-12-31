@@ -9,9 +9,11 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::LocalSet;
 
-use super::server::{TOOL, VERSIONS, serve};
-use super::task::{ANSWER_LIMIT, Backend};
+use super::fleet::Fleet;
+use super::server::{VERSIONS, serve};
+use super::task::{ANSWER_LIMIT, Backend, TOOL};
 use crate::harness::agent::fake::{Agy, login};
+use crate::harness::desk::{self, Call};
 use crate::link::{Links, Pace};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -137,7 +139,7 @@ fn text_of(answer: &Value) -> String {
 
 fn local<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
-        .enable_time()
+        .enable_all()
         .build()
         .unwrap()
         .block_on(LocalSet::new().run_until(future))
@@ -315,5 +317,49 @@ fn a_login_without_room_is_not_used_and_bad_calls_are_protocol_errors() {
         rig.call(4, &json!({"prompt": "q", "cwd": missing}), None);
         let (_, bad_cwd) = rig.until_answer(4).await;
         assert_eq!(bad_cwd["result"]["isError"], true);
+    });
+}
+
+#[test]
+fn the_fleet_is_a_server_of_three_tools_whose_calls_go_to_the_session_s_door() {
+    local(async {
+        let door = desk::open(|call: Call| async move {
+            match call.fleet.as_str() {
+                "who" => Ok(format!("den: up {}", call.input)),
+                _ => Err("Nobody is called that.".to_owned()),
+            }
+        });
+        let serves = |at: Option<String>| {
+            let env = Env::from_pairs(at.iter().map(|at| (desk::VAR, at.as_str())));
+            let (to_server, input) = unbounded_channel();
+            let (output, from_server) = unbounded_channel::<String>();
+            tokio::task::spawn_local(serve(input, output, Rc::new(Fleet::live(&env))));
+            (to_server, from_server)
+        };
+        let ask = async |rig: &mut (UnboundedSender<Option<String>>, UnboundedReceiver<String>),
+                         method: &str,
+                         params: Value| {
+            let message = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
+            rig.0.send(Some(message.to_string())).unwrap();
+            serde_json::from_str::<Value>(&rig.1.recv().await.unwrap()).unwrap()
+        };
+        let call = |name: &str| json!({ "name": name, "arguments": { "a": 1 } });
+        let mut rig = serves(Some(door.as_ref().unwrap().address()));
+        let list = ask(&mut rig, "tools/list", json!({})).await;
+        let names = list["result"]["tools"].as_array().unwrap().iter();
+        let names: Vec<&str> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["who", "tell", "start"]);
+        assert!(list["result"]["tools"][1]["inputSchema"]["properties"]["allow"].is_object());
+        let who = ask(&mut rig, "tools/call", call("who")).await;
+        assert_eq!(text_of(&who), "den: up {\"a\":1}");
+        let tell = ask(&mut rig, "tools/call", call("tell")).await;
+        assert_eq!(
+            (tell["result"]["isError"].as_bool(), text_of(&tell).as_str()),
+            (Some(true), "Nobody is called that.")
+        );
+        let other = ask(&mut rig, "tools/call", call("stop")).await;
+        assert_eq!(other["error"]["code"], -32602);
+        let gone = ask(&mut serves(None), "tools/call", call("who")).await;
+        assert_eq!(text_of(&gone), desk::GONE);
     });
 }

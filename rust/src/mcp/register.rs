@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::server::{SERVER_NAME, TOOL};
+use super::task::{SERVER_NAME, TOOL};
 use crate::model::cli::{self, CliError, Outcome, Parsed};
 use crate::model::env::Env;
 use crate::model::jsonc::{Edit, edit_path};

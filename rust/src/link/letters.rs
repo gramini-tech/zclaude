@@ -14,8 +14,9 @@ use super::book::Peer as Machine;
 use crate::model::api::{ApiError, ErrorKind};
 use crate::model::pool;
 use crate::router::server::Router;
-use crate::router::sessions::{Given, Sessions, letters};
-use crate::session::block::Block;
+use crate::router::sessions::starter::Decision;
+use crate::router::sessions::{Given, Sessions, Settled, letters};
+use crate::session::block::{Block, say_all};
 use crate::session::event::Author;
 use crate::session::fleet::{Letter, Peer, Why, name_of};
 use crate::session::ids::{OrderId, SessionId};
@@ -98,41 +99,66 @@ pub(super) fn peer_of(machine: &Machine, session: &SessionId, why: &Why) -> Peer
     }
 }
 
-/// Give a session here what a main agent on `machine` wrote.
-pub(super) async fn hear(
-    sessions: &Arc<Sessions>,
-    machine: &Machine,
-    order: &Order,
-) -> Result<Carried, Status> {
-    let (from, why) = writer(order)?;
-    let content = words_of(what_of(order).map_err(bad)?)?;
-    let by = peer_of(machine, &from, &why);
+/// What the letter holds as it is said in the session that it is for.
+fn heard(by: &Peer, why: &Why, content: Vec<Block>) -> What {
     let mut heard = vec![Block::text(why.told(&by.name))];
     heard.extend(content);
-    let given = Given {
-        id: OrderId(order.id.clone()),
-        at: String::new(),
-        what: What::Say { content: heard },
-    };
-    let to = SessionId::from(order.session.as_str());
-    let taken = sessions.hears(&to, by, given).await;
-    Ok(match taken {
-        Ok(Some(Ok(_))) => Carried::There,
-        Ok(Some(Err(refused))) => Carried::Refused(refused.to_string()),
-        Ok(None) => Carried::Waits("its machine has no place for it yet".to_owned()),
-        Err(error) => Carried::of(error),
-    })
+    What::Say { content: heard }
+}
+
+/// Give the letter to the session `to`.
+async fn hands_over(
+    sessions: &Arc<Sessions>,
+    to: &SessionId,
+    (by, why): (Peer, Why),
+    (id, content): (OrderId, Vec<Block>),
+) -> Result<Option<Settled>, ApiError> {
+    if let Why::Settles { ask, allow } = why {
+        let words = say_all(&content);
+        let decision = Decision { ask, allow, words };
+        return sessions.settles(to, by, (id, decision)).await;
+    }
+    let what = heard(&by, &why, content);
+    let at = String::new();
+    sessions.hears(to, by, Given { id, at, what }).await
 }
 
 impl Links {
+    /// Give a session here what a main agent on `machine` wrote.
+    pub(super) async fn hear(
+        &self,
+        sessions: &Arc<Sessions>,
+        machine: &Machine,
+        order: &Order,
+    ) -> Result<Carried, Status> {
+        let (from, why) = writer(order)?;
+        let content = words_of(what_of(order).map_err(bad)?)?;
+        let by = peer_of(machine, &from, &why);
+        let to = SessionId::from(order.session.as_str());
+        let id = OrderId(order.id.clone());
+        let files = self.takes_files(&machine.machine, (&to, &id), content);
+        let content = match files.await {
+            Ok(content) => content,
+            Err(why) => return Ok(Carried::Waits(why)),
+        };
+        let taken = hands_over(sessions, &to, (by, why), (id, content)).await;
+        Ok(match taken {
+            Ok(Some(Ok(_))) => Carried::There,
+            Ok(Some(Err(refused))) => Carried::Refused(refused.to_string()),
+            Ok(None) => Carried::Waits("its machine has no place for it yet".to_owned()),
+            Err(error) => Carried::of(error),
+        })
+    }
+
     /// `Fleet.Send`, on the line of `machine`.
     pub(super) async fn takes_letter(
+        &self,
         router: &Arc<Router>,
         machine: &Machine,
         order: Order,
     ) -> Result<Outcome, Status> {
         let sessions = sessions_of(router).map_err(|error| Status::not_found(error.message))?;
-        match hear(sessions, machine, &order).await? {
+        match self.hear(sessions, machine, &order).await? {
             Carried::There => Ok(Outcome {
                 id: order.id,
                 ..Outcome::default()
@@ -144,6 +170,9 @@ impl Links {
 
     /// Take a letter where it goes.
     pub(super) async fn carry(&self, router: &Router, letter: &Letter) -> Carried {
+        if !self.has_all(letter).await {
+            return Carried::Refused("a file that goes along is gone".to_owned());
+        }
         let order = order_of(letter);
         let Some((machine, line)) = self.find(&letter.to.machine) else {
             return Carried::Refused("its machine is not in the fleet any more".to_owned());
@@ -152,7 +181,7 @@ impl Links {
             let Some(sessions) = &router.sessions else {
                 return Carried::Refused("no session is here".to_owned());
             };
-            let heard = hear(sessions, &machine, &order).await;
+            let heard = self.hear(sessions, &machine, &order).await;
             return heard.unwrap_or_else(|why| Carried::Refused(why.message().to_owned()));
         };
         let Some(over) = line.over() else {
@@ -229,13 +258,14 @@ impl Links {
     }
 }
 
-/// Tell the one that wrote. An answer that nobody takes is no news to who gave it.
+/// Tell the one that wrote. An answer that nobody takes is no news to who gave it, and what it
+/// asked waits for the user as before.
 async fn say_refused(router: &Router, letter: &Letter, why: &str) {
     tracing::info!(to = %letter.to.name, why, "a letter is refused");
     let Some(sessions) = &router.sessions else {
         return;
     };
-    if matches!(letter.why, Why::Answer { .. }) {
+    if matches!(letter.why, Why::Answer { .. } | Why::Asks { .. }) {
         return;
     }
     let told = format!(

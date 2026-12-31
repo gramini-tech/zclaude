@@ -37,6 +37,7 @@ mod contents;
 pub mod dial;
 mod door;
 mod drive;
+mod enclosed;
 pub mod facts;
 mod fetch;
 mod files;

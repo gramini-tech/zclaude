@@ -36,9 +36,42 @@ enum Asked {
 struct Tell {
     #[serde(default)]
     to: Value,
+    #[serde(default)]
     text: String,
     #[serde(default)]
     reply: bool,
+    /// As the session that writes has kept them.
+    #[serde(default)]
+    files: Vec<Block>,
+    /// The question of a session that it started, which this answers.
+    #[serde(default)]
+    question: Option<String>,
+    /// Leave for what the question asks, in its own words.
+    #[serde(default)]
+    allow: Option<String>,
+}
+
+impl Tell {
+    fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.files.is_empty() && self.allow.is_none()
+    }
+
+    fn why(&self) -> Why {
+        let question = self.question.as_deref();
+        match question.map(str::trim).filter(|ask| !ask.is_empty()) {
+            Some(ask) => Why::Settles {
+                ask: ask.into(),
+                allow: self.allow.clone(),
+            },
+            None => Why::Word { reply: self.reply },
+        }
+    }
+
+    fn content(&self) -> Vec<Block> {
+        let text = Some(self.text.trim()).filter(|text| !text.is_empty());
+        let files = self.files.iter().cloned();
+        text.map(Block::text).into_iter().chain(files).collect()
+    }
 }
 
 /// The main agent that `name` means: its machine and the beginning of its id, or its id alone.
@@ -71,21 +104,32 @@ fn address((machine, session): (&Machine, &Session)) -> Address {
     }
 }
 
+/// Why nothing of it is written to `to`.
+fn wrong(tell: &Tell, to: &[Address], own: &SessionId) -> Option<&'static str> {
+    if tell.is_empty() {
+        Some("There is nothing in it: give `text`.")
+    } else if to.is_empty() {
+        Some("Name in `to` who is to have it.")
+    } else if tell.question.is_some() && to.len() > 1 {
+        Some("A question is of one session: answer that one.")
+    } else if tell.question.is_none() && tell.allow.is_some() {
+        Some("Name in `question` what the leave is for.")
+    } else if to.iter().any(|one| one.session == *own) {
+        Some("That is you.")
+    } else {
+        None
+    }
+}
+
 /// Who is to have what `own` writes.
 fn readers(all: &[Machine], own: &SessionId, tell: &Tell) -> Result<Vec<Address>, String> {
-    if tell.text.trim().is_empty() {
-        return Err("There is nothing in it: give `text`.".to_owned());
-    }
     let names = names_in(&tell.to);
     let to = names.iter().map(|name| named(all, name).map(address));
     let to = to.collect::<Result<Vec<Address>, String>>()?;
-    if to.is_empty() {
-        return Err("Name in `to` who is to have it.".to_owned());
+    match wrong(tell, &to, own) {
+        Some(why) => Err(why.to_owned()),
+        None => Ok(to),
     }
-    if to.iter().any(|one| one.session == *own) {
-        return Err("That is you.".to_owned());
-    }
-    Ok(to)
 }
 
 impl Links {
@@ -131,13 +175,13 @@ impl Links {
                 id: id.clone(),
                 from: own.clone(),
                 to,
-                why: Why::Word { reply: tell.reply },
-                content: vec![Block::text(tell.text.clone())],
+                why: tell.why(),
+                content: tell.content(),
             };
             self.keep_letter(&letter).await?;
             said.push(self.send_off(router, letter).await);
         }
-        if tell.reply {
+        if tell.reply && tell.question.is_none() {
             said.push(
                 "The answer comes to you by itself, also after your turn has ended.".to_owned(),
             );

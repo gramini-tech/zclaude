@@ -21,6 +21,7 @@ use crate::session::order::{Order, Refused};
 
 pub mod agent;
 mod claude_code;
+pub mod desk;
 pub use claude_code::processes;
 pub mod seen;
 

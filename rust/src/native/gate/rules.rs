@@ -348,10 +348,10 @@ mod tests {
             }),
         );
         let is_denied = |act: &Act| matches!(rules.say(act), Says::Deny(_));
-        assert!(is_denied(&Act::read(&whole("/work/.env"))));
-        assert!(is_denied(&Act::read(&whole("/work/deep/.env"))));
-        assert!(is_denied(&Act::read(&whole("/etc/ssh/config"))));
-        assert!(!is_denied(&Act::read(&whole("/work/env"))));
+        assert!(is_denied(&Act::reads(&whole("/work/.env"))));
+        assert!(is_denied(&Act::reads(&whole("/work/deep/.env"))));
+        assert!(is_denied(&Act::reads(&whole("/etc/ssh/config"))));
+        assert!(!is_denied(&Act::reads(&whole("/work/env"))));
         assert!(!is_denied(&Act::write(&whole("/work/.env"))));
         assert!(is_denied(&Act::write(&whole(
             "/me/.claude/skills/a/SKILL.md"

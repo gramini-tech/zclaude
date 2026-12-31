@@ -15,7 +15,7 @@ use sha2::{Digest as _, Sha256};
 use super::program::{self, Program};
 use super::{text, word_of};
 use crate::harness::Live;
-use crate::launch::{AGENT, SESSION, WHY};
+use crate::harness::desk::{AGENT, SESSION, WHY};
 use crate::model::paths::{Home, hex};
 use crate::native::cancel::Cancel;
 use crate::native::commands;

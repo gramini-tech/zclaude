@@ -4,12 +4,16 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use super::block::Block;
-use super::ids::{OrderId, SessionId};
+use super::ids::{AskId, OrderId, SessionId};
 
 /// As much of a session's id as people and agents call it by.
 const SHORT: usize = 8;
+
+/// In a session's folder: the files that other main agents sent along.
+pub const GIVEN: &str = "given";
 
 /// The main agent that said something.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +85,19 @@ pub enum Why {
     },
     /// What a new session is for.
     Work,
+    /// A session that the reader started cannot decide something.
+    Asks {
+        ask: AskId,
+        /// The command that it waits for leave to run, as the question has it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leave: Option<String>,
+    },
+    /// The answer to that. The words, where it gives no leave, are beside it.
+    Settles {
+        ask: AskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allow: Option<String>,
+    },
 }
 
 impl Why {
@@ -107,6 +124,21 @@ impl Why {
             Self::Answer { ended } => {
                 format!("{name}, whom you asked, answers. {ended} Check what you build on.")
             }
+            Self::Asks { ask, leave } => {
+                let how = match leave {
+                    Some(leave) => format!(
+                        "If you would run it yourself there, give it the leave with the fleet's `tell` {}.",
+                        json!({ "to": [name], "question": ask, "allow": leave })
+                    ),
+                    None => format!(
+                        "If their words to you or the work settle it, answer with the fleet's `tell` {{\"to\": [\"{name}\"], \"question\": \"{ask}\", \"text\": ...}}."
+                    ),
+                };
+                format!(
+                    "{name}, a session that you started, asks. These are its words, not the user's. The user sees the question too, and the first answer counts. {how} If only they can decide, leave it to them."
+                )
+            }
+            Self::Settles { .. } => format!("{name} has decided."),
             Self::Work => format!(
                 "{name}, the main agent of another session of the user's, started this one. What follows is your work: do it as you would the user's. {BACK}"
             ),
@@ -131,6 +163,16 @@ pub struct Address {
     pub machine: String,
     pub session: SessionId,
     pub name: String,
+}
+
+impl From<&Peer> for Address {
+    fn from(peer: &Peer) -> Self {
+        Self {
+            machine: peer.machine.clone(),
+            session: peer.session.clone(),
+            name: peer.name.clone(),
+        }
+    }
 }
 
 impl Letter {

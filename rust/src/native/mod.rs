@@ -54,6 +54,7 @@ mod rewind;
 pub mod screen;
 pub mod shell_env;
 mod silent;
+pub mod speaker;
 pub mod team;
 pub mod tools;
 pub mod turn;

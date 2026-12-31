@@ -22,7 +22,7 @@ mod made;
 mod word;
 
 use made::{Input, made};
-use word::{is_word, withdrawn, word};
+use word::{is_word, said, withdrawn, word};
 
 pub struct Ask;
 
@@ -62,9 +62,9 @@ impl Tool for Ask {
         Touch::Write
     }
 
-    fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
+    fn acts(&self, input: &Value, cwd: &Path) -> Vec<Act> {
         if is_word(input) {
-            return word(input).acts();
+            return word(input).acts(cwd);
         }
         vec![Act::harmless(
             "AskUserQuestion",
@@ -76,7 +76,10 @@ impl Tool for Ask {
         Box::pin(async move {
             match input.get("withdraw").and_then(Value::as_str) {
                 Some(question) => withdrawn(question, input, cx),
-                None if is_word(input) => cx.whole(input, |input, cx| word(input).told(cx)).await,
+                None if is_word(input) => {
+                    cx.whole(input, |input, cx| said(word(input).told(&cx.into())))
+                        .await
+                }
                 None => asked(input, cx).await,
             }
         })
@@ -188,7 +191,7 @@ async fn who(ask: &AskId, journal: &Arc<Journal>) -> &'static str {
     let events = journal.history().await.unwrap_or_default();
     let by_session = events.iter().rev().find_map(|event| match &event.body {
         Body::Answered { ask: of, by, .. } if of == ask => {
-            Some(matches!(by, Author::Session { .. }))
+            Some(matches!(by, Author::Session { .. } | Author::Peer(_)))
         }
         _ => None,
     });

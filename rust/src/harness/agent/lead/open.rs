@@ -11,6 +11,7 @@ use crate::harness::agent::client::{
 };
 use crate::harness::agent::skills::Skills;
 use crate::harness::agent::{FACTS, SESSION};
+use crate::harness::desk;
 use crate::model::pool::blocking;
 use crate::native::boot::skills::Opens;
 use crate::native::shell_env;
@@ -80,8 +81,9 @@ impl Lead {
         info: &AgentInfo,
         kept: Option<&str>,
     ) -> Result<(SessionOpened, Vec<String>), AcpError> {
-        let (servers, left_out) =
-            mcp_servers(&self.boot.servers, info.skills.has(Skills::HTTP_MCP));
+        let mut servers = self.boot.servers.clone();
+        servers.push(desk::server(&self.cdeck, &self.door));
+        let (servers, left_out) = mcp_servers(&servers, info.skills.has(Skills::HTTP_MCP));
         // What the person and the project taught, beside the agent's own text, where it takes one.
         let system = info
             .skills

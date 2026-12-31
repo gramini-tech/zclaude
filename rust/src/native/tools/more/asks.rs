@@ -9,9 +9,10 @@ use super::Cx;
 use super::form::{fields, text};
 use crate::native::gate::hooks::{ANSWERED, ASKS, Heard};
 use crate::native::gate::person::notice;
-use crate::native::mcp::Person;
+use crate::native::mcp::{ASKED, Person};
 use crate::session::ask::{Ask, Grant, Scope, Verdict, Want};
 use crate::session::block::Block;
+use crate::session::ids::AskId;
 
 /// The person, as the server `name` reaches them through a call.
 pub struct Questions<'a> {
@@ -63,6 +64,7 @@ impl<'a> Questions<'a> {
             why.insert(0, Block::text(message));
         }
         let ask = Ask {
+            id: AskId(format!("{ASKED}{}", AskId::fresh())),
             why,
             ..Ask::new(
                 self.cx.journal.opened().id.clone(),

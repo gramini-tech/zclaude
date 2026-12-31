@@ -821,3 +821,43 @@ async fn a_session_with_a_login_starts_the_agent_on_its_root() {
     );
     drop(running);
 }
+
+#[tokio::test]
+async fn an_agent_is_given_our_server_and_what_it_calls_there_goes_through_the_gate() {
+    let world = World::new("");
+    world.settings(r#"{"permissions":{"deny":["Read(secret.txt)"]}}"#);
+    std::fs::write(world.cwd.join("secret.txt"), "x").unwrap();
+    std::fs::write(world.cwd.join("open.txt"), "x").unwrap();
+    let journal = journal(&world.home);
+    let mut running = world.open(&journal);
+    say(&journal, running.as_mut(), "first").await;
+    done(&journal).await;
+    let seen = world.seen();
+    let new = seen.iter().find(|m| m["method"] == "session/new").unwrap();
+    let server = new["params"]["mcpServers"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(
+        (&server["name"], &server["args"]),
+        (&json!("cdeck-fleet"), &json!(["mcp", "fleet"]))
+    );
+    let at = server["env"][0]["value"].as_str().unwrap().to_owned();
+    let tell = |file: &str| {
+        let input = json!({ "to": "owner", "text": "Look.", "files": [file] });
+        let call = crate::harness::desk::Call {
+            fleet: "tell".to_owned(),
+            input,
+        };
+        let at = at.clone();
+        crate::model::pool::begin(move || call.passed_on(Some(&at)))
+    };
+    let refused = tell("secret.txt").await.unwrap();
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(journal.now().rang, None);
+    let said = tell("open.txt").await.unwrap();
+    assert!(said.is_ok(), "{said:?}");
+    assert_eq!(journal.now().rang.unwrap().text, "Look.");
+    drop(running);
+}

@@ -19,6 +19,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::harness::desk::{AGENT, SESSION, WHY};
 use crate::model::cli;
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -59,13 +60,6 @@ impl Routing {
 pub fn routing_on(home: &Home) -> bool {
     RouteTable::load(&home.route_table()).table.enabled
 }
-
-/// Set by a worker that starts Claude Code: the session it does so for.
-pub const SESSION: &str = "CDECK_SESSION";
-/// And what it asks for, where that is no turn of the session's own.
-pub const WHY: &str = "CDECK_WHY";
-/// The kind of session that its requests come from, where another one has started that session.
-pub const AGENT: &str = "CDECK_AGENT";
 
 /// What the person sends and sets already, in the environment or their own user settings, that
 /// routing has to keep.

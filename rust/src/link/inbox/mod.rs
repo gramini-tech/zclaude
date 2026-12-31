@@ -24,6 +24,7 @@ mod scribing;
 mod tidying;
 mod writing;
 
+pub(super) use files::named;
 pub(super) use here::Sign;
 pub(super) use keeping::Known;
 pub(super) use tidying::Size;

@@ -17,6 +17,7 @@ const FAKE: &str = r#"#!/bin/bash
 record=RECORD
 put() { printf '%s\n' "$1" >>"$record"; printf '%s\n' "$1"; }
 echo "$*" >>ARGS
+printf %s "$CDECK_SEAT" >SEAT
 while IFS= read -r line; do
   case $line in
     *'"type":"user"'*)
@@ -63,7 +64,7 @@ done
 
 /// The program at `<dir>/fake`, for a session of ours in `cwd` by a person whose home is `dir`.
 /// What it was started with is in `<dir>/args`, the prompts it got in
-/// `<dir>/heard`, and what it was told to set in `<dir>/set`: every mode but to bypass.
+/// `<dir>/heard`, where it calls us is in `<dir>/seat`, and what it was told to set in `<dir>/set`: every mode but to bypass.
 pub fn program(dir: &Path, cwd: &Path, session: &str) -> PathBuf {
     let records = dir
         .join(".claude/projects")
@@ -74,6 +75,7 @@ pub fn program(dir: &Path, cwd: &Path, session: &str) -> PathBuf {
         .replace("RECORD", &record.to_string_lossy())
         .replace("ARGS", &dir.join("args").to_string_lossy())
         .replace("HEARD", &dir.join("heard").to_string_lossy())
+        .replace(">SEAT", &format!(">'{}'", dir.join("seat").display()))
         .replace("SETTINGS", &dir.join("set").to_string_lossy());
     let program = dir.join("fake");
     std::fs::write(&program, script).unwrap();

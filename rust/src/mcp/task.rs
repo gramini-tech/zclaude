@@ -7,12 +7,16 @@
 //! credential.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::future::LocalBoxFuture;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use super::ToolResult;
+use super::server::{Offers, Progress};
 use crate::harness::agent::{HarnessLogin, is_signed_out};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -64,6 +68,70 @@ impl Backend {
             }),
             heartbeat: Duration::from_secs(15),
         }
+    }
+}
+
+/// The tool's name; with the server's name it is `mcp__cdeck__antigravity_task` in Claude Code.
+pub const TOOL: &str = "antigravity_task";
+/// The name the server is registered under.
+pub const SERVER_NAME: &str = crate::native::mcp::own::CDECK;
+
+fn tool_definition() -> Value {
+    json!({
+        "name": TOOL,
+        "title": "Antigravity task",
+        "description": "Hand one whole, self-contained research or planning task to Google \
+            Antigravity (the `agy` agent, on the owner's own login). It reads files and searches \
+            the web in its own loop under a read-only policy (it never writes or runs commands) \
+            and returns its final answer, which can take many minutes. Phrase the prompt so it \
+            stands alone: Antigravity sees none of this conversation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "The complete, self-contained question or task."
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["research", "plan"],
+                    "default": "research",
+                    "description": "research: investigate and answer. plan: answer with a step-by-step plan."
+                },
+                "cwd": {
+                    "type": "string",
+                    "description": "Directory the task works in (default: the server's working directory)."
+                }
+            },
+            "required": ["prompt"]
+        },
+        "annotations": { "readOnlyHint": true, "openWorldHint": true }
+    })
+}
+
+impl Offers for Backend {
+    const NAME: &'static str = SERVER_NAME;
+    const ABOUT: &'static str = "One tool, antigravity_task: delegate a whole research or planning \
+        task to Antigravity. It takes minutes; progress is reported while it runs.";
+
+    fn tools(&self) -> Vec<Value> {
+        vec![tool_definition()]
+    }
+
+    fn call(
+        self: Rc<Self>,
+        name: &str,
+        input: &Value,
+        cancel: Cancel,
+        mut progress: Progress,
+    ) -> Result<LocalBoxFuture<'static, Option<ToolResult>>, String> {
+        if name != TOOL {
+            return Err("unknown tool".to_owned());
+        }
+        let call = Call::from_args(input)?;
+        Ok(Box::pin(async move {
+            run(&self, &call, &cancel, &mut progress).await
+        }))
     }
 }
 
@@ -121,35 +189,6 @@ impl Call {
     }
 }
 
-/// What a call returns to the MCP client.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolResult {
-    pub text: String,
-    pub is_error: bool,
-}
-
-impl ToolResult {
-    fn ok(text: String) -> Self {
-        Self {
-            text,
-            is_error: false,
-        }
-    }
-
-    fn error(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            is_error: true,
-        }
-    }
-
-    /// The `tools/call` result body.
-    #[must_use]
-    pub fn to_value(&self) -> Value {
-        json!({ "content": [{ "type": "text", "text": self.text }], "isError": self.is_error })
-    }
-}
-
 /// `text` whole up to [`ANSWER_LIMIT`] bytes, else its head and tail around a note of what was
 /// left out (cut on character boundaries).
 #[must_use]
@@ -189,7 +228,7 @@ enum News {
 
 /// Run one task. `progress` is called with a message for each event worth reporting. `None`:
 /// the task was cancelled, and nothing is answered.
-pub async fn run(
+async fn run(
     backend: &Backend,
     call: &Call,
     cancel: &Cancel,

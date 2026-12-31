@@ -1,5 +1,6 @@
 //! What a session says at the end of its work to the main agents that asked it.
 
+use super::asks::undecided;
 use super::{Turn, did, ended, words};
 use crate::native::recover::in_background;
 use crate::session::block::Block;
@@ -71,10 +72,11 @@ pub fn reply(opened: &Opened, events: &[&Event], after: u64) -> Option<Reply> {
     let still = still(runs);
     let did = did(turn, None, glance.list(), &[], &opened.cwd);
     let said = words(turn, how, None, &opened.cwd);
+    let left = undecided(&glance);
     Some(Reply {
         seq,
         ended: format!("{} {did}{still}", ended("It", how)),
-        content: said.into_iter().map(Block::text).collect(),
+        content: said.into_iter().chain(left).map(Block::text).collect(),
         is_last: is_over(how, runs),
         to,
     })

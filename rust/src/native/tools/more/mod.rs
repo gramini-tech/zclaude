@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::{Cx, Done, Tool, Touch, kept};
 use crate::native::gate::act::Act;
+use crate::native::speaker;
 use crate::session::block::Block;
 
 mod asks;
@@ -73,10 +74,10 @@ impl Tool for More {
         }
     }
 
-    fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
+    fn acts(&self, input: &Value, cwd: &Path) -> Vec<Act> {
         let input: Input = serde_json::from_value(input.clone()).unwrap_or_default();
         if let Some(name) = input.tool.as_deref().and_then(fleet::called) {
-            return fleet::acts(name, &input.args);
+            return speaker::acts(name, &input.args, cwd);
         }
         match (input.tool, input.skill) {
             (Some(tool), _) => {

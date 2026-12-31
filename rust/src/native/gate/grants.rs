@@ -14,7 +14,11 @@ use crate::session::event::{Body, Event};
 
 /// How long a grant for a project lasts.
 const PROJECT_MS: u64 = 30 * 24 * 3600 * 1000;
+const RUN: &str = "Run: ";
+const OUTSIDE: &str = "Run outside the fence: ";
+const CHANGE: &str = "Change ";
 const FILES: &str = "Change files in ";
+const USE: &str = "Use ";
 
 /// Whether a file is one that decides what programs and agents may do: whoever changes it could
 /// allow themselves the rest.
@@ -27,6 +31,19 @@ pub fn is_guard(path: &Path) -> bool {
         [".cdeck", name] => Path::new(name).extension().is_some_and(|end| end == "toml"),
         _ => false,
     }) || names.last() == Some(&".mcp.json")
+}
+
+/// The command that `granted` is leave for, where it is leave for one command and nothing else.
+#[must_use]
+pub fn command_in(granted: &str) -> Option<&str> {
+    let command = granted.strip_prefix(OUTSIDE);
+    let command = command.or_else(|| granted.strip_prefix(RUN))?;
+    let begins = |line: &str| {
+        [RUN, OUTSIDE, CHANGE, USE]
+            .iter()
+            .any(|with| line.starts_with(with))
+    };
+    (!command.lines().skip(1).any(begins)).then_some(command)
 }
 
 /// What an act needs leave for, in words that say exactly what is allowed.
@@ -71,11 +88,11 @@ impl Need {
     #[must_use]
     pub fn words(&self) -> String {
         match self {
-            Self::Run(command) => format!("Run: {command}"),
-            Self::Outside(command) => format!("Run outside the fence: {command}"),
+            Self::Run(command) => format!("{RUN}{command}"),
+            Self::Outside(command) => format!("{OUTSIDE}{command}"),
             Self::Change { folder, .. } => format!("{FILES}{}", folder.display()),
-            Self::Guard(path) => format!("Change {}", path.display()),
-            Self::Use(tool) => format!("Use {tool}"),
+            Self::Guard(path) => format!("{CHANGE}{}", path.display()),
+            Self::Use(tool) => format!("{USE}{tool}"),
         }
     }
 

@@ -13,6 +13,7 @@ use crate::fleet::logins::newer;
 use crate::model::pool;
 use crate::model::testkit::{Answer, Seen, http_server};
 use crate::model::time::now_ms;
+use crate::router::tests::deck_contract::model;
 
 /// Google, and the company of an account, which ends a login whose token comes twice.
 #[derive(Default)]
@@ -138,7 +139,7 @@ async fn machine(base: &str) -> Joined {
         ("CDECK_GOOGLE_API", base),
         ("CDECK_GOOGLE_CLIENT_URL", &program),
     ];
-    let machine = Joined::with(true, QUICK, &more).await;
+    let machine = Joined::with(model(), (true, QUICK), &more).await;
     machine.fleet(|is| is["leader"].is_string()).await;
     machine
 }
@@ -383,8 +384,9 @@ async fn a_new_machine_finds_the_whole_chat_in_google_when_all_others_are_off() 
     a.relay.cut().await;
 
     let c = picks_up(&base, words).await;
-    let theirs = c.talk("t1", |talk| post(talk, "p3").is_object()).await;
-    assert_eq!(theirs["posts"], talk["posts"]);
+    // One file after the other.
+    c.talk("t1", |theirs| theirs["posts"] == talk["posts"])
+        .await;
     assert_eq!(c.opens(&format!("inbox/files/{pile}")).await, (200, large));
     let chat = c.links().inbox().unwrap();
     for book in chat.paths() {
