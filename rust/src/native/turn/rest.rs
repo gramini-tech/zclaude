@@ -222,6 +222,7 @@ impl Loop {
         let freed = freed.map(|due| due.saturating_sub(now).max(1));
         let left = self.wakes_in().into_iter().chain(freed).min();
         let time = Duration::from_millis(left.unwrap_or(u64::MAX >> 22));
+        let _rest = self.pause.rests();
         tokio::select! {
             () = self.wake.notified() => true,
             changed = grew.changed() => changed.is_ok(),

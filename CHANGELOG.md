@@ -46,6 +46,8 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck attach` to a session of another machine shows every event. It had lost some where the answer came in pieces.
 - A session's worker and the daemon speak over one gRPC stream, where the worker had asked again and again. After a break
   both go on where they were. Sessions that run during the update end after their step and go on from their log.
+- After an update, running sessions go on with the new program by themselves, between two steps and with none done twice. They had kept the old one until they were idle.
+- `cdeck machines` breaks its lines between two facts, never inside a word. Native no longer asks whether a project may work here where all it sets is how long a window gets.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.
 - Your machines tell each other what is new as it happens, where each had asked every other one again and again. `GET machines` also names the
   graphics cards with their free memory, the free disk, the programs that are there, and which machine leads. All machines need this version to see each other.

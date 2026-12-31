@@ -46,6 +46,7 @@ pub mod keep;
 pub mod mcp;
 pub mod model;
 pub mod opinion;
+mod pause;
 pub mod plugins;
 pub mod prompt;
 mod recover;
@@ -328,27 +329,39 @@ fn woken_by_jobs(cx: &tools::Cx) -> Arc<Notify> {
     wake
 }
 
+/// The loop, which hears of what is `told` it.
+fn looped(
+    start: &Start,
+    boot: Boot,
+    asker: &Asker,
+    cx: &tools::Cx,
+    (wished, pause, wake): (&Wished, &pause::Pause, &Arc<Notify>),
+) -> Result<turn::Loop, LogError> {
+    turn::Loop::new(turn::Parts {
+        journal: Arc::clone(&start.journal),
+        live: start.live.clone(),
+        drive: Drive::new(asker.clone()),
+        chosen: read::<Chosen>(&start.journal.events()?),
+        cx: cx.clone(),
+        boot,
+        env: start.env.clone(),
+        wished: wished.clone(),
+        pause: pause.clone(),
+        wake: Arc::clone(wake),
+    })
+}
+
 /// Start a session's loop; `keeper` is the parent of what it runs.
 fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let left = recover::take_up(&start.journal).map_err(fault)?;
     let (boot, asker, cx) = prepare(&start, keeper)?;
     cx.team.dismiss(left.cut);
     let wake = woken_by_jobs(&cx);
-    let wished = Wished::default();
+    let (wished, pause) = (Wished::default(), pause::Pause::default());
     let cancel = Arc::new(Mutex::new(Cancel::default()));
     let door = door(&start, &cx, &cancel);
-    let inner = turn::Loop::new(turn::Parts {
-        journal: Arc::clone(&start.journal),
-        live: start.live,
-        drive: Drive::new(asker.clone()),
-        chosen: read::<Chosen>(&start.journal.events().map_err(fault)?),
-        cx: cx.clone(),
-        boot,
-        env: start.env.clone(),
-        wished: wished.clone(),
-        wake: Arc::clone(&wake),
-    })
-    .map_err(fault)?;
+    let told = (&wished, &pause, &wake);
+    let inner = looped(&start, boot, &asker, &cx, told).map_err(fault)?;
     if !left.gave_up {
         wake.notify_one();
     }
@@ -372,6 +385,7 @@ fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
         wake,
         cancel,
         wished,
+        pause,
         cx,
         commands,
         task,
@@ -384,6 +398,7 @@ struct AtWork {
     wake: Arc<Notify>,
     cancel: Arc<Mutex<Cancel>>,
     wished: Wished,
+    pause: pause::Pause,
     cx: tools::Cx,
     commands: Commands,
     task: tokio::task::JoinHandle<()>,
@@ -565,6 +580,10 @@ impl Running for AtWork {
 
     fn is_busy(&self) -> bool {
         self.cx.jobs.is_busy() || self.wished.is_open() || self.commands.is_busy()
+    }
+
+    fn stands_still(&mut self, wanted: bool) -> bool {
+        self.pause.asks(wanted)
     }
 }
 

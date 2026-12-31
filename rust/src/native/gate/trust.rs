@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::native::boot::Boot;
 use crate::native::boot::Places;
-use crate::native::boot::settings::json_file;
+use crate::native::boot::settings::{HARMLESS, json_file};
 use crate::native::code;
 use crate::session::ask::{Ask, Grant, Scope, Stops, Want};
 use crate::session::block::Block;
@@ -198,15 +198,12 @@ fn brought(value: &Value) -> Vec<String> {
             short(&rules.join(", "))
         ));
     }
-    let quiet = ["hooks", "permissions", "$schema"];
+    let is_said = |key: &&str| ["hooks", "permissions"].contains(key) || HARMLESS.contains(key);
     let others = value
         .as_object()
         .into_iter()
         .flat_map(serde_json::Map::keys);
-    let others: Vec<&str> = others
-        .map(String::as_str)
-        .filter(|k| !quiet.contains(k))
-        .collect();
+    let others: Vec<&str> = others.map(String::as_str).filter(|k| !is_said(k)).collect();
     if !others.is_empty() {
         lines.push(format!("settings: {}", short(&others.join(", "))));
     }
@@ -308,6 +305,21 @@ mod tests {
         assert!(answered(&at.places, &asked.id, &deny("")));
         assert!(!boot().settings.trusted && question(&boot(), &from).is_none());
         assert!(!answered(&at.places, &"other".into(), &allow(0)));
+    }
+
+    #[test]
+    fn how_long_a_window_gets_is_the_projects_to_say_without_a_yes() {
+        let at = scratch("");
+        at.work(".claude/settings.json", r#"{"autoCompactWindow":70000}"#);
+        let boot = || Boot::read(at.places.clone(), &Env::from_pairs([])).unwrap();
+        assert!(question(&boot(), &"s".into()).is_none());
+        assert_eq!(boot().settings.compact_at("m"), Some(70_000));
+        let both = r#"{"autoCompactWindow":70000,"env":{"A":"b"}}"#;
+        at.work(".claude/settings.json", both);
+        let asked = question(&boot(), &"s".into()).unwrap();
+        let why = crate::session::block::say_all(&asked.why);
+        assert!(why.contains("- settings: env\n"), "{why}");
+        assert_eq!(boot().settings.env(), Vec::new());
     }
 
     #[test]

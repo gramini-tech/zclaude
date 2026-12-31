@@ -153,6 +153,9 @@ async fn a_worker_that_ends_while_it_waits_goes_on_waiting() {
     let mut rig = Rig::new(vec![start(&[], &json!({})), Says::Words("I wait.")]);
     rig.tell("go");
     let child = rig.waiting(2).await;
+    while !rig.running.as_mut().unwrap().stands_still(true) {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     rig.restart_after(vec![]);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(rig.requests().len(), 2, "the model is not asked again");

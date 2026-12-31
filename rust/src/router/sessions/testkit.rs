@@ -2,14 +2,21 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 
-use super::Sessions;
+use super::{Sessions, locked};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::ids::SessionId;
 use crate::session::worker::{self, Dial};
+
+/// When the session's worker was started last.
+#[must_use]
+pub fn began(sessions: &Sessions, id: &SessionId) -> Option<Instant> {
+    locked(&sessions.line(id).starts).began
+}
 
 /// Workers that dial `daemon`, see `env` as the person's variables, and find this program at
 /// `program`.

@@ -1,15 +1,20 @@
 //! `cdeck machines`: every machine of the deck, whether it is reached, what room it has and what
 //! waits there; and `cdeck machines remove`, which takes one out.
 
+use std::io::IsTerminal as _;
+
 use serde_json::Value;
 
+use self::laid::{Wide, laid};
 use self::room::room;
 use super::{connect, fleet_out, text};
-use crate::model::cli::{self, CliError, Outcome, Parsed, Style, exit};
+use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
-use crate::model::view::{self, style};
+use crate::model::view;
 use crate::ops::when::elapsed;
+use crate::ui::terminal;
 
+mod laid;
 mod room;
 
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
@@ -25,8 +30,23 @@ fn counted(count: usize, one: &str, many: &str) -> Option<String> {
     (count > 0).then(|| format!("{count} {}", if count == 1 { one } else { many }))
 }
 
-/// One machine as a line. `api` is what this one speaks.
-fn line(machine: &Value, api: u64, width: usize, now: f64, marks: &view::Marks) -> String {
+/// Since when a machine is away, and why where that is known.
+fn away(machine: &Value, now: f64) -> String {
+    let seen = machine.get("seen_ms").and_then(Value::as_f64);
+    let seen = seen.map_or_else(
+        || "not reached yet".to_owned(),
+        |at| format!("last seen {}", elapsed(at, now)),
+    );
+    let why = text(machine, "why");
+    if why.is_empty() {
+        seen
+    } else {
+        format!("{seen} ({why})")
+    }
+}
+
+/// One machine, in as many lines as it takes. `api` is what this one speaks.
+fn line(machine: &Value, api: u64, wide: Wide, now: f64, marks: &view::Marks) -> String {
     let is_up = machine.get("up") == Some(&Value::Bool(true));
     let is = machine.get("is").unwrap_or(&Value::Null);
     let teams = is.get("teams").and_then(Value::as_array);
@@ -43,17 +63,7 @@ fn line(machine: &Value, api: u64, width: usize, now: f64, marks: &view::Marks) 
     let mut says = if is_up {
         room(is)
     } else {
-        let seen = machine.get("seen_ms").and_then(Value::as_f64);
-        let seen = seen.map_or_else(
-            || "not reached yet".to_owned(),
-            |at| format!("last seen {}", elapsed(at, now)),
-        );
-        let why = text(machine, "why");
-        vec![if why.is_empty() {
-            seen
-        } else {
-            format!("{seen} ({why})")
-        }]
+        vec![away(machine, now)]
     };
     says.extend(counted(open.count(), "team", "teams"));
     says.extend(counted(asks, "question waits", "questions wait"));
@@ -67,16 +77,7 @@ fn line(machine: &Value, api: u64, width: usize, now: f64, marks: &view::Marks) 
     if machine.get("me") == Some(&Value::Bool(true)) {
         says.push("this machine".to_owned());
     }
-    let dot = if is_up {
-        style(&marks.dots.0.to_string(), Style::Green)
-    } else {
-        style(&marks.dots.1.to_string(), Style::Grey)
-    };
-    let label = text(machine, "label");
-    format!(
-        "{dot} {label:<width$}  {}",
-        style(&says.join(", "), Style::Grey)
-    )
+    laid(text(machine, "label"), is_up, &says, wide, marks)
 }
 
 fn list(parsed: &Parsed, env: &Env) -> Outcome {
@@ -88,11 +89,17 @@ fn list(parsed: &Parsed, env: &Env) -> Outcome {
     let all = deck.get("machines").and_then(Value::as_array);
     let all = all.map_or(&[][..], Vec::as_slice);
     let api = deck.get("api").and_then(Value::as_u64).unwrap_or(0);
-    let width = all.iter().map(|m| text(m, "label").chars().count());
-    let width = width.max().unwrap_or(0);
+    let labels = all.iter().map(|m| text(m, "label").chars().count());
+    let wide = Wide {
+        label: labels.max().unwrap_or(0),
+        // What a script reads stays one line for each machine.
+        line: terminal::columns()
+            .filter(|_| std::io::stdout().is_terminal())
+            .unwrap_or(usize::MAX),
+    };
     let (now, marks) = (crate::model::time::now_js(), view::Marks::for_stdout());
     for machine in all {
-        cli::out(&line(machine, api, width, now, &marks));
+        cli::out(&line(machine, api, wide, now, &marks));
     }
     if all.len() < 2 {
         cli::info(
@@ -120,7 +127,15 @@ mod tests {
                    "memory": {"total": 64_u64 << 30, "free": 12_u64 << 30},
                    "gpus": [{"name": "A6000", "shares": false, "memory": {"total": 48_u64 << 30, "free": 9_u64 << 30}},
                             {"name": "Built in", "shares": true}]}});
-        let said = |one: &Value, api| line(one, api, 6, 1_000.0 + 7_200_000.0, &view::UNICODE);
+        let at = |one: &Value, api, line| {
+            let wide = Wide { label: 6, line };
+            super::line(one, api, wide, 1_000.0 + 7_200_000.0, &view::UNICODE)
+        };
+        assert_eq!(
+            at(&one, 1, 50),
+            "● lab     load 3.1 on 18 cores,\n          memory 12 of 64 GB free,\n          A6000 with 9 of 48 GB free, Built in,\n          1 team, 2 questions wait"
+        );
+        let said = |one: &Value, api| at(one, api, usize::MAX);
         assert_eq!(
             said(&one, 1),
             "● lab     load 3.1 on 18 cores, memory 12 of 64 GB free, A6000 with 9 of 48 GB free, Built in, 1 team, 2 questions wait"

@@ -425,6 +425,11 @@ the worker dials again, says how things stand and asks anew for what nobody answ
 one effect. `places`, `mcp`, `code`, `fleet` and `GET stats?session=<its own id>` are the worker's calls beside it, and model calls go to the router
 with the same ticket.
 
+After an update a worker makes room for the new program: at once when its session is idle, else when the log holds all that it does, which for
+Native is between two steps, or while a turn waits for its children, and for others the end of the turn. It looks every 20 seconds.
+The next one goes on from the log. A worker with a command in the background keeps the old program until that ends, and one in a
+container until its session is idle for ten minutes.
+
 ### Between machines
 
 Machines of one fleet hold a line to each other: TLS 1.3 with raw public keys (RFC 7250), each end pinned to the key
@@ -707,7 +712,7 @@ Such a page lives as long as its session, is open only to your own devices, and 
 
 Native reads the settings where Claude Code does, the weakest first: `settings.json` of the person, of the project, `settings.local.json`, those given to
 one session (`cdeck run --settings`), and those of whoever manages the machine (`managed-settings.json` and `managed-settings.d/*.json` in Claude
-Code's folder for them). A project's count once it is trusted. A changed file counts from the next request on. Beside permissions, hooks, `env` and what this
+Code's folder for them). A project's count once it is trusted, except how long a window gets (`autoCompactWindow`, `modelSettings`), which you are not asked about. A changed file counts from the next request on. Beside permissions, hooks, `env` and what this
 page names elsewhere:
 
 | Setting | What it does | A project may set it |

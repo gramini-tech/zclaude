@@ -679,7 +679,6 @@ src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::Stee
 src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan: layer import rule
 src/native/mod.rs VIOLATION logic + calls  in begin
 src/native/mod.rs VIOLATION logic + calls  in prepare
-src/native/mod.rs begin: abc = 40.5
 src/native/mod.rs prepare: abc = 53.4
 src/native/mod.rs prepare: halstead.effort = 63941.1
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
@@ -777,8 +776,7 @@ src/ops/commands/accounts.rs pin_command: nexits = 9.0
 src/ops/commands/accounts.rs show_overview: abc = 51.0
 src/ops/commands/accounts.rs show_overview: halstead.effort = 71553.2
 src/ops/commands/accounts.rs use_command: nexits = 10.0
-src/ops/commands/machines.rs line: abc = 40.8
-src/ops/commands/machines.rs line: halstead.effort = 75754.0
+src/ops/commands/machines.rs line: halstead.effort = 50359.4
 src/ops/commands/mod.rs VIOLATION logic + calls  in session_of
 src/ops/commands/moving.rs VIOLATION logic + calls  in run
 src/ops/commands/moving.rs run: nexits = 6.0
@@ -1286,7 +1284,6 @@ src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness:
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Running: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Start: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::self: layer import rule
-src/session/worker.rs work: halstead.effort = 54874.8
 src/session/worker.rs work: nargs = 6.0
 src/ui/ansi.rs hard_wrap: cognitive = 16.0
 src/ui/ansi.rs hard_wrap: halstead.effort = 81050.8

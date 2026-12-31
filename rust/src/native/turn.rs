@@ -18,6 +18,7 @@ use super::gate::hooks::{self, Heard};
 use super::model::Served;
 use super::opinion::gates;
 use super::opinion::rules::Book;
+use super::pause::Pause;
 use super::tools::{self, Cx};
 use super::wake;
 use super::window::Window;
@@ -98,6 +99,8 @@ pub struct Parts {
     pub env: Env,
     /// Set when the person wants the window rolled.
     pub wished: Wished,
+    /// Asked for when another process is to go on with the work.
+    pub pause: Pause,
     /// Told when there may be something to do.
     pub wake: Arc<Notify>,
 }
@@ -116,6 +119,7 @@ pub struct Loop {
     book: Book,
     env: Env,
     wished: Wished,
+    pause: Pause,
     wake: Arc<Notify>,
     /// What was said and may bring something along that is not told yet.
     unread: BTreeMap<u64, news::Unread>,
@@ -174,6 +178,7 @@ impl Loop {
             boot: Arc::new(parts.boot),
             env: parts.env,
             wished: parts.wished,
+            pause: parts.pause,
             wake: parts.wake,
             tail,
             unread: BTreeMap::new(),
@@ -348,6 +353,7 @@ impl Loop {
         cancel: &Cancel,
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
+        self.pause.passes(cancel).await;
         if let Some(end) = self.is_held(cancel, mind).await? {
             return Ok(Some(end));
         }

@@ -9,6 +9,8 @@ use super::Places;
 use crate::model::effort::Effort;
 use crate::session::event::Fault;
 
+mod window;
+
 /// Who wrote a settings file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -116,6 +118,9 @@ fn layers(at: &Places) -> Result<Vec<Layer>, Fault> {
     Ok(all)
 }
 
+/// What a project may set without a yes: how long a window gets. It runs nothing and opens nothing.
+pub const HARMLESS: [&str; 3] = ["$schema", "autoCompactWindow", "modelSettings"];
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     /// Weakest first.
@@ -162,17 +167,27 @@ impl Settings {
             .filter(|l| self.trusted || l.level.is_persons())
     }
 
+    /// The layers whose word counts for `pointer`.
+    fn counted_for(&self, pointer: &str) -> impl DoubleEndedIterator<Item = &Layer> {
+        let is_harmless = HARMLESS
+            .iter()
+            .any(|key| pointer.strip_prefix('/') == Some(key));
+        let all = self.layers.iter();
+        all.filter(move |l| is_harmless || self.trusted || l.level.is_persons())
+    }
+
     /// The strongest value at `pointer`.
     #[must_use]
     pub fn get(&self, pointer: &str) -> Option<&Value> {
-        self.counted().rev().find_map(|l| l.value.pointer(pointer))
+        let mut all = self.counted_for(pointer).rev();
+        all.find_map(|l| l.value.pointer(pointer))
     }
 
     /// The table at `pointer`, put together from all of them.
     #[must_use]
     pub fn table(&self, pointer: &str) -> Vec<(String, Value)> {
         let mut table = serde_json::Map::new();
-        for layer in self.counted() {
+        for layer in self.counted_for(pointer) {
             let entries = layer.value.pointer(pointer).and_then(Value::as_object);
             for (key, value) in entries.into_iter().flatten() {
                 table.insert(key.clone(), value.clone());
@@ -212,39 +227,6 @@ impl Settings {
     pub fn effort(&self) -> Option<Effort> {
         Effort::parse(self.get("/effortLevel")?.as_str()?)
     }
-
-    /// How long a reply may be, when the person has said so.
-    #[must_use]
-    pub fn reply(&self) -> Option<u64> {
-        let (_, said) = self
-            .env()
-            .into_iter()
-            .find(|(name, _)| name == "CLAUDE_CODE_MAX_OUTPUT_TOKENS")?;
-        said.trim().parse().ok().filter(|n| *n > 0)
-    }
-
-    /// Where a window of `model` is to be rolled, when the person has said so.
-    #[must_use]
-    pub fn compact_at(&self, model: &str) -> Option<u64> {
-        let of_model = self
-            .table("/modelSettings")
-            .into_iter()
-            .find_map(|(name, v)| {
-                is_model(model, &name).then(|| v.get("autoCompactWindow")?.as_u64())?
-            });
-        of_model.or_else(|| self.get("/autoCompactWindow")?.as_u64())
-    }
-}
-
-/// Whether `id` is the model `name`, perhaps with a date or a qualifier in brackets. A longer
-/// version is another model.
-fn is_model(id: &str, name: &str) -> bool {
-    let rest = id.strip_prefix(name);
-    let is_date = |rest: &str| {
-        let date = rest.strip_prefix('-').unwrap_or_default();
-        date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit())
-    };
-    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('[') || is_date(rest))
 }
 
 /// A JSON file, comments allowed; `None` when there is none.
@@ -267,21 +249,5 @@ pub fn json_file(path: &Path) -> Result<Option<Value>, Fault> {
             ))
             .with_next("Its settings and hooks count, so nothing runs without them. Correct the file, then say it again.")
         }),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_longer_version_is_another_model() {
-        let name = "claude-opus-5";
-        for id in [name, "claude-opus-5-20260801", "claude-opus-5[1m]"] {
-            assert!(is_model(id, name), "{id}");
-        }
-        for id in ["claude-opus-5-6", "claude-opus-55", "claude-sonnet-5"] {
-            assert!(!is_model(id, name), "{id}");
-        }
     }
 }

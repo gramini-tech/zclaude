@@ -118,6 +118,12 @@ pub trait Running: Send {
     /// Whether it still does something that the log does not show, such as a command in the
     /// background: its worker then stays.
     fn is_busy(&self) -> bool;
+
+    /// Have a turn stand still where another process can go on with it from the log, or go on;
+    /// whether it stands still. One that cannot is left to end.
+    fn stands_still(&mut self, _wanted: bool) -> bool {
+        false
+    }
 }
 
 /// What a harness that is ready says about itself.

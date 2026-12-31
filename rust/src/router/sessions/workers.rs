@@ -93,7 +93,7 @@ impl Sessions {
         self.written.add(id);
         (self.changed)(json!({ "kind": "session", "id": id }));
         let waits = !locked(&line.queue).is_empty();
-        let goes_on = waits || (ended.is_err() && self.has_work(id));
+        let goes_on = waits || self.has_work(id);
         goes_on.then(|| self.ensure_worker(id, line));
         // Whatever it did not say itself while it was there.
         self.report(id);

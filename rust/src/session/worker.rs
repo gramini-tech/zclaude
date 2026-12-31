@@ -1,10 +1,11 @@
 //! What a session's process does (`super::process`): it opens the log as its one writer, starts the
 //! session's harness, and dials the daemon for orders; it listens on nothing. The daemon may go
 //! and come back, and the work goes on meanwhile. When there has been nothing to do for a while it
-//! ends, and the next order starts it again.
+//! ends, and the next order starts it again. After an update it ends too, as soon as the log holds all
+//! that it does, and the new program goes on.
 
 use std::future::ready;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,6 +29,7 @@ use crate::harness::{self, Live, Models, Place, Running, Start};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::pool::blocking;
+use crate::model::store::{Mark, mark};
 
 /// With nothing to do for this long, the process ends.
 const IDLE: Duration = Duration::from_secs(600);
@@ -139,6 +141,7 @@ pub async fn work(
     let journal = Arc::new(open(home, id).await?);
     let words = Live::default();
     let mut line = Line::to(&dial, &journal, words.clone());
+    line.program = Some(Program::at(program.clone()).await);
     let start = Start {
         journal: Arc::clone(&journal),
         daemon: line.daemon.clone(),
@@ -159,16 +162,12 @@ pub async fn work(
     };
     let offered = harness.map_or(vec![], |harness| harness.options(dial.place));
     let mut idle = dial.idle_ms.map_or(IDLE, Duration::from_millis);
-    let mut running: Box<dyn Running> = match opened {
+    let mut running = match opened {
         Ok(running) => running,
         Err(fault) => {
-            journal.end(None, TurnEnd::Failed(fault.clone()))?;
             // The next prompt is a new try.
             idle = idle.min(BROKEN);
-            Box::new(Broken {
-                journal: Arc::clone(&journal),
-                fault,
-            })
+            Broken::with(fault, &journal)?
         }
     };
     serve(&mut line, &journal, running.as_mut(), &offered, idle).await;
@@ -182,6 +181,8 @@ pub async fn work(
 struct Line {
     daemon: Daemon,
     orders: Orders,
+    /// What this process runs, where another may take its place.
+    program: Option<Program>,
     _tasks: JoinSet<()>,
 }
 
@@ -194,8 +195,47 @@ impl Line {
         Self {
             daemon,
             orders,
+            program: None,
             _tasks: tasks,
         }
+    }
+
+    /// Whether this process is to make room for a newer program.
+    async fn is_outdated(&mut self) -> bool {
+        match &mut self.program {
+            Some(program) => program.is_replaced().await,
+            None => false,
+        }
+    }
+}
+
+/// The file of this program, as it was when the process started.
+#[derive(Debug)]
+struct Program {
+    path: Arc<Path>,
+    was: Mark,
+    is_replaced: bool,
+}
+
+impl Program {
+    async fn at(path: PathBuf) -> Self {
+        let path: Arc<Path> = path.into();
+        let at = Arc::clone(&path);
+        Self {
+            was: blocking(move || mark(&at)).await,
+            path,
+            is_replaced: false,
+        }
+    }
+
+    /// Whether another one is there now. One that is missing is about to be put there.
+    async fn is_replaced(&mut self) -> bool {
+        if !self.is_replaced {
+            let at = Arc::clone(&self.path);
+            let now = blocking(move || mark(&at)).await;
+            self.is_replaced = now.is_some() && now != self.was;
+        }
+        self.is_replaced
     }
 }
 
@@ -245,7 +285,15 @@ fn is_at_work(journal: &Journal, running: &dyn Running) -> bool {
     !journal.unanswered().is_empty() || running.is_busy() || journal.is_waiting_for_a_wake()
 }
 
-/// Take orders until the session is over or has been idle.
+/// Whether all that the session does is in its log, so that another process can go on from there.
+/// With something in the background it stays, and its turn goes on.
+fn is_all_logged(journal: &Journal, running: &mut dyn Running) -> bool {
+    let is_busy = running.is_busy();
+    let is_still = running.stands_still(!is_busy);
+    !is_busy && (is_still || journal.unanswered().is_empty())
+}
+
+/// Take orders until the session is over, has been idle, or a newer program can go on with it.
 async fn serve(
     line: &mut Line,
     journal: &Journal,
@@ -257,21 +305,9 @@ async fn serve(
     let was_over = journal.is_closed();
     let idle = if was_over { idle.min(BROKEN) } else { idle };
     let mut quiet_since = Instant::now();
-    loop {
-        line.daemon.is_busy(running.is_busy());
-        let order = tokio::select! {
-            order = line.orders.recv() => order,
-            () = tokio::time::sleep(idle.min(LOOKS)) => None,
-            () = wanted(journal) => None,
-        };
+    while let Some(order) = next(line, journal, running, idle).await {
         if let Some(order) = &order {
-            let since = journal.now().seq;
-            let done = carry_out(journal, running, offered, order).await;
-            let shown = vec![];
-            // Whoever hears what became of it knows whether more is to come.
-            line.daemon.is_busy(running.is_busy());
-            line.daemon
-                .settled(&order.id.0, &done.map(|()| Done { since, shown }));
+            settle(line, journal, running, offered, order).await;
         }
         if journal.is_closed() && !was_over {
             return;
@@ -282,6 +318,44 @@ async fn serve(
             return;
         }
     }
+}
+
+/// The next order, or nothing after a while; `None` where a newer program is to go on.
+async fn next(
+    line: &mut Line,
+    journal: &Journal,
+    running: &mut dyn Running,
+    idle: Duration,
+) -> Option<Option<Order>> {
+    line.daemon.is_busy(running.is_busy());
+    let is_outdated = line.is_outdated().await;
+    if is_outdated && is_all_logged(journal, running) {
+        tracing::info!("the program was replaced, and the new one goes on");
+        return None;
+    }
+    let pause = if is_outdated { LOOKS_UP } else { LOOKS };
+    Some(tokio::select! {
+        order = line.orders.recv() => order,
+        () = tokio::time::sleep(idle.min(pause)) => None,
+        () = wanted(journal) => None,
+    })
+}
+
+/// Carry an order out, and tell the daemon what became of it.
+async fn settle(
+    line: &Line,
+    journal: &Journal,
+    running: &mut dyn Running,
+    offered: &[Field],
+    order: &Order,
+) {
+    let since = journal.now().seq;
+    let done = carry_out(journal, running, offered, order).await;
+    let shown = vec![];
+    // Whoever hears what became of it knows whether more is to come.
+    line.daemon.is_busy(running.is_busy());
+    line.daemon
+        .settled(&order.id.0, &done.map(|()| Done { since, shown }));
 }
 
 async fn carry_out(
@@ -311,6 +385,14 @@ async fn carry_out(
 struct Broken {
     journal: Arc<Journal>,
     fault: Fault,
+}
+
+impl Broken {
+    fn with(fault: Fault, journal: &Arc<Journal>) -> Result<Box<dyn Running>, LogError> {
+        journal.end(None, TurnEnd::Failed(fault.clone()))?;
+        let journal = Arc::clone(journal);
+        Ok(Box::new(Self { journal, fault }))
+    }
 }
 
 impl Running for Broken {
