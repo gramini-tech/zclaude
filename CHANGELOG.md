@@ -43,7 +43,8 @@ The program, its folder, its variables, its services and its extension are calle
   session, on every machine of the fleet, with what is unread and what waits for you. Write to Native during a long build and it answers at once, beside the build, with how far that is. A status that you asked for stands under your question, however much the agent has
   done since. What you write or answer for a session on a machine that is off arrives once that is back, from the terminal, the console, a phone or VS Code. Nothing of it leaves the fleet. An agent can show you pictures and
   files there, keep a card up to date, and put a plan before you: you comment on passages and send it back with all of them at once, and each comment shows what became of it. A question
-  names the reason for its recommendation, and an agent takes one back that has settled itself. The screens for it come later;
+  names the reason for its recommendation, and an agent takes one back that has settled itself. With `cdeck fleet drive` all of
+  it lies sealed in your Google Drive too, and a new machine that picks the fleet up has the whole chat. The screens for it come later;
   [docs/inbox.md](docs/inbox.md) has the calls.
 - **A phone rings only when you are not at a screen.** While you type or click in cdeck on any machine, and for a minute after, nothing rings; a question that still waits then does. Each phone can
   have quiet hours, under Settings, "Phones and notices". What you have seen in the inbox since rings no more. An agent that looks at the fleet sees whether you are there.

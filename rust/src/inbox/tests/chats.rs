@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::inbox::search::Wanted;
+use crate::model::time::{in_files, now_ms};
 use crate::wire::made::Row;
 
 fn chat(dir: &tempfile::TempDir, me: &str, fleet: &str) -> Chat {
@@ -221,4 +222,85 @@ fn what_was_said_is_found_by_its_words_and_by_who_said_it() {
     };
     assert_eq!(found(question), ["ask.q1"]);
     assert_eq!(found(words("nowhere")), Vec::<String>::new());
+}
+
+/// Make the file at `path` look `days` old.
+fn ages(path: &std::path::Path, days: i64) {
+    let then = in_files(now_ms() - days * 24 * 60 * 60 * 1000);
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(then).unwrap();
+}
+
+fn shows(told: &Told, id: &str, pile: &crate::session::ids::PileId) {
+    let picture = Block::Image {
+        pile: pile.clone(),
+        alt: "a sign".into(),
+    };
+    let message = message(&id.into(), Role::User, &[picture]);
+    told.writes(id, What::Message { message });
+}
+
+#[test]
+fn a_file_that_no_post_shows_any_more_goes_and_the_oldest_ones_only_if_they_lie_elsewhere() {
+    let told = Told::new();
+    let piles = told.chat.piles();
+    let kept = ["one", "two", "three", "sent soon", "never sent"];
+    let kept = kept.map(|text| piles.keep(text.as_bytes()).unwrap());
+    for (n, pile) in kept.iter().enumerate().take(3) {
+        shows(&told, &format!("m{n}"), pile);
+        ages(&piles.path(pile).unwrap(), 9 - i64::try_from(n).unwrap());
+    }
+    shows(&told, "m1b", &kept[1]);
+    ages(&piles.path(&kept[4]).unwrap(), 2);
+    let there = || {
+        kept.each_ref()
+            .map(|pile| piles.path(pile).unwrap().exists())
+    };
+    let bytes = told.chat.tidies().unwrap();
+    assert_eq!(there(), [true, true, true, true, false]);
+    assert_eq!(bytes, told.chat.bytes() + 3 + 3 + 5 + 9);
+
+    // The second is still shown by another post.
+    told.writes("r1", What::Removed { of: "m1".into() });
+    told.writes("r2", What::Removed { of: "m2".into() });
+    assert_eq!(there(), [true, true, false, true, false]);
+    told.chat.lets_go(3, |pile| *pile != kept[0]).unwrap();
+    assert_eq!(there(), [true, false, false, true, false]);
+}
+
+#[test]
+fn what_was_removed_before_it_came_from_a_third_machine_is_not_kept_either() {
+    let (told, dir) = (Told::new(), tempfile::tempdir().unwrap());
+    told.writes("m1", words("m1", "The code is 4711"));
+    let first = rows(&told.chat);
+    let other = chat(&dir, "hall", "home");
+    other
+        .post(vec![written("r1", What::Removed { of: "m1".into() })])
+        .unwrap();
+    other.take(first).unwrap();
+    assert_eq!(other.have().len(), 2);
+    for path in other.paths() {
+        assert!(!std::fs::read_to_string(path).unwrap().contains("4711"));
+    }
+}
+
+#[test]
+fn of_the_cards_of_a_month_that_is_over_only_the_last_is_kept() {
+    let told = Told::new();
+    for n in 1..=4 {
+        let blocks = vec![Block::text(format!("{n} of 4"))];
+        let key = "progress".to_owned();
+        told.writes(&"c".repeat(n), What::Card { key, blocks });
+    }
+    let before = told.seen();
+    told.chat.tidies().unwrap();
+    assert_eq!(told.seen(), before);
+    let books = told.chat.paths().into_iter();
+    let books: String = books
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect();
+    assert!(
+        books.contains("4 of 4") && !books.contains("1 of 4"),
+        "{books}"
+    );
 }

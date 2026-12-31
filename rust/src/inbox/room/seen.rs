@@ -11,6 +11,21 @@ impl Room {
         line.sort == Sort::Card && !self.cards.values().any(|(_, newest)| newest == id)
     }
 
+    /// Forget the cards that newer ones stand for, of the places that `is_over` names; where they lie.
+    pub fn drops_old_cards(&mut self, is_over: impl Fn(&Place) -> bool) -> Vec<Place> {
+        let is_old = |(id, line): &(&PostId, &Line)| self.is_old_card(id, line);
+        let old = self.lines.iter().filter(is_old);
+        let old = old.filter(|(_, line)| is_over(&line.place));
+        let old: Vec<_> = old
+            .map(|(id, line)| (id.clone(), line.place.clone()))
+            .collect();
+        let drop = |(id, place)| {
+            self.lines.remove(&id);
+            place
+        };
+        old.into_iter().map(drop).collect()
+    }
+
     /// The posts that are to be seen after `after`, in their order, each with its place, and that
     /// of the words that took the place of its own.
     #[must_use]

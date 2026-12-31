@@ -15,22 +15,21 @@ type Done<T> = Result<T, Fault>;
 const STORE: &str = "cdeck-fleet";
 const CLAIM: &str = "cdeck-claim";
 
-/// What the fleet's machines share beside the store.
+/// What a file holds of all that the fleet's machines share beside the store: how it is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shared {
-    /// The list of the files.
-    List,
-    /// What is in many of them.
-    Pack,
-}
+pub struct Shared(&'static str);
 
 impl Shared {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::List => "cdeck-files",
-            Self::Pack => "cdeck-pack",
-        }
-    }
+    /// The list of the files.
+    pub const LIST: Self = Self("cdeck-files");
+    /// What is in many of them.
+    pub const PACK: Self = Self("cdeck-pack");
+    /// What there is of the chat, one for each month.
+    pub const TALK: Self = Self("cdeck-talk");
+    /// Some lines of it, or a picture.
+    pub const TOLD: Self = Self("cdeck-told");
+
+    const ALL: [Self; 4] = [Self::LIST, Self::PACK, Self::TALK, Self::TOLD];
 }
 
 /// A store of a fleet as it lies there.
@@ -108,7 +107,7 @@ impl Offsite {
     /// What the files of the fleet with `what` in them are called there.
     #[must_use]
     pub fn called(&self, what: Shared) -> String {
-        format!("{}-{}", what.name(), self.fleet)
+        format!("{}-{}", what.0, self.fleet)
     }
 
     /// Remove the fleet's stores and its files. The claims stay, which say nothing without them: a machine that
@@ -121,7 +120,7 @@ impl Offsite {
         for there in self.stores().await? {
             self.drive.remove(&there.file).await?;
         }
-        for what in [Shared::List, Shared::Pack] {
+        for what in Shared::ALL {
             for file in self.drive.named(&self.called(what)).await? {
                 self.drive.remove(&file).await?;
             }

@@ -18,13 +18,13 @@ impl Joined {
     }
 
     /// Write in the inbox of this machine, as its page does.
-    async fn writes(&self, path: &str, body: Value) -> (u16, Value) {
+    pub(super) async fn writes(&self, path: &str, body: Value) -> (u16, Value) {
         let path = format!("inbox/{path}");
         self.machine.call("POST", &path, TOKEN, &body).await
     }
 
     /// The conversation `room` as this machine shows it, once it is as `wanted`.
-    async fn talk(&self, room: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+    pub(super) async fn talk(&self, room: &str, wanted: impl Fn(&Value) -> bool) -> Value {
         let until = Instant::now() + WITHIN;
         loop {
             let (_, talk) = self.inbox(room).await;
@@ -36,6 +36,19 @@ impl Joined {
         }
     }
 
+    /// Give it a file for a message.
+    pub(super) async fn sends(&self, bytes: Vec<u8>) -> (u16, Value) {
+        let request = self.machine.request("POST", "inbox/files", TOKEN);
+        let said = request.body(bytes).send().await.unwrap();
+        (said.status().as_u16(), said.json().await.unwrap())
+    }
+
+    pub(super) async fn opens(&self, path: &str) -> (u16, Vec<u8>) {
+        let said = self.machine.request("GET", path, TOKEN).send().await;
+        let said = said.unwrap();
+        (said.status().as_u16(), said.bytes().await.unwrap().into())
+    }
+
     /// The words of the person that `session` has heard.
     fn was_told(&self, session: &str) -> Vec<String> {
         let said = self.said_by("owner", session);
@@ -45,13 +58,13 @@ impl Joined {
 }
 
 /// The post `id` in what a conversation shows.
-fn post<'a>(talk: &'a Value, id: &str) -> &'a Value {
+pub(super) fn post<'a>(talk: &'a Value, id: &str) -> &'a Value {
     let posts = talk["posts"].as_array().map(Vec::as_slice);
     let mut posts = posts.unwrap_or_default().iter();
     posts.find(|post| post["id"] == id).unwrap_or(&Value::Null)
 }
 
-fn is_answered(id: &'static str) -> impl Fn(&Value) -> bool {
+pub(super) fn is_answered(id: &'static str) -> impl Fn(&Value) -> bool {
     move |talk| post(talk, id)["about"]["answer"].is_string()
 }
 
@@ -268,14 +281,9 @@ async fn a_picture_goes_along_to_the_machine_of_the_session_and_opens_on_both() 
     a.knows(&there, "t2").await;
     // As much of a picture as tells that it is one.
     let picture = b"\x89PNG\r\n\x1a\nand more".to_vec();
-    let sends = async |bytes: Vec<u8>| {
-        let request = a.machine.request("POST", "inbox/files", TOKEN);
-        let said = request.body(bytes).send().await.unwrap();
-        (said.status().as_u16(), said.json::<Value>().await.unwrap())
-    };
-    let (status, kept) = sends(picture.clone()).await;
+    let (status, kept) = a.sends(picture.clone()).await;
     assert_eq!(status, 200, "{kept}");
-    assert_eq!(sends(b"plain".to_vec()).await.0, 400, "no picture");
+    assert_eq!(a.sends(b"plain".to_vec()).await.0, 400, "no picture");
     let pile = kept["pile"].as_str().unwrap().to_owned();
     let content = json!([
         { "kind": "text", "text": "What is this?" },
@@ -288,18 +296,13 @@ async fn a_picture_goes_along_to_the_machine_of_the_session_and_opens_on_both() 
         200
     );
     a.talk("t2", is_answered("p1")).await;
-    let opens = async |of: &Joined, path: String| {
-        let request = of.machine.request("GET", &path, TOKEN);
-        let said = request.send().await.unwrap();
-        (said.status().as_u16(), said.bytes().await.unwrap())
-    };
     for (of, path) in [
         (&a, "inbox/files"),
         (&b, "inbox/files"),
         (&b, "sessions/t2/piles"),
     ] {
-        let got = opens(of, format!("{path}/{pile}")).await;
-        assert_eq!(got, (200, picture.clone().into()), "{path}");
+        let got = of.opens(&format!("{path}/{pile}")).await;
+        assert_eq!(got, (200, picture.clone()), "{path}");
     }
-    assert_eq!(opens(&a, "inbox/files/h00".to_owned()).await.0, 404);
+    assert_eq!(a.opens("inbox/files/h00").await.0, 404);
 }

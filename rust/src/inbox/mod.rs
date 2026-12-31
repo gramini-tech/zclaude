@@ -11,6 +11,8 @@
 //! | [`search`] | what was said somewhere |
 //! | [`is`], [`books`] | whose folder it is, and all its books |
 //! | [`chat`] | all books and conversations of this machine's copy |
+//! | [`offsite`] | what lies of it in the owner's Google Drive |
+//! | [`tidy`] | what this machine need not keep |
 //! | [`exchange`], [`looks`] | what another machine gets of it, and what a surface shows |
 
 pub mod book;
@@ -20,9 +22,11 @@ pub mod exchange;
 pub mod handed;
 mod is;
 pub mod looks;
+pub mod offsite;
 pub mod post;
 pub mod room;
 pub mod scribe;
 pub mod search;
 #[cfg(test)]
 mod tests;
+pub mod tidy;

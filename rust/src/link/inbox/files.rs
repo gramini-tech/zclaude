@@ -1,5 +1,6 @@
 //! The pictures and files of the chat. A machine keeps those that its sessions sent, that were
-//! written on it, and that somebody opened on it; every other one is asked of who has it.
+//! written on it, and that somebody opened on it; every other one is asked of who has it, or comes
+//! out of the owner's Google Drive.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -68,6 +69,11 @@ fn is_there(piles: &Piles, pile: &PileId) -> bool {
 impl Links {
     /// Get `pile` into this machine's copy of the chat; whether it is there.
     async fn gets_file(&self, chat: &Chat, pile: &PileId) -> bool {
+        self.finds_file(chat, pile).await || self.fetches_file(chat, pile).await
+    }
+
+    /// The same without Google Drive.
+    pub(super) async fn finds_file(&self, chat: &Chat, pile: &PileId) -> bool {
         let (piles, of) = (chat.piles(), pile.clone());
         if pool::blocking(move || is_there(&piles, &of)).await {
             return true;

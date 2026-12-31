@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use super::inbox::{is_answered, post};
 use super::machines::{Joined, QUICK, bring_in, edits, is_up, reads};
 use crate::fleet::entries::{Key, Kind, Login};
 use crate::fleet::logins::newer;
@@ -105,6 +106,11 @@ fn drive(world: &mut World, seen: &Seen) -> Answer {
                 |file| Answer::bytes(200, file.1.clone()),
             )
         }
+        ("DELETE", _) => {
+            world.files.remove(&id);
+            Answer::ok(&json!({}))
+        }
+        ("GET", _) if !world.files.contains_key(&id) => Answer::status(404, "{}"),
         ("GET", _) => Answer::ok(&json!({ "createdTime": "2020-01-01T00:00:00.000Z" })),
         other => unreachable!("{other:?}"),
     }
@@ -157,6 +163,18 @@ async fn sign_in(at: &Joined, what: &str, body: Value) -> Value {
     let result = done["signing"]["result"].take();
     assert_eq!(result["ok"], true, "{result}");
     result
+}
+
+/// A new machine that picks up the fleet in Drive, which `words` open and nothing else.
+async fn picks_up(base: &str, words: &str) -> Joined {
+    let new = machine(base).await;
+    let there = sign_in(&new, "pick", json!({ "step": "start" })).await;
+    let fleet = there["fleets"][0]["id"].clone();
+    let take = |words: &str| json!({ "step": "take", "fleet": fleet, "passphrase": words });
+    assert_eq!(new.order("pick", take("another passphrase")).await.0, 400);
+    let (status, taken) = new.order("pick", take(words)).await;
+    assert_eq!(status, 200, "{taken}");
+    new
 }
 
 /// A login of the company at `base` that has more than half of its life behind it.
@@ -247,13 +265,7 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
     b.fleet(|is| is["drive"]["fault"].is_null()).await;
 
     // A new machine, and neither of them is there.
-    let c = machine(&base).await;
-    let there = sign_in(&c, "pick", json!({ "step": "start" })).await;
-    let fleet = there["fleets"][0]["id"].clone();
-    let take = |words: &str| json!({ "step": "take", "fleet": fleet, "passphrase": words });
-    assert_eq!(c.order("pick", take("another passphrase")).await.0, 400);
-    let (status, taken) = c.order("pick", take(words)).await;
-    assert_eq!(status, 200, "{taken}");
+    let c = picks_up(&base, words).await;
     edits(&c, "history.jsonl", "of this machine");
     reads(&c, "CLAUDE.md", Some("Be brief.")).await;
     let third = asked_for(&c, &key, &login_at(&c, &key)).await;
@@ -307,4 +319,81 @@ async fn a_sign_in_to_google_that_has_ended_keeps_no_login_from_being_renewed() 
     let is = a.fleet(|is| is["drive"]["fault"].is_string()).await;
     let fault = is["drive"]["fault"].as_str().unwrap();
     assert!(fault.contains("has ended"), "{fault}");
+}
+
+/// Wait until all that is said on `at` lies in Drive.
+async fn brings_its_talk(at: &Joined) {
+    let brought = async {
+        while !at.links().has_brought_talk() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    let limit = std::time::Duration::from_secs(20);
+    tokio::time::timeout(limit, brought).await.expect("in time");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_machine_finds_the_whole_chat_in_google_when_all_others_are_off() {
+    let world = Arc::new(Mutex::new(World::default()));
+    let of = Arc::clone(&world);
+    let (base, _) = http_server(move |seen| answers(&of, seen));
+    let a = machine(&base).await;
+    let words = "correct horse battery";
+    sign_in(&a, "drive", json!({ "step": "start", "passphrase": words })).await;
+    a.machine.open("t1", "native").await;
+    let picture = |of: &str| [b"\x89PNG\r\n\x1a\n", of.as_bytes()].concat();
+    let shows = async |id: &str, picture: Vec<u8>| {
+        let pile = a.sends(picture).await.1["pile"].clone();
+        let content = json!([{ "kind": "text", "text": id },
+            { "kind": "image", "pile": pile, "alt": "a sign" }]);
+        let sent = a
+            .writes("t1", json!({ "id": id, "content": content }))
+            .await;
+        assert_eq!(sent.0, 200, "{}", sent.1);
+        a.talk("t1", |talk| post(talk, id)["about"]["answer"].is_string())
+            .await;
+        pile.as_str().unwrap().to_owned()
+    };
+    // More than fits into one file there.
+    let large = picture(&"large ".repeat(1 << 20));
+    let kept = a.links().inbox().unwrap().piles();
+    let pile = kept.keep(&large).unwrap().0;
+    let content = json!([{ "kind": "image", "pile": pile, "alt": "a sign" }]);
+    a.writes("t1", json!({ "id": "p1", "content": content }))
+        .await;
+    a.talk("t1", is_answered("p1")).await;
+    let secret = shows("p2", picture("a secret")).await;
+    brings_its_talk(&a).await;
+    let before = world.lock().unwrap().files.len();
+
+    // What is removed goes there as well, with the picture that nothing else shows.
+    let removed = a.writes("t1/p2/remove", json!({ "id": "r1" })).await;
+    assert_eq!(removed.0, 200, "{}", removed.1);
+    brings_its_talk(&a).await;
+    assert_eq!(a.opens(&format!("inbox/files/{secret}")).await.0, 404);
+    a.writes("t1", json!({ "id": "p3", "text": "And now?" }))
+        .await;
+    a.talk("t1", is_answered("p3")).await;
+    brings_its_talk(&a).await;
+    assert!(
+        world.lock().unwrap().files.len() <= before,
+        "small files become one"
+    );
+    let talk = a.talk("t1", |talk| post(talk, "p3").is_object()).await;
+    a.relay.cut().await;
+
+    let c = picks_up(&base, words).await;
+    let theirs = c.talk("t1", |talk| post(talk, "p3").is_object()).await;
+    assert_eq!(theirs["posts"], talk["posts"]);
+    assert_eq!(c.opens(&format!("inbox/files/{pile}")).await, (200, large));
+    let chat = c.links().inbox().unwrap();
+    for book in chat.paths() {
+        let book = std::fs::read_to_string(book).unwrap();
+        assert!(!book.contains(&secret), "{book}");
+    }
+    let is_open = |(_, file): &(String, Vec<u8>)| {
+        let text = String::from_utf8_lossy(file);
+        text.contains("And now?") || text.contains("large")
+    };
+    assert!(!world.lock().unwrap().files.values().any(is_open));
 }

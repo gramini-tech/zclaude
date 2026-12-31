@@ -5,8 +5,10 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
+use super::inbox::Known;
 use super::share::Kept;
 use super::{Links, pool};
 use crate::fleet::entries::{Entries, Kind};
@@ -28,6 +30,8 @@ pub(super) struct Folder {
     fault: Option<String>,
     /// The list of shared files that was put there with all that is in it.
     pub(super) files: Option<String>,
+    /// Which file has what of the chat.
+    pub(super) talk: Option<Known>,
     /// A sign-in by which a fleet is about to be picked up.
     pub(super) picking: Option<SignIn>,
 }
@@ -74,7 +78,10 @@ impl Links {
 
     /// Another machine may have written there while this one was asleep or away.
     pub(super) fn look_there_again(&self) {
-        self.folder().kept = None;
+        let mut folder = self.folder();
+        folder.kept = None;
+        folder.talk = None;
+        drop(folder);
         self.renewed.send_replace(());
     }
 
@@ -94,11 +101,13 @@ impl Links {
         let mut renewed = self.renewed.subscribe();
         loop {
             renewed.mark_unchanged();
+            let said = said_more(self.inbox().map(|chat| chat.grew()));
             let since = Instant::now();
             self.brings(&router).await;
             tokio::select! {
                 // The first change goes at once, for it may be a new machine; others come in groups.
                 _ = renewed.changed() => tokio::time::sleep_until(since + self.pace.gather).await,
+                () = said => tokio::time::sleep_until(since + self.pace.gather).await,
                 () = tokio::time::sleep(AGAIN) => {}
             }
         }
@@ -112,7 +121,11 @@ impl Links {
         if let Some(offsite) = self.offsite().filter(|_| self.leads()) {
             let done = async {
                 self.brought(&offsite, router).await?;
-                self.brings_files(&offsite, router).await
+                self.seals_anew(router).await?;
+                // Neither waits for what keeps the other one back.
+                let (files, talk) =
+                    tokio::join!(self.brings_files(&offsite), self.brings_talk(&offsite));
+                files.and(talk)
             };
             let done = done.await;
             self.folder_says(done.err());
@@ -155,6 +168,14 @@ impl Links {
             Ok((store.sealed()?, recovery.map(|recovery| recovery.locked)))
         });
         made.await
+    }
+}
+
+/// Wait until something is said in the inbox.
+async fn said_more(grew: Option<watch::Receiver<()>>) {
+    match grew {
+        Some(mut grew) => drop(grew.changed().await),
+        None => std::future::pending().await,
     }
 }
 

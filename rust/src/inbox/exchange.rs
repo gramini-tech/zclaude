@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
 use std::sync::Arc;
 
 use super::book;
@@ -69,7 +68,7 @@ impl Chat {
         let mut books = self.books();
         let mut done = Ok(());
         for row in rows {
-            match books.copy(&self.dir, &row) {
+            match books.copy(&row) {
                 Ok(post) => new.extend(post),
                 Err(error) => {
                     done = Err(error);
@@ -88,7 +87,7 @@ impl Chat {
 
 impl Books {
     /// Copy one line of another machine's book, if it is the next one; its post, if that is news.
-    pub fn copy(&mut self, dir: &Path, row: &Row) -> io::Result<Option<Post>> {
+    pub fn copy(&mut self, row: &Row) -> io::Result<Option<Post>> {
         if !book::is_name(&row.machine) {
             return Ok(None);
         }
@@ -98,7 +97,7 @@ impl Books {
         };
         // It is one line, whatever somebody sends.
         let line: Vec<u8> = row.value.iter().copied().filter(|b| *b != b'\n').collect();
-        let is_next = self.book(dir, &writer)?.follows(row.n, &line)?;
+        let is_next = self.book(&writer)?.follows(row.n, &line)?;
         let post = serde_json::from_slice::<Post>(&line).ok();
         Ok(post
             .filter(|_| is_next)

@@ -2,6 +2,8 @@
 //! own book and keeps a copy of every other, line for line: how many lines it has says what it
 //! lacks. A line that was taken out stays as an empty one, so that the numbers hold.
 
+mod measure;
+
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};

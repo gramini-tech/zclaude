@@ -113,6 +113,7 @@ impl Links {
                     ("waiting", json!(kept.held.waiting.0.len())),
                     ("knocks", json!(self.knocking())),
                     ("drive", self.folder().said()),
+                    ("inbox_bytes", json!(self.inbox_bytes())),
                     ("signing", json!(login_flow::view(login_flow::DRIVE))),
                     (
                         "has_passphrase",

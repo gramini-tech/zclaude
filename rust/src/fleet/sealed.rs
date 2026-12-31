@@ -7,6 +7,9 @@ use crate::model::pool;
 
 type Done<T> = Result<T, String>;
 
+/// How much goes into one file. Drive takes up to 5 MB in one request that need not go on after a cut.
+pub const FULL: u64 = 4 << 20;
+
 fn said(fault: &Fault) -> String {
     fault.to_string()
 }
@@ -29,6 +32,16 @@ impl SealedFiles<'_> {
             .named(&name)
             .await
             .map_err(|fault| said(&fault))
+    }
+
+    /// How long ago `file` was made; `None`: it is not there.
+    ///
+    /// # Errors
+    ///
+    /// Drive did not say.
+    pub async fn age_ms(&self, file: &str) -> Done<Option<i64>> {
+        let age = self.offsite.drive.age_ms(file).await;
+        age.map_err(|fault| said(&fault))
     }
 
     /// What is in `file`; `None`: it is not there.

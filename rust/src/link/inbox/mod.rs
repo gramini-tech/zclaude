@@ -7,6 +7,8 @@
 //! | [`handing`] | from the person's posts to the sessions here |
 //! | [`later`] | what is said to a session whose machine does not answer |
 //! | [`here`] | whether the person is at a screen |
+//! | [`keeping`] | what lies of it in Google Drive |
+//! | [`tidying`] | what this machine lets go |
 //! | [`passing`] | between two machines |
 //! | [`files`] | pictures and files, from where they are to where they are opened |
 //! | [`calls`], [`writing`] | what a surface asks, and what the person writes from it |
@@ -15,12 +17,16 @@ mod calls;
 mod files;
 mod handing;
 mod here;
+mod keeping;
 mod later;
 mod passing;
 mod scribing;
+mod tidying;
 mod writing;
 
 pub(super) use here::Sign;
+pub(super) use keeping::Known;
+pub(super) use tidying::Size;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -73,6 +79,7 @@ impl Links {
             of().open_inbox(),
             of().scribes(Arc::clone(&router)),
             of().hands_on(router),
+            of().keeps_it_tidy(),
         );
     }
 

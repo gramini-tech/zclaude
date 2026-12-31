@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::fleet::rows;
-use super::fleet_kept::{held, of_drive, of_files, outside};
+use super::fleet_kept::{kept, of_files};
 use super::{connect, text};
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -52,9 +52,7 @@ fn told(fleet: &Value, machines: &[Value]) -> Vec<String> {
     let hindered = rows(fleet, "hindered").into_iter();
     says.extend(hindered.filter_map(|why| Some(format!("Not yet here: {}.", why.as_str()?))));
     says.extend(fleet.get("files").into_iter().flat_map(of_files));
-    says.extend(held(fleet));
-    says.extend(of_drive(fleet));
-    says.extend(outside(fleet));
+    says.extend(kept(fleet));
     let asks = rows(fleet, "knocks");
     says.extend(asks.iter().map(|knock| {
         let (label, digits) = (text(knock, "label"), text(knock, "digits"));
@@ -103,6 +101,11 @@ mod tests {
         assert_eq!(
             told(&holds, &[])[1..],
             ["Keys for commands: GH_TOKEN, MAPS_KEY.", "MCP servers: db."]
+        );
+        let talks = json!({ "name": "home", "inbox_bytes": 7 << 20 });
+        assert_eq!(
+            told(&talks, &[])[1..],
+            ["The inbox takes 7 MB on this machine."]
         );
         let faulty = json!({ "fault": "no key", "taken_out_of": "work" });
         assert_eq!(

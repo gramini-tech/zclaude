@@ -25,8 +25,15 @@ pub(super) fn of_files(files: &Value) -> Vec<String> {
     wanted.into_iter().chain(hindered).chain(beside).collect()
 }
 
+/// What the chat with the sessions takes of this machine's disk.
+fn of_inbox(fleet: &Value) -> Option<String> {
+    let bytes = fleet.get("inbox_bytes").and_then(Value::as_u64)?;
+    let much = bytes >> 20;
+    (much > 0).then(|| format!("The inbox takes {much} MB on this machine."))
+}
+
 /// How it stands with the copy in Google Drive.
-pub(super) fn of_drive(fleet: &Value) -> Vec<String> {
+fn of_drive(fleet: &Value) -> Vec<String> {
     let Some(drive) = fleet.get("drive").filter(|drive| drive.is_object()) else {
         return Vec::new();
     };
@@ -40,7 +47,7 @@ pub(super) fn of_drive(fleet: &Value) -> Vec<String> {
 }
 
 /// What every session finds on every machine.
-pub(super) fn held(fleet: &Value) -> Vec<String> {
+fn held(fleet: &Value) -> Vec<String> {
     let keys = rows(fleet, "keys");
     let keys: Vec<&str> = keys.iter().filter_map(Value::as_str).collect();
     let servers = rows(fleet, "servers");
@@ -52,7 +59,7 @@ pub(super) fn held(fleet: &Value) -> Vec<String> {
 }
 
 /// The keys that a machine which was taken out still has. A login among them is renewed by itself.
-pub(super) fn outside(fleet: &Value) -> Option<String> {
+fn outside(fleet: &Value) -> Option<String> {
     let known = rows(fleet, "known_outside");
     let is_key = |what: &&str| !what.contains("login/");
     let keys: Vec<&str> = known
@@ -67,4 +74,13 @@ pub(super) fn outside(fleet: &Value) -> Option<String> {
             keys.join(", ")
         )
     })
+}
+
+/// All that it keeps beside the files of Claude Code, and where.
+pub(super) fn kept(fleet: &Value) -> Vec<String> {
+    let mut says = held(fleet);
+    says.extend(of_inbox(fleet));
+    says.extend(of_drive(fleet));
+    says.extend(outside(fleet));
+    says
 }

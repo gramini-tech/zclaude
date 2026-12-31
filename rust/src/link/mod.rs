@@ -134,6 +134,7 @@ pub struct Links {
     leads: watch::Sender<Option<String>>,
     /// This machine's copy of the inbox, once it was read.
     inbox: watch::Sender<Option<Arc<Chat>>>,
+    inbox_size: inbox::Size,
     /// The store was read anew.
     renewed: watch::Sender<()>,
     /// One reads the store at a time.
@@ -184,6 +185,7 @@ impl Links {
             moved: watch::channel(()).0,
             leads: watch::channel(None).0,
             inbox: watch::Sender::new(None),
+            inbox_size: inbox::Size::default(),
             renewed: watch::channel(()).0,
             reading: tokio::sync::Mutex::default(),
             gate: Semaphore::new(gate::MOST_AT_THE_GATE),

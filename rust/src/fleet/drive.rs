@@ -1,5 +1,7 @@
 //! The folder that cdeck has in the owner's Google Drive, which only cdeck sees.
 
+mod named;
+
 use std::time::SystemTime;
 
 use bytes::Bytes;
@@ -18,8 +20,6 @@ const FILES: &str = "drive/v3/files";
 const UPLOADS: &str = "upload/drive/v3/files";
 const SPACE: &str = "appDataFolder";
 const ANY: &str = "application/octet-stream";
-/// As many files as Drive names in one answer.
-const MOST: &str = "1000";
 
 pub struct Drive {
     pub google: Google,
@@ -150,33 +150,6 @@ impl Drive {
             asked.body(bytes.clone())
         };
         heard(self.google.ask(asked).await?).await.map(|_| ())
-    }
-
-    /// The files that are called `name`, the oldest first.
-    ///
-    /// # Errors
-    ///
-    /// Drive did not say.
-    pub async fn named(&self, name: &str) -> Done<Vec<String>> {
-        #[derive(Deserialize)]
-        struct Files {
-            files: Vec<File>,
-        }
-        #[derive(Deserialize)]
-        struct File {
-            id: String,
-        }
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("spaces", SPACE)
-            .append_pair("orderBy", "createdTime")
-            .append_pair("pageSize", MOST)
-            .append_pair("fields", "files(id)")
-            .append_pair("q", &format!("name = '{name}'"))
-            .finish();
-        let at = self.at(FILES, &format!("?{query}"));
-        let answer = self.google.ask(|http| http.get(&at)).await?;
-        let found: Files = read(heard(answer).await?).await?;
-        Ok(found.files.into_iter().map(|file| file.id).collect())
     }
 
     /// Take the file `id` away. One that is gone is as good.

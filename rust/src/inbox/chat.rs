@@ -17,6 +17,7 @@ use crate::session::pile::Piles;
 pub struct Chat {
     pub(super) dir: PathBuf,
     since: u64,
+    fleet: String,
     books: Mutex<Books>,
     /// Wakes whenever anything is new here.
     grew: watch::Sender<()>,
@@ -37,6 +38,7 @@ impl Chat {
         Ok(Self {
             dir,
             since: is.since,
+            fleet: fleet.to_owned(),
             books: Mutex::new(books),
             grew: watch::channel(()).0,
             new: broadcast::channel(256).0,
@@ -57,6 +59,12 @@ impl Chat {
     #[must_use]
     pub const fn since(&self) -> u64 {
         self.since
+    }
+
+    /// The id of the fleet whose chat it is.
+    #[must_use]
+    pub fn fleet(&self) -> &str {
+        &self.fleet
     }
 
     #[must_use]
@@ -90,7 +98,7 @@ impl Chat {
             if books.of.contains_key(&post.id) {
                 continue;
             }
-            let written = books.write(&self.dir, &post);
+            let written = books.write(&post);
             if written.is_ok() {
                 new.push(post);
             } else {
@@ -149,7 +157,7 @@ impl Chat {
         self.books().at(place)
     }
 
-    /// How much of the disk it takes.
+    /// How much of the disk its words take.
     #[must_use]
     pub fn bytes(&self) -> u64 {
         self.books().all.values().map(Book::bytes).sum()

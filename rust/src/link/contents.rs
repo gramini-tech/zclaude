@@ -81,9 +81,14 @@ impl Links {
         content.ok_or_else(none)
     }
 
-    fn packs<'a>(&self, offsite: &'a Offsite) -> Option<Packs<'a>> {
+    /// What of the fleet's folder only its machines can open.
+    pub(super) fn sealed<'a>(&self, offsite: &'a Offsite) -> Option<SealedFiles<'a>> {
         let seal = self.kept()?.held.entries.seal()?;
-        Some(Packs(SealedFiles { offsite, seal }))
+        Some(SealedFiles { offsite, seal })
+    }
+
+    fn packs<'a>(&self, offsite: &'a Offsite) -> Option<Packs<'a>> {
+        self.sealed(offsite).map(Packs)
     }
 
     /// Lay into `stock` what Google Drive has of `wants`: how many, and the list that is there, by its
@@ -110,16 +115,11 @@ impl Links {
     }
 
     /// The leader's part: all of it in Google Drive, for a fleet that is picked up there.
-    pub(super) async fn brings_files(
-        self: &Arc<Self>,
-        offsite: &Offsite,
-        router: &Arc<Router>,
-    ) -> Result<(), String> {
+    pub(super) async fn brings_files(&self, offsite: &Offsite) -> Result<(), String> {
         let named = shared::named(&self.kept_or()?.held.entries);
         let Some(named) = named.filter(|named| self.folder().files.as_ref() != Some(named)) else {
             return Ok(());
         };
-        self.seals_anew(router).await?;
         let stock = self.state().files.stock.clone();
         let Some((stock, packs)) = stock.zip(self.packs(offsite)) else {
             return Ok(());
@@ -135,7 +135,7 @@ impl Links {
     }
 
     /// Another seal, if there is none that only the machines of the fleet know.
-    async fn seals_anew(self: &Arc<Self>, router: &Arc<Router>) -> Result<(), String> {
+    pub(super) async fn seals_anew(self: &Arc<Self>, router: &Arc<Router>) -> Result<(), String> {
         let Some(seal) = self.kept_or()?.held.entries.next_seal() else {
             return Ok(());
         };

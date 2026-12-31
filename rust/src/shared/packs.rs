@@ -10,11 +10,9 @@ use serde::{Deserialize, Serialize};
 use super::Stock;
 use super::list::List;
 use crate::fleet::offsite::Shared;
-use crate::fleet::sealed::SealedFiles;
+use crate::fleet::sealed::{FULL, SealedFiles};
 use crate::model::pool;
 
-/// How much goes into a pack, unless one file alone is more.
-const FULL: u64 = 8 << 20;
 /// After so many the list is written, so that a cut loses no more than these.
 const AT_ONCE: usize = 8;
 
@@ -98,7 +96,7 @@ impl Packs<'_> {
     ///
     /// Drive did not give it, or it is not this fleet's.
     pub async fn there(&self) -> Done<(Vec<String>, There)> {
-        let files = self.0.named(Shared::List).await?;
+        let files = self.0.named(Shared::LIST).await?;
         let mut all = There::default();
         for file in &files {
             let Some(read) = self.0.read(file).await? else {
@@ -169,14 +167,14 @@ impl Packs<'_> {
         if has.is_empty() {
             return Ok(None);
         }
-        let file = self.0.make(Shared::Pack, plain).await?;
+        let file = self.0.make(Shared::PACK, plain).await?;
         Ok(Some((file, has)))
     }
 
     async fn write(&self, files: &[String], there: &There) -> Done<()> {
         let plain = serde_json::to_vec(there).map_err(|why| why.to_string())?;
         let Some((first, others)) = files.split_first() else {
-            return self.0.make(Shared::List, plain).await.map(|_| ());
+            return self.0.make(Shared::LIST, plain).await.map(|_| ());
         };
         self.0.write(first, plain).await?;
         self.0.remove(others).await
