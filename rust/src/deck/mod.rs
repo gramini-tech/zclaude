@@ -9,10 +9,10 @@ mod choices;
 mod commands;
 pub mod compose;
 mod drawn;
-mod lines;
 mod offer;
 mod rows;
 pub mod run;
+mod told;
 pub mod view;
 
 use std::collections::BTreeMap;
@@ -25,11 +25,10 @@ use self::asks::{Panel, Pressed, words};
 use self::compose::{Composer, Do, Focus, Input, Moment, TWICE, Table};
 use self::offer::{Did, Offer};
 use self::view::View;
-use crate::harness::Delta;
+use crate::agui::event::Event;
 use crate::host::live::Live;
 use crate::session::ask::{self, Ask, Choice, Field, FieldKind, Want};
-use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, Event};
+use crate::session::block::Block;
 use crate::session::ids::{AskId, OrderId, PileId, SessionId};
 use crate::session::order::What;
 use crate::ui::blocks::Look;
@@ -54,8 +53,8 @@ const OUTPUT_MAX: usize = 256 * 1024;
 /// What reaches the screen from outside.
 #[derive(Debug)]
 pub(crate) enum Msg {
-    Event(Box<Event>),
-    Delta(Delta),
+    /// An event of the session's stream.
+    Told(Box<Event>),
     Connected(bool),
     /// `GET sessions/{id}`.
     Shown(Value),
@@ -290,7 +289,6 @@ impl Deck {
             return &team.account;
         }
         self.view
-            .glance()
             .opened()
             .and_then(|o| o.profile.as_deref())
             .unwrap_or("default")
@@ -312,9 +310,8 @@ impl Deck {
 
     pub(crate) fn msg(&mut self, msg: Msg, now: Instant) {
         match msg {
-            Msg::Event(event) => self.event(*event, now),
-            Msg::Delta(delta) => self.view.delta(&delta),
-            Msg::Connected(connected) => self.connected = connected,
+            Msg::Told(event) => self.told(*event, now),
+            Msg::Connected(connected) => self.is_connected(connected),
             Msg::Shown(shown) => {
                 let can = shown.get("can").cloned().unwrap_or_default();
                 let short = can.pointer("/asks/some").and_then(Value::as_str);
@@ -352,38 +349,6 @@ impl Deck {
         self.sync(now);
     }
 
-    fn event(&mut self, event: Event, now: Instant) {
-        if event.seq <= self.view.seq() {
-            return;
-        }
-        if let Body::Said { id, by, content } = &event.body
-            && matches!(by, Author::Owner { .. })
-        {
-            self.composer.remember(&say_all(content));
-            self.sending.retain(|s| s.order != id.as_str());
-        }
-        if let Body::Shown { id, asked, .. } = &event.body {
-            self.composer.remember(asked);
-            self.sending.retain(|s| !id.as_str().ends_with(&s.order));
-        }
-        if let Body::Answered { ask, .. } = &event.body {
-            self.answered.remove(ask);
-        }
-        let back = matches!(event.body, Body::Rewound { .. }).then_some(event.seq);
-        let lines = self.view.take(event, self.look);
-        self.printed.extend(lines);
-        if let Some(seq) = back
-            && std::mem::take(&mut self.rewinding)
-        {
-            let options = vec![
-                ("no".to_owned(), "Keep it so".to_owned()),
-                ("yes".to_owned(), "Put back".to_owned()),
-            ];
-            let panel = picker("Gone back. Undo that?", options, Some("no"));
-            self.put_up(Purpose::PutBack(seq), panel, now);
-        }
-    }
-
     fn sent(&mut self, order: &str, result: Result<bool, String>, now: Instant) {
         match result {
             Ok(true) => {}
@@ -405,7 +370,7 @@ impl Deck {
 
     /// The asks that are open: the session's, and its members'.
     fn open_asks(&self) -> Vec<(Ask, bool)> {
-        let own = self.view.asks().into_iter().map(|a| (a, false));
+        let own = self.view.asks().iter().cloned().map(|a| (a, false));
         let members = self
             .teams
             .iter()

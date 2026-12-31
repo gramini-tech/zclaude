@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::Sessions;
 use super::asked::Asked;
-use super::http::text;
+use super::http::{number, text};
 use crate::harness::{self, Place};
 use crate::model::api::{ApiError, Reply};
 use crate::model::env::Env;
@@ -20,6 +20,9 @@ pub(super) fn looked_up(sessions: &Arc<Sessions>, asked: Asked, query: Option<&s
         Asked::Commands(id) => sessions.commands(&id),
         Asked::Files(id) => sessions.files(&id, &text(query, "like").unwrap_or_default()),
         Asked::List(id) => sessions.list(&id, text(query, "item").as_deref()),
+        Asked::Messages(id) => {
+            sessions.messages(&id, number(query, "after"), number(query, "upto"))
+        }
         Asked::Places(id) => Ok(json!(sessions.places(&id)?)),
         _ => Err(ApiError::invalid("that call takes a body")),
     }

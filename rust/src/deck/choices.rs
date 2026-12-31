@@ -14,7 +14,7 @@ impl Deck {
         // One in which nothing was said is nothing to go back to. This folder's come first.
         let others = (self.teams.iter())
             .filter(|t| t.root == t.id && t.id != self.id.as_str() && !t.title.is_empty());
-        let cwd = self.view.glance().opened().map(|o| o.cwd.clone());
+        let cwd = self.view.opened().map(|o| o.cwd.clone());
         let is_here = |t: &Team| cwd.as_deref() == Some(std::path::Path::new(&t.cwd));
         let (here, elsewhere): (Vec<&Team>, Vec<&Team>) = others.partition(|t| is_here(t));
         let mut options: Vec<(String, String)> = here

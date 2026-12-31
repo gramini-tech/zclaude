@@ -20,7 +20,7 @@ use marks::Marks;
 use named::Began;
 
 use super::post::{By, Kept, Post, PostId, Stands, Upto, What};
-use crate::agui::tell::OURS;
+use crate::agui::OURS;
 use crate::session::ids::SessionId;
 
 /// What decides between two posts that say the same thing differently: the later one.

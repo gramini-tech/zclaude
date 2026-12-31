@@ -1,9 +1,11 @@
 use serde_json::json;
 
 use super::*;
+use crate::agui::screen::Screen;
+use crate::agui::tell::Teller;
 use crate::session::block::{Block, Ref};
 use crate::session::event::{
-    Call, FORMAT, Fault, Opened, Part, RunEnd, Stop, Touched, TurnEnd, Was,
+    Author, Body, Call, Event, FORMAT, Fault, Opened, Part, RunEnd, Stop, Touched, TurnEnd, Was,
 };
 use crate::ui::ansi::width;
 use crate::ui::blocks::tests::{fits, looks};
@@ -41,7 +43,7 @@ fn replied(upto: u64, text: &str, calls: &[(&str, &str, Value)], stop: Stop) -> 
         })
     }));
     Body::Replied {
-        id: "r".into(),
+        id: format!("r{upto}").as_str().into(),
         upto,
         parts,
         stop,
@@ -87,9 +89,11 @@ fn opened() -> Body {
     })
 }
 
-/// Feeds events with their numbers, as the stream brings them.
+/// Feeds events with their numbers, told as the stream brings them.
 struct Feed {
     deck: Deck,
+    teller: Teller,
+    log: Vec<Event>,
     seq: u64,
     now: Instant,
     scrollback: Vec<String>,
@@ -99,6 +103,8 @@ impl Feed {
     fn new(look: Look) -> Self {
         let mut feed = Self {
             deck: deck(look),
+            teller: Teller::of(&"s1".into()),
+            log: Vec::new(),
             seq: 0,
             now: Instant::now(),
             scrollback: Vec::new(),
@@ -115,7 +121,42 @@ impl Feed {
             ms: None,
             body,
         };
-        self.deck.msg(Msg::Event(Box::new(event)), self.now);
+        self.log.push(event.clone());
+        self.teller.event(&event, &|| self.log.clone());
+        self.hear();
+    }
+
+    /// Words of a reply on their way.
+    fn word(&mut self, words: &str) {
+        let delta = json!({ "item": "r2", "text": words });
+        self.teller.word(&serde_json::from_value(delta).unwrap());
+        self.hear();
+    }
+
+    /// Show what was told.
+    fn hear(&mut self) {
+        for told in self.teller.take() {
+            self.deck.msg(Msg::Told(Box::new(told)), self.now);
+        }
+        self.scrollback.extend(self.deck.drain());
+    }
+
+    /// The line is cut, and the stream begins anew after event `after`.
+    fn comes_back(&mut self, after: u64) {
+        let mut screen = Screen::default();
+        let mut teller = Teller::of(&"s1".into());
+        for event in &self.log {
+            teller.event(event, &|| self.log.clone());
+        }
+        teller
+            .take()
+            .into_iter()
+            .for_each(|told| screen.take(told).unwrap());
+        self.deck.msg(Msg::Connected(true), self.now);
+        for told in screen.again(after) {
+            self.deck.msg(Msg::Told(Box::new(told)), self.now);
+        }
+        self.teller = teller;
         self.scrollback.extend(self.deck.drain());
     }
 
@@ -246,15 +287,61 @@ fn a_recorded_turn_gives_this_scrollback_and_these_live_rows() {
 fn an_event_read_twice_prints_once_and_words_on_their_way_show_until_the_reply() {
     let mut feed = Feed::new(plain());
     feed.push(said("p1", "go"));
-    let delta: Delta = serde_json::from_value(json!({"item":"r","text":"Half a sent"})).unwrap();
-    feed.deck.msg(Msg::Delta(delta), feed.now);
+    feed.word("Half a sent");
     assert!(feed.live().contains("Half a sent"));
+    // Cut there: the words come again, whole.
+    feed.comes_back(1);
+    assert!(!feed.live().contains("Half"));
     feed.push(replied(2, "Half a sentence.", &[], Stop::Done));
     assert!(!feed.live().contains("Half"));
-    let before = feed.scrollback.len();
-    feed.seq -= 1;
-    feed.push(replied(2, "Half a sentence.", &[], Stop::Done));
-    assert_eq!(feed.scrollback.len(), before);
+    let before = feed.scrollback.clone();
+    assert_eq!(before.last().unwrap(), "Half a sentence.");
+    feed.comes_back(2);
+    assert_eq!(feed.scrollback, before, "nothing is printed twice");
+    let undone = Body::Rewound {
+        to: 2,
+        touched: vec![],
+        left: vec![],
+    };
+    feed.push(undone);
+    assert_eq!(
+        feed.deck.view.prompts(),
+        [],
+        "and what was held still counts"
+    );
+}
+
+/// A question that was answered while the line was down says so once it is back, and what was said
+/// during a turn is printed where the model has read it.
+#[test]
+fn what_happened_while_the_line_was_down_is_printed_when_it_is_back() {
+    let mut feed = Feed::new(plain());
+    feed.push(said("p1", "go"));
+    feed.push(Body::Asked(permit("a1", "s1")));
+    feed.push(said("p2", "and that"));
+    assert!(feed.live().contains("> and that") && feed.live().contains("? Run git push"));
+    let answer = Body::Answered {
+        ask: "a1".into(),
+        by: owner(),
+        value: json!({"allow":0}),
+        assumed: false,
+    };
+    for body in [answer, replied(4, "Pushed.", &[], Stop::Done)] {
+        feed.seq += 1;
+        let event = Event {
+            seq: feed.seq,
+            at_ms: 1000,
+            ms: None,
+            body,
+        };
+        feed.log.push(event);
+    }
+    feed.comes_back(3);
+    let printed = feed.scrollback.join("\n");
+    for line in ["? Run git push -> Allow once", "> and that", "Pushed."] {
+        assert_eq!(printed.matches(line).count(), 1, "{line} in {printed}");
+    }
+    assert!(!feed.live().contains("Run git push"));
 }
 
 #[test]

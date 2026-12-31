@@ -204,11 +204,11 @@ src/deck/compose.rs Composer::rows: halstead.effort = 107470.3
 src/deck/compose.rs Table::decide: cyclomatic = 28.0
 src/deck/compose.rs Table::decide: halstead.effort = 58837.3
 src/deck/drawn.rs Deck::footer: halstead.effort = 69827.7
-src/deck/drawn.rs Deck::screen: abc = 53.1
-src/deck/drawn.rs Deck::screen: halstead.effort = 117864.9
-src/deck/mod.rs <file>: loc.ploc = 713.0
-src/deck/mod.rs Deck: nom = 65.0
-src/deck/mod.rs Deck: wmc = 179.0
+src/deck/drawn.rs Deck::screen: abc = 52.7
+src/deck/drawn.rs Deck::screen: halstead.effort = 116802.3
+src/deck/mod.rs <file>: loc.ploc = 678.0
+src/deck/mod.rs Deck: nom = 62.0
+src/deck/mod.rs Deck: wmc = 168.0
 src/deck/mod.rs Deck::chosen: halstead.effort = 52821.0
 src/deck/mod.rs SRP_STRUCT Deck: LCOM4=1
 src/deck/mod.rs VIOLATION logic + calls  in Deck::answer
@@ -222,13 +222,7 @@ src/deck/run.rs drive: nexits = 14.0
 src/deck/run.rs plain: halstead.effort = 50381.0
 src/deck/run.rs screen: halstead.effort = 53391.3
 src/deck/view.rs VIOLATION logic + calls  in View::take
-src/deck/view.rs View: nom = 31.0
-src/deck/view.rs View: wmc = 82.0
-src/deck/view.rs View::lines: halstead.effort = 74764.6
-src/deck/view.rs View::other: halstead.effort = 52358.9
-src/deck/view.rs ran: abc = 48.1
-src/deck/view.rs ran: cyclomatic = 20.0
-src/deck/view.rs ran: halstead.effort = 117833.7
+src/deck/view.rs View: wmc = 49.0
 src/former/adopt.rs ARCHITECTURE layer former ↛ admin via crate::admin::editor::Editors: layer import rule
 src/former/adopt.rs SRP_MODULE lines = 552.0
 src/former/adopt.rs VIOLATION logic + calls  in adopt

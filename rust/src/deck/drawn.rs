@@ -102,10 +102,11 @@ impl Deck {
         let banners = take(self.over_draft(now));
         let work = take(self.work_rows(now_ms));
         let said = take(self.waiting_rows());
-        let stream = if self.view.stream().is_empty() {
+        let words = self.view.stream();
+        let stream = if words.is_empty() {
             Vec::new()
         } else {
-            let all = markdown::render(self.view.stream(), self.look);
+            let all = markdown::render(&words, self.look);
             let skip = all.len().saturating_sub(room.min(4));
             all.into_iter().skip(skip).collect()
         };

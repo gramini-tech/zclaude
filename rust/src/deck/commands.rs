@@ -63,7 +63,7 @@ impl Deck {
     }
 
     fn new_session(&mut self, now: Instant) -> Vec<Out> {
-        let Some(opened) = self.view.glance().opened() else {
+        let Some(opened) = self.view.opened() else {
             self.say_notice("This session is not read yet.", now);
             return Vec::new();
         };

@@ -8,5 +8,8 @@ pub mod screen;
 pub mod tell;
 pub(crate) mod words;
 
+/// Before the name of what cdeck adds to the standard: in metadata, and in kinds of activities.
+pub const OURS: &str = "cdeck";
+
 #[cfg(test)]
 mod tests;

@@ -75,7 +75,7 @@ fn a_viewer_that_comes_at_any_event_sees_what_the_others_see() {
     let whole = screen(stream.clone());
     for at in 1..=stream.len() {
         let (before, after) = stream.split_at(at);
-        let later = screen(before.to_vec()).again();
+        let later = screen(before.to_vec()).again(0);
         let later = screen(later.into_iter().chain(after.to_vec()));
         assert_eq!(later.messages(), whole.messages(), "from {at}");
         assert_eq!(later.state(), whole.state(), "from {at}");

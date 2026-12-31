@@ -18,6 +18,8 @@ pub enum Asked {
     Events(SessionId),
     /// The same in AG-UI, for a front end.
     Ui(SessionId),
+    /// Messages of it from before what a front end holds.
+    Messages(SessionId),
     Pile(SessionId, PileId),
     /// An image for the session, to be named in what is said next.
     Image(SessionId),
@@ -60,6 +62,7 @@ impl Asked {
         Some(match what {
             "events" => Self::Events(id),
             "ui" => Self::Ui(id),
+            "messages" => Self::Messages(id),
             "commands" => Self::Commands(id),
             "files" => Self::Files(id),
             "list" => Self::List(id),
@@ -91,6 +94,7 @@ impl Asked {
                 | Self::Commands(_)
                 | Self::Files(_)
                 | Self::List(_)
+                | Self::Messages(_)
                 | Self::Places(_)
         )
     }

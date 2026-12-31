@@ -1,26 +1,23 @@
-//! A session as the screen reads it: each event comes in once, what is finished comes out as
-//! lines for the scrollback, and what still stands (running calls, words on their way, asks,
-//! what was said and not yet taken) is kept for the live rows. State is `session::reading`'s.
+//! A session as the terminal draws it: its AG-UI stream comes in, what is finished comes out as
+//! lines for the scrollback, and what still stands (running calls, words on their way, asks, what
+//! was said and not yet taken) is kept for the live rows. What of it counts is `agui`'s to say.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
-use super::lines;
-use crate::harness::{Delta, DeltaOf};
-use crate::native::opinion::FIRED;
+use serde::Deserialize;
+use serde_json::Value;
+
+mod lines;
+
+use crate::agui::event::{Event, Kind, Message, Role};
+use crate::agui::screen::{Back, Screen, is_owner};
 use crate::native::tools::about::summary;
 use crate::session::ask::Ask;
-use crate::session::block::{Block, say_all};
-use crate::session::event::{
-    Author, Body, Event, Fault, Listed, Part, RunEnd, Stop, TurnEnd, calls,
-};
-use crate::session::ids::{AskId, CallId, ItemId};
-use crate::session::list::{List, said_of};
+use crate::session::event::{Opened, Stop};
 use crate::session::options::Chosen;
-use crate::session::reading::{CHILD, Glance, Reading as _, live};
-use crate::ui::blocks::{Look, folded, indent, render, render_all};
-use crate::ui::markdown::{self, BOLD, DIM, Face, Span, inked, row, wrap};
-use crate::ui::theme::Ink;
+use crate::ui::blocks::Look;
+use crate::ui::markdown::{self, DIM};
 
 /// A call that has no result yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,518 +27,299 @@ pub struct Running {
     pub since_ms: u64,
 }
 
-/// Something said during a turn that the model has not read yet.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Held {
-    pub seq: u64,
-    pub id: ItemId,
-    pub text: String,
+/// The state of the stream, as far as the terminal reads it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct State {
+    opened: Option<Opened>,
+    now: Now,
+    set: Chosen,
+    turn: bool,
+    /// What was said during a turn and the model has not read, by the names of the messages.
+    held: Vec<String>,
 }
 
-/// A file that a rewind would put back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Back {
-    pub path: String,
-    pub added: u32,
-    pub removed: u32,
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Now {
+    asks: Vec<Ask>,
+    room: Option<u64>,
+}
+
+/// What one event of the stream brought.
+#[derive(Debug, Default)]
+pub struct Drawn {
+    pub lines: Vec<String>,
+    /// The messages that are whole now, or got an answer.
+    pub messages: Vec<String>,
 }
 
 #[derive(Debug, Default)]
 pub struct View {
-    events: Vec<Event>,
-    glance: Glance,
-    chosen: Chosen,
-    calls: BTreeMap<CallId, Running>,
-    held: Vec<Held>,
-    asked: BTreeMap<AskId, Ask>,
-    /// The words of the reply on its way.
-    stream: String,
-    seq: u64,
-    /// Thoughts came since the last event.
-    thinks: bool,
-}
-
-/// What a reply says, where it says something.
-fn words_of(parts: &[Part]) -> Option<String> {
-    let texts = parts.iter().filter_map(|part| match part {
-        Part::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
-        _ => None,
-    });
-    let texts: Vec<&str> = texts.collect();
-    (!texts.is_empty()).then(|| texts.join("\n\n"))
-}
-
-fn said_line(look: Look, text: &str) -> Vec<String> {
-    let mut out = vec![String::new()];
-    let pointer = look.mark("❯ ", "> ");
-    out.extend(wrap(look, &[Span::new(text, BOLD)], pointer, "  "));
-    out
-}
-
-fn note(look: Look, mark: &str, text: &str, face: Face) -> Vec<String> {
-    let pad = " ".repeat(crate::ui::ansi::width(mark) + 1);
-    wrap(look, &[Span::new(text, face)], &format!("{mark} "), &pad)
-}
-
-/// What nobody at a screen said: another session, or the harness.
-fn said_by_another(look: Look, by: &Author, text: &str) -> Vec<String> {
-    let from = look.mark("↳", ">");
-    match by {
-        Author::Session { session } => {
-            note(look, from, &format!("from session {session}: {text}"), DIM)
-        }
-        // The harness's words ahead of it name who wrote.
-        Author::Peer(_) => note(look, from, text, DIM),
-        _ => note(look, look.mark("·", "-"), text, DIM),
-    }
-}
-
-/// Who answered an ask.
-fn answered_by(by: &Author) -> String {
-    match by {
-        Author::Owner { at } if at.is_empty() => "answered".to_owned(),
-        Author::Owner { at } => format!("answered in the {at}"),
-        Author::Session { session } => format!("answered by session {session}"),
-        Author::Peer(peer) => format!("answered by {}", peer.name),
-        Author::Harness => "answered by the harness".to_owned(),
-    }
-}
-
-/// What a change says of its item, where that is worth a line.
-fn said_of_item(look: Look, list: &List, listed: &Listed) -> Vec<String> {
-    let line = list.get(&listed.item);
-    let line = line.and_then(|item| said_of(item, &listed.change));
-    line.map_or_else(Vec::new, |line| note(look, look.mark("·", "-"), &line, DIM))
-}
-
-fn fault_lines(look: Look, fault: &Fault) -> Vec<String> {
-    let text = if fault.next.is_empty() {
-        fault.what.clone()
-    } else {
-        format!("{}\n{}", fault.what, fault.next)
-    };
-    note(look, look.mark("✘", "!"), &text, inked(Ink::Red))
-}
-
-/// A fact the model was told, where it is of interest to a person: a rule that fired, a child, an
-/// agent's plan and what it has to say.
-fn told(look: Look, key: &str, value: &serde_json::Value, text: &str) -> Vec<String> {
-    let dot = look.mark("·", "-");
-    if let Some(rule) = key.strip_prefix(FIRED) {
-        let wants = value.get("wants").and_then(serde_json::Value::as_str);
-        if text.is_empty() && wants != Some("change") {
-            return Vec::new();
-        }
-        let said = text.lines().next().unwrap_or_default();
-        return note(look, dot, format!("rule {rule} {said}").trim_end(), DIM);
-    }
-    if key.starts_with(CHILD) {
-        let outcome = value.get("outcome").and_then(serde_json::Value::as_str);
-        return outcome.map_or_else(Vec::new, |outcome| {
-            let mark = look.mark("⑂", ">");
-            note(look, mark, &format!("a member works on: {outcome}"), DIM)
-        });
-    }
-    match key {
-        "plan" => serde_json::from_value::<Block>(value.clone())
-            .map_or_else(|_| Vec::new(), |plan| indent(render(&plan, look), 2)),
-        "notice" => note(look, dot, text, DIM),
-        _ => Vec::new(),
-    }
-}
-
-/// The lines of a call's output that are printed.
-const SHOWN: usize = 3;
-
-/// A finished call: its line, and as much of what it showed as is worth the scrollback.
-fn ran(look: Look, call: Option<&Running>, how: &RunEnd, shown: &[Block]) -> Vec<String> {
-    let (mark, face, end) = match how {
-        RunEnd::Ok => (look.mark("✔", "+"), inked(Ink::Green), None),
-        RunEnd::Failed { exit } => (
-            look.mark("✘", "!"),
-            inked(Ink::Red),
-            exit.map(|code| format!("exit {code}")),
-        ),
-        RunEnd::Denied(why) => (
-            look.mark("✘", "!"),
-            inked(Ink::Red),
-            Some(format!("denied: {why}")),
-        ),
-        RunEnd::Stopped => (look.mark("■", "x"), DIM, Some("stopped".to_owned())),
-        RunEnd::TimedOut => (
-            look.mark("✘", "!"),
-            inked(Ink::Red),
-            Some("timed out".into()),
-        ),
-        RunEnd::Unknown => (
-            "?",
-            inked(Ink::Yellow),
-            Some("nobody knows what it did".into()),
-        ),
-    };
-    let mut facts: Vec<String> = end.into_iter().collect();
-    let mut printed = None;
-    let mut rest: Vec<&Block> = Vec::new();
-    for block in shown {
-        match block {
-            Block::Diff { added, removed, .. } => facts.push(format!("+{added} -{removed}")),
-            Block::Output { pile, .. } => {
-                printed = Some(pile);
-            }
-            other => rest.push(other),
-        }
-    }
-    let lines: Vec<String> = rest
-        .iter()
-        .flat_map(|b| render(b, look.indented(4)))
-        .collect();
-    let changed = shown.iter().any(|b| matches!(b, Block::Diff { .. }));
-    // What a command printed, what went wrong and a warning about an edit are worth reading; what
-    // was only read is counted.
-    if let Some(pile) = printed
-        && (*how != RunEnd::Ok || lines.len() > SHOWN)
-    {
-        facts.push(format!("#{pile}"));
-    }
-    let show = printed.is_some() || changed || *how != RunEnd::Ok;
-    if !show && !lines.is_empty() {
-        facts.push(format!("{} lines", lines.len()));
-    }
-    let name = call.map_or("call", |c| c.name.as_str());
-    let about = call.map_or("", |c| c.about.as_str());
-    let mut spans = vec![
-        Span::new(format!("{mark} "), face),
-        Span::new(name, BOLD),
-        Span::plain(format!(" {about}")),
-    ];
-    for fact in facts {
-        spans.push(Span::dim(format!(" {} {fact}", look.mark("·", "-"))));
-    }
-    let mut out = folded(wrap(look, &spans, "", "    "), 2, look);
-    if show {
-        out.extend(indent(folded(lines, SHOWN, look), 4));
-    }
-    out
+    screen: Screen,
+    state: State,
+    calls: BTreeMap<String, Running>,
+    /// What was printed: a message that comes again is not printed twice.
+    printed: BTreeSet<String>,
+    /// The words that are on their way.
+    writing: Option<String>,
+    is_thinking: bool,
+    at_ms: Option<u64>,
 }
 
 impl View {
-    /// The last event read: where a stream goes on.
-    #[must_use]
-    pub const fn seq(&self) -> u64 {
-        self.seq
-    }
-
+    /// Whether a turn is not over, also where it waits for an answer.
     #[must_use]
     pub fn working(&self) -> bool {
-        !self.glance.unanswered().is_empty()
+        self.state.turn
     }
 
     /// Whether the model is known to think, and when the last thing happened.
     #[must_use]
-    pub fn quiet(&self) -> (bool, Option<u64>) {
-        (self.thinks, self.events.last().map(|e| e.at_ms))
-    }
-
-    /// The folder it works in.
-    fn folder(&self) -> &Path {
-        self.glance.opened().map_or(Path::new(""), |o| &o.cwd)
+    pub const fn quiet(&self) -> (bool, Option<u64>) {
+        (self.is_thinking, self.at_ms)
     }
 
     #[must_use]
-    pub fn glance(&self) -> &Glance {
-        &self.glance
+    pub const fn opened(&self) -> Option<&Opened> {
+        self.state.opened.as_ref()
     }
 
     /// What it is set to.
     #[must_use]
     pub const fn chosen(&self) -> &Chosen {
-        &self.chosen
+        &self.state.set
     }
 
     #[must_use]
-    pub fn asks(&self) -> Vec<Ask> {
-        self.glance.out().asks.into_iter().map(|a| a.ask).collect()
+    pub fn asks(&self) -> &[Ask] {
+        &self.state.now.asks
     }
 
     pub fn running(&self) -> impl Iterator<Item = &Running> {
         self.calls.values()
     }
 
+    /// What was said during a turn that the model has not read yet.
+    pub fn held(&self) -> impl Iterator<Item = String> {
+        let held = self.state.held.iter();
+        held.filter_map(|id| Some(self.message(id)?.words()))
+    }
+
+    /// The words of the reply on its way.
     #[must_use]
-    pub fn held(&self) -> &[Held] {
-        &self.held
+    pub fn stream(&self) -> String {
+        let writing = self.writing.as_ref().and_then(|id| self.message(id));
+        writing.map(Message::words).unwrap_or_default()
     }
 
     #[must_use]
-    pub fn stream(&self) -> &str {
-        &self.stream
+    pub fn message(&self, id: &str) -> Option<&Message> {
+        self.screen.message(id)
     }
 
+    /// The last reply but `back`, as it was written.
     #[must_use]
     pub fn reply(&self, back: usize) -> Option<String> {
-        let mut words = self
-            .events
-            .iter()
-            .rev()
-            .filter_map(|event| match &event.body {
-                Body::Replied { parts, .. } => words_of(parts),
-                _ => None,
-            });
-        words.nth(back)
+        let mut replies = self.screen.messages().iter().rev().filter_map(reply_in);
+        replies.nth(back)
     }
 
     #[must_use]
-    pub fn room(&self) -> Option<u64> {
-        self.glance.out().room
+    pub const fn room(&self) -> Option<u64> {
+        self.state.now.room
     }
 
     /// The prompts a rewind can go to: those of this conversation, as (event, text).
     #[must_use]
     pub fn prompts(&self) -> Vec<(u64, String)> {
-        live(&self.events)
-            .iter()
-            .filter_map(|event| match &event.body {
-                Body::Said {
-                    by: Author::Owner { .. },
-                    content,
-                    ..
-                } => Some((event.seq, say_all(content))),
-                _ => None,
-            })
-            .collect()
+        self.screen.prompts()
     }
 
-    /// The files that going back to just before event `to` puts back, with the lines each
-    /// changed by since.
+    /// The files that going back to just before event `to` puts back.
     #[must_use]
     pub fn back_to(&self, to: u64) -> Vec<Back> {
-        let mut files: BTreeMap<&str, Back> = BTreeMap::new();
-        for event in live(&self.events).into_iter().filter(|e| e.seq >= to) {
-            let (Body::Ran { touched, .. } | Body::Rewound { touched, .. }) = &event.body else {
-                continue;
-            };
-            for one in touched {
-                files.entry(&one.path).or_insert_with(|| Back {
-                    path: one.path.clone(),
-                    added: 0,
-                    removed: 0,
-                });
-            }
-            let Body::Ran { shown, .. } = &event.body else {
-                continue;
-            };
-            for block in shown {
-                if let Block::Diff {
-                    file,
-                    added,
-                    removed,
-                    ..
-                } = block
-                    && let Some(back) = files.get_mut(file.say().as_str())
-                {
-                    back.added += added;
-                    back.removed += removed;
-                }
-            }
+        self.screen.back_to(to)
+    }
+}
+
+fn reply_in(message: &Message) -> Option<String> {
+    let is_reply = message.role == Role::Assistant && !is_void(message);
+    let words = is_reply.then(|| message.words())?;
+    (!words.trim().is_empty()).then_some(words)
+}
+
+/// Whether its words were taken back while they came.
+fn is_void(message: &Message) -> bool {
+    lines::mark(message, "void").unwrap_or(false)
+}
+
+impl View {
+    /// Take one event of the stream; what is finished because of it.
+    pub fn take(&mut self, event: Event, look: Look) -> Drawn {
+        let mut drawn = Drawn::default();
+        self.at_ms = event.timestamp.or(self.at_ms);
+        let is = event.is.clone();
+        if let Err(rule) = self.screen.take(event) {
+            tracing::warn!(%rule, "an event of the stream was left out");
+            return drawn;
         }
-        files.into_values().collect()
+        match is {
+            Kind::StateSnapshot { .. } => {
+                self.read_state();
+                self.catch_up(look, &mut drawn);
+            }
+            Kind::StateDelta { .. } => self.let_go(look, &mut drawn),
+            Kind::ReasoningStart { .. } => self.is_thinking = true,
+            Kind::ReasoningEnd { .. } => self.is_thinking = false,
+            Kind::TextMessageStart {
+                message_id,
+                role: Role::Assistant,
+                ..
+            } => self.writing = Some(message_id),
+            Kind::TextMessageEnd { message_id } => {
+                self.writing.take_if(|id| *id == message_id);
+                self.print(&message_id, look, &mut drawn);
+            }
+            Kind::ToolCallEnd { tool_call_id } => self.begin(&tool_call_id),
+            Kind::ToolCallResult { message_id, .. }
+            | Kind::ActivitySnapshot { message_id, .. }
+            | Kind::ActivityDelta { message_id, .. } => self.print(&message_id, look, &mut drawn),
+            _ => {}
+        }
+        drawn
     }
 
-    pub fn delta(&mut self, delta: &Delta) {
-        match &delta.of {
-            // Blank lines before the first word are nothing to look at yet.
-            DeltaOf::Text(text) if self.stream.is_empty() => {
-                self.stream.push_str(text.trim_start());
-            }
-            DeltaOf::Text(text) => self.stream.push_str(text),
-            DeltaOf::Thinking(_) => self.thinks = true,
-            DeltaOf::Again(_) => self.stream.clear(),
-        }
+    /// The stream was cut and is opened again: what was on its way comes again.
+    pub fn is_opened_again(&mut self) {
+        self.screen.is_opened_again();
+        self.writing = None;
+        self.is_thinking = false;
+        self.calls.clear();
     }
 
-    fn release(&mut self, look: Look, out: &mut Vec<String>, take: impl Fn(&Held) -> bool) {
-        let (now, later): (Vec<Held>, Vec<Held>) =
-            std::mem::take(&mut self.held).into_iter().partition(take);
-        self.held = later;
-        for held in now {
-            out.extend(said_line(look, &held.text));
-        }
-    }
-
-    /// Take one event; the lines that are finished because of it. An event read before changes
-    /// nothing.
-    pub fn take(&mut self, event: Event, look: Look) -> Vec<String> {
-        if event.seq <= self.seq {
-            return Vec::new();
-        }
-        self.seq = event.seq;
-        self.thinks = false;
-        let busy = self.working();
-        // What the event is about, as it stood before it.
-        let lines = self.lines(&event, busy, look);
-        let rewound = matches!(event.body, Body::Rewound { .. });
-        self.glance.take(&event);
-        self.chosen.take(&event);
-        self.events.push(event);
-        if rewound {
-            self.glance = Glance::of(live(&self.events));
-            self.chosen = Chosen::default();
-            for event in live(&self.events) {
-                self.chosen.take(event);
-            }
-        }
-        lines
-    }
-
-    fn lines(&mut self, event: &Event, busy: bool, look: Look) -> Vec<String> {
-        let mut out = Vec::new();
-        match &event.body {
-            Body::Opened(o) => {
-                let id: String = o.id.as_str().chars().take(8).collect();
-                let text = format!("session {id} on {}: {}", o.harness, o.cwd.display());
-                out.push(row(look, &[Span::dim(text)]));
-            }
-            Body::Said { id, by, content } => {
-                let text = say_all(content);
-                match by {
-                    Author::Owner { .. } if busy => self.held.push(Held {
-                        seq: event.seq,
-                        id: id.clone(),
-                        text,
-                    }),
-                    Author::Owner { .. } => out = said_line(look, &text),
-                    _ => out = said_by_another(look, by, &text),
-                }
-            }
-            Body::Replied {
-                upto, parts, stop, ..
-            } => {
-                self.release(look, &mut out, |held| held.seq <= *upto);
-                self.replied(event.at_ms, parts, stop, look, &mut out);
-            }
-            Body::Ran {
-                call, how, shown, ..
-            } => {
-                let known = self.calls.remove(call);
-                out = ran(look, known.as_ref(), how, shown);
-            }
-            Body::Asked(ask) => {
-                self.asked.insert(ask.id.clone(), ask.clone());
-            }
-            Body::Answered {
-                ask,
-                by,
-                value,
-                assumed,
-            } => out = self.answered(ask, by, value, *assumed, look),
-            Body::Ended { said, how } => {
-                self.release(look, &mut out, |held| said.contains(&held.id));
-                self.calls.clear();
-                self.stream.clear();
-                match how {
-                    TurnEnd::Done => {}
-                    TurnEnd::Stopped => {
-                        out.extend(note(look, look.mark("■", "x"), "stopped", DIM));
-                    }
-                    TurnEnd::Refused => {
-                        let fault = Fault::new("The model refused.");
-                        out.extend(fault_lines(look, &fault));
-                    }
-                    TurnEnd::Failed(fault) => out.extend(fault_lines(look, fault)),
-                }
-            }
-            _ => out = self.other(event, look),
-        }
-        out
-    }
-
-    fn replied(
-        &mut self,
-        at_ms: u64,
-        parts: &[Part],
-        stop: &Stop,
-        look: Look,
-        out: &mut Vec<String>,
-    ) {
-        self.stream.clear();
-        if let Some(reply) = words_of(parts) {
-            out.push(String::new());
-            out.extend(markdown::render(&reply, look));
-        }
-        if *stop == Stop::Cut {
-            out.extend(note(look, look.mark("■", "x"), "cut off here", DIM));
-        }
-        for call in calls(parts) {
-            let about = summary(&call.input, self.folder());
-            self.calls.insert(
-                call.id.clone(),
-                Running {
-                    name: call.name.clone(),
-                    about,
-                    since_ms: at_ms,
-                },
-            );
+    fn read_state(&mut self) {
+        match State::deserialize(self.screen.state()) {
+            Ok(state) => self.state = state,
+            Err(error) => tracing::warn!(%error, "the state of a session could not be read"),
         }
     }
 
-    fn answered(
-        &mut self,
-        id: &AskId,
-        by: &Author,
-        value: &serde_json::Value,
-        assumed: bool,
-        look: Look,
-    ) -> Vec<String> {
-        let Some(ask) = self.asked.get(id) else {
-            return Vec::new();
+    /// Print what is not printed yet, and find the calls that still run.
+    fn catch_up(&mut self, look: Look, drawn: &mut Drawn) {
+        let all: Vec<String> = self
+            .screen
+            .messages()
+            .iter()
+            .map(|m| m.id.clone())
+            .collect();
+        let last = self.screen.messages().last().and_then(at_of);
+        self.at_ms = last.or(self.at_ms);
+        for id in all {
+            let calls = self.message(&id).map(|m| m.tool_calls.clone());
+            self.print(&id, look, drawn);
+            for call in calls.unwrap_or_default() {
+                self.begin(&call.id);
+            }
+        }
+    }
+
+    /// The state is another one: what the model has read now stands where it was read. What a
+    /// rewind took back before that never does.
+    fn let_go(&mut self, look: Look, drawn: &mut Drawn) {
+        let before = std::mem::take(&mut self.state.held);
+        self.read_state();
+        let undone = self.screen.undone();
+        let counts = |message: Option<&Message>| message.is_some_and(|m| !undone.hold(m));
+        let is_read = |id: &String| !self.state.held.contains(id) && counts(self.message(id));
+        let read: Vec<String> = before.into_iter().filter(is_read).collect();
+        self.calls.retain(|id, _| counts(self.screen.caller(id)));
+        let mut late = Drawn::default();
+        for id in read {
+            self.print(&id, look, &mut late);
+        }
+        drawn.lines.extend(late.lines);
+    }
+
+    /// A call has begun.
+    fn begin(&mut self, id: &str) {
+        let Some(message) = self.screen.caller(id) else {
+            return;
         };
-        let who = if assumed {
-            "assumed by the team".to_owned()
-        } else {
-            answered_by(by)
+        let Some(call) = message.tool_calls.iter().find(|call| call.id == id) else {
+            return;
         };
-        let text = format!(
-            "{} {} {} ({who})",
-            ask.title,
-            look.mark("→", "->"),
-            super::asks::words(ask, value)
-        );
-        note(look, "?", &text, DIM)
+        if self.printed.contains(&result_of(id)) {
+            return;
+        }
+        let input: Value = serde_json::from_str(&call.function.arguments).unwrap_or_default();
+        let folder = self.opened().map_or_else(PathBuf::new, |o| o.cwd.clone());
+        let running = Running {
+            name: call.function.name.clone(),
+            about: summary(&input, &folder),
+            since_ms: self.at_ms.unwrap_or_default(),
+        };
+        self.calls.insert(id.to_owned(), running);
     }
 
-    fn other(&mut self, event: &Event, look: Look) -> Vec<String> {
-        let dot = look.mark("·", "-");
-        match &event.body {
-            Body::Folding { off: false } => note(look, dot, "folding the conversation up", DIM),
-            Body::Folding { off: true } => note(look, dot, "nothing was folded up", DIM),
-            Body::Folded { .. } => note(look, dot, "the conversation so far was folded up", DIM),
-            Body::Told {
-                key, value, text, ..
-            } => told(look, key, value, text),
-            Body::Listed(listed) => said_of_item(look, self.glance.list(), listed),
-            Body::Shown { asked, blocks, .. } => {
-                let mut lines = note(look, look.mark("❯", ">"), asked, DIM);
-                lines.extend(indent(render_all(blocks, look.indented(2)), 2));
-                lines
-            }
-            Body::Rewound { to, touched, left } => {
-                self.held.clear();
-                self.calls.clear();
-                // Going back to a going back undoes it.
-                let undone = (self.events.iter())
-                    .any(|e| e.seq == *to && matches!(e.body, Body::Rewound { .. }));
-                let text = lines::gone_back(undone, touched, left);
-                note(look, look.mark("↶", "<"), &text, inked(Ink::Yellow))
-            }
-            Body::Closed => note(look, look.mark("■", "x"), "the session has ended", DIM),
-            // A kind from a newer version is shown by its words.
-            Body::Other(unknown) if unknown.contains_key("say") => {
-                render_all(&[Block::Other(unknown.clone())], look)
-            }
-            body => match lines::plain(body) {
-                Some(line) => note(look, dot, &line, DIM),
-                None => Vec::new(),
-            },
+    /// Print the message, once; an answer to it is another thing to print.
+    fn print(&mut self, id: &str, look: Look, drawn: &mut Drawn) {
+        let Some(message) = self.screen.message(id).cloned() else {
+            return;
+        };
+        let is_new = self.printed.insert(id.to_owned());
+        if is_new {
+            drawn.lines.extend(self.lines(&message, look));
+        }
+        let is_answered =
+            message.field("answer").is_some() && self.printed.insert(format!("{id}/answer"));
+        if is_answered {
+            drawn.lines.extend(lines::answered(look, &message));
+        }
+        if is_new || is_answered {
+            drawn.messages.push(id.to_owned());
         }
     }
+
+    fn lines(&mut self, message: &Message, look: Look) -> Vec<String> {
+        match message.role {
+            Role::Assistant => reply(message, look),
+            Role::Tool => {
+                let call = message.tool_call_id.clone().unwrap_or_default();
+                self.printed.insert(result_of(&call));
+                let known = self.calls.remove(&call);
+                lines::ran(look, known.as_ref(), message)
+            }
+            Role::Activity => lines::activity(look, message),
+            Role::Reasoning => Vec::new(),
+            _ if !is_owner(message) => lines::said_by_another(look, message),
+            _ if self.state.held.contains(&message.id) => {
+                // It is printed where the model reads it.
+                self.printed.remove(&message.id);
+                Vec::new()
+            }
+            _ => lines::said(look, &message.words()),
+        }
+    }
+}
+
+/// What the result of a call is noted as.
+fn result_of(call: &str) -> String {
+    format!("{call}/result")
+}
+
+fn at_of(message: &Message) -> Option<u64> {
+    lines::mark(message, "at_ms")
+}
+
+fn reply(message: &Message, look: Look) -> Vec<String> {
+    let Some(words) = reply_in(message) else {
+        return Vec::new();
+    };
+    let mut out = vec![String::new()];
+    out.extend(markdown::render(&words, look));
+    if lines::mark(message, "stop") == Some(Stop::Cut) {
+        out.extend(lines::note(look, look.mark("■", "x"), "cut off here", DIM));
+    }
+    out
 }

@@ -73,9 +73,9 @@ impl Deck {
     pub(super) fn waiting_rows(&self) -> Vec<String> {
         let mark = self.look.mark("↳ ", "> ");
         let next = self.can.get("steer").and_then(Value::as_str) == Some("next_turn");
-        let held = self.view.held().iter().map(|h| {
+        let held = self.view.held().map(|text| {
             let when = if next { " (next turn)" } else { "" };
-            (h.text.as_str(), when)
+            (text, when)
         });
         let sending = self.sending.iter().map(|s| {
             let when = if self.connected {
@@ -83,12 +83,12 @@ impl Deck {
             } else {
                 " (queued)"
             };
-            (s.text.as_str(), when)
+            (s.text.clone(), when)
         });
         held.chain(sending)
             .map(|(text, when)| {
                 let room = self.look.indented(when.len());
-                let line = row(room, &[Span::dim(mark), Span::plain(text)]);
+                let line = row(room, &[Span::dim(mark), Span::plain(&text)]);
                 format!("{line}{when}")
             })
             .collect()

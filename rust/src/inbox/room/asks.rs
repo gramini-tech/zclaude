@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 
 use super::{Rank, Room, first_line, name_of};
+use crate::agui::OURS;
 use crate::agui::event::Interrupt;
-use crate::agui::tell::OURS;
 use crate::inbox::post::{Post, PostId, What};
 use crate::session::ask::Ask;
 

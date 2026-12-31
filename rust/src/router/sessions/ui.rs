@@ -3,12 +3,12 @@
 
 use bytes::Bytes;
 use futures_util::stream::{self, Stream, StreamExt as _};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{BEAT, Following, PIECE, Piece, Sessions};
-use crate::agui::event::{Event as Told, Kind, Message, Object};
-use crate::agui::screen::Screen;
-use crate::agui::tell::{OURS, Teller};
+use crate::agui::event::{Event as Told, Message};
+use crate::agui::screen::{Screen, seq_of};
+use crate::agui::tell::Teller;
 use crate::harness::seen::Seen;
 use crate::model::api::ApiError;
 use crate::model::env::Env;
@@ -48,8 +48,8 @@ impl Record {
         })
     }
 
-    /// All that happened, told, and what a viewer sees of it who wants what came after `after`.
-    fn told(&self, after: u64) -> Result<(Teller, Vec<Told>), LogError> {
+    /// All that happened, told, and the screen that it gives.
+    fn screen(&self) -> Result<(Teller, Screen), LogError> {
         let mut teller = Teller::of(&self.id);
         let mut screen = Screen::default();
         for event in self.events()? {
@@ -60,11 +60,13 @@ impl Record {
             }
         }
         show(&mut screen, teller.take());
-        let mut again = screen.again();
-        for told in &mut again {
-            begin_after(told, after);
-        }
-        Ok((teller, again))
+        Ok((teller, screen))
+    }
+
+    /// The same as a viewer is told it who wants what came after `after`.
+    fn told(&self, after: u64) -> Result<(Teller, Vec<Told>), LogError> {
+        let (teller, screen) = self.screen()?;
+        Ok((teller, screen.again(after)))
     }
 }
 
@@ -74,23 +76,6 @@ fn show(screen: &mut Screen, told: Vec<Told>) {
             tracing::warn!(%rule, "an event was told against the standard");
         }
     }
-}
-
-/// Leave out of a snapshot the messages up to event `after`, and say how many those are.
-fn begin_after(told: &mut Told, after: u64) {
-    let Kind::MessagesSnapshot { messages } = &mut told.is else {
-        return;
-    };
-    let all = messages.len();
-    messages.retain(|message| seq_of(message) > after);
-    let marks = json!({ "after": after, "before": all.saturating_sub(messages.len()) });
-    told.metadata = Some(Object::from_iter([(OURS.to_owned(), marks)]));
-}
-
-fn seq_of(message: &Message) -> u64 {
-    let ours = message.metadata.as_ref().and_then(|marks| marks.get(OURS));
-    ours.and_then(|marks| marks["seq"].as_u64())
-        .unwrap_or(u64::MAX)
 }
 
 /// One viewer, between two pieces.
@@ -140,6 +125,23 @@ fn sent(told: &[Told], seq: u64) -> Bytes {
 }
 
 impl Sessions {
+    /// The messages of a session that began after event `after` and not after event `upto`.
+    pub fn messages(&self, id: &SessionId, after: u64, upto: u64) -> Result<Value, ApiError> {
+        let (_, screen) = self.record(id).screen()?;
+        let is_in =
+            |message: &&Message| seq_of(message).is_some_and(|seq| seq > after && seq <= upto);
+        let messages: Vec<&Message> = screen.messages().iter().filter(is_in).collect();
+        Ok(json!({ "messages": messages }))
+    }
+
+    fn record(&self, id: &SessionId) -> Record {
+        Record {
+            id: id.clone(),
+            home: self.home.clone(),
+            env: self.env.clone(),
+        }
+    }
+
     /// The session in AG-UI: a run and the snapshots of what was said after event `after` and of
     /// its state, then what happens.
     pub async fn view(
@@ -147,11 +149,7 @@ impl Sessions {
         id: &SessionId,
         after: u64,
     ) -> Result<impl Stream<Item = Bytes> + Send + use<>, ApiError> {
-        let record = Record {
-            id: id.clone(),
-            home: self.home.clone(),
-            env: self.env.clone(),
-        };
+        let record = self.record(id);
         let reading = record.clone();
         let (teller, first) = pool::blocking(move || reading.told(after)).await?;
         let viewer = Viewer {

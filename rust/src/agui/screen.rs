@@ -5,13 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use super::event::{Event, Kind, Message, Role, RunStarted};
+use super::OURS;
+use super::event::{Event, Kind, Message, Object, Role, RunStarted};
 use super::patch;
 use super::rules::Rules;
 
+mod back;
 mod talk;
 
 use talk::Talk;
+
+pub use back::{Back, Stretches, blocks_of, is_owner};
 
 #[derive(Debug)]
 pub struct Screen {
@@ -118,6 +122,12 @@ impl Screen {
         self.talk.message(id)
     }
 
+    /// The message that holds the call of that id.
+    #[must_use]
+    pub fn caller(&self, call: &str) -> Option<&Message> {
+        self.talk.caller(call)
+    }
+
     #[must_use]
     pub const fn state(&self) -> &Value {
         &self.state
@@ -132,6 +142,7 @@ impl Screen {
     /// Take one event. The error says which rule of the standard it breaks; what was read before it
     /// stands.
     pub fn take(&mut self, event: Event) -> Result<(), String> {
+        let event = self.joined(event);
         self.rules.take(&event)?;
         self.open.take(&event);
         match event.is {
@@ -148,18 +159,53 @@ impl Screen {
         Ok(())
     }
 
-    /// The events that give another screen all of this, for a viewer that begins here: what comes
-    /// after them is the rest of the same stream.
+    /// The stream was cut and is opened again: it begins with a run, whatever was open before.
+    pub fn is_opened_again(&mut self) {
+        self.rules = Rules::default();
+        self.open = Open::default();
+    }
+
+    fn messages_after(&self, after: u64) -> Event {
+        let new = |message: &&Message| changed_at(message) > after;
+        let messages: Vec<Message> = self.messages().iter().filter(new).cloned().collect();
+        let before = self.messages().len().saturating_sub(messages.len());
+        let marks = json!({ "after": after, "before": before });
+        Event {
+            metadata: Some(Object::from_iter([(OURS.to_owned(), marks)])),
+            ..Kind::MessagesSnapshot { messages }.into()
+        }
+    }
+
+    /// A snapshot of what came after an event, with what is held of what came before it.
+    fn joined(&mut self, mut event: Event) -> Event {
+        let after = ours(event.metadata.as_ref()).and_then(|marks| marks["after"].as_u64());
+        if let Kind::MessagesSnapshot { messages } = &mut event.is
+            && let Some(after) = after
+        {
+            let new = messages
+                .iter()
+                .map(|m| m.id.clone())
+                .collect::<BTreeSet<_>>();
+            let held = self.messages().iter().filter(|message| {
+                !new.contains(&message.id) && seq_of(message).is_some_and(|seq| seq <= after)
+            });
+            *messages = held.cloned().chain(std::mem::take(messages)).collect();
+        }
+        event
+    }
+
+    /// The events that give another screen this, for a viewer that begins here: what comes after them
+    /// is the rest of the same stream. The messages up to event `after` are left out, but for a
+    /// question that is open or was answered since.
     #[must_use]
-    pub fn again(&self) -> Vec<Event> {
+    pub fn again(&self, after: u64) -> Vec<Event> {
         let Some(run) = self.run.clone() else {
             return Vec::new();
         };
-        let messages = self.messages().to_vec();
         let snapshot = self.state.clone();
         let mut out: Vec<Event> = vec![
             Kind::RunStarted(run).into(),
-            Kind::MessagesSnapshot { messages }.into(),
+            self.messages_after(after),
             Kind::StateSnapshot { snapshot }.into(),
         ];
         out.extend(self.open.agents.values().cloned());
@@ -172,6 +218,29 @@ impl Screen {
         out.extend(self.end.clone());
         out
     }
+}
+
+/// What cdeck adds to the standard on a message or an event.
+#[must_use]
+pub fn ours(metadata: Option<&Object>) -> Option<&Value> {
+    metadata?.get(OURS)
+}
+
+/// The event of the log that a message began with; none for one that is still on its way.
+#[must_use]
+pub fn seq_of(message: &Message) -> Option<u64> {
+    let seq = |metadata| ours(metadata)?["seq"].as_u64();
+    let call = || seq(message.tool_calls.first()?.metadata.as_ref());
+    seq(message.metadata.as_ref()).or_else(call)
+}
+
+/// The last event that changed it: a later one than all others where more is to come.
+fn changed_at(message: &Message) -> u64 {
+    let seq = match (message.activity(), message.field("answer")) {
+        (Some("asked"), answer) => answer.and_then(|answer| answer["seq"].as_u64()),
+        _ => seq_of(message),
+    };
+    seq.unwrap_or(u64::MAX)
 }
 
 /// The start of a message that others already hold a part of.

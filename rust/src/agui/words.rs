@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::session::block::{Block, Unknown, say_all};
-use crate::session::event::{Author, Body, Fault, RunEnd, Touched, WakeResult};
+use crate::session::event::{Author, Body, Fault, RunEnd, Touched, TurnEnd, WakeResult};
 use crate::session::list::{List, said_of};
 use crate::session::reading::CHILD;
 
@@ -33,7 +33,6 @@ pub(super) fn say(body: &Body, list: &List) -> String {
             key, value, text, ..
         } => told(key, value, text),
         Body::Shown { asked, blocks, .. } => format!("{asked}\n{}", say_all(blocks)),
-        Body::Rewound { touched, left, .. } => format!("went back{}", put_back(touched, left)),
         Body::Closed => "the session has ended".to_owned(),
         Body::Seen { .. } => "its record is not on this machine any more".to_owned(),
         Body::Other(unknown) => newer(unknown),
@@ -95,16 +94,39 @@ fn told(key: &str, value: &Value, text: &str) -> String {
     block.map_or_else(|_| String::new(), |block| block.say())
 }
 
+/// The words of a rewind. `undoes`: it went back to before another one.
+pub(super) fn back(body: &Body, undoes: bool) -> String {
+    let Body::Rewound { touched, left, .. } = body else {
+        return String::new();
+    };
+    let what = if undoes { "undone" } else { "went back" };
+    format!("{what}{}", put_back(touched, left))
+}
+
 /// What a rewind did to files, to be put after what it is called.
-pub(crate) fn put_back(touched: &[Touched], left: &[String]) -> String {
+fn put_back(touched: &[Touched], left: &[String]) -> String {
     let paths: Vec<&str> = touched.iter().map(|t| t.path.as_str()).collect();
     let back = (!paths.is_empty()).then(|| format!("; files put back: {}", paths.join(", ")));
     let stay = (!left.is_empty()).then(|| format!("\nleft as they are: {}", left.join("; ")));
     [back, stay].into_iter().flatten().collect()
 }
 
+/// How a turn ended that is not done.
+pub(super) fn end(how: &TurnEnd) -> String {
+    match how {
+        TurnEnd::Done => String::new(),
+        TurnEnd::Stopped => "stopped".to_owned(),
+        TurnEnd::Refused => fault(&refused()),
+        TurnEnd::Failed(why) => fault(why),
+    }
+}
+
+pub(super) fn refused() -> Fault {
+    Fault::new("The model refused.")
+}
+
 /// Who gave an answer.
-pub(super) fn answerer(by: &Author, assumed: bool) -> String {
+pub(crate) fn answerer(by: &Author, assumed: bool) -> String {
     match by {
         _ if assumed => "assumed by the team".to_owned(),
         Author::Owner { at } if at.is_empty() => "answered".to_owned(),
@@ -116,7 +138,7 @@ pub(super) fn answerer(by: &Author, assumed: bool) -> String {
 }
 
 /// How a call ended, where that has to be said.
-pub(super) fn ended(how: &RunEnd) -> Option<String> {
+pub(crate) fn ended(how: &RunEnd) -> Option<String> {
     Some(match how {
         RunEnd::Ok => return None,
         RunEnd::Failed { exit: Some(code) } => format!("exit {code}"),

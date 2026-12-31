@@ -137,8 +137,8 @@ impl Bridge {
     }
 
     fn follow(self: &Arc<Self>) {
-        let mut seq = 0;
-        let ended = talk::listen(&*self.dial, &self.id, &mut seq, &mut |heard| {
+        let mut log = talk::After::default();
+        let ended = talk::listen(&*self.dial, &self.id, &mut log, &mut |heard| {
             self.hear(heard);
             !self.over.load(Ordering::Relaxed)
         });

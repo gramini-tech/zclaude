@@ -412,6 +412,7 @@ or 502.
 | `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                                                                                                    | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work                                                                                                                                                                                                                                                                                                                 |
 | `GET sessions/{id}/events?after=N` |                                                                                                                                                                                                               | a stream, below                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `GET sessions/{id}/ui?after=N` | | the same session in AG-UI, below |
+| `GET sessions/{id}/messages?after=N&upto=M` | | `messages`: those of AG-UI that began after event N and not after event M |
 | `GET sessions/{id}/piles/{pile}`   |                                                                                                                                                                                                               | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206. `?page` opens it as a page that is locked in, `?save=<name>` saves it as a file                                                                                                                                                                                                                                                                                                                                                |
 | `POST sessions/{id}/piles`         | the bytes of a PDF or of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                                                                                                   | `pile`: name it in an `image` block of what is said next                                                                                                                                                                                                                                                                                                                                                                    |
 | `GET sessions/{id}/commands`       |                                                                                                                                                                                                               | what can be called up in it as `/name`: `name`, `about`, and `takes`: what may follow the name                                                                                                                                                                                                                                                                                                                              |
@@ -882,8 +883,12 @@ gone). Words of a reply on the way come as `event: live` with `{"item","text"}`,
 
 The session in [AG-UI 1.0](https://docs.ag-ui.com/spec/1.0), for whatever shows it, as server-sent events with an AG-UI event in each `data:`.
 It opens with `RUN_STARTED`, a `MESSAGES_SNAPSHOT` of what came after event `N` and a `STATE_SNAPSHOT`, then goes on with what
-happens. After a cut, ask again: it opens anew. The number in `id:` is that of the last event of the log that was told.
+happens. An older question that is open, or was answered since, is in that snapshot too. The number in `id:` is that of the last event of the log that was told.
 Nothing of this is stored; `agui/tell.rs` makes it from the log, and the same log always gives the same messages.
+
+After a cut, ask again from one before the last number you have, since what was told of that event may have been cut in the middle. The stream opens anew: forget
+the run that was open, and join the snapshot onto what you hold. Its `metadata.cdeck.after` is `N`: your messages up to that event stay, those
+of the snapshot take the place of the rest. `GET sessions/{id}/messages?after=N&upto=M` gives the messages of an earlier stretch.
 
 | In the log | In AG-UI |
 |---|---|
@@ -892,7 +897,10 @@ Nothing of this is stored; `agui/tell.rs` makes it from the log, and the same lo
 | `ran` | `TOOL_CALL_RESULT`, in words |
 | `asked`, `answered` | an activity `cdeck.asked`, which gets an `answer` |
 | any other event | an activity `cdeck.<event>` with the event's own fields, and `say`: the same in plain words |
+| `ended`, where the turn is not done | an activity `cdeck.ended`: stopped, refused or failed, and why |
+| `rewound` | an activity `cdeck.rewound`; `undoes` says that it took back an earlier rewind |
 | what the session is, is set to and does; its list; its children | the state: `opened`, `set`, `now`, `list`, `children` |
+| what follows from several events | the state too: `turn`, whether one is not over; `held`, the messages of yours that the model has not read; `undone`, the stretches of events, each `[first, last]`, that a rewind took back |
 
 `metadata.cdeck` holds what AG-UI has no field for: `seq` and `at_ms` of the event, who said it, how a call ended, its blocks. On the
 snapshot, `before` is how many earlier messages were left out. Words on their way that turned out void are closed with `void: true`,

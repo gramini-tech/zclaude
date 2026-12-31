@@ -104,6 +104,7 @@ async fn a_front_end_is_told_where_a_session_stands_and_then_what_happens() {
     };
     sessions.feed(&id, fed);
     let next = told(&stream.next().await.unwrap());
-    assert_eq!(next[0].1["messageId"], "i3");
+    assert_eq!(next[0].1["delta"][0]["path"], "/held/-", "{next:?}");
+    assert_eq!(next[1].1["messageId"], "i3");
     assert!(next.iter().all(|(seq, _)| *seq == 4));
 }

@@ -9,8 +9,8 @@ use std::io;
 
 use super::chat::Chat;
 use super::post::{By, Post, PostId, What};
+use crate::agui::OURS;
 use crate::agui::event::Message;
-use crate::agui::tell::OURS;
 use crate::session::block::Block;
 use crate::session::ids::{AskId, SessionId};
 pub use reader::Reader;

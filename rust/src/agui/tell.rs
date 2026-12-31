@@ -5,35 +5,32 @@ use serde_json::{Value, json};
 
 use super::event::{Event as Told, Interrupt, Kind, Object, Outcome, RunFinished};
 use super::patch;
-use super::words;
+use super::{OURS, words};
 use crate::harness::Delta;
 use crate::session::ask::{Ask, Want, form};
 use crate::session::event::{Body, Event, Fault, TurnEnd};
 use crate::session::ids::SessionId;
-use crate::session::options::Chosen;
-use crate::session::reading::{CHILD, Glance, Reading as _, State, live};
+use crate::session::reading::{CHILD, Reading as _, State};
 
 mod agents;
 mod parts;
 mod reply;
+mod standing;
 mod state;
 mod stream;
 mod talk;
 
 use agents::Agents;
+use standing::Standing;
 use stream::Stream;
 use talk::Talk;
-
-/// Before the name of what cdeck adds to the standard: in metadata, and in kinds of activities.
-pub const OURS: &str = "cdeck";
 
 /// All events of the log up to the one that is told, for one that changes what came before it.
 pub type Past<'a> = &'a dyn Fn() -> Vec<Event>;
 
 #[derive(Debug)]
 pub struct Teller {
-    glance: Glance,
-    chosen: Chosen,
+    now: Standing,
     talk: Talk,
     agents: Agents,
     /// The state as it was told last.
@@ -45,8 +42,7 @@ impl Teller {
     #[must_use]
     pub fn of(session: &SessionId) -> Self {
         Self {
-            glance: Glance::default(),
-            chosen: Chosen::default(),
+            now: Standing::default(),
             talk: Talk::default(),
             agents: Agents::default(),
             state: json!({}),
@@ -66,12 +62,10 @@ impl Teller {
             return;
         }
         self.stream.at(event);
-        self.glance.take(event);
-        self.chosen.take(event);
-        if matches!(event.body, Body::Rewound { .. }) {
-            self.went_back(&past());
+        if self.now.take(event, past) {
+            self.tell_state();
         }
-        let list = self.glance.list();
+        let list = self.now.glance.list();
         self.talk.event(event, list, &mut self.stream);
         let of_members = match &event.body {
             Body::Said { .. } => true,
@@ -100,17 +94,8 @@ impl Teller {
         self.stream.take()
     }
 
-    fn went_back(&mut self, events: &[Event]) {
-        let still = live(events);
-        self.glance = Glance::of(still.iter().copied());
-        self.chosen = Chosen::default();
-        for event in still {
-            self.chosen.take(event);
-        }
-    }
-
     fn tell_state(&mut self) {
-        let now = state::of(&self.glance, &self.chosen);
+        let now = self.now.state();
         let delta = patch::between(&self.state, &now);
         if !delta.is_empty() {
             self.state = now;
@@ -120,7 +105,7 @@ impl Teller {
 
     /// Whether something is at work that has not stopped for an answer.
     fn goes_on(&self) -> bool {
-        self.talk.replies.is_writing() || matches!(self.glance.state(), State::Working { .. })
+        self.talk.replies.is_writing() || matches!(self.now.glance.state(), State::Working { .. })
     }
 
     /// How the run ends with this event, where it does.
@@ -133,13 +118,13 @@ impl Teller {
         Some(match end {
             TurnEnd::Done => Ok(self.outcome()),
             TurnEnd::Stopped => Ok(Outcome::Cancelled),
-            TurnEnd::Refused => Err(Fault::new("The model refused.")),
+            TurnEnd::Refused => Err(words::refused()),
             TurnEnd::Failed(fault) => Err(fault.clone()),
         })
     }
 
     fn outcome(&self) -> Outcome {
-        let open = self.glance.out().asks;
+        let open = self.now.glance.out().asks;
         if open.is_empty() {
             let pending_tool_call_ids = Vec::new();
             return Outcome::Success {

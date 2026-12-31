@@ -27,7 +27,7 @@ pub struct Talk {
     /// Who talks, as the session's log names it: `terminal`, `mcp`.
     at: &'static str,
     /// The last event heard.
-    seq: u64,
+    seq: After,
     /// What its machine works without, in words, when it was opened on another one.
     pub note: Option<String>,
 }
@@ -61,7 +61,7 @@ impl Talk {
             machine: said("/at/id"),
             id,
             at,
-            seq: 0,
+            seq: After::default(),
             note: said("/note"),
         })
     }
@@ -80,7 +80,7 @@ impl Talk {
             machine: machine.map(ToOwned::to_owned),
             id,
             at,
-            seq: seq.unwrap_or_default(),
+            seq: After(seq.unwrap_or_default()),
             note: None,
         })
     }
@@ -200,27 +200,53 @@ pub enum Heard {
     Away,
 }
 
-/// Follow session `id` after event `seq`, and from the last event heard after any cut, until
-/// `take` has enough. An error is one that dialling again would not mend.
+/// How far one of a session's streams was read.
+pub trait Place {
+    /// The stream from there on, as a call under the session, which is `shown` as it is now.
+    fn call(&self, shown: &Value) -> String;
+    fn heard(&mut self, said: &Value);
+    /// A number that grows with what was heard.
+    fn far(&self) -> u64;
+}
+
+/// The log itself, after the last event of it that was heard.
+#[derive(Debug, Clone, Default)]
+pub struct After(pub u64);
+
+impl Place for After {
+    fn call(&self, _: &Value) -> String {
+        format!("events?after={}", self.0)
+    }
+
+    fn heard(&mut self, said: &Value) {
+        self.0 = said.get("seq").and_then(Value::as_u64).unwrap_or(self.0);
+    }
+
+    fn far(&self) -> u64 {
+        self.0
+    }
+}
+
+/// Follow session `id` from `place`, and from the last thing heard after any cut, until `take` has
+/// enough. An error is one that dialling again would not mend.
 pub fn listen(
     dial: &dyn Fn() -> Result<Client, ApiError>,
     id: &SessionId,
-    seq: &mut u64,
+    place: &mut dyn Place,
     take: &mut dyn FnMut(Heard) -> bool,
 ) -> Result<(), ApiError> {
     let mut wait = AGAIN;
     loop {
-        let (before, mut goes_on) = (*seq, true);
+        let (before, mut goes_on) = (place.far(), true);
         let followed = dial().and_then(|client| {
             let shown = client.get(&format!("sessions/{id}"))?;
+            let call = place.call(&shown);
             goes_on = take(Heard::Here(shown));
             if !goes_on {
                 return Ok(());
             }
-            client.follow(&format!("sessions/{id}/events?after={seq}"), |value| {
-                if let Some(at) = value.get("seq").and_then(Value::as_u64) {
-                    *seq = at;
-                }
+            client.follow(&format!("sessions/{id}/{call}"), |value| {
+                place.heard(&value);
                 goes_on = take(Heard::Said(value));
                 goes_on
             })
@@ -236,7 +262,7 @@ pub fn listen(
         if !take(Heard::Away) {
             return Ok(());
         }
-        if *seq > before {
+        if place.far() > before {
             wait = AGAIN;
         }
         std::thread::sleep(wait);

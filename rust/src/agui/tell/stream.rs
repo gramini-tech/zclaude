@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::OURS;
+use crate::agui::OURS;
 use crate::agui::event::{Event as Told, Kind, Object, RunStarted, VERSION};
 use crate::session::event::Event;
 use crate::session::ids::SessionId;

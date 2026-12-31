@@ -3,19 +3,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::OURS;
-use super::parts::{called, marks_of, name_of, object, ran, said, show};
+use super::parts::{called, marks_of, name_of, object, ran, said, show, show_all, show_with};
 use super::reply::Replies;
 use super::stream::Stream;
-use crate::agui::event::{Content, Kind};
+use crate::agui::OURS;
+use crate::agui::event::{Content, Kind, Object};
 use crate::agui::patch::Operation;
 use crate::agui::words;
 use crate::harness::Delta;
 use crate::session::ask::{Ask, form};
 use crate::session::block::Block;
-use crate::session::event::{Body, Event, Part, calls};
+use crate::session::event::{Body, Event, Part, TurnEnd, calls};
 use crate::session::ids::{AskId, CallId, ItemId};
 use crate::session::list::List;
 
@@ -26,6 +26,8 @@ pub(super) struct Talk {
     calls: BTreeSet<CallId>,
     /// Every question that was told.
     asks: BTreeMap<AskId, Ask>,
+    /// The events that went back: one that goes back to one of them undoes it.
+    rewinds: BTreeSet<u64>,
 }
 
 impl Talk {
@@ -58,19 +60,19 @@ impl Talk {
             Body::Answered { ask, .. } if self.asks.contains_key(ask) => {
                 self.answered(event, stream);
             }
-            Body::Ended { .. } => self.leave_nothing_open(stream),
-            body => {
-                let mut fields = object(serde_json::to_value(body).unwrap_or_default());
-                let kind = fields.remove("event");
-                let kind = kind.as_ref().and_then(Value::as_str).unwrap_or("other");
-                show(
-                    &stream.name(),
-                    kind,
-                    fields,
-                    &words::say(body, list),
-                    stream,
-                );
+            Body::Ended { how, .. } => {
+                self.leave_nothing_open(stream);
+                if *how != TurnEnd::Done {
+                    show_all(event, &words::end(how), stream);
+                }
             }
+            Body::Rewound { to, .. } => {
+                let undoes = self.rewinds.contains(to);
+                self.rewinds.insert(event.seq);
+                let more = Object::from_iter([("undoes".to_owned(), undoes.into())]);
+                show_with(event, more, &words::back(&event.body, undoes), stream);
+            }
+            body => show_all(event, &words::say(body, list), stream),
         }
     }
 

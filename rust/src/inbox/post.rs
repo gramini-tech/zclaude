@@ -3,8 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agui::OURS;
 use crate::agui::event::{Interrupt, Message, Object, VERSION};
-use crate::agui::tell::OURS;
 use crate::session::block::Block;
 use crate::session::ids::{PileId, SessionId};
 pub use crate::session::ids::{PostId, RoomId};

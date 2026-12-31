@@ -277,6 +277,23 @@ pub struct Message {
 }
 
 impl Message {
+    /// What activity it is, by its name after `cdeck.`.
+    #[must_use]
+    pub fn activity(&self) -> Option<&str> {
+        let kind = self.activity_type.as_deref()?;
+        kind.strip_prefix(super::OURS)?.strip_prefix('.')
+    }
+
+    /// One field of an activity.
+    #[must_use]
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        self.activity_type.as_ref()?;
+        match &self.content {
+            Some(Content::Object(fields)) => fields.get(name),
+            _ => None,
+        }
+    }
+
     /// Its text, whatever else is in it.
     #[must_use]
     pub fn words(&self) -> String {

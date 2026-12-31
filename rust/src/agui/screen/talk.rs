@@ -43,6 +43,10 @@ impl Talk {
         self.messages.get(*self.at.get(id)?)
     }
 
+    pub(super) fn caller(&self, call: &str) -> Option<&Message> {
+        self.message(self.calls.get(call)?)
+    }
+
     /// Do `edit` to the message of that name, made where there is none.
     fn change(&mut self, id: &str, role: Role, edit: impl FnOnce(&mut Message)) {
         if !self.at.contains_key(id) {

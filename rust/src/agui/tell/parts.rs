@@ -2,12 +2,12 @@
 
 use serde_json::{Value, json};
 
-use super::OURS;
 use super::stream::Stream;
+use crate::agui::OURS;
 use crate::agui::event::{Content, Kind, Object, Role};
 use crate::agui::words;
 use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, Call, Event, Part};
+use crate::session::event::{Author, Body, Call, Event, Part, RunEnd};
 use crate::session::ids::{AskId, ItemId};
 
 pub(super) fn said(id: &ItemId, by: &Author, content: &[Block], stream: &mut Stream) {
@@ -83,8 +83,10 @@ pub(super) fn ran(event: &Event, stream: &mut Stream) {
         content: Content::Words(said.collect::<Vec<_>>().join("\n")),
     };
     let touched = (!touched.is_empty()).then_some(touched);
+    // Where it went wrong, the words say that too.
+    let blocks = drawn(shown).or((*how != RunEnd::Ok).then_some(shown));
     let marks = json!({
-        "how": how, "ms": event.ms, "full": full, "blocks": drawn(shown), "touched": touched,
+        "how": how, "ms": event.ms, "full": full, "blocks": blocks, "touched": touched,
     });
     stream.mark(result, marks);
 }
@@ -99,6 +101,20 @@ pub(super) fn show(name: &str, kind: &str, mut content: Object, say: &str, strea
         replace: None,
     };
     stream.mark(told, Value::Null);
+}
+
+/// Say an event as an activity of its own kind, with all its fields.
+pub(super) fn show_all(event: &Event, say: &str, stream: &mut Stream) {
+    show_with(event, Object::new(), say, stream);
+}
+
+/// The same with `more` than the event says itself.
+pub(super) fn show_with(event: &Event, more: Object, say: &str, stream: &mut Stream) {
+    let mut fields = object(serde_json::to_value(&event.body).unwrap_or_default());
+    let kind = fields.remove("event");
+    let kind = kind.as_ref().and_then(Value::as_str).unwrap_or("other");
+    fields.extend(more);
+    show(&stream.name(), kind, fields, say, stream);
 }
 
 pub(super) fn name_of(ask: &AskId) -> String {

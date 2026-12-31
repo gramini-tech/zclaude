@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::ask::{Choice, Field, FieldKind, check_form};
@@ -185,7 +186,7 @@ pub fn refused(key: &str, word: &str, why: &str) -> Body {
 }
 
 /// How long the work may take, and since when.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Limit {
     pub min: u64,
     pub from_ms: u64,
@@ -203,7 +204,8 @@ impl Limit {
 }
 
 /// What a session is set to now, as far as anybody has set it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct Chosen {
     pub tier: Option<String>,
     pub effort: Option<String>,
@@ -214,6 +216,7 @@ pub struct Chosen {
     pub folders: Vec<PathBuf>,
     pub settings: Option<Value>,
     /// What each was before it was set last: a harness that refuses goes on with that.
+    #[serde(skip)]
     before: BTreeMap<&'static str, Option<String>>,
 }
 

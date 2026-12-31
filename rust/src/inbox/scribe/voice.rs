@@ -2,8 +2,9 @@
 
 use serde_json::{Value, json};
 
+use crate::agui::OURS;
 use crate::agui::event::{Content, Message, Object, Role};
-use crate::agui::tell::{OURS, interrupt};
+use crate::agui::tell::interrupt;
 use crate::inbox::handed::told_by;
 use crate::inbox::post::{By, Post, PostId, RoomId, Stands, What};
 use crate::session::block::{Block, say_all};

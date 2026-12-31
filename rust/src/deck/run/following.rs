@@ -1,41 +1,74 @@
-//! A session's events for the screen, read on a thread of their own.
+//! A session's AG-UI stream for the screen, read on a thread of its own.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
+use serde::Deserialize as _;
 use serde_json::Value;
 
 use super::Dial;
+use crate::agui::event::{Event, Kind};
+use crate::agui::screen::{ours, seq_of};
 use crate::deck::Msg;
-use crate::harness::Delta;
-use crate::session::event::Event;
 use crate::session::ids::SessionId;
-use crate::session::talk::{self, Heard};
+use crate::session::talk::{self, Heard, Place};
 
-/// What a `data:` line of the event stream is: an event, or words on their way.
-fn streamed(value: Value) -> Option<Msg> {
-    if value.get("seq").is_some() {
-        serde_json::from_value::<Event>(value)
+/// How many events back a screen begins that is opened on a long session.
+const STRETCH: u64 = 5000;
+
+/// The last event of the log that was told, once one was.
+#[derive(Debug, Default)]
+struct Told(Option<u64>);
+
+impl Place for Told {
+    /// What was told of the last event may have been cut in the middle: it is told again.
+    fn call(&self, shown: &Value) -> String {
+        let end = shown.pointer("/now/seq").and_then(Value::as_u64);
+        let begin = || end.unwrap_or_default().saturating_sub(STRETCH);
+        let after = self.0.map_or_else(begin, |seq| seq.saturating_sub(1));
+        format!("ui?after={after}")
+    }
+
+    fn heard(&mut self, said: &Value) {
+        let last = Event::deserialize(said)
             .ok()
-            .map(|e| Msg::Event(Box::new(e)))
-    } else {
-        serde_json::from_value::<Delta>(value).ok().map(Msg::Delta)
+            .and_then(|event| last_in(&event));
+        self.0 = self.0.max(last);
+    }
+
+    fn far(&self) -> u64 {
+        self.0.unwrap_or_default()
     }
 }
 
-/// Follow a session from its first event until nobody listens.
-fn follow(dial: &Dial, id: &SessionId, to: &std::sync::mpsc::SyncSender<Msg>) {
-    let mut after = 0;
-    let ended = talk::listen(&**dial, id, &mut after, &mut |heard| match heard {
-        Heard::Here(shown) => {
-            to.send(Msg::Shown(shown)).is_ok() && to.send(Msg::Connected(true)).is_ok()
-        }
-        Heard::Said(value) => streamed(value).is_none_or(|msg| to.send(msg).is_ok()),
-        Heard::Away => to.send(Msg::Connected(false)).is_ok(),
-    });
-    if let Err(error) = ended {
-        let _ = to.send(Msg::Notice(error.message));
+fn last_in(event: &Event) -> Option<u64> {
+    match &event.is {
+        Kind::MessagesSnapshot { messages } => messages.iter().filter_map(seq_of).max(),
+        _ => ours(event.metadata.as_ref())?.get("seq")?.as_u64(),
     }
+}
+
+/// What the screen is told of what was heard.
+fn messages(heard: Heard) -> Vec<Msg> {
+    match heard {
+        Heard::Here(shown) => vec![Msg::Shown(shown), Msg::Connected(true)],
+        Heard::Said(value) => {
+            let event = Event::deserialize(value).inspect_err(|error| {
+                tracing::warn!(%error, "an event of the stream could not be read");
+            });
+            let told = event.map(|event| Msg::Told(Box::new(event)));
+            told.into_iter().collect()
+        }
+        Heard::Away => vec![Msg::Connected(false)],
+    }
+}
+
+/// Follow a session until nobody listens.
+fn follow(dial: &Dial, id: &SessionId, to: &SyncSender<Msg>) {
+    let tell = |msg| to.send(msg).is_ok();
+    let mut take = |heard: Heard| messages(heard).into_iter().all(tell);
+    let ended = talk::listen(&**dial, id, &mut Told::default(), &mut take);
+    ended.map_or_else(|error| tell(Msg::Notice(error.message)), |()| true);
 }
 
 pub(super) fn following(dial: &Dial, id: &SessionId) -> Receiver<Msg> {
@@ -52,15 +85,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_data_line_is_an_event_or_words_on_their_way() {
-        assert!(matches!(
-            streamed(json!({"seq":1,"at_ms":1,"event":"closed"})),
-            Some(Msg::Event(_))
-        ));
-        assert!(matches!(
-            streamed(json!({"item":"r","text":"wo"})),
-            Some(Msg::Delta(_))
-        ));
-        assert!(streamed(json!({"odd":true})).is_none());
+    fn a_long_session_is_read_from_its_last_stretch_and_after_a_cut_from_the_last_event() {
+        let mut place = Told::default();
+        let shown = |seq: u64| json!({ "now": { "seq": seq } });
+        assert_eq!(place.call(&shown(9)), "ui?after=0");
+        assert_eq!(place.call(&shown(STRETCH + 7)), "ui?after=7");
+        let marks = |seq: u64| json!({ "cdeck": { "seq": seq } });
+        let message = json!({ "id": "a", "role": "user", "metadata": marks(8) });
+        place.heard(&json!({ "type": "MESSAGES_SNAPSHOT", "messages": [message] }));
+        assert_eq!(place.call(&shown(9)), "ui?after=7");
+        let end = json!({ "type": "TEXT_MESSAGE_END", "messageId": "b", "metadata": marks(9) });
+        place.heard(&end);
+        place.heard(&json!({ "type": "TEXT_MESSAGE_CONTENT", "messageId": "c", "delta": "x" }));
+        assert_eq!(place.call(&shown(9)), "ui?after=8");
     }
 }

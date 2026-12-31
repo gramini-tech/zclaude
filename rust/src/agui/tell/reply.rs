@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::OURS;
+use crate::agui::OURS;
 use crate::agui::event::{Event as Told, Kind, Object, Role};
 use crate::harness::{Delta, DeltaOf};
 use crate::session::event::Part;
