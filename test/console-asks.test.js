@@ -46,6 +46,12 @@ const permit = (extra = {}) => ({
 const tones = (node) =>
   Object.fromEntries(node.byTag("BUTTON").map((button) => [button.textContent, button.className]));
 
+test("asks: the reason for what is recommended stands with the question", () => {
+  const of = (extra) => read(askCard(permit(extra), { ctx, answer: answerOf().answer, now: NOW }).node);
+  assert.match(of({ recommended: { deny: "not yet" }, because: "The disk is full." }), /Recommended: no: not yet\. The disk is full\./u);
+  assert.doesNotMatch(of({ recommended: { deny: "not yet" } }), /Recommended:/u);
+});
+
 test("asks: a permission that cannot be undone starts on Deny unless a grant is recommended", () => {
   const of = (extra) => tones(askCard(permit(extra), { ctx, answer: answerOf().answer, now: NOW }).node);
   assert.deepEqual(of({}), { "Allow once": "btn", "Allow this session": "btn", Deny: "btn primary" });

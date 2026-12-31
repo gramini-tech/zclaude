@@ -25,10 +25,7 @@ pub(super) fn say(body: &Body, list: &List) -> String {
                 .unwrap_or_default()
         }
         Body::Noted { text, .. } => format!("noted: {text}"),
-        Body::Rang { text, files } => [format!("to your phone: {text}"), say_all(files)]
-            .join("\n")
-            .trim_end()
-            .to_owned(),
+        Body::Rang(word) => format!("to you: {}", word.say()),
         Body::Later(later) => format!("will wake: {}", later.prompt),
         Body::Woke { result, .. } => woken(*result).to_owned(),
         Body::Set { values } => set(values),

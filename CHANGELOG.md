@@ -41,7 +41,9 @@ The program, its folder, its variables, its services and its extension are calle
   the answer comes to whoever asked by itself.
 - **The inbox: one live chat with all your main agents.** Everything that you and a main agent say to each other, its questions and your answers are kept there, one conversation for each
   session, on every machine of the fleet, with what is unread and what waits for you. A status that you asked for stands under your question, however much the agent has
-  done since. What you write for a session on a machine that is off arrives once that is back. Nothing of it leaves the fleet. The screens for it come later;
+  done since. What you write for a session on a machine that is off arrives once that is back. Nothing of it leaves the fleet. An agent can show you pictures and
+  files there, keep a card up to date, and put a plan before you: you comment on passages and send it back with all of them at once, and each comment shows what became of it. A question
+  names the reason for its recommendation, and an agent takes one back that has settled itself. The screens for it come later;
   [docs/inbox.md](docs/inbox.md) has the calls.
 - `cdeck attach` to a session of another machine shows every event. It had lost some where the answer came in pieces.
 - A session's worker and the daemon speak over one gRPC stream, where the worker had asked again and again. After a break

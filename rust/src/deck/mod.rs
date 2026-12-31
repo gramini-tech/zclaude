@@ -27,7 +27,7 @@ use self::offer::{Did, Offer};
 use self::view::View;
 use crate::harness::Delta;
 use crate::host::live::Live;
-use crate::session::ask::{self, Ask, Choice, Field, FieldKind, Stops, Want};
+use crate::session::ask::{self, Ask, Choice, Field, FieldKind, Want};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event};
 use crate::session::ids::{AskId, OrderId, PileId, SessionId};
@@ -184,18 +184,7 @@ fn picker(title: &str, options: Vec<(String, String)>, now: Option<&str>) -> Pan
 
 fn own_ask(title: &str, fields: Vec<Field>) -> Panel {
     Panel::new(
-        Ask {
-            id: AskId::fresh(),
-            from: SessionId::from(""),
-            about: None,
-            title: title.to_owned(),
-            why: Vec::new(),
-            want: Want::Form { fields },
-            recommended: None,
-            undoable: false,
-            stops: Stops::All,
-            until_ms: None,
-        },
+        Ask::new(SessionId::from(""), title, Want::Form { fields }),
         false,
     )
 }

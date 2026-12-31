@@ -6,50 +6,25 @@ use std::path::Path;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Answer, Cx, Done, Tool, Touch, hear_within};
 use crate::native::cancel::Cancel;
 use crate::native::gate::act::Act;
-use crate::session::ask::{self, Choice, Field, FieldKind, Stops, Want};
+use crate::session::ask::{self, Stops, Want};
 use crate::session::block::Block;
 use crate::session::event::{Author, Body, Event, calls};
 use crate::session::ids::{AskId, CallId};
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
 
-mod give;
+mod made;
+mod word;
+
+use made::{Input, made};
+use word::{is_word, withdrawn, word};
 
 pub struct Ask;
-
-/// The one field of the form a question is.
-const ANSWER: &str = "answer";
-
-#[derive(Debug, Deserialize)]
-struct Input {
-    question: String,
-    #[serde(default)]
-    why: String,
-    #[serde(default)]
-    options: Vec<Opt>,
-    recommended: String,
-    undoable: bool,
-    #[serde(default)]
-    many: bool,
-    stops: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum Opt {
-    Label(String),
-    Whole {
-        label: String,
-        #[serde(default)]
-        help: String,
-    },
-}
 
 impl Tool for Ask {
     fn name(&self) -> &'static str {
@@ -57,7 +32,7 @@ impl Tool for Ask {
     }
 
     fn about(&self) -> &'static str {
-        "Ask the user what only they can decide and neither the request's words nor today's callers do: what they need to know in `why`, your own choice, a label or words, as `recommended`. If it can be changed later without loss (`undoable`), you go on with it and hear if they choose otherwise. If not, name in `stops` the one item that waits and work on the others; without it everything waits. `tell` alone sends a line to their phone. `give` hands them files; an .html opens as a page without network."
+        "Ask the user what only they can decide and neither their words nor today's callers do: the facts in `why`, your own choice as `recommended`, its reason as `because`. If it can be changed later without loss (`undoable`), you go on with it and hear if they choose otherwise. If not, name in `stops` the one item that waits; without it all does. `tell` sends them a line; `answers`: to what they said meanwhile. `give` hands them files; an .html opens as a page."
     }
 
     fn input(&self) -> Value {
@@ -67,14 +42,16 @@ impl Tool for Ask {
                 "question": { "type": "string" },
                 "why": { "type": "string" },
                 "options": { "type": "array", "items": {
-                    "type": "object", "required": ["label"],
+                    "type": "object",
                     "properties": { "label": { "type": "string" }, "help": { "type": "string" } }
                 } },
                 "many": { "type": "boolean" },
                 "recommended": { "type": "string" },
+                "because": { "type": "string" },
                 "undoable": { "type": "boolean" },
                 "stops": { "type": "string" },
                 "tell": { "type": "string" },
+                "answers": { "type": "boolean" },
                 "give": { "type": "array", "items": { "type": "string" } }
             }
         })
@@ -86,37 +63,23 @@ impl Tool for Ask {
     }
 
     fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
-        vec![match input.get("tell") {
-            _ if input.get("give").is_some() => return give::acts(input),
-            Some(words) => Act::harmless("PushNotification", json!({ "message": words })),
-            None => Act::harmless("AskUserQuestion", json!({ "questions": [input] })),
-        }]
+        if is_word(input) {
+            return word(input).acts();
+        }
+        vec![Act::harmless(
+            "AskUserQuestion",
+            json!({ "questions": [input] }),
+        )]
     }
 
     fn run<'a>(&'a self, input: &'a Value, cx: &'a Cx) -> BoxFuture<'a, Done> {
         Box::pin(async move {
-            match input.get("tell").and_then(Value::as_str) {
-                _ if input.get("give").is_some() => cx.whole(input, give::given).await,
-                Some(words) if input.get("question").is_none() => told(words, cx),
-                _ => asked(input, cx).await,
+            match input.get("withdraw").and_then(Value::as_str) {
+                Some(question) => withdrawn(question, input, cx),
+                None if is_word(input) => cx.whole(input, |input, cx| word(input).told(cx)).await,
+                None => asked(input, cx).await,
             }
         })
-    }
-}
-
-fn told(words: &str, cx: &Cx) -> Done {
-    let text = words.trim().to_owned();
-    if text.is_empty() {
-        return Done::failed("`tell` is empty.");
-    }
-    match cx.journal.append(Body::Rang {
-        text,
-        files: vec![],
-    }) {
-        Ok(_) => Done::ok(vec![Block::text(
-            "It goes to the phones that are signed in to the deck, and stands in the session.",
-        )]),
-        Err(error) => Done::failed(error.to_string()),
     }
 }
 
@@ -129,7 +92,7 @@ async fn asked(input: &Value, cx: &Cx) -> Done {
             ));
         }
     };
-    let ask = made(input, cx);
+    let ask = made(&input, cx);
     let recommended = ask.recommended.clone().unwrap_or_default();
     let words = ask.say(&recommended);
     let (id, undoable, waits) = (ask.id.clone(), ask.undoable, ask.stops == Stops::All);
@@ -141,7 +104,7 @@ async fn asked(input: &Value, cx: &Cx) -> Done {
     }
     if !undoable {
         return Done::ok(vec![Block::text(
-            "Asked. Work on what does not depend on it; the answer reaches you when it comes.",
+            "Asked. Work on what does not depend on it; the answer reaches you when it comes. If it settles itself, take it back: `withdraw` with its words, and the reason as `because`.",
         )]);
     }
     let assumed = Body::Answered {
@@ -155,67 +118,6 @@ async fn asked(input: &Value, cx: &Cx) -> Done {
             "Go on with: {words}. The user sees that you assumed it, and you hear of it if they choose otherwise."
         ))]),
         Err(error) => Done::failed(error.to_string()),
-    }
-}
-
-fn made(input: Input, cx: &Cx) -> ask::Ask {
-    let options: Vec<Choice> = input
-        .options
-        .into_iter()
-        .map(|option| match option {
-            Opt::Label(label) => (label, String::new()),
-            Opt::Whole { label, help } => (label, help),
-        })
-        .map(|(label, help)| Choice {
-            value: label.clone(),
-            label,
-            help,
-            preview: String::new(),
-        })
-        .collect();
-    let recommended = if input.many && !options.is_empty() {
-        json!([input.recommended])
-    } else {
-        json!(input.recommended)
-    };
-    let is = if options.is_empty() {
-        FieldKind::Text { lines: 3 }
-    } else {
-        FieldKind::Choice {
-            options,
-            many: input.many,
-            free: true,
-        }
-    };
-    let title = input.question.trim().to_owned();
-    ask::Ask {
-        id: AskId::fresh(),
-        from: cx.journal.opened().id.clone(),
-        about: None,
-        why: match input.why.trim() {
-            "" => vec![],
-            why => vec![Block::text(why)],
-        },
-        want: Want::Form {
-            fields: vec![Field {
-                key: ANSWER.to_owned(),
-                label: title.clone(),
-                is,
-                required: true,
-                now: None,
-                help: String::new(),
-            }],
-        },
-        title,
-        recommended: Some(json!({ ANSWER: recommended })),
-        undoable: input.undoable,
-        stops: match input.stops.as_deref().map(str::trim) {
-            _ if input.undoable => Stops::Nothing,
-            None | Some("") => Stops::All,
-            Some(all) if all.eq_ignore_ascii_case("all") => Stops::All,
-            Some(item) => Stops::Item(item.into()),
-        },
-        until_ms: None,
     }
 }
 
@@ -354,6 +256,35 @@ mod tests {
         assert_eq!(now.rang.unwrap().text, "The import is through.");
         let done = held(Ask.run(&json!({"tell": " "}), &cx));
         assert_ne!(done.how, RunEnd::Ok);
+    }
+
+    #[test]
+    fn a_question_that_has_settled_itself_is_taken_back_with_the_reason() {
+        let (_dir, cx) = cx();
+        let asks = json!({
+            "question": "Which port?", "recommended": "8080", "because": "It is free.",
+            "undoable": false, "stops": "server",
+        });
+        held(Ask.run(&asks, &cx));
+        let open = cx.journal.now().asks;
+        let words = crate::session::ask::form::words(&open[0].ask);
+        assert_eq!(words, "Which port?\n\nRecommended: 8080. It is free.");
+        let back = |question: &str| {
+            let input = json!({ "withdraw": question, "because": "The config names it." });
+            held(Ask.run(&input, &cx)).how
+        };
+        assert_ne!(back("Which name?"), RunEnd::Ok);
+        assert_eq!(back("which port?"), RunEnd::Ok);
+        assert_ne!(back("which port?"), RunEnd::Ok, "it is closed");
+        let events = cx.journal.events().unwrap();
+        let Body::Answered {
+            by, value, assumed, ..
+        } = &events.last().unwrap().body
+        else {
+            panic!("no answer");
+        };
+        assert_eq!((by, *assumed), (&Author::Harness, false));
+        assert_eq!(open[0].ask.say(value), "no: The config names it.");
     }
 
     #[test]

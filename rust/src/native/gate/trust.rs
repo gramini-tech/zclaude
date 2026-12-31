@@ -119,27 +119,25 @@ pub fn question(boot: &Boot, from: &SessionId) -> Option<Ask> {
     let root = at.root.to_string_lossy().into_owned();
     Some(Ask {
         id: AskId(format!("{ASK}{}", mark_of(&at.root))),
-        from: from.clone(),
-        about: None,
-        title: format!("Let what the project {root} brings along work here?"),
         why: vec![Block::text(format!(
             "It can run programs on this machine:\n\n- {}\n\nUntil you say yes, the session works without it.",
             lines.join("\n- ")
         ))],
-        want: Want::Permit {
-            grants: vec![Grant {
-                label: "Yes, until it changes".to_owned(),
-                what: format!("Use the settings, hooks, servers and notes of {root}"),
-                scope: Scope::Project {
-                    root,
-                    until_ms: None,
-                },
-            }],
-        },
-        recommended: None,
-        undoable: false,
         stops: Stops::Nothing,
-        until_ms: None,
+        ..Ask::new(
+            from.clone(),
+            format!("Let what the project {root} brings along work here?"),
+            Want::Permit {
+                grants: vec![Grant {
+                    label: "Yes, until it changes".to_owned(),
+                    what: format!("Use the settings, hooks, servers and notes of {root}"),
+                    scope: Scope::Project {
+                        root,
+                        until_ms: None,
+                    },
+                }],
+            },
+        )
     })
 }
 

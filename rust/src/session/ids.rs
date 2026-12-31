@@ -13,7 +13,9 @@ fn random() -> String {
 macro_rules! id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+        #[derive(
+            Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+        )]
         #[serde(transparent)]
         pub struct $name(pub String);
 
@@ -64,6 +66,16 @@ id!(
 id!(
     /// A pile: its number while something still writes it, a hash when its content was known whole.
     PileId
+);
+
+id!(
+    /// A post of the inbox: that of the order or event it stands for, so that posting it twice is
+    /// one post.
+    PostId
+);
+id!(
+    /// A conversation of the inbox: that of the session it began with, or a group's own.
+    RoomId
 );
 
 const ANSWER: &str = "answer-";
@@ -121,6 +133,15 @@ impl SessionId {
 }
 
 impl PileId {
+    /// The first half of the hash of what is in it, where it is named after that: one that a
+    /// command writes into has a number.
+    #[must_use]
+    pub fn sum(&self) -> Option<&str> {
+        let sum = self.0.strip_prefix('h')?;
+        let is_sum = sum.len() == 32 && sum.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        is_sum.then_some(sum)
+    }
+
     #[must_use]
     pub fn is_safe(&self) -> bool {
         is_safe(&self.0)

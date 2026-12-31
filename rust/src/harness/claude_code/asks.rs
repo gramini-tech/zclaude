@@ -6,9 +6,9 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::native::files::differs;
-use crate::session::ask::{Ask, Choice, Field, FieldKind, Grant, Scope, Stops, Verdict, Want};
+use crate::session::ask::{Ask, Choice, Field, FieldKind, Grant, Scope, Verdict, Want};
 use crate::session::block::Block;
-use crate::session::ids::{AskId, SessionId};
+use crate::session::ids::SessionId;
 
 /// The two tools that are questions themselves.
 const QUESTION: &str = "AskUserQuestion";
@@ -60,16 +60,9 @@ pub fn pending(request_id: &str, request: &Value, from: &SessionId, root: &str) 
     Some(Pending {
         request_id: request_id.to_owned(),
         ask: Ask {
-            id: AskId::fresh(),
-            from: from.clone(),
-            about: None,
-            title,
             why,
-            want,
-            recommended: None,
             undoable: tool == PLAN,
-            stops: Stops::All,
-            until_ms: None,
+            ..Ask::new(from.clone(), title, want)
         },
         input,
         suggestions,
@@ -303,22 +296,18 @@ pub fn from_window(words: &str, from: &SessionId) -> Pending {
     Pending {
         request_id: String::new(),
         ask: Ask {
-            id: AskId::fresh(),
-            from: from.clone(),
-            about: None,
-            title: title.to_owned(),
             why: vec![Block::Code {
                 text: words.to_owned(),
                 lang: None,
                 at: None,
             }],
-            want: Want::Permit {
-                grants: vec![grant("Allow once", title, Scope::Once)],
-            },
-            recommended: None,
-            undoable: false,
-            stops: Stops::All,
-            until_ms: None,
+            ..Ask::new(
+                from.clone(),
+                title,
+                Want::Permit {
+                    grants: vec![grant("Allow once", title, Scope::Once)],
+                },
+            )
         },
         input: Value::Null,
         suggestions: vec![],

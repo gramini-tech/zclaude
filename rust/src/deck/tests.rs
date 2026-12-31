@@ -53,21 +53,17 @@ fn replied(upto: u64, text: &str, calls: &[(&str, &str, Value)], stop: Stop) -> 
 fn permit(id: &str, from: &str) -> Ask {
     Ask {
         id: id.into(),
-        from: from.into(),
-        about: None,
-        title: "Run git push".into(),
-        why: vec![],
-        want: Want::Permit {
-            grants: vec![ask::Grant {
-                label: "Allow once".into(),
-                what: "git push".into(),
-                scope: ask::Scope::Once,
-            }],
-        },
-        recommended: None,
-        undoable: false,
-        stops: Stops::All,
-        until_ms: None,
+        ..Ask::new(
+            from.into(),
+            "Run git push",
+            Want::Permit {
+                grants: vec![ask::Grant {
+                    label: "Allow once".into(),
+                    what: "git push".into(),
+                    scope: ask::Scope::Once,
+                }],
+            },
+        )
     }
 }
 

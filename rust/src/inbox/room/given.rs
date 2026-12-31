@@ -73,6 +73,8 @@ impl Room {
 
     pub(super) fn gives(&mut self, post: &Post, rank: &Rank) {
         let given = match &post.what {
+            // It goes along when the person has looked through all of it.
+            What::Message { .. } if post.comments_on().is_some() => return,
             What::Message { .. } => Given::Words,
             What::Resume {
                 interrupt_id, say, ..

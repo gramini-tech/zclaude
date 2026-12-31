@@ -22,31 +22,28 @@ pub fn ask(item: &Item, cx: &Cx) -> Result<(), String> {
     };
     let ask = Ask {
         id: AskId(format!("{DONE}{}.{}", item.id, cx.journal.list(List::seq))),
-        from: cx.journal.opened().id.clone(),
-        about: None,
-        why: vec![],
-        want: Want::Form {
-            fields: vec![Field {
-                key: DONE.to_owned(),
-                label: title.clone(),
-                is: FieldKind::Choice {
-                    options: vec![
-                        choice("Yes", "it is off the list"),
-                        choice("No", "work on it goes on"),
-                    ],
-                    many: false,
-                    free: true,
-                },
-                required: true,
-                now: None,
-                help: String::new(),
-            }],
-        },
-        title,
-        recommended: None,
-        undoable: false,
         stops: Stops::Item(item.id.clone()),
-        until_ms: None,
+        ..Ask::new(
+            cx.journal.opened().id.clone(),
+            title.clone(),
+            Want::Form {
+                fields: vec![Field {
+                    key: DONE.to_owned(),
+                    label: title,
+                    is: FieldKind::Choice {
+                        options: vec![
+                            choice("Yes", "it is off the list"),
+                            choice("No", "work on it goes on"),
+                        ],
+                        many: false,
+                        free: true,
+                    },
+                    required: true,
+                    now: None,
+                    help: String::new(),
+                }],
+            },
+        )
     };
     let asked = cx.journal.append(Body::Asked(ask));
     asked.map(|_| ()).map_err(|error| error.to_string())

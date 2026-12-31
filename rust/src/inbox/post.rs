@@ -4,40 +4,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agui::event::{Interrupt, Message, Object, VERSION};
+use crate::agui::tell::OURS;
 use crate::session::block::Block;
-use crate::session::ids::SessionId;
-
-macro_rules! name {
-    ($(#[$doc:meta])* $name:ident) => {
-        $(#[$doc])*
-        #[derive(
-            Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-        )]
-        #[serde(transparent)]
-        pub struct $name(pub String);
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(&self.0)
-            }
-        }
-
-        impl From<&str> for $name {
-            fn from(text: &str) -> Self {
-                Self(text.to_owned())
-            }
-        }
-    };
-}
-
-name!(
-    /// Of a post: that of the order or event it stands for, so that posting it twice is one post.
-    PostId
-);
-name!(
-    /// A conversation: that of the session it began with, or a group's own.
-    RoomId
-);
+use crate::session::ids::{PileId, SessionId};
+pub use crate::session::ids::{PostId, RoomId};
+pub use crate::session::word::{How, Quote, Source};
 
 /// Before the id of a group.
 const GROUP: &str = "group-";
@@ -110,45 +81,6 @@ pub enum By {
         child: Option<String>,
     },
     Harness,
-}
-
-/// A passage that is spoken of.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Quote {
-    pub of: Source,
-    /// The first and the last line, where it has lines.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lines: Option<(u32, u32)>,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "from", rename_all = "snake_case")]
-pub enum Source {
-    /// Of a message or a plan, in this conversation or another.
-    Post {
-        post: PostId,
-    },
-    File {
-        path: String,
-    },
-    Diff {
-        path: String,
-    },
-    Output {
-        name: String,
-    },
-    #[serde(untagged)]
-    Other(Object),
-}
-
-/// What became of a passage that was commented on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum How {
-    Done,
-    /// It was left as it is, and why.
-    Not(String),
 }
 
 /// How much of a conversation is told by itself.
@@ -237,8 +169,8 @@ pub enum What {
         summary: String,
         path: String,
         version: u32,
-        /// The hash of what is in it: the file is asked for by that.
-        sha256: String,
+        /// What is in it.
+        pile: PileId,
         /// The version before this one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<PostId>,
@@ -303,6 +235,38 @@ impl What {
 }
 
 impl Post {
+    /// The draft that it is a comment on, if the person looks one through.
+    #[must_use]
+    pub fn comments_on(&self) -> Option<&PostId> {
+        let is_yours = matches!(self.by, By::You { .. });
+        self.quotes.iter().find_map(|quote| match &quote.of {
+            Source::Draft { post } if is_yours => Some(post),
+            _ => None,
+        })
+    }
+
+    /// Which version of a plan it is.
+    #[must_use]
+    pub const fn version(&self) -> Option<u32> {
+        match self.what {
+            What::Plan { version, .. } => Some(version),
+            _ => None,
+        }
+    }
+
+    /// The content that it names and has not in itself: its pictures, files, changes and plan.
+    #[must_use]
+    pub fn piles(&self) -> Vec<PileId> {
+        let own = match &self.what {
+            What::Plan { pile, .. } => Some(pile.clone()),
+            _ => None,
+        };
+        let blocks = self.blocks();
+        let shown = blocks.iter().flat_map(Block::piles).cloned();
+        let all = own.into_iter().chain(shown);
+        all.filter(|pile| pile.sum().is_some()).collect()
+    }
+
     /// What it shows beside words.
     #[must_use]
     pub fn blocks(&self) -> Vec<Block> {
@@ -311,6 +275,12 @@ impl Post {
                 super::handed::blocks_of(message)
             }
             What::Card { blocks, .. } => blocks.clone(),
+            What::Interrupt { interrupt } => {
+                let ask = interrupt.metadata.as_ref().and_then(|more| more.get(OURS));
+                let why = ask.and_then(|ask| ask.get("why")).cloned();
+                let why = why.map(serde_json::from_value).and_then(Result::ok);
+                why.unwrap_or_default()
+            }
             _ => Vec::new(),
         }
     }

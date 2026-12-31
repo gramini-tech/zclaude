@@ -2,6 +2,7 @@
 //! surface may choose, so that a call sent twice has one effect.
 
 mod answer;
+mod review;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,14 +27,23 @@ const ID_MAX: usize = 64;
 /// So long it may take until a machine has told the others of a session that it opened.
 const TOLD: Duration = Duration::from_secs(3);
 
+/// What is said of a post.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Says {
+    Answer,
+    /// A plan was looked through.
+    Review,
+    Sign,
+    Edit,
+    Later,
+    Remove,
+}
+
 /// What is written.
 pub(super) enum Written {
     Message(RoomId),
-    Answer(PostId),
-    Sign(PostId),
-    Edit(PostId),
-    Later(PostId),
-    Remove(PostId),
+    About(PostId, Says),
     /// The conversation was seen up to there.
     Read,
     /// A conversation is made, or kept in another way.
@@ -47,18 +57,10 @@ impl Written {
             ["read"] => Self::Read,
             ["rooms"] => Self::Room,
             [room] => Self::Message(RoomId::from(*room)),
-            [_, post, what] => return Self::about(PostId::from(*post), what),
-            _ => return None,
-        })
-    }
-
-    fn about(post: PostId, what: &str) -> Option<Self> {
-        Some(match what {
-            "answer" => Self::Answer(post),
-            "sign" => Self::Sign(post),
-            "edit" => Self::Edit(post),
-            "later" => Self::Later(post),
-            "remove" => Self::Remove(post),
+            [_, post, says] => Self::About(
+                PostId::from(*post),
+                serde_json::from_value(json!(says)).ok()?,
+            ),
             _ => return None,
         })
     }
@@ -77,6 +79,7 @@ struct Given {
     quotes: Vec<Quote>,
     to: Vec<SessionId>,
     value: Option<Value>,
+    go: Option<bool>,
     sign: Option<String>,
     until_ms: Option<u64>,
     room: Option<RoomId>,
@@ -172,8 +175,21 @@ impl Given {
     }
 
     /// Something about another post.
-    fn mark(self, chat: &Chat, of: &PostId, what: What) -> Result<Post, ApiError> {
-        let room = one(chat, of)?.room;
+    fn about(self, chat: &Chat, of: PostId, says: Says) -> Result<Post, ApiError> {
+        let room = one(chat, &of)?.room;
+        let what = match says {
+            Says::Edit => return self.edit(chat, of),
+            Says::Answer | Says::Review => return self.answer(chat, &of),
+            Says::Sign => What::Sign {
+                of,
+                sign: self.sign.clone().unwrap_or_default(),
+            },
+            Says::Later => What::Later {
+                of,
+                until_ms: self.until_ms.unwrap_or_default(),
+            },
+            Says::Remove => What::Removed { of },
+        };
         Ok(self.post(self.id()?, room, what))
     }
 
@@ -207,25 +223,17 @@ impl Given {
     }
 }
 
-/// The post that `body` makes.
-fn made(chat: &Chat, written: Written, body: Value) -> Result<Post, ApiError> {
+/// The posts that `body` makes, the one that it is about first.
+fn made(chat: &Chat, written: Written, body: Value) -> Result<Vec<Post>, ApiError> {
     let given = Given::deserialize(body).map_err(|error| wrong(&error.to_string()))?;
-    match written {
+    let post = match written {
+        Written::About(of, Says::Review) => return given.review(chat, &of),
+        Written::About(of, says) => given.about(chat, of, says),
         Written::Message(room) => given.message(chat, room),
-        Written::Answer(of) => given.answer(chat, &of),
-        Written::Edit(of) => given.edit(chat, of),
-        Written::Sign(of) => {
-            let sign = given.sign.clone().unwrap_or_default();
-            given.mark(chat, &of.clone(), What::Sign { of, sign })
-        }
-        Written::Later(of) => {
-            let until_ms = given.until_ms.unwrap_or_default();
-            given.mark(chat, &of.clone(), What::Later { of, until_ms })
-        }
-        Written::Remove(of) => given.mark(chat, &of.clone(), What::Removed { of }),
         Written::Read => given.read(chat),
         Written::Room => given.room(chat),
-    }
+    };
+    Ok(vec![post?])
 }
 
 impl Links {
@@ -265,9 +273,12 @@ impl Links {
             ));
         }
         pool::blocking(move || {
-            let post = made(&chat, written, body)?;
-            let told = json!({ "id": post.id, "room": post.room, "at_ms": post.at_ms });
-            chat.post(vec![post])?;
+            let posts = made(&chat, written, body)?;
+            let told = posts
+                .first()
+                .map(|post| json!({ "id": post.id, "room": post.room, "at_ms": post.at_ms }));
+            let told = told.unwrap_or_default();
+            chat.post(posts)?;
             Ok(told)
         })
         .await

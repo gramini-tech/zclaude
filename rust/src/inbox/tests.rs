@@ -2,6 +2,7 @@
 //! conversation comes to from there, and what goes back to a session.
 
 mod chats;
+mod drafts;
 mod handing;
 mod saying;
 
@@ -12,7 +13,7 @@ use super::post::{By, Post, PostId, RoomId, What};
 use super::room::looks::{About, Look};
 use super::scribe::{Scribe, message};
 use crate::agui::event::Role;
-use crate::session::ask::{Ask, Stops, Want};
+use crate::session::ask::{Ask, Want};
 use crate::session::block::Block;
 use crate::session::event::{Author, Body, Event, Fault, Opened, Part, Stop, TurnEnd};
 use crate::session::ids::ItemId;
@@ -138,15 +139,8 @@ fn head(chat: &Chat, room: &str) -> Value {
 fn asks(id: &str) -> Ask {
     Ask {
         id: id.into(),
-        from: "s1".into(),
-        about: None,
-        title: "Which port?".into(),
-        why: Vec::new(),
-        want: Want::Text,
         recommended: Some(json!("8080")),
-        undoable: false,
-        stops: Stops::All,
-        until_ms: None,
+        ..Ask::new("s1".into(), "Which port?", Want::Text)
     }
 }
 

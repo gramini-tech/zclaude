@@ -582,17 +582,17 @@ mod tests {
         };
         Ask {
             id: id.into(),
-            from: "k".into(),
-            about: None,
-            title: "Keep the table?".into(),
             why: vec![Block::text("The report reads it.")],
-            want: Want::Form {
-                fields: vec![field],
-            },
             recommended: Some(json!({ "answer": "Keep" })),
             undoable,
             stops,
-            until_ms: None,
+            ..Ask::new(
+                "k".into(),
+                "Keep the table?",
+                Want::Form {
+                    fields: vec![field],
+                },
+            )
         }
     }
 

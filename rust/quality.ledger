@@ -195,7 +195,7 @@ src/deck/asks.rs Panel::key: cognitive = 21.0
 src/deck/asks.rs Panel::key: cyclomatic = 23.0
 src/deck/asks.rs Panel::key: halstead.effort = 90173.7
 src/deck/asks.rs Panel::open_field: halstead.effort = 81107.5
-src/deck/asks.rs Panel::rows: halstead.effort = 71137.2
+src/deck/asks.rs Panel::rows: halstead.effort = 69064.5
 src/deck/asks.rs VIOLATION logic + calls  in Panel::open
 src/deck/compose.rs Composer: nom = 22.0
 src/deck/compose.rs Composer: wmc = 45.0
@@ -206,7 +206,7 @@ src/deck/compose.rs Table::decide: halstead.effort = 58837.3
 src/deck/drawn.rs Deck::footer: halstead.effort = 69827.7
 src/deck/drawn.rs Deck::screen: abc = 53.1
 src/deck/drawn.rs Deck::screen: halstead.effort = 117864.9
-src/deck/mod.rs <file>: loc.ploc = 724.0
+src/deck/mod.rs <file>: loc.ploc = 713.0
 src/deck/mod.rs Deck: nom = 65.0
 src/deck/mod.rs Deck: wmc = 179.0
 src/deck/mod.rs Deck::chosen: halstead.effort = 52821.0
@@ -280,7 +280,7 @@ src/harness/agent/permit.rs acts_of: halstead.effort = 115150.2
 src/harness/agent/tests.rs FRAGMENT stmts  in a_session_on_a_login_that_is_gone_is_not_opened = 3.0
 src/harness/agent/tests.rs FRAGMENT stmts  in a_session_with_a_login_starts_the_agent_on_its_root = 3.0
 src/harness/agent/updates.rs Turn: wmc = 46.0
-src/harness/claude_code/asks.rs SRP_MODULE lines = 380.0
+src/harness/claude_code/asks.rs SRP_MODULE lines = 369.0
 src/harness/claude_code/asks.rs SRP_STRUCT Pending: LCOM4=3
 src/harness/claude_code/asks.rs permit: halstead.effort = 85618.5
 src/harness/claude_code/mod.rs ARCHITECTURE layer harness ↛ launch via crate::launch::SESSION: layer import rule
@@ -706,7 +706,7 @@ src/native/opinion/checks/same.rs VIOLATION logic + calls  in Check::all
 src/native/opinion/checks/same.rs VIOLATION logic + calls  in Red::is_over
 src/native/opinion/checks/tests.rs call: nargs = 6.0
 src/native/opinion/claims.rs diff: halstead.effort = 51381.0
-src/native/opinion/gates.rs SRP_MODULE lines = 287.0
+src/native/opinion/gates.rs SRP_MODULE lines = 286.0
 src/native/opinion/gates/signals.rs VIOLATION logic + calls  in named
 src/native/opinion/gates/signals.rs named: cognitive = 20.0
 src/native/opinion/gates/signals.rs named: cyclomatic = 17.0
@@ -730,7 +730,6 @@ src/native/team/way.rs ARCHITECTURE layer native ↛ harness via crate::harness:
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tests/plan.rs put_out: halstead.effort = 53746.3
-src/native/tools/ask.rs made: halstead.effort = 51031.0
 src/native/tools/edit.rs SRP_MODULE lines = 292.0
 src/native/tools/edit.rs VIOLATION logic + calls  in drafted
 src/native/tools/edit.rs nearest: halstead.effort = 55127.0
@@ -1103,8 +1102,8 @@ src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::ensure_worker
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door
 src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
 src/router/sessions/mod.rs Following::next: halstead.effort = 65656.5
-src/router/sessions/mod.rs Sessions: nom = 33.0
-src/router/sessions/mod.rs Sessions: wmc = 65.0
+src/router/sessions/mod.rs Sessions: nom = 30.0
+src/router/sessions/mod.rs Sessions: wmc = 60.0
 src/router/sessions/mod.rs Sessions::open: abc = 44.1
 src/router/sessions/mod.rs Sessions::open: halstead.effort = 83740.9
 src/router/sessions/mod.rs Sessions::open: nexits = 9.0
@@ -1222,7 +1221,6 @@ src/service/wsl/mod.rs run: nexits = 6.0
 src/service/wsl/usb.rs command: abc = 51.0
 src/service/wsl/usb.rs command: halstead.effort = 97308.5
 src/service/wsl/usb.rs command: nexits = 13.0
-src/session/ask.rs Ask: wmc = 49.0
 src/session/ask.rs check_field: halstead.effort = 52259.4
 src/session/ask.rs check_field: nexits = 11.0
 src/session/block.rs Block::say: cyclomatic = 19.0
@@ -1259,8 +1257,7 @@ src/session/container/wire.rs ARCHITECTURE layer session ↛ harness via crate::
 src/session/container/wire.rs ARCHITECTURE layer session ↛ harness via crate::harness::program::Program: layer import rule
 src/session/handoff.rs step: cyclomatic = 22.0
 src/session/journal.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
-src/session/journal.rs Journal: nom = 35.0
-src/session/journal.rs Journal: wmc = 48.0
+src/session/journal.rs Journal: nom = 30.0
 src/session/log.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
 src/session/log.rs VIOLATION logic + calls  in Tail::after
 src/session/log.rs VIOLATION logic + calls  in Tail::from

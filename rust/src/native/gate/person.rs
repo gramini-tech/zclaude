@@ -8,9 +8,8 @@ use super::grants::Need;
 use super::hooks::{self, Decision};
 use super::word::Word;
 use crate::native::tools::{Answer, Cx, Done, hear};
-use crate::session::ask::{Ask, Stops, Verdict, Want};
+use crate::session::ask::{Ask, Verdict, Want};
 use crate::session::block::Block;
-use crate::session::ids::AskId;
 
 impl Case<'_> {
     /// Ask the person for what is left, all of a call at once.
@@ -85,18 +84,14 @@ impl Case<'_> {
             many => format!("Do these {} things?", many.len()),
         };
         Ask {
-            id: AskId::fresh(),
-            from: self.cx.journal.opened().id.clone(),
-            about: None,
-            title,
             why,
-            want: Want::Permit {
-                grants: self.gate.grants.offer(&needs, for_longer),
-            },
-            recommended: None,
-            undoable: false,
-            stops: Stops::All,
-            until_ms: None,
+            ..Ask::new(
+                self.cx.journal.opened().id.clone(),
+                title,
+                Want::Permit {
+                    grants: self.gate.grants.offer(&needs, for_longer),
+                },
+            )
         }
     }
 }

@@ -37,6 +37,22 @@ fn copied(from: &Path, to: &Path) -> io::Result<(String, u64)> {
     Ok((named(&copy.sum.finalize()), len))
 }
 
+impl Piles {
+    /// Have `pile` of `from` here as well: on one disk it is the same file.
+    ///
+    /// # Errors
+    ///
+    /// It is not there, or is not written here.
+    pub fn share(&self, from: &Self, pile: &PileId) -> io::Result<()> {
+        let (from, to) = (from.known(pile)?, self.known(pile)?);
+        if to.is_file() {
+            return Ok(());
+        }
+        fs::create_dir_all(self.folder())?;
+        fs::hard_link(&from, &to).or_else(|_| keep_file(self, &from).map(drop))
+    }
+}
+
 /// Keep what is in the file `from` now, and say how long it is.
 ///
 /// # Errors
@@ -67,6 +83,11 @@ mod tests {
         assert_eq!((pile.clone(), len), (piles.keep(&bytes).unwrap(), 200_000));
         assert_eq!(keep_file(&piles, &from).unwrap().0, pile, "twice is one");
         assert!(keep_file(&piles, &dir.path().join("gone")).is_err());
+        let other = Piles::of(&dir.path().join("other"));
+        other.share(&piles, &pile).unwrap();
+        other.share(&piles, &pile).unwrap();
+        assert_eq!(other.read(&pile, 0, 300_000).unwrap(), bytes);
+        assert!(other.share(&piles, &"h0".into()).is_err());
         assert_eq!(fs::read_dir(piles.folder()).unwrap().count(), 1);
     }
 }

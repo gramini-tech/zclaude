@@ -5,6 +5,7 @@
 mod known;
 mod turn;
 mod voice;
+mod word;
 
 use std::collections::BTreeMap;
 
@@ -17,8 +18,9 @@ use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event, Opened, Part};
 use crate::session::ids::ItemId;
 use crate::session::reading::{TITLE, title_of};
+use crate::session::word::Word;
 use known::Known;
-use turn::Turn;
+use turn::{Turn, addressed};
 use voice::Voice;
 pub use voice::{message, room_of};
 
@@ -63,6 +65,7 @@ impl Scribe {
             Body::Ended { said, how } => self.turn.ends(&self.voice, event, (said, how), known),
             Body::Rewound { to, .. } => self.rewound(event, *to),
             Body::Set { values } => self.titled(event, values),
+            Body::Rang(word) => self.rang(event, word, known),
             _ => self.voice.tells_beside(event),
         }
     }
@@ -71,6 +74,17 @@ impl Scribe {
     fn replied(&mut self, parts: &[Part]) -> Vec<Post> {
         self.turn.says(parts);
         Vec::new()
+    }
+
+    fn rang(&mut self, event: &Event, word: &Word, known: &Known<'_>) -> Vec<Post> {
+        let post = self.voice.word(event, word, known);
+        let post = post.map(|post| {
+            let owed = word.answers.then(|| self.turn.answered(known));
+            addressed(post, owed.unwrap_or_default(), known)
+        });
+        let version = post.as_ref().and_then(Post::version);
+        let became = self.voice.became(event, (&word.became, version), known);
+        post.into_iter().chain(became).collect()
     }
 
     fn rewound(&mut self, event: &Event, to: u64) -> Vec<Post> {

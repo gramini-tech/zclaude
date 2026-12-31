@@ -11,6 +11,7 @@ use super::block::{Block, Unknown};
 use super::fleet::{Begun, Peer};
 use super::ids::{AskId, CallId, ItemId, PileId, RequestId, SessionId};
 use super::list::ListChange;
+use super::word::Word;
 
 /// The version of these lines, in every log's first one. It rises only when an old reader would
 /// take a line for something it is not; new kinds and fields do not raise it.
@@ -114,12 +115,7 @@ pub enum Body {
         result: WakeResult,
     },
     /// The session wants the person to know this wherever they are. Nothing waits for them.
-    Rang {
-        text: String,
-        /// The files that go with it.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        files: Vec<Block>,
-    },
+    Rang(Word),
     /// The conversation goes on from just before event `to`; what came after it stays readable.
     Rewound {
         to: u64,

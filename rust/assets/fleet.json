@@ -10,7 +10,7 @@
     },
     {
       "name": "tell",
-      "about": "Write to main agents of other sessions, on any machine. One that is asleep gets it later. They are no children of yours: ask, do not order.",
+      "about": "Write to main agents of other sessions, on any machine. One that is asleep gets it later. They are no children of yours: ask, do not order. Or to the user, as `owner`: a finding, a result, a plan to look through.",
       "input": {
         "type": "object",
         "properties": {
@@ -27,6 +27,68 @@
           "reply": {
             "type": "boolean",
             "description": "You need an answer: it wakes you when it comes"
+          },
+          "answers": {
+            "type": "boolean",
+            "description": "To the owner: it is your answer to what they said last"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "To the owner: files as they are now"
+          },
+          "quotes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "of": {
+                  "type": "string"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "required": [
+                "of",
+                "lines"
+              ]
+            },
+            "description": "To the owner: passages that it is about, each a file with its first and last line"
+          },
+          "card": {
+            "type": "string",
+            "description": "To the owner: a name for something that changes, such as a table of results. It takes the place of the last one with that name, and rings nobody"
+          },
+          "plan": {
+            "type": "string",
+            "description": "To the owner: the path of a document to look through, comment on and approve. Send the next version in the same way"
+          },
+          "became": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "comment": {
+                  "type": "string",
+                  "description": "The letters that stand before it"
+                },
+                "how": {
+                  "type": "string",
+                  "description": "`done`, or why not"
+                }
+              },
+              "required": [
+                "comment",
+                "how"
+              ]
+            },
+            "description": "To the owner: what became of each of their comments"
           }
         },
         "required": [

@@ -2,17 +2,20 @@
 
 use std::io;
 
-use super::{Handed, blocks_of, first_line, telling};
-use crate::agui::event::Message;
+use super::{Handed, first_line, telling};
 use crate::inbox::chat::Chat;
 use crate::inbox::post::{Post, PostId, Quote, RoomId, Source, What};
 use crate::inbox::room::Room;
 use crate::session::block::Block;
 use crate::session::ids::SessionId;
 
+/// Said ahead of what the person makes of a plan.
+const LOOKED: &str = "(`fleet.tell` to `owner` takes the next version as `plan`, and in `became` what became of each comment, by the letters before it.)";
+
 fn named(source: &Source) -> String {
     match source {
         Source::Post { .. } => "what was said".to_owned(),
+        Source::Draft { .. } => "your plan".to_owned(),
         Source::File { path } => format!("`{path}`"),
         Source::Diff { path } => format!("the change of `{path}`"),
         Source::Output { name } => format!("the output of `{name}`"),
@@ -34,18 +37,23 @@ fn quoted(quote: &Quote) -> String {
 }
 
 /// Reads what a post refers to.
-pub(super) struct Reader<'a> {
-    pub chat: &'a Chat,
-    pub id: RoomId,
+pub struct Reader<'a> {
+    pub(super) chat: &'a Chat,
+    id: RoomId,
 }
 
-impl Reader<'_> {
-    pub fn room<T>(&self, read: impl FnOnce(&Room) -> T) -> Option<T> {
+impl<'a> Reader<'a> {
+    #[must_use]
+    pub const fn of(chat: &'a Chat, id: RoomId) -> Self {
+        Self { chat, id }
+    }
+
+    pub(super) fn room<T>(&self, read: impl FnOnce(&Room) -> T) -> Option<T> {
         self.chat.room(&self.id, read)
     }
 
     /// Who hears `post`: the ones that it names, else the one that listens.
-    pub fn hearers(&self, post: &Post) -> Vec<SessionId> {
+    pub(super) fn hearers(&self, post: &Post) -> Vec<SessionId> {
         if !post.to.is_empty() {
             return post.to.clone();
         }
@@ -55,13 +63,13 @@ impl Reader<'_> {
         listener.or(named).into_iter().collect()
     }
 
-    pub fn has_not(&self, session: &SessionId, id: &PostId) -> bool {
+    pub(super) fn has_not(&self, session: &SessionId, id: &PostId) -> bool {
         let has = self.room(|room| room.is_taken_by(id, session));
         !has.unwrap_or(false)
     }
 
     /// What stands ahead of the words: where they belong, and what they are about.
-    pub fn about(&self, post: &Post) -> io::Result<Vec<Block>> {
+    pub(super) fn about(&self, post: &Post) -> io::Result<Vec<Block>> {
         let mut said = Vec::new();
         if self.id.is_group() {
             let title = self.room(|room| room.kept().title).flatten();
@@ -72,15 +80,18 @@ impl Reader<'_> {
             && let Some(first) = self.chat.one(thread)?
         {
             said.push(format!("In reply to \"{}\":", first_line(&first.say())));
+            if matches!(first.what, What::Plan { .. }) {
+                said.push(LOOKED.to_owned());
+            }
         }
         said.extend(post.quotes.iter().map(quoted));
         let said = (!said.is_empty()).then(|| said.join("\n\n"));
         Ok(said.map(Block::text).into_iter().collect())
     }
 
-    pub fn message(&self, post: &Post) -> io::Result<Vec<Handed>> {
+    pub(super) fn message(&self, post: &Post) -> io::Result<Vec<Handed>> {
         let mut content = self.about(post)?;
-        content.extend(blocks_of(&self.words_now(post)?));
+        content.extend(self.blocks_now(post)?);
         let hearers = self.hearers(post);
         let mut handed: Vec<Handed> = hearers
             .iter()
@@ -101,18 +112,5 @@ impl Reader<'_> {
             text: format!("The user to others in your group, not to you: {said}"),
         }));
         Ok(handed)
-    }
-
-    /// The words of `post`, or those that took their place.
-    pub fn words_now(&self, post: &Post) -> io::Result<Message> {
-        let place = self.room(|room| room.edited(&post.id)).flatten();
-        let edited = place.map(|place| self.chat.at(&place)).transpose()?;
-        let what = edited
-            .flatten()
-            .map_or_else(|| post.what.clone(), |post| post.what);
-        Ok(match what {
-            What::Edited { message, .. } | What::Message { message } => message,
-            _ => Message::default(),
-        })
     }
 }

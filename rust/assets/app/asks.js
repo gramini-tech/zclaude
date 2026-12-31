@@ -426,7 +426,7 @@ export function askCard(ask, { ctx, answer, from = "", elsewhere = false, beside
     ask.about ? el("span", { class: "small" }, text(" · about "), refNode(ask.about, ctx)) : null,
     beside,
   );
-  const why = el("div", { class: "why-blocks" }, isToldBelow ? null : story(rest), ...blocksNodes(ask.why, ctx));
+  const why = el("div", { class: "why-blocks" }, isToldBelow ? null : story(rest), ...blocksNodes(ask.why, ctx), adviceNode(ask));
   const heading = count > 1 ? null : el("h3", {}, ...(ask.want.kind === "permit" ? [text(title)] : inline(title || "A question")));
   const named = { class: "ask", "data-ask": ask.id, tabindex: "-1", "aria-label": title || "A question" };
   const node = el("article", named, facts, heading, why, controls.node);
@@ -442,6 +442,13 @@ export function askCard(ask, { ctx, answer, from = "", elsewhere = false, beside
       say(how);
     },
   };
+}
+
+/** Why the team would choose what it recommends. */
+function adviceNode(ask) {
+  if (!ask.because) return null;
+  const choice = answerText(ask, ask.recommended);
+  return el("p", { class: "small" }, el("b", { text: `Recommended: ${choice}. ` }), ...inline(ask.because));
 }
 
 /** A choice the team made without you (`now.assumed`): one line, open onto the same form to answer that ask again. */

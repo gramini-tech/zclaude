@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::ask::{Ask, Stops, Want, deny};
-use super::event::{Author, Body, Event, Later, Opened};
+use super::ask::Ask;
+use super::event::{Body, Event, Later, Opened};
 use super::ids::{AskId, ItemId, SessionId};
 use super::log::{LogError, Writer};
 use super::order::{Order, Refused, What};
@@ -18,6 +18,7 @@ use super::reading::{Glance, Now, Reading as _, live};
 use crate::harness::Place;
 use crate::model::paths::Home;
 
+mod closes;
 mod disk;
 mod end;
 mod list;
@@ -226,46 +227,6 @@ impl Journal {
         self.lock().knows(id)
     }
 
-    /// Close an ask that nobody waits for any more.
-    pub fn void(&self, id: &AskId) -> Result<(), LogError> {
-        let mut inner = self.lock();
-        let Some(ask) = inner.glance.ask(id) else {
-            return Ok(());
-        };
-        let value = match ask.want {
-            Want::Permit { .. } => deny("Nobody waits for this any more."),
-            _ => Value::Null,
-        };
-        let event = inner.append(
-            Body::Answered {
-                ask: id.clone(),
-                by: Author::Harness,
-                value,
-                assumed: false,
-            },
-            None,
-        )?;
-        drop(inner);
-        self.grew.send_replace(event.seq);
-        Ok(())
-    }
-
-    /// Close every ask that a harness waited for. Those that stop only a part of the work stay:
-    /// their answer is read whenever it comes.
-    pub fn void_all(&self) -> Result<(), LogError> {
-        self.void_all_but(None)
-    }
-
-    /// The same, but the one that somebody goes on waiting for.
-    pub fn void_all_but(&self, kept: Option<&AskId>) -> Result<(), LogError> {
-        let asks = self.now().asks;
-        let waited = asks.iter().filter(|a| a.stops == Stops::All);
-        for ask in waited.filter(|a| Some(&a.id) != kept) {
-            self.void(&ask.id)?;
-        }
-        Ok(())
-    }
-
     /// Ask, and get the answer when it comes (`None`: the ask is gone without one).
     pub async fn ask(&self, ask: Ask) -> Result<Option<Value>, LogError> {
         let id = ask.id.clone();
@@ -378,7 +339,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::super::ask::{Stops, Want, allow};
+    use super::super::ask::{Want, allow};
     use super::super::block::Block;
     use super::super::event::Author;
     use super::super::log::testkit::opened;
@@ -440,15 +401,7 @@ mod tests {
         let journal = Arc::new(journal);
         let ask = Ask {
             id: "q".into(),
-            from: "s".into(),
-            about: None,
-            title: "which?".into(),
-            why: vec![],
-            want: Want::Text,
-            recommended: None,
-            undoable: false,
-            stops: Stops::All,
-            until_ms: None,
+            ..Ask::new("s".into(), "which?", Want::Text)
         };
         let asking = tokio::spawn({
             let journal = Arc::clone(&journal);

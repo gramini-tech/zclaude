@@ -180,3 +180,48 @@ async fn nothing_that_is_said_in_the_inbox_goes_to_anybody_outside_the_fleet() {
     b.talk("t1", |talk| talk["posts"].is_null()).await;
     a.machine.read("t1", 0, is("ended")).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_picture_goes_along_to_the_machine_of_the_session_and_opens_on_both() {
+    let (a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    b.machine.open("t2", "native").await;
+    a.knows(&there, "t2").await;
+    // As much of a picture as tells that it is one.
+    let picture = b"\x89PNG\r\n\x1a\nand more".to_vec();
+    let sends = async |bytes: Vec<u8>| {
+        let request = a.machine.request("POST", "inbox/files", TOKEN);
+        let said = request.body(bytes).send().await.unwrap();
+        (said.status().as_u16(), said.json::<Value>().await.unwrap())
+    };
+    let (status, kept) = sends(picture.clone()).await;
+    assert_eq!(status, 200, "{kept}");
+    assert_eq!(sends(b"plain".to_vec()).await.0, 400, "no picture");
+    let pile = kept["pile"].as_str().unwrap().to_owned();
+    let content = json!([
+        { "kind": "text", "text": "What is this?" },
+        { "kind": "image", "pile": pile, "alt": "a sign" },
+    ]);
+    assert_eq!(
+        a.writes("t2", json!({ "id": "p1", "content": content }))
+            .await
+            .0,
+        200
+    );
+    a.talk("t2", is_answered("p1")).await;
+    let opens = async |of: &Joined, path: String| {
+        let request = of.machine.request("GET", &path, TOKEN);
+        let said = request.send().await.unwrap();
+        (said.status().as_u16(), said.bytes().await.unwrap())
+    };
+    for (of, path) in [
+        (&a, "inbox/files"),
+        (&b, "inbox/files"),
+        (&b, "sessions/t2/piles"),
+    ] {
+        let got = opens(of, format!("{path}/{pile}")).await;
+        assert_eq!(got, (200, picture.clone().into()), "{path}");
+    }
+    assert_eq!(opens(&a, "inbox/files/h00".to_owned()).await.0, 404);
+}

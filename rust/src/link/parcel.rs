@@ -19,7 +19,7 @@ use super::share::{PIECE, parts};
 use crate::model::paths::hex;
 use crate::model::pool;
 use crate::model::spelling::real;
-use crate::session::ids::SessionId;
+use crate::session::ids::{PileId, SessionId};
 use crate::wire::made::Chunk;
 
 mod laying;
@@ -34,10 +34,23 @@ pub(super) type Pieces = Pin<Box<dyn Stream<Item = Result<Chunk, Status>> + Send
 pub(super) struct Packed {
     /// From the folder, with `/` between the names.
     path: String,
+    /// Of what is in it: the whole hash, or its first half.
     sha: String,
     pub len: u64,
     /// It is a program.
     runs: bool,
+}
+
+impl Packed {
+    /// Something of the chat, which is named after what is in it.
+    pub fn pile(pile: &PileId) -> Option<Self> {
+        Some(Self {
+            path: pile.0.clone(),
+            sha: pile.sum()?.to_owned(),
+            len: 0,
+            runs: false,
+        })
+    }
 }
 
 /// What lies ready here for the machines of new sessions, until each has begun.
@@ -202,7 +215,9 @@ impl Links {
 
     /// What this machine has with the hash `sha`, for one that asks.
     pub(super) async fn gives(&self, sha: &[u8]) -> Result<Pieces, Status> {
-        if let Some(path) = self.ready.path(&hex(sha)) {
+        let sha_hex = hex(sha);
+        let path = self.ready.path(&sha_hex).or_else(|| self.file_of(&sha_hex));
+        if let Some(path) = path {
             let file = pool::blocking(move || File::open(path)).await;
             let file = file.map_err(|why| Status::not_found(why.to_string()))?;
             return Ok(Box::pin(read_out(file)));

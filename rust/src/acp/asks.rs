@@ -214,7 +214,7 @@ pub(super) fn call_of(ask: &Ask) -> String {
 
 fn permission(ask: &Ask, session: &SessionId, options: &[Value]) -> Value {
     let mut content: Vec<Value> = ask
-        .why
+        .story()
         .iter()
         .map(|block| content_of(block, false, &|_| None))
         .collect();
@@ -310,7 +310,7 @@ fn filled(fields: &[Field], content: &Map<String, Value>) -> Value {
 /// The question as a message, for an editor that can show it in no other way.
 pub(super) fn words(ask: &Ask) -> String {
     let mut out = format!("**{}**", ask.title);
-    for block in &ask.why {
+    for block in &ask.story() {
         out.push_str("\n\n");
         out.push_str(&markdown(block, false));
     }

@@ -48,9 +48,12 @@ impl Links {
             let chat = is_open(&mut inbox).await;
             let mut new = chat.new_ones();
             let mut left = chat.waiting();
+            let mut moved = self.moved.subscribe();
+            // Some wait for a file that no machine has which is up.
+            let mut some_wait = false;
             loop {
                 for id in left {
-                    self.hand_on(&sessions, &chat, id).await;
+                    some_wait |= !self.hand_on(&sessions, &chat, id).await;
                 }
                 tokio::select! {
                     post = new.recv() => left = match post {
@@ -59,28 +62,40 @@ impl Links {
                         Err(RecvError::Lagged(_)) => chat.waiting(),
                         Err(RecvError::Closed) => break,
                     },
+                    _ = moved.changed(), if some_wait => {
+                        some_wait = false;
+                        left = chat.waiting();
+                    }
                     _ = inbox.changed() => break,
                 }
             }
         }
     }
 
-    async fn hand_on(&self, sessions: &Arc<Sessions>, chat: &Arc<Chat>, id: PostId) {
+    /// Whether every session here has got its part of it.
+    async fn hand_on(&self, sessions: &Arc<Sessions>, chat: &Arc<Chat>, id: PostId) -> bool {
         let of = Arc::clone(chat);
         let read = pool::blocking(move || handed::of(&of, &id)).await;
         let (post, all) = match read {
             Ok(Some(read)) => read,
-            Ok(None) => return,
+            Ok(None) => return true,
             Err(error) => {
                 tracing::error!(%error, "a post was not read, and nobody has got it");
-                return;
+                return true;
             }
         };
+        let mut is_done = true;
         for one in all {
-            if self.has_here(one.session()) {
+            if !self.has_here(one.session()) {
+                continue;
+            }
+            if self.gives_files(chat, one.session(), one.content()).await {
                 hand(sessions, chat, &post, one).await;
+            } else {
+                is_done = false;
             }
         }
+        is_done
     }
 }
 

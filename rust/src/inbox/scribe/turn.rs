@@ -41,6 +41,13 @@ impl Turn {
         }
     }
 
+    /// The person's messages in it that nobody has answered: they are now.
+    pub fn answered(&mut self, known: &Known<'_>) -> Vec<PostId> {
+        let mut owed = std::mem::take(&mut self.owed);
+        owed.retain(|id| !known.is_answered(id));
+        owed
+    }
+
     /// It is over. Whatever the person said in it has an answer now, where the agent has not
     /// given one of its own: its last words, or why there are none.
     pub fn ends(
@@ -78,13 +85,15 @@ fn last_words(voice: &Voice, event: &Event, how: &TurnEnd, words: &str) -> Post 
     }
 }
 
-/// `post` as the answer to `open`, in the thread and the conversation of the last of them.
-fn addressed(mut post: Post, open: Vec<PostId>, known: &Known<'_>) -> Post {
-    if let Some((room, thread)) = open.last().and_then(|last| known.place(last)) {
+/// `post` as the answer to `open`, in the thread and the conversation of the last of them. A plan
+/// stays with its other versions.
+pub(super) fn addressed(mut post: Post, open: Vec<PostId>, known: &Known<'_>) -> Post {
+    let is_plan = matches!(post.what, What::Plan { .. });
+    if let Some(last) = open.last().filter(|_| !is_plan) {
+        let place = known.place(last);
+        let (room, thread) = place.unwrap_or_else(|| (post.room.clone(), last.clone()));
         post.room = room;
         post.thread = Some(thread);
-    } else {
-        post.thread = open.last().cloned();
     }
     post.answers = open;
     post

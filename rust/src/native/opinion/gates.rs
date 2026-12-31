@@ -291,37 +291,36 @@ pub fn is_it_production(from: &SessionId) -> Ask {
     };
     Ask {
         id: PRODUCTION.into(),
-        from: from.clone(),
-        about: None,
-        title: "Is this project production?".to_owned(),
-        why: vec![],
-        want: Want::Form {
-            fields: vec![Field {
-                key: PRODUCTION.to_owned(),
-                label: "Is this project production?".to_owned(),
-                is: FieldKind::Choice {
-                    options: vec![
-                        choice(
-                            "no",
-                            "a bad shape may be rewritten with everything that uses it; a name that others outside can import stays, or your reply says that it goes",
-                        ),
-                        choice(
-                            "yes",
-                            "a change here could break live data, users or a contract",
-                        ),
-                    ],
-                    many: false,
-                    free: false,
-                },
-                required: true,
-                now: None,
-                help: String::new(),
-            }],
-        },
         recommended: Some(json!({ PRODUCTION: "no" })),
         undoable: true,
         stops: Stops::Nothing,
-        until_ms: None,
+        ..Ask::new(
+            from.clone(),
+            "Is this project production?".to_owned(),
+            Want::Form {
+                fields: vec![Field {
+                    key: PRODUCTION.to_owned(),
+                    label: "Is this project production?".to_owned(),
+                    is: FieldKind::Choice {
+                        options: vec![
+                            choice(
+                                "no",
+                                "a bad shape may be rewritten with everything that uses it; a name that others outside can import stays, or your reply says that it goes",
+                            ),
+                            choice(
+                                "yes",
+                                "a change here could break live data, users or a contract",
+                            ),
+                        ],
+                        many: false,
+                        free: false,
+                    },
+                    required: true,
+                    now: None,
+                    help: String::new(),
+                }],
+            },
+        )
     }
 }
 

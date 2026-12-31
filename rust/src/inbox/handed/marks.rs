@@ -10,7 +10,7 @@ use crate::session::block::Block;
 
 impl Reader<'_> {
     /// Other words for a post, to those that have the first ones.
-    pub fn edited(
+    pub(super) fn edited(
         &self,
         post: &Post,
         (of, message): (&PostId, &Message),
@@ -35,7 +35,7 @@ impl Reader<'_> {
             .collect())
     }
 
-    pub fn answer(&self, post: &Post) -> Vec<Handed> {
+    pub(super) fn answer(&self, post: &Post) -> Vec<Handed> {
         let What::Resume {
             interrupt_id,
             payload,
@@ -60,7 +60,7 @@ impl Reader<'_> {
         }]
     }
 
-    pub fn sign(&self, post: &Post, (of, sign): (&PostId, &str)) -> io::Result<Vec<Handed>> {
+    pub(super) fn sign(&self, post: &Post, (of, sign): (&PostId, &str)) -> io::Result<Vec<Handed>> {
         let Some(first) = self.chat.one(of)?.filter(|_| !sign.is_empty()) else {
             return Ok(Vec::new());
         };
@@ -78,13 +78,21 @@ impl Reader<'_> {
     }
 
     /// The other words for the post `of` that who has the first ones has still to hear.
-    pub fn change_of(&self, of: &PostId) -> io::Result<Option<(Post, Vec<Handed>)>> {
+    pub(super) fn change_of(&self, of: &PostId) -> io::Result<Option<(Post, Vec<Handed>)>> {
         let changed = self.room(|room| room.changed(of)).flatten();
         changed.map_or(Ok(None), |changed| super::of(self.chat, &changed))
     }
 
+    /// `post` with what every session has still to hear of it.
+    pub(super) fn heard(&self, post: Post) -> io::Result<Option<(Post, Vec<Handed>)>> {
+        match &post.what {
+            What::Taken { of } => self.change_of(of),
+            _ => Ok(Some((self.all(&post)?, post)).map(|(all, post)| (post, all))),
+        }
+    }
+
     /// What every session has still to hear of `post`.
-    pub fn all(&self, post: &Post) -> io::Result<Vec<Handed>> {
+    pub(super) fn all(&self, post: &Post) -> io::Result<Vec<Handed>> {
         match &post.what {
             What::Message { .. } => self.message(post),
             What::Resume { .. } => Ok(self.answer(post)),

@@ -12,6 +12,7 @@ use super::books::Books;
 use super::is::Is;
 use super::post::{Post, PostId, RoomId};
 use super::room::{Place, Room};
+use crate::session::pile::Piles;
 
 pub struct Chat {
     pub(super) dir: PathBuf,
@@ -44,6 +45,12 @@ impl Chat {
 
     pub(super) fn books(&self) -> MutexGuard<'_, Books> {
         self.books.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The pictures and files in it, each once.
+    #[must_use]
+    pub fn piles(&self) -> Piles {
+        Piles::of(&self.dir)
     }
 
     /// Since when it is kept.

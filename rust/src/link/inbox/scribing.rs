@@ -9,16 +9,19 @@ use std::sync::Arc;
 use crate::harness::seen::Seen;
 use crate::house;
 use crate::inbox::chat::Chat;
+use crate::inbox::post::Post;
 use crate::inbox::scribe::Scribe;
 use crate::link::Links;
+use crate::link::inbox::files::shares;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::pool;
 use crate::router::server::Router;
 use crate::router::sessions::shelf::whole;
 use crate::session::event::{Body, Event, Opened};
-use crate::session::ids::SessionId;
+use crate::session::ids::{PileId, SessionId};
 use crate::session::log::{self, LogError, Tail};
+use crate::session::pile::Piles;
 use crate::session::posted::{At, Posted};
 
 /// A session whose log is being read.
@@ -94,11 +97,20 @@ impl Reading {
         Ok(())
     }
 
+    /// What the posts name lies with the chat before anybody hears of them. An output that has
+    /// gone by now is missing there as it is in the session.
+    fn shares_files(&self, posts: &[Post], chat: &Chat) {
+        let named: Vec<PileId> = posts.iter().flat_map(Post::piles).collect();
+        shares(&Piles::of(&self.dir), &chat.piles(), &named);
+    }
+
     fn reads(&mut self, event: Event, at: At, chat: &Chat) -> Result<(), LogError> {
         let event = self.seen.event(event);
         let posts = self.scribe.take(&event, chat);
         let is_new = event.seq > self.posted.upto.0 && event.at_ms >= chat.since();
-        chat.post(if is_new { posts } else { Vec::new() })?;
+        let posts = if is_new { posts } else { Vec::new() };
+        self.shares_files(&posts, chat);
+        chat.post(posts)?;
         self.at = at;
         passes(&mut self.posted, &event.body, self.at);
         Ok(())

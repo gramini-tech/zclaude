@@ -6,9 +6,11 @@
 //! | [`scribing`] | from the logs of the sessions here to posts |
 //! | [`handing`] | from the person's posts to the sessions here |
 //! | [`passing`] | between two machines |
+//! | [`files`] | pictures and files, from where they are to where they are opened |
 //! | [`calls`], [`writing`] | what a surface asks, and what the person writes from it |
 
 mod calls;
+mod files;
 mod handing;
 mod passing;
 mod scribing;

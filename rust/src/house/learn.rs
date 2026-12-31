@@ -891,15 +891,9 @@ pub(super) mod tests {
         let asked = |id: &str, want: Want| {
             Body::Asked(Ask {
                 id: id.into(),
-                from: "s".into(),
-                about: None,
-                title: "push to the release branch".into(),
-                why: vec![],
-                want,
-                recommended: None,
                 undoable: true,
                 stops: crate::session::ask::Stops::Nothing,
-                until_ms: None,
+                ..Ask::new("s".into(), "push to the release branch", want)
             })
         };
         let answered = |id: &str, value: Value, assumed: bool| Body::Answered {

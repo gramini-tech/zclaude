@@ -28,7 +28,11 @@ agent asks it. Those are no part of the inbox.
 | an answer, or that the agent went on with its recommendation | the answer |
 | `/btw` | your question and its answer, beside the work |
 | any other command | one line |
-| a wake that rang | its words |
+| a word to you, by `ask` with `tell` or `fleet` with `tell` to `owner` | the words, with their files and quotes. Where it `answers` a message of yours, it stands under that one, and the end of the turn adds nothing |
+| the same with a `card` | the card of that name, in place of what it showed before. It never counts as unread |
+| the same with a `plan` | the plan as it is at that moment, with its version. The next version stands under the first |
+| what `became` of your comments on a plan | done, or not and why, under each comment |
+| a question that the agent takes back, since it has found out | that it is withdrawn, and why |
 | a rewind | which posts the session does not know any more |
 
 A reply that was not the last words of its turn makes no post, and neither does what a child says to its lead.
@@ -44,6 +48,14 @@ You write on any machine. The machine that has the session hands it on, as an or
 | other words for a message | those in place of the first, if it has not read them yet; else a message that says what changed |
 | an answer | the answer. If the question was closed by then: a message with what you would have chosen |
 | a sign | one line with its next request. It is not woken |
+| a comment on a plan | nothing yet. Your review takes all of them along |
+| a review: go ahead, or send it back | one message with your words and each comment that it has not had, with the passage |
+
+## Pictures and files
+
+A picture that you put into a message, and a file or a plan that an agent shows you, is kept under the hash of its content in `~/.cdeck/fleet/inbox/piles` on the machine where it was
+said. Another machine fetches it from one that has it when you open it, and before it hands your message to a session, so the model sees the picture itself. If no machine
+that has it is up, the message waits. What arrives is checked against its hash.
 
 ## Where it lies
 
@@ -65,6 +77,10 @@ All are under `/__cdeck/api/` and need a sign-in at this machine.
 | `GET inbox/events` | each post as it comes. After `event: again` read anew what you show |
 | `POST inbox/{room}` | a message: `text` or `content`, and `thread`, `quotes`, `to`. The room of a session is named like it |
 | `POST inbox/{room}/{post}/answer` | `value`, or `text` where words will do |
+| `POST inbox/{room}/{plan}/review` | `go`: true to go ahead, false to send it back; `text`: your words |
+| `GET inbox/{room}/{plan}/changes` | what is different from the version before, line by line |
+| `POST inbox/files` | a picture or a PDF, up to 3.7 MB; the answer is the block for `content` |
+| `GET inbox/files/{pile}` | a picture or a file of the chat |
 | `POST inbox/{room}/{post}/{edit,sign,later,remove}` | `text`; `sign`; `until_ms`; nothing |
 | `POST inbox/read` | `room`: you have seen all of it |
 | `POST inbox/rooms` | `kept`: `title`, `members`, `loud`, `pinned`, `archived`; with `room` for one that is there, without it for a new group |

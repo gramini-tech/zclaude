@@ -30,4 +30,5 @@ pub mod reading;
 pub mod retain;
 pub mod talk;
 pub mod wired;
+pub mod word;
 pub mod worker;

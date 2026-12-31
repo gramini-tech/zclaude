@@ -82,6 +82,11 @@ fn scope_words(grant: &Grant) -> String {
     }
 }
 
+/// What led to the ask, and what is recommended.
+fn story(ask: &Ask, look: Look) -> Vec<String> {
+    crate::ui::blocks::indent(render_all(&ask.story(), look.indented(4)), 4)
+}
+
 impl Panel {
     #[must_use]
     pub fn new(ask: Ask, child: bool) -> Self {
@@ -499,11 +504,7 @@ impl Panel {
         waiting: usize,
     ) -> (Vec<String>, Option<(usize, usize)>) {
         let mut out = self.title(look, waiting);
-        out.extend(folded(
-            crate::ui::blocks::indent(render_all(&self.ask.why, look.indented(4)), 4),
-            4,
-            look,
-        ));
+        out.extend(folded(story(&self.ask, look), 4, look));
         if let Some(field) = self
             .current()
             .filter(|f| !f.label.is_empty() || !f.help.is_empty())
@@ -592,15 +593,12 @@ mod tests {
     fn ask(want: Want) -> Ask {
         Ask {
             id: "a".into(),
-            from: "s".into(),
-            about: None,
-            title: format!("Run {} 日本語日本語日本語?", "x".repeat(150)),
             why: vec![Block::text("because ".repeat(60))],
-            want,
-            recommended: None,
-            undoable: false,
-            stops: Stops::All,
-            until_ms: None,
+            ..Ask::new(
+                "s".into(),
+                format!("Run {} 日本語日本語日本語?", "x".repeat(150)),
+                want,
+            )
         }
     }
 

@@ -3,7 +3,6 @@
 use serde_json::{Map, Value, json};
 
 use super::{Ask, Field, FieldKind, Grant, Want};
-use crate::session::block::Block;
 
 impl FieldKind {
     #[must_use]
@@ -36,8 +35,8 @@ impl FieldKind {
 /// The question and what led to it, in plain words.
 #[must_use]
 pub fn words(ask: &Ask) -> String {
-    let why = ask.why.iter().map(Block::say);
-    let all: Vec<String> = [ask.title.clone()].into_iter().chain(why).collect();
+    let story = ask.story().into_iter().map(|block| block.say());
+    let all: Vec<String> = [ask.title.clone()].into_iter().chain(story).collect();
     all.join("\n\n")
 }
 

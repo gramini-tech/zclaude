@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn a_parent_decides_what_a_session_may_and_leaves_leave_and_secrets_to_the_user() {
-        use crate::session::ask::{Ask, Field, FieldKind, Grant, Scope, Stops, Want};
+        use crate::session::ask::{Ask, Field, FieldKind, Grant, Scope, Want};
         let dir = tempfile::tempdir().unwrap();
         let sessions = Sessions::new(
             Home::at(dir.path()),
@@ -252,15 +252,7 @@ mod tests {
         ] {
             let ask = Ask {
                 id: id.into(),
-                from: "k".into(),
-                about: None,
-                title: "Which?".into(),
-                why: vec![],
-                want,
-                recommended: None,
-                undoable: false,
-                stops: Stops::All,
-                until_ms: None,
+                ..Ask::new("k".into(), "Which?", want)
             };
             log.append(Body::Asked(ask)).unwrap();
         }

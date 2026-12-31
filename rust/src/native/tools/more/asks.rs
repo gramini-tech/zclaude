@@ -10,9 +10,8 @@ use super::form::{fields, text};
 use crate::native::gate::hooks::{ANSWERED, ASKS, Heard};
 use crate::native::gate::person::notice;
 use crate::native::mcp::Person;
-use crate::session::ask::{Ask, Grant, Scope, Stops, Verdict, Want};
+use crate::session::ask::{Ask, Grant, Scope, Verdict, Want};
 use crate::session::block::Block;
-use crate::session::ids::AskId;
 
 /// The person, as the server `name` reaches them through a call.
 pub struct Questions<'a> {
@@ -64,16 +63,12 @@ impl<'a> Questions<'a> {
             why.insert(0, Block::text(message));
         }
         let ask = Ask {
-            id: AskId::fresh(),
-            from: self.cx.journal.opened().id.clone(),
-            about: None,
-            title: format!("The MCP server {} asks", self.name),
             why,
-            want,
-            recommended: None,
-            undoable: false,
-            stops: Stops::All,
-            until_ms: None,
+            ..Ask::new(
+                self.cx.journal.opened().id.clone(),
+                format!("The MCP server {} asks", self.name),
+                want,
+            )
         };
         notice("elicitation_dialog", ask.title.clone(), self.cx);
         match hear(ask.clone(), self.cx).await {

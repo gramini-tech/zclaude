@@ -176,11 +176,11 @@ pub struct Rang {
 
 impl Rang {
     fn of(event: &Event) -> Option<Self> {
-        let Body::Rang { text, .. } = &event.body else {
+        let Body::Rang(word) = &event.body else {
             return None;
         };
-        Some(Self {
-            text: text.clone(),
+        word.is_news().then(|| Self {
+            text: word.headline().to_owned(),
             at_ms: event.at_ms,
             seq: event.seq,
         })
@@ -537,15 +537,9 @@ mod tests {
     fn asked(id: &str, stops: Stops) -> Body {
         Body::Asked(Ask {
             id: id.into(),
-            from: "s".into(),
-            about: None,
-            title: "t".into(),
             why: vec![Block::text("It failed."), Block::text("Twice.")],
-            want: Want::Text,
-            recommended: None,
-            undoable: false,
             stops,
-            until_ms: None,
+            ..Ask::new("s".into(), "t", Want::Text)
         })
     }
 

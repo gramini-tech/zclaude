@@ -137,6 +137,11 @@ impl Voice {
                 value,
                 assumed,
             } => {
+                // The harness answers for nobody: it says what it goes on with, or closes it.
+                if *by == Author::Harness && !assumed {
+                    let why = value.get("deny").and_then(Value::as_str);
+                    return vec![self.withdrawn(event, ask.to_string(), why)];
+                }
                 let by = self.by(by, *assumed);
                 vec![self.answered(event, (ask, value), by, *assumed, known)]
             }
@@ -163,13 +168,9 @@ impl Voice {
         self.post(event, by, what)
     }
 
-    /// What is told to the person beside a conversation: a wake that rang, and that a note is known.
+    /// What is told to the person beside a conversation: that a note is known.
     pub fn tells_beside(&self, event: &Event) -> Vec<Post> {
         match &event.body {
-            Body::Rang { text, files } => {
-                let content = [vec![Block::text(text)], files.clone()].concat();
-                vec![self.tells(event, &content)]
-            }
             Body::Told { key, value, .. } if key == NOTE => {
                 let of = value.as_str().and_then(told_by);
                 let taken = of.map(|of| self.post(event, By::Harness, What::Taken { of }));

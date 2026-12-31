@@ -11,6 +11,7 @@ use super::{Packed, Pieces, Sum};
 use crate::link::Links;
 use crate::link::contents::{READERS, bytes_of};
 use crate::model::pool;
+use crate::session::ids::ItemId;
 use crate::wire::made::Hash;
 use crate::wire::made::fleet_client::FleetClient;
 
@@ -46,7 +47,8 @@ impl Laying {
     fn begin(to: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(to.parent().unwrap_or(&to))?;
         let mut beside = to.clone().into_os_string();
-        beside.push(".part");
+        // Somebody else may be laying the same one.
+        beside.push(format!(".{}.part", ItemId::fresh()));
         let beside = PathBuf::from(beside);
         Ok(Self {
             file: File::create(&beside)?,
@@ -64,7 +66,7 @@ impl Laying {
 
     fn end(self, one: &Packed) -> io::Result<()> {
         drop(self.file);
-        if self.sum.hex() != one.sha {
+        if one.sha.is_empty() || !self.sum.hex().starts_with(&one.sha) {
             fs::remove_file(&self.beside)?;
             return Err(io::Error::other("it changed on the way"));
         }

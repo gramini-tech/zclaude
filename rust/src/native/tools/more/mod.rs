@@ -75,14 +75,10 @@ impl Tool for More {
 
     fn acts(&self, input: &Value, _: &Path) -> Vec<Act> {
         let input: Input = serde_json::from_value(input.clone()).unwrap_or_default();
+        if let Some(name) = input.tool.as_deref().and_then(fleet::called) {
+            return fleet::acts(name, &input.args);
+        }
         match (input.tool, input.skill) {
-            // What a session does that it starts is judged there, as here.
-            (Some(tool), _) if fleet::called(&tool).is_some() => {
-                vec![Act::harmless(
-                    "Fleet",
-                    json!({ "use": tool, "input": input.args }),
-                )]
-            }
             (Some(tool), _) => {
                 // As hooks and rules know it.
                 let name = format!("mcp__{}", tool.replacen('.', "__", 1));

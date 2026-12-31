@@ -2,7 +2,8 @@
 
 use super::voice::room_of;
 use crate::inbox::chat::Chat;
-use crate::inbox::post::{PostId, RoomId};
+use crate::inbox::post::{By, PostId, RoomId};
+use crate::inbox::room::{Rank, Room};
 use crate::session::ask::Ask;
 use crate::session::event::Opened;
 use crate::session::ids::{AskId, SessionId};
@@ -27,6 +28,22 @@ impl<'a> Known<'a> {
         let room = self.chat.room_of(id)?;
         let thread = self.chat.room(&room, |room| room.thread_of(id))?;
         Some((room, thread))
+    }
+
+    /// The version of its document `path` that the session had shown before `rank`.
+    pub fn last_version(&self, path: &str, rank: &Rank) -> Option<(PostId, u32)> {
+        let by = By::Agent {
+            session: self.session.clone(),
+            child: None,
+        };
+        let last = |room: &Room| room.last_version(&by, path, rank);
+        self.chat.room(&self.room, last).flatten()
+    }
+
+    /// The person's comment whose id begins with `start`, and the version of what it is about.
+    pub fn comment(&self, start: &str) -> Option<(PostId, u32)> {
+        let comment = |room: &Room| room.comment(start);
+        self.chat.room(&self.room, comment).flatten()
     }
 
     pub fn is_answered(&self, id: &PostId) -> bool {

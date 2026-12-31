@@ -40,6 +40,7 @@ pub mod notebook;
 pub mod shell;
 pub mod task;
 pub mod web;
+pub mod word;
 
 pub trait Tool: Sync {
     fn name(&self) -> &'static str;

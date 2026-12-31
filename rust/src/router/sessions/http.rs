@@ -6,23 +6,18 @@ use std::sync::Arc;
 use bytes::Bytes;
 use futures_util::stream::{Stream, StreamExt as _};
 use http::{HeaderMap, HeaderValue, Request, Response, header};
-use http_body_util::{BodyExt as _, Limited, StreamBody};
+use http_body_util::{BodyExt as _, StreamBody};
 use hyper::body::{Frame, Incoming};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub use super::asked::Asked;
 use super::looks::looked_up;
-use super::piles::opened;
+use super::piles::{opened, taken_in};
 use super::{Given, Open, Sessions, answer_of};
-use crate::model::api::{ApiError, Reply};
+use crate::model::api::ApiError;
 use crate::router::server::{Body, json_body, said};
 use crate::session::event::Author;
-use crate::session::ids::SessionId;
-
-/// The largest image a session takes: providers refuse 5 MB of base64, and an image that is
-/// refused once is refused with every later request.
-const IMAGE_MAX: usize = 3_700_000;
 
 fn named<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
@@ -68,7 +63,10 @@ pub async fn answer(
     }
     match asked {
         Asked::Remove(id) => said(sessions.remove(&id).await),
-        Asked::Image(id) => said(image(sessions, id, request).await),
+        Asked::Image(id) => match sessions.piles(&id) {
+            Ok(piles) => said(taken_in(piles, request).await),
+            Err(error) => said(Err(error)),
+        },
         Asked::Events(id) => {
             // A browser that reconnects by itself says how far it was.
             let last = named(request.headers(), "last-event-id").and_then(|v| v.parse().ok());
@@ -79,26 +77,15 @@ pub async fn answer(
             let after = number(request.uri().query(), "after");
             events(sessions.view(&id, after).await)
         }
-        Asked::Pile(id, pile) => opened(sessions, (id, pile), &request).await,
+        Asked::Pile(id, pile) => match sessions.piles(&id) {
+            Ok(piles) => opened(piles, pile, &request).await,
+            Err(error) => said(Err(error)),
+        },
         _ => match json_body(request).await {
             Ok(body) => said(write(sessions, asked, body).await),
             Err(refused) => refused,
         },
     }
-}
-
-/// Take an image into the session's piles; the answer names it.
-async fn image(sessions: &Arc<Sessions>, id: SessionId, request: Request<Incoming>) -> Reply {
-    let bytes = Limited::new(request.into_body(), IMAGE_MAX)
-        .collect()
-        .await
-        .map_err(|_| {
-            ApiError::invalid(format!("It is larger than {} MB.", IMAGE_MAX / 1_000_000))
-                .with_hint("Make it smaller, or name its file in the prompt.")
-        })?
-        .to_bytes();
-    let sessions = Arc::clone(sessions);
-    off(move || sessions.keep_image(&id, &bytes)).await
 }
 
 async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Value, ApiError> {

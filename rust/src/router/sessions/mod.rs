@@ -53,11 +53,10 @@ use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::native::code::Code;
 use crate::native::team::Brief;
-use crate::native::tools::look::kind_of;
 use crate::session::container::{self, Room};
 use crate::session::event::{Author, Body, Fault, Opened};
 use crate::session::fleet::Begun;
-use crate::session::ids::{ItemId, OrderId, PileId, SessionId};
+use crate::session::ids::{ItemId, OrderId, SessionId};
 use crate::session::list::Added;
 use crate::session::log::{self, LogError, Tail, Writer};
 use crate::session::options;
@@ -339,21 +338,12 @@ impl Sessions {
         Ok(json!({ "commands": all.unwrap_or_default() }))
     }
 
-    /// Keep an image or a PDF for what is said next.
-    pub fn keep_image(&self, id: &SessionId, bytes: &[u8]) -> Reply {
+    /// The piles of the session `id`.
+    pub fn piles(&self, id: &SessionId) -> Result<Piles, ApiError> {
         let dir = log::dir_of(&self.home, id)?;
-        if !dir.is_dir() {
-            return Err(LogError::Missing(id.0.clone()).into());
-        }
-        if kind_of(bytes).is_none() {
-            return Err(ApiError::invalid(
-                "A model takes images (PNG, JPEG, GIF, WebP) and PDFs, and this is neither.",
-            ));
-        }
-        let pile = Piles::of(&dir)
-            .keep(bytes)
-            .map_err(|error| ApiError::internal(format!("It was not kept: {error}")))?;
-        Ok(json!({ "pile": pile }))
+        let is_there = dir.is_dir();
+        let missing = || LogError::Missing(id.0.clone()).into();
+        is_there.then(|| Piles::of(&dir)).ok_or_else(missing)
     }
 
     /// Give an order, and hear what became of it. `None`: nobody took it in time; it still waits.
@@ -464,30 +454,6 @@ impl Sessions {
             _line: line,
         })
     }
-
-    /// At most `max` bytes of a pile, from byte `from`.
-    pub fn pile(
-        &self,
-        id: &SessionId,
-        pile: &PileId,
-        from: u64,
-        max: usize,
-    ) -> Result<Vec<u8>, ApiError> {
-        Piles::of(&log::dir_of(&self.home, id)?)
-            .read(pile, from, max)
-            .map_err(|_| no_pile(pile))
-    }
-
-    pub fn pile_len(&self, id: &SessionId, pile: &PileId) -> Result<u64, ApiError> {
-        Piles::of(&log::dir_of(&self.home, id)?)
-            .len(pile)
-            .map_err(|_| no_pile(pile))
-    }
-}
-
-fn no_pile(pile: &PileId) -> ApiError {
-    ApiError::not_found(format!("There is no output #{pile} any more."))
-        .with_hint("The whole of an output is kept for 7 days.")
 }
 
 /// What a session is doing. A turn that nobody works on was interrupted, and so was one that

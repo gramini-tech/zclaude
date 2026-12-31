@@ -26,6 +26,8 @@ use crate::model::time::now_ms;
 use crate::router::server::{Body, json_body, said};
 use crate::router::sessions::BEAT;
 use crate::router::sessions::http::{events, number, text};
+use crate::router::sessions::piles::taken_in;
+use crate::session::ids::PileId;
 
 /// What a call asks; the rest of its path says it.
 enum Asked {
@@ -34,6 +36,12 @@ enum Asked {
     Since,
     Search,
     Events,
+    /// A picture or a file of the chat.
+    File(PileId),
+    /// What a version of a plan has that the one before it had not.
+    Changes(PostId),
+    /// One to go with what is written next.
+    Keep,
     Write(Written),
 }
 
@@ -48,8 +56,15 @@ impl Asked {
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         match *method {
             Method::GET => Self::to_read(&parts),
-            Method::POST => Written::of(&parts).map(Self::Write),
+            Method::POST => Self::to_write(&parts),
             _ => None,
+        }
+    }
+
+    fn to_write(parts: &[&str]) -> Option<Self> {
+        match parts {
+            ["files"] => Some(Self::Keep),
+            _ => Written::of(parts).map(Self::Write),
         }
     }
 
@@ -59,6 +74,8 @@ impl Asked {
             ["since"] => Self::Since,
             ["search"] => Self::Search,
             ["events"] => Self::Events,
+            ["files", pile] => Self::File(PileId::from(*pile)),
+            [_, post, "changes"] => Self::Changes(PostId::from(*post)),
             [room] => Self::Room(RoomId::from(*room)),
             _ => return None,
         })
@@ -132,6 +149,9 @@ impl Links {
             Err(error) => return said(Err(error)),
         };
         match asked {
+            Asked::File(pile) => self.opens_file(&chat, pile, &request).await,
+            Asked::Changes(of) => said(self.changes_of(&chat, &of).await),
+            Asked::Keep => said(taken_in(chat.piles(), request).await),
             Asked::Events => events(Ok(live(chat, self.inbox.subscribe()))),
             Asked::Write(written) => match json_body(request).await {
                 Ok(body) => said(self.writes_down(chat, written, body).await),

@@ -3,6 +3,7 @@
 
 mod marks;
 mod reader;
+mod words;
 
 use std::io;
 
@@ -12,7 +13,7 @@ use crate::agui::event::Message;
 use crate::agui::tell::OURS;
 use crate::session::block::Block;
 use crate::session::ids::{AskId, SessionId};
-use reader::Reader;
+pub use reader::Reader;
 
 /// After the id of a post: the order that tells of it, where the post itself is not what is said.
 const TELLS: char = '~';
@@ -42,6 +43,15 @@ pub enum Handed {
 }
 
 impl Handed {
+    /// What the session is to read.
+    #[must_use]
+    pub fn content(&self) -> &[Block] {
+        match self {
+            Self::Words { content, .. } => content,
+            _ => &[],
+        }
+    }
+
     #[must_use]
     pub const fn session(&self) -> &SessionId {
         match self {
@@ -56,6 +66,12 @@ impl Handed {
 #[must_use]
 pub fn telling(id: &PostId) -> String {
     format!("{id}{TELLS}")
+}
+
+/// As much of the id of a comment as tells it from the others: what an agent calls it by.
+#[must_use]
+pub fn short(id: &PostId) -> String {
+    id.0.chars().take(8).collect()
 }
 
 /// The post that `order` tells of, if it is one of those.
@@ -98,13 +114,6 @@ pub fn of(chat: &Chat, id: &PostId) -> io::Result<Option<(Post, Vec<Handed>)>> {
     let Some(post) = chat.one(id)? else {
         return Ok(None);
     };
-    let reader = Reader {
-        chat,
-        id: post.room.clone(),
-    };
-    if let What::Taken { of } = &post.what {
-        return reader.change_of(of);
-    }
-    let handed = reader.all(&post)?;
-    Ok(Some((post, handed)))
+    let reader = Reader::of(chat, post.room.clone());
+    reader.heard(post)
 }

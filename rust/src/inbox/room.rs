@@ -2,6 +2,7 @@
 //! arrive from the machines: the same posts always give the same conversation.
 
 pub mod asks;
+mod drafts;
 mod given;
 pub mod heads;
 pub mod looks;
@@ -13,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use asks::Question;
+use drafts::Drafts;
 use given::Given;
 use marks::Marks;
 use named::Began;
@@ -22,7 +24,7 @@ use crate::agui::tell::OURS;
 use crate::session::ids::SessionId;
 
 /// What decides between two posts that say the same thing differently: the later one.
-type Rank = (u64, PostId);
+pub type Rank = (u64, PostId);
 
 /// Whose book it is, and when that was begun.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -78,6 +80,7 @@ pub struct Room {
     title: Option<(Rank, String)>,
     kept: Option<(Rank, Kept)>,
     cards: BTreeMap<(String, String), Rank>,
+    drafts: Drafts,
     read: BTreeMap<Writer, u64>,
     read_ms: u64,
     /// What the person wrote for a session, wherever that was.
@@ -119,6 +122,7 @@ impl Room {
             self.stands(post, &rank, &place);
         }
         self.answers(post, &rank);
+        self.drafts(post, &rank);
         if matches!(post.by, By::You { .. }) && post.stands.is_none() {
             self.gives(post, &rank);
         }

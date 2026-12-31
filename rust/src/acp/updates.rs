@@ -45,10 +45,10 @@ pub(super) struct View {
 fn told(body: &Body, read: Read) -> Vec<Value> {
     match body {
         Body::Shown { blocks, .. } => vec![note(&say_blocks(blocks))],
-        Body::Rang { text, files } => {
-            let files = files.iter().map(|file| content_of(file, false, read));
+        Body::Rang(word) => {
+            let files = word.files.iter().map(|file| content_of(file, false, read));
             let files = files.map(|content| handed(&content));
-            std::iter::once(note(text)).chain(files).collect()
+            std::iter::once(note(&word.words())).chain(files).collect()
         }
         Body::Rewound { .. } => vec![note(
             "The conversation went back to before an earlier prompt: what came after it no longer counts.",

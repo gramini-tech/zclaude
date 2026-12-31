@@ -250,6 +250,21 @@ fn duration(ms: f64) -> String {
     }
 }
 
+impl Block {
+    /// The piles that it shows, also those of what is in it.
+    #[must_use]
+    pub fn piles(&self) -> Vec<&PileId> {
+        match self {
+            Self::Output { pile, .. } | Self::Image { pile, .. } | Self::File { pile, .. } => {
+                vec![pile]
+            }
+            Self::Diff { before, after, .. } => before.iter().chain(after).collect(),
+            Self::Group { blocks, .. } => blocks.iter().flat_map(Self::piles).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 impl Ref {
     #[must_use]
     pub fn say(&self) -> String {

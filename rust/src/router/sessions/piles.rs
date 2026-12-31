@@ -1,21 +1,51 @@
 //! A pile as a browser is to take it: as bytes, unless the person opens a file that they were given.
 
-use std::sync::Arc;
-
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Request, Response, StatusCode, header};
-use http_body_util::{BodyExt as _, Full, StreamBody};
+use http_body_util::{BodyExt as _, Full, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
+use serde_json::json;
 
-use super::Sessions;
 use super::http::{off, text};
-use crate::model::api::ApiError;
+use crate::model::api::{ApiError, Reply};
+use crate::native::tools::look::kind_of;
 use crate::router::server::{Body, said};
-use crate::session::ids::{PileId, SessionId};
+use crate::session::ids::PileId;
+use crate::session::pile::Piles;
 
 /// What a page of an agent's may do: draw and run what is in it. It has an origin of its own, so
 /// nothing of the deck is open to it, and it reaches no network.
 const LOCKED_IN: &str = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self' vscode-webview: vscode-file:";
+
+/// The largest image a session takes: providers refuse 5 MB of base64, and an image that is
+/// refused once is refused with every later request.
+const IMAGE_MAX: usize = 3_700_000;
+
+/// Keep an image or a PDF that a surface sends for what is said next; the answer names it.
+pub async fn taken_in(piles: Piles, request: Request<Incoming>) -> Reply {
+    let bytes = Limited::new(request.into_body(), IMAGE_MAX).collect().await;
+    let bytes = bytes.map_err(|_| {
+        ApiError::invalid(format!("It is larger than {} MB.", IMAGE_MAX / 1_000_000))
+            .with_hint("Make it smaller, or name its file in the prompt.")
+    })?;
+    let bytes = bytes.to_bytes();
+    off(move || {
+        if kind_of(&bytes).is_none() {
+            return Err(ApiError::invalid(
+                "A model takes images (PNG, JPEG, GIF, WebP) and PDFs, and this is neither.",
+            ));
+        }
+        let pile = piles.keep(&bytes);
+        let pile = pile.map_err(|error| ApiError::internal(format!("It was not kept: {error}")))?;
+        Ok(json!({ "pile": pile }))
+    })
+    .await
+}
+
+fn no_pile(pile: &PileId) -> ApiError {
+    ApiError::not_found(format!("There is no output #{pile} any more."))
+        .with_hint("The whole of an output is kept for 7 days.")
+}
 
 /// How the query of a call wants a pile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,22 +96,18 @@ impl Shows {
 }
 
 /// A pile, or the part of it that is asked for.
-pub(super) async fn opened(
-    sessions: &Arc<Sessions>,
-    (id, pile): (SessionId, PileId),
-    request: &Request<Incoming>,
-) -> Response<Body> {
-    let sessions = Arc::clone(sessions);
+pub async fn opened(piles: Piles, pile: PileId, request: &Request<Incoming>) -> Response<Body> {
     let range = request.headers().get(header::RANGE);
     let Some(range) = range.and_then(|range| range.to_str().ok()) else {
         let shows = Shows::of(request.uri().query());
-        return shows.dressed(whole(sessions, id, pile).await);
+        return shows.dressed(whole(piles, pile).await);
     };
     let range = range.to_owned();
     let read = move || {
-        let len = sessions.pile_len(&id, &pile)?;
+        let len = piles.len(&pile).map_err(|_| no_pile(&pile))?;
         let (from, max) = super::range(&range, len);
-        let bytes = sessions.pile(&id, &pile, from, max)?;
+        let bytes = piles.read(&pile, from, max);
+        let bytes = bytes.map_err(|_| no_pile(&pile))?;
         Ok(piece(from, bytes, len))
     };
     off(read).await.unwrap_or_else(|error| said(Err(error)))
@@ -90,8 +116,7 @@ pub(super) async fn opened(
 /// A pile that is read as it is taken: what it grows by meanwhile is asked for by its range.
 #[derive(Clone)]
 struct Taken {
-    sessions: Arc<Sessions>,
-    id: SessionId,
+    piles: Piles,
     pile: PileId,
     len: u64,
 }
@@ -110,7 +135,10 @@ impl Taken {
     fn read(&self, at: u64) -> Result<Option<Vec<u8>>, ApiError> {
         let left = usize::try_from(self.len - at).unwrap_or(usize::MAX);
         let max = left.min(super::PILE_PIECE);
-        let read = || self.sessions.pile(&self.id, &self.pile, at, max);
+        let read = || {
+            let read = self.piles.read(&self.pile, at, max);
+            read.map_err(|_| no_pile(&self.pile))
+        };
         (at < self.len).then(read).transpose()
     }
 
@@ -121,15 +149,10 @@ impl Taken {
     }
 }
 
-async fn whole(sessions: Arc<Sessions>, id: SessionId, pile: PileId) -> Response<Body> {
+async fn whole(piles: Piles, pile: PileId) -> Response<Body> {
     let known = move || {
-        let len = sessions.pile_len(&id, &pile)?;
-        Ok(Taken {
-            sessions,
-            id,
-            pile,
-            len,
-        })
+        let len = piles.len(&pile).map_err(|_| no_pile(&pile))?;
+        Ok(Taken { piles, pile, len })
     };
     let taken = match off(known).await {
         Ok(taken) => taken,

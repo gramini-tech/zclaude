@@ -84,7 +84,7 @@ format number.
 | `listed`   | `item`, `change`, `by?`, `heard?`                                                                                           | the list changed, see [tasks.md](tasks.md). `by` is whoever said it where it was not this session, `heard` the number of the event in the log of the child whose change it is                                                                           |
 | `noted`    | `id`, `text`, `when?`                                                                                                       | something to remember                                                                                                                                                                                                                                   |
 | `later`    | `id`, `due_ms`, `prompt`, `check?`, `every_ms?`, `again?`                                                                   | a wake to come; with `check`, that command runs every `every_ms` and the model wakes only when it exits 0. `again` has `every` (a time or a crontab line) and `until_ms`: it comes again and again                                                      |
-| `rang`     | `text`, `files?`                                                                                                            | a line for the person's phone, by `ask` with `tell`, and the files that `give` hands them, as blocks. Nobody waits for an answer |
+| `rang`     | `text`, `files?`, `answers?`, `quotes?`, `card?`, `plan?`, `became?`                                                                                                            | a word to the person: by `ask` with `tell`, by `fleet` with `tell` to `owner`, and the files that `give` hands them, as blocks. Nobody waits for an answer. It goes to the phone, a `card` excepted |
 | `woke`     | `later`, `late_ms`, `result`                                                                                                | `nothing`, `progress`, `done`, `blocked`, `needs_you` or `dropped` (called off)                                                                                                                                                                         |
 | `rewound`  | `to`, `touched?`, `left?`                                                                                                   | go on from just before event `to`; `touched` were put back, `left` names what was not, with the reason                                                                                                                                                  |
 | `told`     | `key`, `value`, `text`, `quoted?`                                                                                           | a fact the model was told. `quoted` is somebody else's text and is data only. A fired rule's `key` starts with `rule.`                                                                                                                                  |
@@ -701,6 +701,14 @@ is the sign itself). A line that ends in `<enter>` passes the gate like any othe
 An agent hands you a file with `ask {give: ["report.html"], tell: "The comparison."}`: a report, a picture, a table, a program that it built. It is
 kept with the session as it is at that moment, so it opens from any device that is signed in to the deck, wherever the session
 works, and a later change of the file does not alter it. The line of `tell` goes to your phone.
+
+### Words to you
+
+`ask` with `tell`, and `fleet` with `tell` to `owner`, are the same thing: a word that you find in the [inbox](inbox.md), whatever else the agent does afterwards. Beside `files` it can carry
+`answers` (the message of yours that it answers), `quotes` (passages with where they stand), `card` (a name: the next word with it takes its place, such as a table that fills), `plan` (a
+document for your review) and `became` (what it did with your comments on the last version). A card does not ring your phone.
+
+A question says why the recommended answer is the recommended one (`because`). An agent that finds the answer by itself takes its question back with `withdraw`, and the inbox shows why.
 
 The page of the session shows pictures, text and Markdown in place, and saves everything else. An `.html` opens in the log or in a tab of
 its own. It may draw and run what is in it and nothing more: it has an origin of its own, so it cannot read the deck or act in your name, and it reaches no
