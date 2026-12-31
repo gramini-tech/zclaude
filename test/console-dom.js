@@ -22,6 +22,7 @@ export class FakeNode {
     this.open = false;
     this.isConnected = true;
     this.classList = {
+      contains: (name) => this.className.split(/\s+/u).includes(name),
       add: (name) => this.classList.toggle(name, true),
       toggle: (name, force) => {
         const has = this.className.split(/\s+/u).includes(name);
@@ -141,6 +142,13 @@ export class FakeNode {
     if (!this.disabled) this.dispatch("click");
   }
 
+  /** This node or the nearest one above it that is a `tag`, or has the attribute of `[name]`. */
+  closest(selector) {
+    const name = /^\[([\w-]+)\]$/u.exec(selector)?.[1];
+    const fits = name ? this.getAttribute(name) !== null : this.tagName === selector.toUpperCase();
+    return fits ? this : (this.parentNode?.closest(selector) ?? null);
+  }
+
   find(predicate) {
     return this.findAll(predicate)[0] ?? null;
   }
@@ -182,7 +190,6 @@ function textNode(data) {
   return node;
 }
 
-/** A document with the two makers the views use. */
 /** An SVG node: as in a browser, its `className` cannot be written. */
 class FakeSvg extends FakeNode {
   get className() {
@@ -190,6 +197,7 @@ class FakeSvg extends FakeNode {
   }
 }
 
+/** A document with the makers that the views use. */
 export function fakeDocument() {
   return {
     createElement: (tag) => new FakeNode(tag),

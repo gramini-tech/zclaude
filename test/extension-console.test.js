@@ -101,7 +101,8 @@ const { ACTIONS, quickPickItems } = require("../extension/src/menu.js");
 const { hoverPanel } = require("../extension/src/hover.js");
 const { lockAccount, setRoles, setRolesMode, unlockAccount } = require("../extension/src/profiles.js");
 const { assignable, modeChoices, rolesText, roleChoices } = require("../extension/src/roles.js");
-const { consoleHtml, openConsole, originOf } = require("../extension/src/panel.js");
+const { frameHtml, originOf } = require("../extension/src/frame.js");
+const { openConsole } = require("../extension/src/panel.js");
 const { state } = require("../extension/src/host.js");
 const { askSignIns } = require("../extension/src/notices.js");
 const { clock } = require("../extension/src/usage.js");
@@ -273,7 +274,7 @@ describe("the console panel", () => {
 
   it("frames the daemon's link under a policy that allows that origin's frame, one set of styles and the script that passes on what the page wants", () => {
     assert.equal(originOf(link), "http://127.0.0.1:34317");
-    const html = consoleHtml(link, "N0nce");
+    const html = frameHtml(link, "N0nce");
     const policy = /Content-Security-Policy" content="([^"]+)"/u.exec(html)[1];
     assert.equal(
       policy,
@@ -284,12 +285,12 @@ describe("the console panel", () => {
     assert.doesNotMatch(html, /<script>|style="/u, "no script without the nonce and no inline style attribute");
     assert.match(
       html,
-      /<script nonce="N0nce">[^]*origin !== "http:\/\/127\.0\.0\.1:34317"\) return;/u,
+      /<script nonce="N0nce">[^]*else if \(origin === "http:\/\/127\.0\.0\.1:34317"\) editor\.postMessage/u,
       "it hears the console only",
     );
     assert.match(html, /iframe \{ color-scheme: dark; \} \.vscode-light iframe, [^{]*\{ color-scheme: light; \}/u);
     assert.doesNotMatch(
-      consoleHtml('http://127.0.0.1:1/x?"><script>', "n"),
+      frameHtml('http://127.0.0.1:1/x?"><script>', "n"),
       /<script>/u,
       "a link cannot break out of the attribute",
     );
@@ -308,9 +309,9 @@ describe("the console panel", () => {
     assert.equal(editor.panels.length, 1, "one panel");
     assert.match(panel.webview.html, /ticket=xyz_DEF-123/u, "on a new link");
     assert.equal(panel.revealed, 2);
-    panel.says({ open: "https://claude.ai/oauth/authorize?x=1" });
+    panel.says({ cdeck: "open", url: "https://claude.ai/oauth/authorize?x=1" });
     for (const other of ["file:///etc/passwd", "command:workbench.action.quit", "javascript:alert(1)", undefined])
-      panel.says({ open: other });
+      panel.says({ cdeck: "open", url: other });
     panel.says(null);
     assert.deepEqual(editor.opened, ["https://claude.ai/oauth/authorize?x=1"], "a web address and nothing else");
     panel.dispose();
@@ -328,11 +329,11 @@ describe("the console panel", () => {
     const [panel] = editor.panels;
     const { revealed } = panel;
     state.daemon = fakeDaemon({ link: link.replace("abc", "xyz") });
-    panel.says({ over: "#session/b" });
+    panel.says({ cdeck: "over", hash: "#session/b" });
     await settled();
     assert.match(panel.webview.html, /ticket=abc_DEF-123#session\/a/u, "it was opened a moment ago");
-    state.openedAt = Date.now() - 61_000;
-    panel.says({ over: "#session/b" });
+    state.panel.frame.openedAt = Date.now() - 61_000;
+    panel.says({ cdeck: "over", hash: "#session/b" });
     await settled();
     assert.match(panel.webview.html, /ticket=xyz_DEF-123#session\/b/u);
     assert.equal(panel.revealed, revealed, "it does not come to the front by itself");

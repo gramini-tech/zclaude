@@ -601,7 +601,7 @@ function stubVscode(world) {
   let made = 0;
   const vscode = {
     StatusBarAlignment: { Left: 1, Right: 2 },
-    ViewColumn: { Active: -1 },
+    ViewColumn: { Active: -1, Beside: -2 },
     extensions: { getExtension: (id) => (id === "anthropic.claude-code" ? { id } : null) },
     MarkdownString: class {
       constructor(value) {
@@ -620,6 +620,7 @@ function stubVscode(world) {
     workspace: {
       workspaceFolders: [{ name: "project", uri: { fsPath: join(world.scratch, "project") } }],
       onDidChangeConfiguration: () => disposable(),
+      registerTextDocumentContentProvider: () => disposable(),
       getConfiguration: (section) => ({
         // The scratch binary, so a terminal flow could find it; none runs here.
         get: (key, fallback) => (section === "cdeck" && key === "path" ? binary : fallback),
@@ -661,6 +662,7 @@ function stubVscode(world) {
         return recorded.answer?.(choices, options) ?? null;
       },
       onDidChangeWindowState: () => disposable(),
+      registerWebviewViewProvider: () => disposable(),
       createWebviewPanel: (type, title, column, options) => {
         const panel = {
           type,

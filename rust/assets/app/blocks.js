@@ -5,6 +5,7 @@
 import { API, enc, sessionHash } from "./api.js";
 import { button, el, fill, text } from "./dom.js";
 import { count, lengthText } from "./format.js";
+import { fileNode, isHeld, tellHolder } from "./holder.js";
 import { markdown, safeLink } from "./markdown.js";
 
 /** Lines shown of a long code or output before `… n more`. */
@@ -63,6 +64,7 @@ export function refNode(ref, ctx) {
   switch (ref?.to) {
     case "file": {
       const name = ref.line ? `${ref.path}:${ref.line}` : ref.path;
+      if (isHeld()) return fileNode(ref, name);
       const node = button(name, () => ctx.copy?.(name), "link path");
       node.setAttribute("title", "Copy the path");
       return node;
@@ -191,11 +193,15 @@ function diffBody(block, ctx) {
 function diffBlock(block, ctx) {
   const what = [!block.before && "new file", !block.after && "deleted"].find(Boolean);
   const name = block.file?.path ?? unknownText(block.file);
+  const asked = { cdeck: "diff", at: ctx.at, session: ctx.session, cwd: ctx.cwd, path: name };
+  const { before, after } = block;
+  const inEditor = isHeld() ? button("open", () => tellHolder({ ...asked, before, after }), "link") : null;
   const summary = [
     el("span", { class: "path", text: name }),
     what ? el("span", { class: "muted", text: ` ${what}` }) : null,
     el("b", { class: "added", text: ` +${block.added}` }),
-    el("b", { class: "removed", text: ` -${block.removed}` }),
+    el("b", { class: "removed", text: ` -${block.removed} ` }),
+    inEditor,
   ].filter(Boolean);
   return fold(summary, () => diffBody(block, ctx), { cls: "fold change" });
 }

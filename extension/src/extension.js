@@ -1,7 +1,8 @@
 // A status bar item that shows each account's usage and switches the account
 // Claude Code sessions start on, on the whole machine or for one folder, a second
 // for the permission mode, and a third that counts the teams that wait for an
-// answer or work and asks each question once.
+// answer or work and asks each question once. The sessions themselves are a chat in the
+// side bar, or in tabs of their own (chat.js).
 //
 // Everything it knows comes from the cdeck daemon's API (api.js), and every
 // choice is made by the daemon (`use`, `pin`). The daemon announces each
@@ -38,7 +39,9 @@ const { openConsole } = require("./panel.js");
 const { signInTerminal } = require("./terminal.js");
 const { killSwitchOff, killSwitchOn, routerOff, routerOn } = require("./router.js");
 const { readView, view } = require("./calls.js");
-const { sessions } = require("./sessions.js");
+const { VIEW, closeChats, openInTab, putMarked, sideChat, wakeChats } = require("./chat.js");
+const { KEPT, keptFiles } = require("./files.js");
+const { newSession, sessions } = require("./sessions.js");
 
 /** Claude Code's setting that starts each session through cdeck; `setup shims` writes it. */
 const WRAPPER_SETTING = "claudeCode.claudeProcessWrapper";
@@ -65,6 +68,13 @@ function activate(context) {
     state.teamsItem,
     command("cdeck.cycleMode", () => cycleMode()),
     command("cdeck.sessions", (id) => sessions(id)),
+    command("cdeck.newSession", () => newSession()),
+    command("cdeck.chatTab", () => openInTab()),
+    command("cdeck.putMarked", () => putMarked()),
+    vscode.window.registerWebviewViewProvider(VIEW, sideChat(context.workspaceState), {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    vscode.workspace.registerTextDocumentContentProvider(KEPT, keptFiles),
     command("cdeck.pick", () => pick()),
     command("cdeck.refresh", () => refreshAll({ force: true })),
     command("cdeck.use", (name) => use(name)),
@@ -118,6 +128,7 @@ function activate(context) {
     onUp: () => {
       outageOver();
       refreshAll();
+      wakeChats();
     },
   });
 }
@@ -126,7 +137,8 @@ function activate(context) {
 function stop() {
   state.events?.stop();
   state.events = null;
-  state.panel?.dispose();
+  state.panel?.tab.dispose();
+  closeChats();
   clearTimeout(state.refreshTimer);
   state.refreshTimer = null;
   outageOver();

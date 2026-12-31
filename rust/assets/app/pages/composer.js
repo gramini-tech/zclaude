@@ -412,6 +412,17 @@ export function createComposer({ api, session, screen, draft, hooks }) {
     node: form,
     box,
     drain,
+    /** `words` where the cursor is, set apart from what stands before them. */
+    put(words) {
+      const at = box.selectionStart ?? box.value.length;
+      const before = box.value.slice(0, at);
+      const gap = before === "" || /\s$/u.test(before) ? "" : " ";
+      box.value = before + gap + words + box.value.slice(at);
+      box.selectionStart = at + gap.length + words.length;
+      box.selectionEnd = box.selectionStart;
+      draft.words = box.value;
+      box.focus();
+    },
     queuedCount: () => draft.queue.length,
     /** Draw the buttons for a state and for what the harness can do. */
     update({ state, can: now, blocking = false }) {

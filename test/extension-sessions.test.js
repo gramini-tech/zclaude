@@ -72,6 +72,18 @@ function statusItem(alignment, priority) {
   return item;
 }
 
+/** The side bar's view as the editor hands it to the extension. */
+function sideView() {
+  const view = {
+    webview: { html: "", options: {}, onDidReceiveMessage: () => disposable(), postMessage() {} },
+    show() {},
+    onDidDispose: () => disposable(),
+  };
+  editor.panels.push(view);
+  return view;
+}
+const chatSide = () => sideChat({ get: (_key, fallback) => fallback, update: () => {} });
+
 const vscode = {
   StatusBarAlignment: { Left: 1, Right: 2 },
   ViewColumn: { Active: -1 },
@@ -93,12 +105,20 @@ const vscode = {
       return editor.folders.map((path) => ({ name: path, uri: { fsPath: path } }));
     },
     onDidChangeConfiguration: () => disposable(),
+    registerTextDocumentContentProvider: () => disposable(),
     getConfiguration: () => ({ get: (key, fallback) => editor.settings[key] ?? fallback, inspect: () => ({}) }),
   },
-  commands: { registerCommand: () => disposable(), executeCommand: async () => {} },
+  commands: {
+    registerCommand: () => disposable(),
+    // The editor makes the side bar's chat when it is shown first.
+    executeCommand: async (name) => {
+      if (name === "cdeck.chat.focus") await chatSide().resolveWebviewView(sideView());
+    },
+  },
   window: {
     state: { focused: true },
     onDidChangeWindowState: () => disposable(),
+    registerWebviewViewProvider: () => disposable(),
     createStatusBarItem: statusItem,
     createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }),
     withProgress: (_options, task) => task(),
@@ -144,6 +164,7 @@ Module._load = (request, parent, isMain) => (request === "vscode" ? vscode : ori
 
 const { ApiError } = require("../extension/src/api.js");
 const { paintTeams, refresh, showProblem } = require("../extension/src/bar.js");
+const { sideChat } = require("../extension/src/chat.js");
 const { outageOver, sayOutage, state } = require("../extension/src/host.js");
 const { PROBLEMS } = require("../extension/src/hover.js");
 const { askQuestions, sessions } = require("../extension/src/sessions.js");
@@ -256,6 +277,8 @@ beforeEach(() => {
     asked: new Map(),
     teams: null,
     panel: undefined,
+    side: undefined,
+    wanted: undefined,
     outageSaid: false,
     teamsItem: statusItem(1, 98),
   });
@@ -398,13 +421,13 @@ describe("the Sessions list", () => {
     );
   });
 
-  it("opens the chosen team's page in the console, on a link that carries the hash under the same policy", async () => {
+  it("opens the chosen team's page in the chat, on a link that carries the hash under the same policy", async () => {
     withTeams(rows);
     editor.answers.pick = (items) => items.find((one) => one.id === "w1");
     await sessions();
     const [panel] = editor.panels;
     assert.match(editor.picks[0].options.placeHolder, /Open a team/u);
-    assert.equal(frameOf(panel), `${editor.link}#session/w1`);
+    assert.equal(frameOf(panel), `${editor.link}#alone/session/w1`);
     const policy = policyOf(panel);
     const nonce = /nonce-([^']+)/u.exec(policy)[1];
     assert.equal(
@@ -414,7 +437,7 @@ describe("the Sessions list", () => {
     editor.answers.pick = () => null;
     await sessions("c");
     assert.equal(editor.picks.length, 1, "the item's click opens the team with no list");
-    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/c`, "the same panel, on a fresh link");
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#alone/session/c`, "the same chat, on a fresh link");
   });
 
   it("starts a session with a fresh id in the folder chosen, then opens its page", async () => {
@@ -428,7 +451,7 @@ describe("the Sessions list", () => {
     const [{ method, path, body }] = state.daemon.calls;
     assert.deepEqual([method, path], ["POST", "start"]);
     assert.deepEqual([HEX_ID.test(body.id), body.cwd, body.at], [true, "/work/two", ""]);
-    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/${body.id}`);
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#alone/session/${body.id}`);
     editor.answers.pick = () => null;
     await sessions();
     assert.equal(state.daemon.calls.length, 1, "a cancel at the list sends nothing");
@@ -455,7 +478,7 @@ describe("the Sessions list", () => {
     );
     const [{ path, body }] = state.daemon.calls;
     assert.deepEqual([path, body.at], ["start", "lab"]);
-    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/lab/${body.id}`);
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#alone/session/lab/${body.id}`);
     assert.match(editor.infos.at(-1).text, /lab works without 1 commit/u);
     editor.answers.pick = (items) => items.find((one) => one.action === "new");
     await sessions();
@@ -554,7 +577,7 @@ describe("a question in the editor", () => {
     editor.answers.info = (...items) => items[2];
     await askQuestions([row("c", { asks: [permit("c1", NOW)] })]);
     assert.equal(state.daemon.calls.length, 2, "Open sends nothing");
-    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/c`);
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#alone/session/c`);
   });
 
   it("says the sentence that asks, out of a long question, without its Markdown", async () => {
@@ -577,14 +600,14 @@ describe("a question in the editor", () => {
       ["Answer"],
     );
     assert.deepEqual(state.daemon.calls, []);
-    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/a`);
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#alone/session/a`);
   });
 
   it("answers a member's question on the member, and opens its root's page", async () => {
     editor.answers.info = (...items) => items[2];
     await askQuestions([row("lead"), row("kid", { parent: "lead", asks: [permit("k1", NOW)] })]);
     assert.equal(editor.infos[0].text, "lead (a member) asks: Run the tests? · cargo test");
-    assert.equal(frameOf(editor.panels[0]), `${editor.link}#session/lead`);
+    assert.equal(frameOf(editor.panels[0]), `${editor.link}#alone/session/lead`);
     editor.answers.info = (...items) => items[0];
     await askQuestions([row("lead"), row("kid", { parent: "lead", asks: [permit("k2", NOW)] })]);
     assert.equal(state.daemon.calls[0].path, "sessions/kid/orders");
@@ -654,7 +677,7 @@ describe("another machine's teams", () => {
     const [question] = questionsOf([there]);
     assert.match(questionOf(question).text, /^lab · shop asks: Run the tests\?/u);
     await sessions("m2/a");
-    assert.match(frameOf(editor.panels[0]), /#session\/m2\/a$/u);
+    assert.match(frameOf(editor.panels[0]), /#alone\/session\/m2\/a$/u);
   });
 
   it("wait for nobody while their machine is not reached, and say since when", () => {

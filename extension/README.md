@@ -77,7 +77,7 @@ one you talk to, and its questions count too.
 **cdeck: Sessions** lists the teams: those that wait first, then those that work, then the rest by last
 activity, this folder's first in each, and **New session in this folder**, which asks for the folder when
 the window has several, and for the machine when you have more than one: this one, then the one with the
-most room. The project is cloned there when it is missing. A team opens in the console tab, on its own page.
+most room. The project is cloned there when it is missing. A team opens in the chat.
 
 Each question is said once, in one line, in the window in front, and holds nothing up. **Answer** opens the
 team's page at the question: it stands after the last line of the conversation, so what led to it is right
@@ -88,6 +88,24 @@ else first is said once, quietly. A session opened in an editor is asked in its 
 `cdeck.askInEditor` turns the messages off; the item stays.
 
 The console tab is light or dark as the editor is. When its sign-in ends, it opens itself again where it was.
+
+## The chat
+
+The cdeck icon in the side bar holds the sessions of all your machines and, one click further, the chat with one of
+them. It is the page that the console and your phone show, so a session reads the same on each and an answer given on
+one closes the question on all. Closing the chat leaves the session at work; the next time it opens where it was. The two
+buttons above it start a session in this folder and open the chat in a tab of its own, one for each session if you like.
+
+What only the editor can do:
+
+- **open**, beside a change, shows it as VS Code's own diff. Both sides are what the session kept, so a change of last week or
+  of another machine opens too; the right side is your file itself as long as it is still as the session left it.
+- A path in a reply or a call, such as `src/cart.rs:12`, opens the file at that line, for a session on this machine.
+- **cdeck: Put the marked text into the message** (also in the context menu of marked text) names file and lines in the message box, as
+  `@src/cart.rs#L3-L20`. For a session on another machine, or a file that is not saved, the text itself goes in. Nothing is sent
+  until you send it.
+
+Usage, the fleet and the other pages open in the console tab.
 
 ## How the editor reaches the account
 

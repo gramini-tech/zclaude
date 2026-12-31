@@ -3,6 +3,7 @@
 // only when it is http, https or mailto; an image is a link, never a fetch.
 
 import { el, text } from "./dom.js";
+import { fileLink } from "./holder.js";
 
 const SAFE_LINK = /^(?:https?:|mailto:)/iu;
 const FENCE = /^\s*(?<mark>`{3,}|~{3,})\s*(?<lang>[\w+-]*)/u;
@@ -12,15 +13,21 @@ const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/u;
 /** The line under a table's header: only bars, colons, dashes and space. */
 const isDivider = (line) => line.includes("-") && /^[\s:|-]+$/u.test(line);
 
-/** A link that leaves the page, or its words alone when it goes somewhere a page must not. */
+/** A link that leaves the page, or its words alone when it goes somewhere a page must not. A file is opened by the editor, where one holds the page. */
 export function safeLink(label, href) {
-  if (!SAFE_LINK.test(href)) return text(`${label} (${href})`);
+  if (!SAFE_LINK.test(href)) return fileLink(href, label) ?? text(`${label} (${href})`);
   return el("a", { class: "link", href, target: "_blank", rel: "noopener noreferrer", text: label });
+}
+
+/** Words set as code; those that name a file open it, where an editor holds the page. */
+function codeSpan(words) {
+  const code = el("code", { text: words });
+  return fileLink(words, code) ?? code;
 }
 
 /** Where each kind of span starts, and the node it makes. The one that starts first wins. */
 const SPANS = [
-  [/`([^`]+)`/gu, ([, code]) => el("code", { text: code })],
+  [/`([^`]+)`/gu, ([, words]) => codeSpan(words)],
   [/\*\*([^*]+)\*\*/gu, ([, bold]) => el("strong", {}, ...inline(bold))],
   [/(?<![\w*])\*([^\s*][^*]*)\*(?!\w)/gu, ([, italic]) => el("em", {}, ...inline(italic))],
   [/!?\[([^[\]]*)\]\(([^\s()]+)\)/gu, ([, label, href]) => safeLink(label || href, href)],

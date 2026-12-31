@@ -21,10 +21,15 @@ const state = {
   binary: null,
   /** The cdeck output channel, made on the first line logged. */
   output: undefined,
-  /** The console's editor tab, while it is open. */
+  /** The console's editor tab and its page, `{tab, frame}`, while it is open. */
   panel: undefined,
-  /** When the console was opened last. */
-  openedAt: 0,
+  /** The side bar's chat, `{view, chat}`, while the editor holds it. */
+  side: undefined,
+  /** The chats in tabs of their own, each `{tab, chat}`. */
+  tabs: new Set(),
+  /** What the side bar's chat opens on once the editor has made it, and the marked text that waits for it. */
+  wanted: undefined,
+  marked: null,
   /** The daemon every read and write goes to. */
   daemon: null,
   /** What the items show, as last read (view.js). */

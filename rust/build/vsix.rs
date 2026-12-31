@@ -7,7 +7,7 @@ use std::{fs, io};
 use serde_json::Value;
 
 const TYPES: &str = r#"<?xml version="1.0" encoding="utf-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".js" ContentType="application/javascript"/><Default Extension=".json" ContentType="application/json"/><Default Extension=".md" ContentType="text/markdown"/><Default Extension=".png" ContentType="image/png"/><Default Extension=".txt" ContentType="text/plain"/><Default Extension=".vsixmanifest" ContentType="text/xml"/></Types>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".js" ContentType="application/javascript"/><Default Extension=".json" ContentType="application/json"/><Default Extension=".md" ContentType="text/markdown"/><Default Extension=".png" ContentType="image/png"/><Default Extension=".svg" ContentType="image/svg+xml"/><Default Extension=".txt" ContentType="text/plain"/><Default Extension=".vsixmanifest" ContentType="text/xml"/></Types>
 "#;
 
 /// The package of the extension in `from`.
@@ -22,6 +22,7 @@ pub fn pack(from: &Path) -> io::Result<Vec<u8>> {
     zip.add("extension/package.json", &manifest)?;
     for (name, file) in [
         ("icon.png", "icon.png"),
+        ("deck.svg", "deck.svg"),
         ("readme.md", "README.md"),
         ("LICENSE.txt", "LICENSE"),
     ] {

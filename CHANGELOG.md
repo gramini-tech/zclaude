@@ -695,6 +695,14 @@ setting or a login.
   start ([docs/performance.md](docs/performance.md)).
 - The installer downloads the release binary and checks it against `SHA256SUMS`; Node is no longer needed.
 
+## VS Code extension 0.22.0
+
+- **A chat with every session, in the side bar and in tabs.** The cdeck icon holds the sessions of all your machines and the chat with each: the same page as in the
+  console and on a phone. It opens where it was, and closing it leaves the session at work.
+- A change opens as VS Code's own diff, also one of another machine. A path in a reply or a call opens the file at its line.
+- **cdeck: Put the marked text into the message** names the file and the lines in the message box, or puts the text itself in where the session cannot read the file.
+- Sessions, and the question of a session, open in the chat, where they had opened the console.
+
 ## VS Code extension 0.21.0
 
 - A question is one line that holds nothing up, in place of a dialog over your code with the question's whole text in it.

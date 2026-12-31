@@ -1,12 +1,12 @@
 {
   "name": "cdeck",
   "displayName": "cdeck",
-  "description": "Shows each Claude Code account's remaining usage and picks which account this workspace's Claude Code uses.",
+  "description": "Your Claude Code accounts with what is left of each, and a chat with every session of all your machines.",
   "author": {
     "name": "Gramini Labs",
     "url": "https://gramini.com"
   },
-  "version": "0.21.0",
+  "version": "0.22.0",
   "icon": "icon.png",
   "publisher": "gramini-labs",
   "license": "MIT",
@@ -110,6 +110,20 @@
         "title": "cdeck: Sessions"
       },
       {
+        "command": "cdeck.newSession",
+        "title": "cdeck: New session here",
+        "icon": "$(add)"
+      },
+      {
+        "command": "cdeck.chatTab",
+        "title": "cdeck: Open this chat in a tab",
+        "icon": "$(open-in-product)"
+      },
+      {
+        "command": "cdeck.putMarked",
+        "title": "cdeck: Put the marked text into the message"
+      },
+      {
         "command": "cdeck.setRoles",
         "title": "cdeck: Set a profile's roles"
       },
@@ -118,6 +132,45 @@
         "title": "cdeck: Choose the routing mode (failover or balance)"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "cdeck",
+          "title": "cdeck",
+          "icon": "deck.svg"
+        }
+      ]
+    },
+    "views": {
+      "cdeck": [
+        {
+          "type": "webview",
+          "id": "cdeck.chat",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "cdeck.newSession",
+          "when": "view == cdeck.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cdeck.chatTab",
+          "when": "view == cdeck.chat",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "cdeck.putMarked",
+          "when": "editorHasSelection",
+          "group": "cdeck"
+        }
+      ]
+    },
     "configuration": {
       "title": "cdeck",
       "properties": {

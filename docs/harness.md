@@ -907,7 +907,7 @@ snapshot, `before` is how many earlier messages were left out. Words on their wa
 `why`, and what counts comes under `<id>~2`. A message is whole once it has its `seq`.
 
 The terminal (`agui/screen.rs`), the console and the phone (`assets/app/agui.js`) read this stream and nothing else of a session's
-history. Both are tested on the same recorded streams, `rust/src/agui/tests/*.told.jsonl`.
+history, and VS Code's chat (`extension/src/chat.js`) holds the console's page in a frame. Both readers are tested on the same recorded streams, `rust/src/agui/tests/*.told.jsonl`.
 
 A run ends when nothing goes on, and at a question on which all stands still: with `outcome: interrupt` and every open question,
 each with a JSON schema of its answers. A question of ours never lapses, so `expiresAt` is never set.

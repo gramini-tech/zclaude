@@ -146,6 +146,7 @@ async function open(steps, shown, teams = [], name = "s1") {
     ...world,
     node,
     redraw: (rows) => page.render(deck(rows)),
+    put: page.put,
     stop: () => {
       page.leave();
       useFetch(real);
@@ -509,5 +510,27 @@ test("session page: a team of another machine is read, answered and followed the
     assert.deepEqual([page.orders[0].path, page.orders[0].value], ["/at/m2/sessions/s1/orders", "the first"]);
   } finally {
     page.stop();
+  }
+});
+
+test("session page: text marked in the editor goes where the cursor is; of another machine's session word for word", async () => {
+  const marked = { path: "/w/shop/src/a.rs", name: "a.rs", lines: [3, 20], text: "fn a() {}" };
+  const page = await open(OPENED, shown());
+  try {
+    const [box] = page.node.byClass("composer")[0].byTag("TEXTAREA");
+    box.value = "Why? Thanks";
+    box.selectionStart = 4;
+    page.put(marked);
+    assert.equal(box.value, "Why? @src/a.rs#L3-L20  Thanks");
+  } finally {
+    page.stop();
+  }
+  const there = await open(OPENED, shown(), [{ ...row("s1"), at: { id: "m2", label: "lab", up: true } }], "m2/s1");
+  try {
+    there.put(marked);
+    const [box] = there.node.byClass("composer")[0].byTag("TEXTAREA");
+    assert.equal(box.value, "a.rs, lines 3 to 20:\n```\nfn a() {}\n```\n");
+  } finally {
+    there.stop();
   }
 });

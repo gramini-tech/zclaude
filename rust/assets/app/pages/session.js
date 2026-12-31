@@ -10,6 +10,7 @@ import { agoText, lengthText, rightNow } from "../format.js";
 import { rowsOf } from "../state.js";
 import { createScreen, marks, seqOf } from "../agui.js";
 import { isStopped } from "../reading.js";
+import { markedWords, tellHolder } from "../holder.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
 import { createComposer, createSettings } from "./composer.js";
 import { countText, createListPanel } from "./list-panel.js";
@@ -253,7 +254,9 @@ function createTeam(called, actions, draft) {
     state.textContent = down ? `⚠ was ${word}` : `${symbol} ${word}`;
     const opened = shown?.opened ?? row?.opened;
     if (!opened) return;
-    title.textContent = view.title || "New session";
+    const words = view.title || "New session";
+    if (title.textContent !== words) tellHolder({ cdeck: "called", title: words });
+    title.textContent = words;
     facts.textContent = [
       project(opened.cwd),
       row?.at?.label ?? opened.machine,
@@ -328,10 +331,16 @@ function createTeam(called, actions, draft) {
       lastMove = Math.max(lastMove, event.timestamp ?? 0, marks(message).at_ms ?? 0);
     }
     pending = [];
-    ctx.cwd ??= screen.state.opened?.cwd;
+    if (!ctx.cwd) worksIn(screen.state.opened?.cwd);
     drawFresh([...fresh]);
     if (moved.length > 0) hearState(moved);
     paintWorking(current());
+  }
+
+  /** The log says where its files are, if they are on this machine: an editor opens them from there. */
+  function worksIn(cwd) {
+    ctx.cwd = cwd;
+    if (cwd && !at) log.node.setAttribute("data-cwd", cwd);
   }
 
   function drawFresh(fresh) {
@@ -503,6 +512,7 @@ function createTeam(called, actions, draft) {
       if (isOther && caughtUp) refresh();
       paint();
     },
+    put: (marked) => composer.put(markedWords(marked, at ? null : (ctx.cwd ?? row?.opened.cwd))),
     stop() {
       isLeft = true;
       stream?.stop();
@@ -528,6 +538,7 @@ export function createSessionPage(actions) {
       team.update(data);
       return team.node;
     },
+    put: (marked) => team?.put(marked),
     leave() {
       team?.stop();
       team = null;

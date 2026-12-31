@@ -1,5 +1,5 @@
 // The sessions of every machine in the editor: each question a team asks, asked once in the window
-// in front, and the Sessions list: a team's page in the console, a new session in this folder.
+// in front, and the Sessions list: a team's page in the chat, a new session in this folder.
 //
 // The teams and their questions come from `GET machines` (teams.js says what they are); an answer is
 // an order like any surface's, sent from the editor, and the first answer wins wherever it is given.
@@ -9,9 +9,9 @@
 const { randomBytes } = require("node:crypto");
 const { basename, dirname } = require("node:path");
 const vscode = require("vscode");
+const { openSession } = require("./chat.js");
 const { ask, isDown, readView, settings, view } = require("./calls.js");
 const { folder, log, sayOutage, state, tell } = require("./host.js");
-const { openConsole, sessionHash } = require("./panel.js");
 const { nameOf, pickRows, placesOf, questionOf, questionsOf } = require("./teams.js");
 const { reportTooOld } = require("./terminal.js");
 
@@ -51,7 +51,7 @@ async function put(one, question) {
   const at = buttons.indexOf(await vscode.window.showInformationMessage(question.text, ...buttons));
   if (at === -1) return;
   if (question.buttons[at].value) await sendAnswer(one, question.buttons[at].value);
-  else await openTeam(nameOf(one.team.lead));
+  else await openSession(nameOf(one.team.lead));
 }
 
 /**
@@ -84,13 +84,13 @@ async function sendAnswer({ row, ask: asked }, value) {
 
 /**
  * The Sessions list: the teams that wait first, then those that work, then the rest, then a new
- * session in this folder. A team's row opens its page in the console. Given a team's name (the item's
+ * session in this folder. A team's row opens its page in the chat. Given a team's name (the item's
  * click), that team opens with no list. A daemon without the list shows nothing and says nothing.
  * @param {string} [id]
  */
 async function sessions(id) {
   if (id) {
-    await openTeam(id);
+    await openSession(id);
     return;
   }
   if (await state.daemon.lacksApi()) {
@@ -111,12 +111,7 @@ async function sessions(id) {
     matchOnDetail: true,
   });
   if (chosen?.action === "new") await newSession();
-  else if (chosen?.id) await openTeam(chosen.id);
-}
-
-/** A team's page in the console, on a fresh link that carries the page's hash. */
-function openTeam(id) {
-  return openConsole({ hash: sessionHash(id) });
+  else if (chosen?.id) await openSession(chosen.id);
 }
 
 /** Start a session in this folder (asked for when the window has several), on the machine that is chosen, then open its page. */
@@ -138,7 +133,7 @@ async function newSession() {
   );
   if (!ok) return;
   if (reply?.note) tell(reply.note);
-  await openTeam(reply?.at ? `${reply.at.id}/${id}` : id);
+  await openSession(reply?.at ? `${reply.at.id}/${id}` : id);
 }
 
 /** The folder a new session works in: the window's one, a choice among its several, or a path. */
@@ -157,4 +152,4 @@ async function folderToOpen() {
   return chosen?.path;
 }
 
-module.exports = { askQuestions, sessions };
+module.exports = { askQuestions, newSession, sessions };

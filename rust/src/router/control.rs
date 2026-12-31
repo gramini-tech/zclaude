@@ -191,6 +191,7 @@ const PAGE: &[(&str, &str, Carried)] = &[
     module!("dom.js"),
     module!("format.js"),
     module!("here.js"),
+    module!("holder.js"),
     module!("markdown.js"),
     module!("notices.js"),
     module!("reading.js"),

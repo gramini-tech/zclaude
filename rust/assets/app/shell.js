@@ -477,5 +477,9 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
     start() {
       return followHash(location?.hash);
     },
+    /** What was marked in the editor that holds the page, for the message box of the open page. */
+    put(marked) {
+      pages[route.page]?.put?.(marked);
+    },
   };
 }

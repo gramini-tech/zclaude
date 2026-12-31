@@ -2,13 +2,15 @@
 // only starts the shell: the pages, the store and the writes live in shell.js.
 
 import { followEvents, createApi } from "./api.js";
-import { askToOpenAgain, handOverLinks, sure } from "./dialog.js";
+import { sure } from "./dialog.js";
 import { tellSigns } from "./here.js";
+import { askToOpenAgain, handOverLinks, hearHolder, standAlone, tellHolder } from "./holder.js";
 import { keepUp } from "./notices.js";
 import { createApp } from "./shell.js";
 
 const TICK_MS = 30_000;
 
+standAlone();
 const api = createApi();
 const app = createApp({ api, confirm: sure });
 handOverLinks();
@@ -23,8 +25,17 @@ const editing = () => ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeEl
 setInterval(() => {
   if (!editing()) app.render();
 }, TICK_MS);
-addEventListener("hashchange", () => app.followHash(location.hash));
-await app.start();
+/** Show what the hash names; an editor learns where the page is once it is there. */
+const follow = async () => {
+  await app.followHash(location.hash);
+  tellHolder({ cdeck: "at", hash: location.hash });
+};
+addEventListener("hashchange", follow);
+hearHolder((said) => {
+  if (said.cdeck === "go") location.hash = said.hash;
+  if (said.cdeck === "put") app.put(said);
+});
+await follow();
 keepUp(api, (hash) => {
   location.hash = hash;
 });

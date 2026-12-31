@@ -10,6 +10,7 @@ import { markdown } from "../markdown.js";
 import { blockNode, blocksNodes, fold } from "../blocks.js";
 import { answerText, asking, authorText } from "../asks.js";
 import { isUndone } from "../reading.js";
+import { fileLink } from "../holder.js";
 
 /** How near the end counts as being there, in pixels. */
 const AT_END = 40;
@@ -121,7 +122,8 @@ function createCall(name, input, ctx) {
   const mark = el("span", { class: "sym", "aria-hidden": "true", text: "…" });
   const tail = el("span", { class: "muted" });
   const subject = fromHere(callSubject(input), ctx.cwd);
-  const summary = el("summary", {}, mark, el("b", { text: name }), text(subject ? ` ${subject}` : ""), tail);
+  const about = subject ? [text(" "), fileLink(subject, subject) ?? text(subject)] : [];
+  const summary = el("summary", {}, mark, el("b", { text: name }), ...about, tail);
   const body = el("div", { class: "fold-body" });
   const node = el("details", { class: "fold call" }, summary, body);
   let result = null;

@@ -1030,8 +1030,13 @@ boundary, with no reload, as [above](#switching-every-claude-at-once). When anot
 asks to join your fleet, the window in front shows its name and six digits, with **Accept** and **Refuse**; the machine that joins asks there
 whether the digits are the same.
 
+**The chat** is the cdeck icon in the side bar: the sessions of all your machines and the chat with each, as the console and
+your phone show it, or in tabs of its own beside the code. A change opens as VS Code's own diff, also one of another machine, a path in a reply opens
+the file at its line, and "Put the marked text into the message" names file and lines in the message box. Closing it leaves the session at
+work.
+
 A third item counts the teams that wait for an answer or work, and one click opens the one that has
-waited longest in the console. Each question a team asks is said once, in one line, in the window in
+waited longest in the chat. Each question a team asks is said once, in one line, in the window in
 front, and **Answer** opens the team's page at it; `cdeck.askInEditor` turns that off.
 
 The editor reaches the account through Claude Code's `claudeCode.claudeProcessWrapper` user setting,

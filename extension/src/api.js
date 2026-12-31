@@ -117,7 +117,7 @@ function connectionFailed(error) {
   return NOT_RUNNING();
 }
 
-/** One HTTP exchange, settled with the status and the JSON body (null when there is none). `path` is the whole path. */
+/** One HTTP exchange, settled with the status, the body as `text` and as JSON in `value` (null when there is none). `path` is the whole path. */
 function send(daemon, method, path, body) {
   const patience = path === `${PREFIX}start` ? START_MS : CALL_MS;
   const payload = body === undefined ? "" : JSON.stringify(body);
@@ -144,7 +144,7 @@ function send(daemon, method, path, body) {
           // Not JSON: the status says what happened, and the raw text is kept.
           value = { error: text };
         }
-        resolve({ status: response.statusCode, value });
+        resolve({ status: response.statusCode, value, text });
       });
     });
     request.on("error", fail);
@@ -189,6 +189,16 @@ class Daemon {
    * @returns {Promise<any>} the reply's JSON
    */
   async call(method, path, body) {
+    return (await this.exchange(method, path, body)).value;
+  }
+
+  /** The body of a `GET` as it is: a file's text, whatever is in it. */
+  async text(path) {
+    return (await this.exchange("GET", path)).text;
+  }
+
+  /** `call`, with the whole reply. */
+  async exchange(method, path, body) {
     let daemon = this.find();
     let reply = await send(daemon, method, `${PREFIX}${path}`, body);
     if (reply.status === 401) {
@@ -197,7 +207,7 @@ class Daemon {
     }
     if (reply.status === 404 && (await this.noApi(daemon))) throw NO_API();
     if (reply.status < 200 || reply.status >= 300) throw refused(reply.status, reply.value);
-    return reply.value;
+    return reply;
   }
 
   /**

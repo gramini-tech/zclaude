@@ -331,6 +331,27 @@ h2 {
   text-decoration: underline;
 }
 
+/* A file of a session on this machine opens in the editor that holds the page. */
+a.file {
+  color: inherit;
+  text-decoration: none;
+  cursor: text;
+}
+
+[data-cwd] a.file {
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+[data-cwd] a.file:hover {
+  color: var(--accent);
+}
+
+/* The editor's chat: the sessions with nothing around them. */
+.alone .nav {
+  display: none;
+}
+
 .question {
   max-width: min(460px, calc(100vw - 32px));
   padding: 18px;
