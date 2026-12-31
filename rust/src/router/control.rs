@@ -182,6 +182,7 @@ const PAGE: &[(&str, &str, Carried)] = &[
     ("/app/icon-512.png", PNG, carried!("app/icon-512.png")),
     module!("worker.js"),
     module!("enter.js"),
+    module!("agui.js"),
     module!("api.js"),
     module!("app.js"),
     module!("asks.js"),

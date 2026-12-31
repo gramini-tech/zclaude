@@ -1,0 +1,11 @@
+{"seq":1,"at_ms":1000,"event":"opened","format":1,"version":"1","id":"s1","root":"s1","machine":"studio","cwd":"/w/shop","harness":"native","tier":"T2"}
+{"seq":2,"at_ms":2000,"event":"said","id":"i","by":{"is":"owner","at":"console"},"content":[{"kind":"text","text":"Fix the shop"}]}
+{"seq":3,"at_ms":3000,"event":"asked","id":"q","from":"s1","title":"Which one?","want":{"kind":"text"},"stops":"all"}
+{"seq":4,"at_ms":4000,"event":"answered","ask":"q","by":{"is":"owner","at":"console"},"value":"the first"}
+{"seq":5,"at_ms":5000,"event":"replied","id":"r1","upto":4,"stop":"calls","parts":[{"type":"text","text":"The *first*."},{"type":"tool_use","id":"c1","name":"look","input":{"path":"/w/shop/src/a.rs"}},{"type":"tool_use","id":"c2","name":"look","input":{"path":"/etc/w/b"}}]}
+{"seq":6,"at_ms":6000,"event":"ran","call":"c1","how":"ok","shown":[{"kind":"output","pile":"p1","from":0,"len":9}]}
+{"seq":7,"at_ms":7000,"event":"said","id":"i2","by":{"is":"owner","at":"console"},"content":[{"kind":"text","text":"and the footer"}]}
+{"seq":8,"at_ms":8000,"event":"ran","call":"c2","how":"ok","shown":[]}
+{"seq":9,"at_ms":9000,"event":"set","values":{"mode":"plan"}}
+{"seq":10,"at_ms":10000,"event":"replied","id":"r2","upto":8,"stop":"done","parts":[{"type":"text","text":"Both are fixed."}]}
+{"seq":11,"at_ms":11000,"event":"ended","said":["i","i2"],"how":"done"}

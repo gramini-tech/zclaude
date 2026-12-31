@@ -47,34 +47,51 @@ impl Ask {
     /// An answer in words: a choice by its label.
     #[must_use]
     pub fn say(&self, answer: &Value) -> String {
-        let plain = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
         let fields = match (&self.want, answer.get("deny").and_then(Value::as_str)) {
             (Want::Form { fields }, None) => fields,
             (_, Some("")) => return "no".to_owned(),
             (_, Some(why)) => return format!("no: {why}"),
             (_, None) => return plain(answer),
         };
-        let one = |field: &Field| {
-            let value = answer.get(&field.key)?;
-            let label = |v: &Value| match &field.is {
-                FieldKind::Choice { options, .. } => options
-                    .iter()
-                    .find(|o| Some(o.value.as_str()) == v.as_str())
-                    .map_or_else(|| plain(v), |o| o.label.clone()),
-                _ => plain(v),
-            };
-            let words = match value {
-                Value::Array(many) => many.iter().map(label).collect::<Vec<_>>().join(", "),
-                Value::Null => return None,
-                one => label(one),
-            };
-            Some(if fields.len() == 1 {
-                words
-            } else {
-                format!("{}: {words}", field.label)
+        let words: Vec<String> = fields
+            .iter()
+            .filter_map(|field| Some((field, field.say(answer.get(&field.key)?)?)))
+            .map(|(field, words)| match fields.len() {
+                1 => words,
+                _ => field.with(&words),
             })
-        };
-        let words: Vec<String> = fields.iter().filter_map(one).collect();
+            .collect();
         words.join("\n")
     }
+}
+
+impl Field {
+    /// What was given for it, in words; nothing if it was left open.
+    fn say(&self, value: &Value) -> Option<String> {
+        let label = |v: &Value| match &self.is {
+            FieldKind::Choice { options, .. } => options
+                .iter()
+                .find(|o| Some(o.value.as_str()) == v.as_str())
+                .map_or_else(|| plain(v), |o| o.label.clone()),
+            _ => plain(v),
+        };
+        match value {
+            Value::Array(many) => Some(many.iter().map(label).collect::<Vec<_>>().join(", ")),
+            Value::Null => None,
+            one => Some(label(one)),
+        }
+    }
+
+    /// The question and its answer on one line; a question mark needs no colon after it.
+    fn with(&self, words: &str) -> String {
+        let colon = if self.label.ends_with('?') { "" } else { ":" };
+        format!("{}{colon} {words}", self.label)
+    }
+}
+
+/// A value as a person would write it: text without its quotes.
+fn plain(value: &Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned)
 }

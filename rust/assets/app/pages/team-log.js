@@ -1,19 +1,21 @@
 // A session's log as a page shows it, from its end: earlier stretches are put above when they are
-// asked for, and the oldest are let go while the newest are read. A line that later events finish (a
-// call, a question) is filled in where it stands, so that scrolling and a selection survive.
+// asked for, and the oldest are let go while the newest are read. It draws the messages of the session's
+// AG-UI stream. A line that something later finishes (a call, a question) is filled in where it stands,
+// so that scrolling and a selection survive.
 
+import { activityOf, blocksOf, isHidden, isOwner, marks, seqOf, wordsOf } from "../agui.js";
 import { button, el, text } from "../dom.js";
 import { clock, lengthText } from "../format.js";
 import { markdown } from "../markdown.js";
-import { blockNode, blocksNodes, fold, unknownText } from "../blocks.js";
+import { blockNode, blocksNodes, fold } from "../blocks.js";
 import { answerText, asking, authorText } from "../asks.js";
-import { listedText } from "./list-panel.js";
+import { isUndone } from "../reading.js";
 
 /** How near the end counts as being there, in pixels. */
 const AT_END = 40;
 /** How near the beginning asks for what came before, in pixels. */
 const NEAR_START = 400;
-/** The events in one stretch of the history, and how many stretches are kept while the end is read. */
+/** The lines in one stretch of the history, and how many stretches are kept while the end is read. */
 export const STRETCH = 300;
 const KEPT = 4;
 const SUBJECT = ["run", "command", "file_path", "path", "url", "pattern", "query", "question", "job", "description"];
@@ -50,13 +52,13 @@ export function callSubject(input) {
 const TOLD_ALOUD = (key) => key === "plan" || /^(?:child|set)\./u.test(key);
 
 /** One quiet fact: its key and first words, open onto all it said. */
-const factLine = (event) =>
+const factLine = ({ key, text: said = "", quoted }) =>
   fold(
-    [event.key, firstLine(event.text, 70)].filter(Boolean).join(": "),
+    [key, firstLine(said, 70)].filter(Boolean).join(": "),
     () =>
       [
-        el("div", { class: "md" }, ...markdown(event.text ?? "")),
-        event.quoted ? el("pre", { class: "code", tabindex: "0", text: event.quoted }) : null,
+        el("div", { class: "md" }, ...markdown(said)),
+        quoted ? el("pre", { class: "code", tabindex: "0", text: quoted }) : null,
       ].filter(Boolean),
     { cls: "fold fact" },
   );
@@ -105,11 +107,21 @@ const line = (cls, symbol, ...body) =>
 
 const words = (value) => el("span", { text: value });
 
-function createCall(part, ctx) {
+/** What a call was given; `undefined` until all of it is here. */
+function inputOf(call) {
+  try {
+    return JSON.parse(call.function.arguments);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A call, filled in by `done` with the message that holds its result. */
+function createCall(name, input, ctx) {
   const mark = el("span", { class: "sym", "aria-hidden": "true", text: "…" });
   const tail = el("span", { class: "muted" });
-  const subject = fromHere(callSubject(part.input), ctx.cwd);
-  const summary = el("summary", {}, mark, el("b", { text: part.name }), text(subject ? ` ${subject}` : ""), tail);
+  const subject = fromHere(callSubject(input), ctx.cwd);
+  const summary = el("summary", {}, mark, el("b", { text: name }), text(subject ? ` ${subject}` : ""), tail);
   const body = el("div", { class: "fold-body" });
   const node = el("details", { class: "fold call" }, summary, body);
   let result = null;
@@ -117,20 +129,20 @@ function createCall(part, ctx) {
   const fill = () => {
     if (filled || !node.open) return;
     filled = true;
-    const asked = el("pre", { class: "code", tabindex: "0", text: JSON.stringify(part.input, null, 2) });
-    body.replaceChildren(...(result ? blocksNodes(result.shown, ctx) : [asked]));
+    const asked = el("pre", { class: "code", tabindex: "0", text: JSON.stringify(input, null, 2) });
+    body.replaceChildren(...(result ? blocksNodes(blocksOf(result), ctx) : [asked]));
   };
   node.addEventListener("toggle", fill);
   return {
     node,
-    result: () => result,
-    done(event) {
-      result = event;
-      const wrong = endText(event.how);
+    done(message) {
+      result = message;
+      const { how, ms } = marks(message);
+      const wrong = endText(how);
       mark.textContent = wrong ? "✘" : "✔";
       node.classList.toggle("wrong", Boolean(wrong));
-      const long = event.ms >= 1000 ? lengthText(event.ms) : "";
-      const after = [counted(event.shown), long, wrong].filter(Boolean).join(", ");
+      const long = ms >= 1000 ? lengthText(ms) : "";
+      const after = [counted(blocksOf(message)), long, wrong].filter(Boolean).join(", ");
       tail.textContent = after ? ` · ${after}` : "";
       filled = false;
       fill();
@@ -138,10 +150,21 @@ function createCall(part, ctx) {
   };
 }
 
-/** The line of a list change; none where nobody needs to read it. */
-function listedLine(event, texts) {
-  const said = listedText(event, texts);
-  return said && line("note", said[0], words(said[1]));
+/** The mark of a list change, by what it did. */
+const LISTED = {
+  add: "☐",
+  start: "▸",
+  done: "✔",
+  close: "✔",
+  verify: ({ ok }) => (ok ? "✔" : "✘"),
+  fail: "!",
+  cancel: "–",
+  give: "→",
+};
+
+function listedMark(change) {
+  const found = Object.hasOwn(LISTED, change?.do) ? LISTED[change.do] : "·";
+  return typeof found === "string" ? found : found(change);
 }
 
 function faultLine(fault, retry) {
@@ -159,12 +182,77 @@ function inFull(ask) {
   return whole.length > 0 ? [fold("the question", () => el("div", { class: "md" }, ...markdown(whole.join("\n\n"))))] : [];
 }
 
+/** Marks of activities that say no more than their words. */
+const SIGNS = { opened: "▸", noted: "✎", woke: "⏲", set: "⚙", closed: "×" };
+
+/** A line of an activity that has nothing of its own to draw; none where nobody needs to read it. */
+const plainLine = (kind, { say }) => (say ? line("note", SIGNS[kind] ?? "·", words(say)) : null);
+
+/** What each activity draws beside its words. `log` is what it may ask of the log. */
+const ACTIVITIES = {
+  part: ({ say }) => el("p", { class: "muted", text: say }),
+  listed: ({ say, change }) => (say ? line("note", listedMark(change), words(say)) : null),
+  shown: ({ asked, blocks }, { ctx }) =>
+    line("note", "❯", el("p", { class: "muted small", text: asked }), ...blocksNodes(blocks, ctx)),
+  rang: ({ say, files }, { ctx }) => line("note", "✆", words(say), ...blocksNodes(files, ctx)),
+  later: ({ due_ms: due, prompt }) => line("note", "⏲", words(`wakes at ${clock(due)}: ${prompt}`)),
+  told: (fact, { ctx }) => {
+    const { key, value, say } = fact;
+    if (key === "plan" && value?.steps) {
+      return line("plan", "≡", blockNode({ kind: "steps", steps: value.steps }, ctx));
+    }
+    if (key.startsWith("set.")) return line("note", "⚠", words(say || `${key.slice(4)} was not set`));
+    if (key.startsWith("child.")) return line("note", "↳", words(say));
+    return factLine(fact);
+  },
+  folded: ({ summary }) =>
+    fold(["folded up: ", firstLine(summary, 70)], () => el("div", { class: "md" }, ...markdown(summary)), {
+      cls: "fold fact",
+    }),
+  ended: ({ how, say }, { retry }) => {
+    if (how === "stopped") return line("note", "■", words(say));
+    return how.failed ? faultLine(how.failed, retry) : line("fault", "!", words(say));
+  },
+};
+
+/** An answered question: what was asked, what was chosen and by whom. */
+function answeredNodes(ask) {
+  const { by, value, assumed } = ask.answer;
+  const answer = answerText(ask, value);
+  const how = assumed ? `assumed: ${answer}` : `${answer} (${authorText(by)})`;
+  const isMany = ask.want?.kind === "form" && ask.want.fields.length > 1;
+  return [isMany ? how : `${asking(ask.title).ask || ask.title} → ${how}`, ...inFull(ask)];
+}
+
+/** A question, which has its answer in it once there is one. */
+function createAsked() {
+  const said = el("div", { class: "said-back" });
+  return {
+    node: line("asked", "?", said),
+    fill({ content: ask }) {
+      said.replaceChildren(...(ask.answer ? answeredNodes(ask) : [asking(ask.title).ask || ask.title]));
+    },
+  };
+}
+
+function saidLine(message, ctx) {
+  const own = isOwner(message);
+  const who = own ? null : el("p", { class: "muted small", text: authorText(marks(message).by) });
+  return line(own ? "said" : "note", own ? "❯" : "↳", who, ...blocksNodes(blocksOf(message), ctx));
+}
+
+const thoughtFold = (message) =>
+  fold("thinking", () => el("div", { class: "md muted" }, ...markdown(wordsOf(message))));
+
+/** Whether a line only tells what the model was told, for whoever wants to know. */
+const isQuiet = (message) => activityOf(message) === "told" && !TOLD_ALOUD(message.content.key);
+
 /**
- * The log of one session. `events` go in through `append`, a reply's words on
- * the way through `live`. `hooks`: `retry()`, `putBack(seq)`, `promptAt(seq)`,
- * `earlier()`. `foot` is what stands after the last line: the open questions.
+ * The log of one session, of what `screen` (agui.js) holds. Messages that are whole go in through `draw`,
+ * again when something of them changed; one on its way through `write`. `hooks`: `retry()`, `putBack(seq)`,
+ * `canRewind()`, `earlier()`. `foot` is what stands after the last line: the open questions.
  */
-export function createLog({ ctx, reading, hooks, foot = null }) {
+export function createLog({ ctx, screen, hooks, foot = null }) {
   const items = el("div", { class: "events", role: "log", "aria-label": "History", "aria-live": "off" });
   const streaming = el("div", {});
   const older = button("↑ earlier", () => hooks.earlier(), "link");
@@ -176,10 +264,9 @@ export function createLog({ ctx, reading, hooks, foot = null }) {
   /** The one that lines go into, and whether it is one from before. */
   let into = null;
   let isBefore = false;
+  /** What was drawn of each message: `{node, seq, fill}`; `node` is none where it has no line of its own. */
+  const drawn = new Map();
   const calls = new Map();
-  const asks = new Map();
-  const texts = new Map();
-  const bySeq = new Map();
   const live = new Map();
   const putBacks = new Map();
   let fault = null;
@@ -209,144 +296,140 @@ export function createLog({ ctx, reading, hooks, foot = null }) {
     }).observe(node);
   }
 
-  const DRAW = {
-    opened: (e) => {
-      ctx.cwd ??= e.cwd;
-      return line("note", "▸", words(`Opened in ${e.cwd} on ${e.machine}, ${e.harness}`));
-    },
-    said: (e) => {
-      if (!isBefore) fault?.remove();
-      const own = e.by?.is === "owner";
-      const who = own ? null : el("p", { class: "muted small", text: authorText(e.by) });
-      return line(own ? "said" : "note", own ? "❯" : "↳", who, ...blocksNodes(e.content, ctx));
-    },
-    replied: (e) => {
-      drop(e.id);
-      const parts = (e.parts ?? []).map((part) => {
-        if (part.type === "text") return el("div", { class: "md" }, ...markdown(part.text));
-        if (part.type === "thinking") {
-          return fold("thinking", () => el("div", { class: "md muted" }, ...markdown(part.thinking)));
+  /** A reply: its words, and its calls as they come. */
+  function createReply(message) {
+    const hidden = isHidden(message);
+    const reply = el("div", { class: "reply" }, hidden ? el("p", { class: "muted small", text: "thinking (hidden)" }) : null);
+    let isSaid = false;
+    const known = new Set();
+    return {
+      node: reply,
+      fill(now) {
+        const said = wordsOf(now);
+        if (!isSaid && said) {
+          isSaid = true;
+          reply.append(el("div", { class: "md" }, ...markdown(said)));
         }
-        if (part.type === "redacted_thinking") return el("p", { class: "muted small", text: "thinking (hidden)" });
-        if (part.type !== "tool_use") return el("p", { class: "muted", text: unknownText(part) });
-        const call = createCall(part, ctx);
-        // Its end was read before it, as a line of its own.
-        const ended = isBefore ? calls.get(part.id) : null;
-        if (ended?.result()) call.done(ended.result());
-        ended?.node.remove();
-        calls.set(part.id, call);
-        return call.node;
-      });
-      return el("div", { class: "reply" }, ...parts);
-    },
-    ran: (e) => {
-      let call = calls.get(e.call);
-      const made = !call;
-      if (made) {
-        call = createCall({ name: "call", input: {} }, ctx);
-        calls.set(e.call, call);
-      }
-      call.done(e);
-      return made ? call.node : null;
-    },
-    asked: (e) => {
-      const said = el("div", { class: "said-back", text: asking(e.title).ask || e.title });
-      asks.set(e.id, { said, ask: e });
-      const answer = isBefore ? reading.answerTo(e.id) : null;
-      if (answer) DRAW.answered(answer);
-      return line("asked", "?", said);
-    },
-    answered: (e) => {
-      const held = asks.get(e.ask);
-      if (!held) return null;
-      const answer = answerText(held.ask, e.value);
-      const how = e.assumed ? `assumed: ${answer}` : `${answer} (${authorText(e.by)})`;
-      const { ask } = asking(held.ask.title);
-      const isMany = held.ask.want?.kind === "form" && held.ask.want.fields.length > 1;
-      held.said.replaceChildren(isMany ? how : `${ask || held.ask.title} → ${how}`, ...inFull(held.ask));
-      return e.assumed ? line("note", "▲", words(`assumed: ${answer}`)) : null;
-    },
-    listed: (e) => listedLine(e, texts),
-    shown: (e) =>
-      line("note", "❯", el("p", { class: "muted small", text: e.asked }), ...blocksNodes(e.blocks, ctx)),
-    rang: (e) => line("note", "✆", words(`to your phone: ${e.text}`), ...blocksNodes(e.files, ctx)),
-    noted: (e) => line("note", "✎", words(`noted: ${e.text}`)),
-    later: (e) => line("note", "⏲", words(`wakes at ${clock(e.due_ms)}: ${e.prompt}`)),
-    woke: (e) => line("note", "⏲", words(`woke: ${String(e.result).replaceAll("_", " ")}`)),
-    told: (e) => {
-      if (e.key === "plan" && e.value?.steps)
-        return line("plan", "≡", blockNode({ kind: "steps", steps: e.value.steps }, ctx));
-      if (e.key.startsWith("set.")) return line("note", "⚠", words(e.text || `${e.key.slice(4)} was not set`));
-      if (e.key.startsWith("child.")) {
-        const started = e.value?.outcome;
-        return line("note", "↳", words(started ? `a member started: ${started}` : "a member is done"));
-      }
-      return factLine(e);
-    },
-    set: (e) => {
-      const set = Object.entries(e.values ?? {}).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
-      return line("note", "⚙", words(set.join(", ")));
-    },
-    ended: (e) => {
-      if (!isBefore) for (const item of live.keys()) drop(item);
-      if (e.how === "stopped") return line("note", "■", words("stopped"));
-      if (e.how === "refused") return line("fault", "!", words("The model refused."));
-      if (!e.how?.failed) return null;
-      const failed = faultLine(e.how.failed, hooks.retry);
-      if (!isBefore) fault = failed;
-      return failed;
-    },
-    rewound: (e) => {
-      const left = (e.left ?? []).map((why) => el("p", { class: "muted small", text: `not put back: ${why}` }));
-      const back = button("Put back", () => hooks.putBack(e.seq), "link");
-      putBacks.set(e.seq, back);
-      const before = hooks.eventAt(e.to);
-      // Going back to before an earlier rewind takes that one back: what it took back counts again.
-      const undone = before?.event === "rewound";
-      const to = undone
-        ? `the rewind to before “${hooks.promptAt(before.to) || `event ${before.to}`}”`
-        : hooks.promptAt(e.to);
-      const changed = e.touched?.length ?? 0;
-      const files = changed > 0 ? `, ${changed} ${changed === 1 ? "file" : "files"} put back` : "";
-      return line(
-        "note",
-        "⤺",
-        words(
-          undone
-            ? `undone: ${to} counts no more, and what it took back is back${files} `
-            : `went back to before ${to ? `“${to}”` : `event ${e.to}`}${files} `,
-        ),
-        back,
-        ...left,
-      );
-    },
-    seen: () => line("note", "·", words("Something happened here; its record is not on this machine any more.")),
-    folding: (e) => line("note", "·", words(e.off ? "nothing was folded up" : "folding the conversation up")),
-    folded: (e) =>
-      fold(["folded up: ", firstLine(e.summary, 70)], () => el("div", { class: "md" }, ...markdown(e.summary ?? "")), {
-        cls: "fold fact",
-      }),
-    closed: () => line("note", "×", words("The session ended.")),
-    window: () => null,
-  };
-
-  function drop(item) {
-    live.get(item)?.node.remove();
-    live.delete(item);
+        for (const call of now.toolCalls ?? []) {
+          const input = known.has(call.id) ? undefined : inputOf(call);
+          if (input === undefined) continue;
+          known.add(call.id);
+          reply.append(callNode(call, input));
+        }
+      },
+    };
   }
 
-  function draw(event) {
-    const make = Object.hasOwn(DRAW, event.event) ? DRAW[event.event] : null;
-    try {
-      return make ? make(event) : line("note", "·", words(unknownText(event)));
-    } catch {
-      return line("note", "·", words(`(an ${event.event} line that cannot be read)`));
+  function callNode(call, input) {
+    const made = createCall(call.function.name, input, ctx);
+    const result = screen.resultOf(call.id);
+    if (result) {
+      // Its end was read before it, as a line of its own.
+      calls.get(call.id)?.node.remove();
+      made.done(result);
+    }
+    calls.set(call.id, made);
+    return made.node;
+  }
+
+  /** The end of a call goes into the call's line; one whose call is not here has a line. */
+  function returned(message) {
+    const call = calls.get(message.toolCallId);
+    if (call) {
+      call.done(message);
+      return { node: null };
+    }
+    const alone = createCall("call", {}, ctx);
+    alone.done(message);
+    calls.set(message.toolCallId, alone);
+    return { node: alone.node };
+  }
+
+  function rewoundLine(message) {
+    const { to, undoes, touched = [], left = [] } = message.content;
+    const seq = seqOf(message);
+    const back = button("Put back", () => hooks.putBack(seq), "link");
+    putBacks.set(seq, back);
+    const at = (event) => screen.messages.find((one) => seqOf(one) === event);
+    const nameOf = (event) => {
+      const [first] = wordsOf(at(event) ?? {}).split("\n", 1);
+      return first ? `“${first}”` : `event ${event}`;
+    };
+    const count = touched.length;
+    const files = count > 0 ? `, ${count} ${count === 1 ? "file" : "files"} put back` : "";
+    // Going back to before an earlier rewind takes that one back: what it took back counts again.
+    const said = undoes
+      ? `undone: the rewind to before ${nameOf(at(to)?.content.to ?? to)} counts no more, and what it took back is back${files} `
+      : `went back to before ${nameOf(to)}${files} `;
+    const stays = left.map((why) => el("p", { class: "muted small", text: `not put back: ${why}` }));
+    return line("note", "⤺", words(said), back, ...stays);
+  }
+
+  function activity(message) {
+    const kind = activityOf(message);
+    const { content } = message;
+    // The question itself lies further back than what is held.
+    if (kind === "asked") return content.title ? createAsked() : { node: null };
+    if (kind === "rewound") return { node: rewoundLine(message) };
+    const own = Object.hasOwn(ACTIVITIES, kind) ? ACTIVITIES[kind] : null;
+    const made = own ? own(content, { ctx, retry: hooks.retry }) : plainLine(kind, content);
+    if (kind === "ended" && content.how.failed && !isBefore) fault = made;
+    return { node: made };
+  }
+
+  function make(message) {
+    switch (message.role) {
+      case "assistant":
+        return createReply(message);
+      case "reasoning":
+        return { node: thoughtFold(message) };
+      case "tool":
+        return returned(message);
+      case "activity":
+        return activity(message);
+      default:
+        // Somebody goes on: a fault from before asks for nothing more.
+        if (!isBefore) fault?.remove();
+        return { node: saidLine(message, ctx) };
     }
   }
 
+  function drop(id) {
+    live.get(id)?.node.remove();
+    live.delete(id);
+  }
+
+  /** Draw a message, or what is new of it; answers how many lines that added. */
+  function drawOne(message) {
+    drop(message.id);
+    const held = drawn.get(message.id);
+    try {
+      if (held) {
+        held.fill?.(message);
+        if (message.role === "tool") calls.get(message.toolCallId)?.done(message);
+        return 0;
+      }
+      const made = make(message);
+      made.fill?.(message);
+      return put(message, made);
+    } catch {
+      return put(message, { node: line("note", "·", words("(a line that cannot be read)")) });
+    }
+  }
+
+  function put(message, made) {
+    const seq = seqOf(message);
+    drawn.set(message.id, { ...made, seq });
+    into.last = Math.max(into.last, seq ?? 0);
+    if (!made.node) return 0;
+    into.count += 1;
+    if (seq !== undefined) made.node.dataset.seq = seq;
+    return place(message, made.node);
+  }
+
   /** Put a line at the end; answers how many lines that added. Quiet facts said one after the other share one, so a start never reads as a wall. */
-  function place(event, made) {
-    const quiet = event.event === "told" && !TOLD_ALOUD(event.key);
+  function place(message, made) {
+    const quiet = isQuiet(message);
     const last = into.node.lastElementChild;
     if (quiet && facts && last === facts.node) {
       facts.add(made);
@@ -366,26 +449,10 @@ export function createLog({ ctx, reading, hooks, foot = null }) {
     return 1;
   }
 
-  /** Draw events into the stretch that is open; answers how many lines that added. */
-  function drawInto(events) {
-    let added = 0;
-    for (const event of events) {
-      const made = draw(event);
-      into.last = event.seq;
-      into.count += 1;
-      if (!made) continue;
-      made.dataset.seq = event.seq;
-      bySeq.set(event.seq, made);
-      added += place(event, made);
-    }
-    if (events.some((event) => event.event === "rewound")) markDead();
-    return added;
-  }
-
-  function markDead() {
-    const dead = reading.dead();
-    for (const [seq, made] of bySeq) made.classList.toggle("rewound", dead.has(seq));
-    for (const [seq, back] of putBacks) back.hidden = dead.has(seq) || !hooks.canRewind();
+  /** Show what a rewind took back as such, by the state. */
+  function markUndone() {
+    for (const { node: made, seq } of drawn.values()) made?.classList.toggle("rewound", isUndone(screen, seq));
+    for (const [seq, back] of putBacks) back.hidden = isUndone(screen, seq) || !hooks.canRewind();
   }
 
   const open = () => ({ node: el("div", {}), last: 0, count: 0 });
@@ -399,7 +466,7 @@ export function createLog({ ctx, reading, hooks, foot = null }) {
       ({ last } = oldest);
     }
     if (last === 0) return 0;
-    for (const seq of bySeq.keys()) if (seq <= last) bySeq.delete(seq);
+    for (const [id, { seq }] of drawn) if (seq <= last) drawn.delete(id);
     for (const seq of putBacks.keys()) if (seq <= last) putBacks.delete(seq);
     return last;
   }
@@ -421,11 +488,15 @@ export function createLog({ ctx, reading, hooks, foot = null }) {
       node.scrollTop += shown.getBoundingClientRect().top - node.getBoundingClientRect().top;
       lastTop = node.scrollTop;
     },
-    /** New events, already taken into the reading. Answers how many lines they added, and the number of the last event that was let go for them. */
-    append(events) {
+    markUndone,
+    /**
+     * Messages that are whole, new or with something new in them. Answers how many lines they added, and the
+     * number of the last event that was let go for them.
+     */
+    draw(messages) {
       const stick = stuck;
       let added = 0;
-      for (let from = 0; from < events.length;) {
+      for (const message of messages) {
         if (!into || into.count >= STRETCH) {
           into = open();
           stretches.push(into);
@@ -433,16 +504,14 @@ export function createLog({ ctx, reading, hooks, foot = null }) {
           facts = null;
           solo = null;
         }
-        const some = events.slice(from, from + STRETCH - into.count);
-        from += some.length;
-        added += drawInto(some);
+        added += drawOne(message);
       }
       const gone = stick ? letGo() : 0;
       if (stick) toEnd();
       return { added, gone };
     },
-    /** The stretch before what is shown, already taken into the reading. What is on the screen stays where it is. */
-    prepend(events) {
+    /** The messages of the stretch before what is shown. What is on the screen stays where it is. */
+    prepend(messages) {
       const held = { into, facts, solo };
       const mark = stretches[0]?.node;
       const top = mark?.getBoundingClientRect?.().top ?? 0;
@@ -450,37 +519,40 @@ export function createLog({ ctx, reading, hooks, foot = null }) {
       facts = null;
       solo = null;
       isBefore = true;
-      drawInto(events);
+      for (const message of messages) drawOne(message);
       items.insertBefore(into.node, mark ?? null);
       stretches = [into, ...stretches];
       isBefore = false;
       ({ into, facts, solo } = held);
       into ??= stretches[0];
-      if (reading.dead().size > 0) markDead();
+      markUndone();
       node.scrollTop += (mark?.getBoundingClientRect?.().top ?? 0) - top;
       lastTop = node.scrollTop;
     },
-    /** Words of a reply that is on the way; the event that holds it takes their place. */
-    live({ item, text: more, thinking, again }) {
+    /** A message that is on its way, as far as it came; the whole of it takes its place. */
+    write(message) {
       const stick = stuck;
-      let held = live.get(item);
+      const { void: isVoid, why } = marks(message);
+      let held = live.get(message.id);
       if (!held) {
         const said = document.createTextNode("");
         const state = el("p", { class: "muted small" });
         held = { said, state, node: el("div", { class: "reply live" }, state, el("div", { class: "pre" }, said)) };
-        live.set(item, held);
+        // One at a time is on its way: what came before it was cut off.
+        for (const id of live.keys()) drop(id);
+        live.set(message.id, held);
         streaming.append(held.node);
       }
-      if (again !== undefined) {
-        held.said.data = "";
-        held.state.textContent = `asking again: ${again}`;
-      }
-      if (more !== undefined) {
-        held.said.appendData(more);
-        held.state.textContent = "";
-      }
-      if (thinking !== undefined && held.said.length === 0) held.state.textContent = "thinking…";
+      const isThought = message.role === "reasoning";
+      const shown = isThought || isVoid ? "" : wordsOf(message);
+      if (shown.startsWith(held.said.data)) held.said.appendData(shown.slice(held.said.data.length));
+      else held.said.data = shown;
+      held.state.textContent = isVoid && why ? `asking again: ${why}` : isThought && !isVoid ? "thinking…" : "";
       if (stick) toEnd();
+    },
+    /** Nothing is on its way any more. */
+    quiet() {
+      for (const id of live.keys()) drop(id);
     },
   };
 }

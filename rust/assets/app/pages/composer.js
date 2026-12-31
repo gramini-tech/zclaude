@@ -16,9 +16,9 @@ const OFFERED = 8;
 const LOOKS = 10;
 
 /** What going back would do, in lines, before it is done. */
-function costLines(events, seq, rewind) {
+function costLines(screen, seq, rewind) {
   if (rewind !== "talk_and_files") return [el("p", { text: "The conversation goes back. Files stay as they are." })];
-  const files = rewindCost(events, seq);
+  const files = rewindCost(screen, seq);
   const rows = files.map(([path, { added, removed }]) => el("li", { text: `${path}  +${added} -${removed} go back` }));
   return [
     el("p", { text: files.length > 0 ? "These changes are undone:" : "No file was changed since." }),
@@ -181,7 +181,7 @@ function createOffer({ api, session, box, changed }) {
  * The composer of a session. `hooks`: `earlier()` and `hasEarlier()` for the
  * history before what is held. `draft` outlives the page: `{words, queue, files}`.
  */
-export function createComposer({ api, session, reading, draft, hooks }) {
+export function createComposer({ api, session, screen, draft, hooks }) {
   const box = el("textarea", { rows: 2, "aria-label": "Message to the team", placeholder: "Say something…" });
   box.value = draft.words;
   const { node: note, say } = statusLine();
@@ -295,7 +295,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
     );
     panel.replaceChildren(
       el("h3", { text: `Back to before “${prompt.words}”` }),
-      ...costLines(reading.events, prompt.seq, can?.rewind),
+      ...costLines(screen, prompt.seq, can?.rewind),
       el("div", { class: "actions" }, go, button("Cancel", closePanel)),
     );
     go.focus();
@@ -304,8 +304,8 @@ export function createComposer({ api, session, reading, draft, hooks }) {
   /** Read back until one more of your messages shows, or the start does. */
   async function lookBack(more) {
     more.disabled = true;
-    const known = prompts(reading.events).length;
-    for (let tries = 0; tries < LOOKS && prompts(reading.events).length === known; tries += 1) {
+    const known = prompts(screen).length;
+    for (let tries = 0; tries < LOOKS && prompts(screen).length === known; tries += 1) {
       if (!(await hooks.earlier())) break;
     }
     if (!panel.hidden) listPrompts();
@@ -313,7 +313,7 @@ export function createComposer({ api, session, reading, draft, hooks }) {
 
   function listPrompts() {
     const more = hooks.hasEarlier() ? button("↑ earlier messages", () => lookBack(more), "link") : null;
-    const rows = prompts(reading.events)
+    const rows = prompts(screen)
       .toReversed()
       .map((prompt) =>
         el(

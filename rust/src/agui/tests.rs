@@ -7,13 +7,20 @@ use super::tell::Teller;
 use crate::harness::{Delta, DeltaOf};
 use crate::session::event::Event;
 
+/// What was told of each recorded log, for the page's own reader of the stream.
+mod recorded;
+
+fn read(lines: &str) -> Vec<Event> {
+    let events = lines
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap());
+    events.collect()
+}
+
 /// A session with something of every sort: a permission, a question that nothing waits for, a
 /// member, a rewind, and an event of a newer version.
 fn log() -> Vec<Event> {
-    let lines = include_str!("tests/session.jsonl").lines();
-    lines
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    read(include_str!("tests/session.jsonl"))
 }
 
 /// `events` told in pieces of `size`.
@@ -82,6 +89,25 @@ fn a_viewer_that_comes_at_any_event_sees_what_the_others_see() {
     }
 }
 
+/// While nobody was there, one more event happened.
+#[test]
+fn a_viewer_that_was_cut_off_at_any_event_goes_on_to_the_same() {
+    let events = log();
+    let whole = screen(told(&events, 1));
+    for at in 1..events.len() {
+        let mut mine = screen(told(&events[..at], 1));
+        let (now, all) = (told(&events[..=at], 1), told(&events, 1));
+        let rest = all[now.len()..].iter().cloned();
+        mine.is_opened_again();
+        let after = events[at - 1].seq - 1;
+        for one in screen(now).again(after).into_iter().chain(rest) {
+            mine.take(one).unwrap();
+        }
+        assert_eq!(mine.messages(), whole.messages(), "cut at {at}");
+        assert_eq!(mine.state(), whole.state(), "cut at {at}");
+    }
+}
+
 #[test]
 fn a_run_ends_with_every_open_question_and_how_to_answer_it() {
     let ends = told(&log(), 1).into_iter().filter_map(|one| match one.is {
@@ -124,6 +150,9 @@ fn words_on_their_way_are_the_message_unless_it_became_another_one() {
     let text = |words: &str| DeltaOf::Text(words.into());
     let good = tell(&[think(), text("\n\nI bu"), text("ild")]);
     assert_eq!(good.messages(), tell(&[]).messages());
+    let thought = DeltaOf::Thinking("Make, then.".into());
+    let whole = tell(&[thought, text("I build it.")]);
+    assert_eq!(whole.messages(), tell(&[]).messages());
 
     let again = DeltaOf::Again("cut off".into());
     let twice = tell(&[text("I b"), again, text("I bui")]);
@@ -131,6 +160,8 @@ fn words_on_their_way_are_the_message_unless_it_became_another_one() {
         let metadata = twice.message(id).unwrap().metadata.clone();
         json!(metadata)["cdeck"]["void"] == true
     };
+    let marks = json!(twice.message("r1").unwrap().metadata);
+    assert_eq!(marks["cdeck"]["why"], "cut off");
     assert!(is_void("r1") && !is_void("r1~2"));
     assert_eq!(words(&twice, "r1~2"), "I build it.");
     let calls = &twice.message("r1~2").unwrap().tool_calls;

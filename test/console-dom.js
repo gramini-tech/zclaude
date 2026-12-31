@@ -169,11 +169,15 @@ export class FakeNode {
 
 function textNode(data) {
   const node = new FakeNode("#text");
-  node.data = data;
   node.ownText = data;
+  Object.defineProperty(node, "data", {
+    get: () => node.ownText,
+    set: (words) => {
+      node.ownText = words;
+    },
+  });
   node.appendData = (more) => {
     node.data += more;
-    node.ownText = node.data;
   };
   return node;
 }

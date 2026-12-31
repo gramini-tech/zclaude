@@ -51,11 +51,13 @@ impl Replies {
                     words
                 };
                 if !words.is_empty() {
-                    reply.thinking.end(&thought(&delta.item), false, &mut out);
+                    reply
+                        .thinking
+                        .end(&thought(&delta.item), End::Whole, &mut out);
                     reply.text.say(&spoken(&delta.item), words, &mut out);
                 }
             }
-            DeltaOf::Again(_) => reply.take_back(&delta.item, &mut out),
+            DeltaOf::Again(why) => reply.take_back(&delta.item, why, &mut out),
         }
         out
     }
@@ -87,16 +89,35 @@ impl Replies {
     pub(super) fn cut(&mut self) -> Vec<Told> {
         let mut out = Vec::new();
         for (item, reply) in &mut self.all {
-            reply.take_back(item, &mut out);
+            reply.take_back(item, "", &mut out);
         }
         out
     }
 }
 
 impl Writing {
-    fn take_back(&mut self, item: &ItemId, out: &mut Vec<Told>) {
-        self.thinking.end(&thought(item), true, out);
-        self.text.end(&spoken(item), true, out);
+    fn take_back(&mut self, item: &ItemId, why: &str, out: &mut Vec<Told>) {
+        self.thinking.end(&thought(item), End::Void(why), out);
+        self.text.end(&spoken(item), End::Void(why), out);
+    }
+}
+
+/// How words come to an end.
+#[derive(Clone, Copy)]
+enum End<'a> {
+    Whole,
+    /// They do not count, with the reason where there is one to tell.
+    Void(&'a str),
+}
+
+impl End<'_> {
+    fn marks(self) -> Option<Object> {
+        let marks = match self {
+            Self::Whole => return None,
+            Self::Void("") => json!({ "void": true }),
+            Self::Void(why) => json!({ "void": true, "why": why }),
+        };
+        Some(Object::from_iter([(OURS.to_owned(), marks)]))
     }
 }
 
@@ -152,9 +173,8 @@ impl Way {
         }
     }
 
-    fn end(&self, message_id: String, is_void: bool) -> Vec<Told> {
-        let marks = json!({ "void": true });
-        let metadata = is_void.then(|| Object::from_iter([(OURS.to_owned(), marks)]));
+    fn end(&self, message_id: String, how: End<'_>) -> Vec<Told> {
+        let metadata = how.marks();
         let ended = |kind: Kind| Told {
             metadata,
             ..kind.into()
@@ -178,40 +198,45 @@ impl Stretch {
         }
     }
 
+    fn begin(&mut self, way: &Way, out: &mut Vec<Told>) {
+        if !std::mem::replace(&mut self.is_open, true) {
+            out.extend(way.start(self.name(way)));
+        }
+    }
+
     fn say(&mut self, way: &Way, words: &str, out: &mut Vec<Told>) {
         if words.is_empty() {
             return;
         }
-        let id = self.name(way);
-        if !self.is_open {
-            self.is_open = true;
-            out.extend(way.start(id.clone()));
-        }
+        self.begin(way, out);
         self.told.push_str(words);
-        out.push(way.words(id, words.to_owned()));
+        out.push(way.words(self.name(way), words.to_owned()));
     }
 
     /// End it. One that is void is followed by another, under another name.
-    fn end(&mut self, way: &Way, is_void: bool, out: &mut Vec<Told>) {
+    fn end(&mut self, way: &Way, how: End<'_>, out: &mut Vec<Told>) {
         let id = self.name(way);
-        if is_void && !self.told.is_empty() {
+        if matches!(how, End::Void(_)) && !self.told.is_empty() {
             self.before += 1;
             self.told.clear();
         }
         if std::mem::take(&mut self.is_open) {
-            out.extend(way.end(id, is_void));
+            out.extend(way.end(id, how));
         }
     }
 
-    /// Bring it to `whole`.
+    /// Bring it to `whole`. It is ended here even where it was before: only now is it known what
+    /// reply it belongs to.
     fn complete(&mut self, way: &Way, whole: &str, out: &mut Vec<Told>) {
         if let Some(rest) = whole.strip_prefix(&*self.told) {
-            let rest = rest.to_owned();
-            self.say(way, &rest, out);
+            if !whole.is_empty() {
+                self.begin(way, out);
+            }
+            self.say(way, rest, out);
         } else {
-            self.end(way, true, out);
+            self.end(way, End::Void(""), out);
             self.say(way, whole, out);
         }
-        self.end(way, false, out);
+        self.end(way, End::Whole, out);
     }
 }

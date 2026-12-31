@@ -200,10 +200,9 @@ export function backoff({ firstWait = FIRST_WAIT_MS, maxWait = MAX_WAIT_MS } = {
 }
 
 /**
- * Read a session's events from a cursor: `path?after=<seq>` as server-sent
- * events, read with `fetch` so that every line is seen. Numbered events go to
- * `onEvent`, the words of a reply on the way (`event: live`) to `onLive`, and
- * each line that says the stream is alive to `onBeat`. A cut, a silent server
+ * Read a stream of a session from a cursor: `path?after=<seq>` as server-sent
+ * events, read with `fetch` so that every line is seen. What each holds goes to
+ * `onEvent`, and each line that says the stream is alive to `onBeat`. A cut, a silent server
  * (nothing for `idleMs`) or a stream that ends is followed by a pause, told to
  * `onRetry`, and a new read from the last number the reader has (`query` is
  * asked again). Only a refusal that will not change (404, 401) ends it, through
@@ -215,7 +214,6 @@ export function followStream({
   query = () => ({}),
   fetchFn = fetch,
   onEvent = () => {},
-  onLive = () => {},
   onBeat = () => {},
   onOpen = () => {},
   onRetry = () => {},
@@ -254,19 +252,15 @@ export function followStream({
     let held = "";
     const arm = () => later(() => controller?.abort(), idleMs);
     const frame = (chunk) => {
-      let name = "message";
       const data = [];
       for (const line of chunk.split("\n")) {
         if (line.startsWith(":")) onBeat(line);
-        else if (line.startsWith("event:")) name = line.slice(6).trim();
         else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /u, ""));
       }
       if (data.length === 0) return;
       // A line this page cannot read is skipped: the next one is read on its own.
       const value = parsed(data.join("\n"));
-      if (value === null) return;
-      if (name === "live") onLive(value);
-      else if (typeof value?.seq === "number") onEvent(value);
+      if (value !== null) onEvent(value);
     };
     arm();
     for (;;) {
@@ -316,34 +310,6 @@ export function followStream({
       controller?.abort();
     },
   };
-}
-
-/** How long a stretch of a session's history may take to come. */
-const STRETCH_MS = 20_000;
-
-/** The events after number `after` up to number `upto` of the stream at `path`, all at once; rejects when they do not come. */
-export function readStretch({ base, path, after, upto, fetchFn }) {
-  return new Promise((resolve, reject) => {
-    const held = [];
-    let stream = null;
-    const done = (settle, value) => {
-      clearTimeout(timer);
-      stream?.stop();
-      settle(value);
-    };
-    const timer = setTimeout(() => done(reject, new ApiError(0, "The history does not come. Try again.")), STRETCH_MS);
-    stream = followStream({
-      base,
-      path,
-      query: () => ({ after: held.at(-1)?.seq ?? after }),
-      ...(fetchFn && { fetchFn }),
-      onEvent: (event) => {
-        if (event.seq <= upto && event.seq > (held.at(-1)?.seq ?? after)) held.push(event);
-        if (event.seq >= upto) done(resolve, held);
-      },
-      onEnd: (status) => done(reject, new ApiError(status, "The history cannot be read.")),
-    });
-  });
 }
 
 /** A name for an order or a session: 32 hex characters. (`randomUUID` is absent on a page served over a LAN.) */

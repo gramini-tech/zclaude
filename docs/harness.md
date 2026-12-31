@@ -903,8 +903,11 @@ of the snapshot take the place of the rest. `GET sessions/{id}/messages?after=N&
 | what follows from several events | the state too: `turn`, whether one is not over; `held`, the messages of yours that the model has not read; `undone`, the stretches of events, each `[first, last]`, that a rewind took back |
 
 `metadata.cdeck` holds what AG-UI has no field for: `seq` and `at_ms` of the event, who said it, how a call ended, its blocks. On the
-snapshot, `before` is how many earlier messages were left out. Words on their way that turned out void are closed with `void: true`,
-and what counts comes under `<id>~2`.
+snapshot, `before` is how many earlier messages were left out. Words on their way that turned out void are closed with `void: true` and
+`why`, and what counts comes under `<id>~2`. A message is whole once it has its `seq`.
+
+The terminal (`agui/screen.rs`), the console and the phone (`assets/app/agui.js`) read this stream and nothing else of a session's
+history. Both are tested on the same recorded streams, `rust/src/agui/tests/*.told.jsonl`.
 
 A run ends when nothing goes on, and at a question on which all stands still: with `outcome: interrupt` and every open question,
 each with a JSON schema of its answers. A question of ours never lapses, so `expiresAt` is never set.

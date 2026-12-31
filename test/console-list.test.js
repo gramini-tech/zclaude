@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { countText, createListPanel, listedText, timeText } from "../rust/assets/app/pages/list-panel.js";
+import { countText, createListPanel, timeText } from "../rust/assets/app/pages/list-panel.js";
 import { read } from "./console-dom.js";
 import { installFakeDocument, settled } from "./console-world.js";
 
@@ -91,16 +91,7 @@ test("an item opens onto its history, and what cannot be read is said", async ()
   assert.match(read(away.node), /out of reach/u);
 });
 
-test("time is what an item took of what it has, and a change of an unknown kind keeps its word", () => {
+test("time is what an item took of what it has", () => {
   assert.match(timeText(ROW), / of /u);
   assert.match(timeText({ spent_ms: 0, within_ms: 60_000 }), /given$/u);
-  const texts = new Map();
-  assert.deepEqual(listedText({ item: "i1", change: { do: "add", text: "x" } }, texts), ["☐", "listed i1: x"]);
-  assert.deepEqual(listedText({ item: "i1", change: { do: "dreamt" } }, texts), ["·", "dreamt i1: x"]);
-  assert.equal(listedText({ item: "i1", change: { do: "noticed" } }, texts), null);
-  const hold = { do: "set", hold: { why: "no key" }, check: { run: "ls" }, needs: [] };
-  assert.deepEqual(listedText({ item: "i1", change: hold }, texts), [
-    "·",
-    "changed i1: x (hold no key, check run ls, needs none)",
-  ]);
 });

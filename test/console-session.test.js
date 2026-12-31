@@ -1,5 +1,5 @@
-// The page of one session against a fake daemon: what the daemon says it does, the last stretch of
-// its log with what came before on demand, the questions after the last line, the settings that the
+// The page of one session against a fake daemon that tells it in AG-UI as the real one was recorded: what
+// it does, the last stretch of its log with what came before on demand, the questions after the last line, the settings that the
 // session itself offers, one that went on elsewhere, and one whose worker is gone.
 
 import assert from "node:assert/strict";
@@ -10,6 +10,7 @@ import { readied } from "../rust/assets/app/pages/attach.js";
 import { STRETCH } from "../rust/assets/app/pages/team-log.js";
 import { createSessionPage } from "../rust/assets/app/pages/session.js";
 import { buttonNamed, read } from "./console-dom.js";
+import { notes, opening, recorded, screenOf, seqIn, toldIn } from "./console-told.js";
 import { installFakeDocument } from "./console-world.js";
 
 installFakeDocument();
@@ -46,41 +47,64 @@ const opened = (extra = {}) => ({
   ...extra,
 });
 
-/** A daemon that serves one session: `events` after the cursor as a stream left open, `shown` for `GET sessions/{id}`. `tell(events, now)` is something that happens. */
-function daemon(events, shown) {
+/** The recorded session that the page is told: it is opened, somebody speaks, a question is asked and answered, and so on. */
+const TALK = recorded("talk").steps;
+const OPENED = TALK.slice(0, 2);
+const ASKED = TALK.slice(0, 3);
+
+/**
+ * A daemon that serves one session, told up to the last of `steps`: a stream left open, and `shown` for `GET sessions/{id}`.
+ * `now` in it is what the stream says of the session beside what is recorded. `tell(events)` is something that happens,
+ * and `cut()` ends every stream.
+ */
+function daemon(steps, shown) {
   const orders = [];
   const reads = [];
   const streams = [];
   const open = new Set();
-  let held = events.map((body, n) => ({ seq: n + 1, at_ms: NOW + n + 1, ...body }));
-  let is = { ...shown, now: { state: "idle", title: "", asks: [], at_ms: NOW, ...shown.now, seq: held.length } };
+  const screen = screenOf(steps);
+  const last = () => Math.max(0, ...screen.messages.map(seqIn).filter(Number.isFinite));
+  // As the daemon says it of itself: what each ask waits since, and when something happened last.
+  const now = (more = {}) => ({ ...screen.state.now, ...more });
+  const told = { ...screen.state, now: now(shown.now) };
+  screen.take({ type: "STATE_SNAPSHOT", snapshot: told });
+  const is = () => ({ ...shown, now: { ...now(), at_ms: NOW, seq: last() } });
   const frame = (some) =>
-    new TextEncoder().encode(some.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""));
-  const tell = (bodies, now = {}) => {
-    const fresh = bodies.map((body, n) => ({ seq: held.length + n + 1, at_ms: NOW, ...body }));
-    held = [...held, ...fresh];
-    is = { ...is, now: { ...is.now, ...now, seq: held.length } };
-    for (const send of open) send(frame(fresh));
+    new TextEncoder().encode(some.map((event) => `id: ${last()}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
+  const tell = (events) => {
+    for (const event of events) screen.take(event);
+    for (const stream of open) stream.send(frame(events));
+  };
+  const cut = () => {
+    for (const stream of open) stream.end();
   };
   const fetchFn = async (url, init = {}) => {
     const path = url.split("/__cdeck/api", 2)[1];
-    if (path.includes("/sessions/s1/events")) {
+    const asked = new URLSearchParams(path.split("?", 2)[1]);
+    if (path.includes("/sessions/s1/messages")) {
+      const isIn = (message) => seqIn(message) > asked.get("after") && seqIn(message) <= asked.get("upto");
+      reads.push(path);
+      return { ok: true, status: 200, text: async () => JSON.stringify({ messages: screen.messages.filter(isIn) }) };
+    }
+    if (path.includes("/sessions/s1/ui")) {
       streams.push(path);
-      const after = Number(new URLSearchParams(path.split("?", 2)[1]).get("after") ?? 0);
       // What is there already, then what happens, until the reader is stopped.
-      const chunks = [frame(held.filter((event) => event.seq > after))];
+      const chunks = [frame(opening(screen, Number(asked.get("after"))))];
       let wake = null;
       let fail = null;
-      const send = (chunk) => {
-        chunks.push(chunk);
-        wake?.();
+      const stream = {
+        send(chunk) {
+          chunks.push(chunk);
+          wake?.();
+        },
+        end() {
+          open.delete(stream);
+          fail = new Error("stopped");
+          wake?.();
+        },
       };
-      open.add(send);
-      init.signal?.addEventListener("abort", () => {
-        open.delete(send);
-        fail = new Error("stopped");
-        wake?.();
-      });
+      open.add(stream);
+      init.signal?.addEventListener("abort", stream.end);
       const read = async () => {
         while (chunks.length === 0) {
           if (fail) throw fail;
@@ -102,16 +126,16 @@ function daemon(events, shown) {
     }
     if (init.method === "POST") orders.push({ path, ...JSON.parse(init.body) });
     else reads.push(path);
-    const known = { commands: is.commands, files: is.files, taken: true };
-    const reply = path.endsWith("/sessions/s1") ? is : known;
+    const known = { commands: shown.commands, files: shown.files, taken: true };
+    const reply = path.endsWith("/sessions/s1") ? is() : known;
     return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
   };
-  return { fetchFn, orders, reads, streams, tell };
+  return { fetchFn, orders, reads, streams, tell, cut };
 }
 
 /** The page, drawn and caught up with the log; `stop` ends its stream and clocks. */
-async function open(events, shown, teams = [], name = "s1") {
-  const world = daemon(events, shown);
+async function open(steps, shown, teams = [], name = "s1") {
+  const world = daemon(steps, shown);
   const real = fetch;
   useFetch(world.fetchFn);
   const page = createSessionPage({ api: createApi({ fetchFn: world.fetchFn, csrf: "c" }) });
@@ -129,12 +153,6 @@ async function open(events, shown, teams = [], name = "s1") {
   };
 }
 
-const said = {
-  event: "said",
-  id: "i",
-  by: { is: "owner", at: "console" },
-  content: [{ kind: "text", text: "Fix the shop" }],
-};
 const row = (id, now = {}, extra = {}) => ({
   opened: opened({ id, ...extra }),
   live: true,
@@ -143,7 +161,7 @@ const row = (id, now = {}, extra = {}) => ({
 const shown = (extra = {}) => ({ opened: opened(), live: true, can: { rewind: "no" }, options: OPTIONS, ...extra });
 
 test("session page: settings are the session's own options, what they are now comes with them, only the change is sent", async () => {
-  const page = await open([{ event: "opened", ...opened() }, said], shown());
+  const page = await open(OPENED, shown());
   try {
     const [settings] = page.node.byClass("settings");
     assert.equal(settings.hidden, false);
@@ -187,7 +205,7 @@ test("session page: settings are the session's own options, what they are now co
 });
 
 test("session page: a session that was moved says where it went on, when the list tells", async () => {
-  const page = await open([{ event: "opened", ...opened() }, said], shown());
+  const page = await open(OPENED, shown());
   try {
     const banner = () => page.node.byClass("notice")[0];
     assert.equal(banner().hidden, true);
@@ -213,7 +231,7 @@ test("session page: asks show since when they wait and a member's are marked; as
     },
     { root: "s1", parent: "s1" },
   );
-  const page = await open([{ event: "opened", ...opened() }, said, { event: "asked", ...ask }], shown({ now }), [kid]);
+  const page = await open(ASKED, shown({ now }), [kid]);
   try {
     assert.deepEqual(
       page.node
@@ -238,7 +256,7 @@ test("session page: asks show since when they wait and a member's are marked; as
 });
 
 test("session page: a turn whose worker is gone is shown as interrupted, not as working", async () => {
-  const page = await open([{ event: "opened", ...opened() }, said], shown({ live: false, now: { state: "failed" } }));
+  const page = await open(OPENED, shown({ live: false, now: { state: "failed" } }));
   try {
     const [pill] = page.node.byClass("state");
     assert.equal(pill.textContent, "! failed");
@@ -251,7 +269,7 @@ test("session page: a turn whose worker is gone is shown as interrupted, not as 
 test("session page: a team that waits for room says so, and can be called off", async () => {
   const waits = { state: "queued", before: 1 };
   for (const teams of [[], [{ ...row("s1", waits), live: false }]]) {
-    const page = await open([{ event: "opened", ...opened() }, said], shown({ live: false, now: waits }), teams);
+    const page = await open(OPENED, shown({ live: false, now: waits }), teams);
     try {
       const [pill] = page.node.byClass("state");
       assert.equal(pill.textContent, "… waits for room");
@@ -263,15 +281,14 @@ test("session page: a team that waits for room says so, and can be called off", 
 });
 
 test("session page: a question stands after the last line, is answered there, and goes when the log tells the answer", async () => {
-  const ask = { id: "q", from: "s1", title: "Which one?", want: { kind: "text" }, stops: "all" };
-  const page = await open([{ event: "opened", ...opened() }, said], shown());
+  const page = await open(OPENED, shown());
   try {
     const log = page.node.byClass("log")[0];
     assert.equal(log.children.at(-1).className, "asks", "the questions are the end of the conversation");
     assert.equal(page.node.byClass("held").length, 0);
-    page.tell([{ event: "asked", ...ask }], { state: "waiting", asks: [ask] });
-    await wait(250);
-    assert.equal(page.reads.length, 2, "what it waits for is asked of the daemon, once");
+    page.tell(TALK[2].told);
+    await wait(80);
+    assert.equal(page.reads.length, 1, "the stream says what it waits for: nobody is asked again");
     assert.equal(page.node.byClass("state")[0].textContent, "? waiting for you");
     const [composer] = page.node.byClass("held");
     assert.match(read(composer.byClass("wait")[0]), /^The team waits for the answer above\. Say something else$/u);
@@ -282,12 +299,45 @@ test("session page: a question stands after the last line, is answered there, an
     assert.equal(page.orders[0].value, "the first");
     assert.match(read(card), /✔ Sent\. The team goes on\./u);
     assert.equal(buttonNamed(card, "Send answer").disabled, true, "one that was taken is not sent twice");
-    const by = { is: "owner", at: "console" };
-    page.tell([{ event: "answered", ask: "q", by, value: "the first" }], { state: "working", asks: [] });
-    await wait(250);
+    page.tell(TALK[3].told);
+    await wait(80);
     assert.equal(log.byClass("ask").length, 0);
     assert.match(read(log), /\? Which one\? → the first \(you, at the console\)/u);
     assert.equal(page.node.byClass("held").length, 0, "and the box to write in is back");
+    assert.equal(page.node.byClass("state")[0].textContent, "⠸ working");
+    page.tell(toldIn(TALK.slice(4, 6)));
+    await wait(80);
+    assert.match(page.node.byClass("working").at(-1).textContent, /^⠸ look/u, "what runs is named");
+  } finally {
+    page.stop();
+  }
+});
+
+test("session page: after a cut it goes on from the last event, once, with what was answered meanwhile", async () => {
+  const page = await open(ASKED, shown());
+  try {
+    page.cut();
+    page.tell(toldIn(TALK.slice(3, 5)));
+    await wait(1200);
+    assert.deepEqual(
+      page.streams.map((path) => path.split("=")[1]),
+      ["0", "2"],
+    );
+    const [log] = page.node.byClass("events");
+    assert.equal(log.byClass("line").length, 3);
+    assert.match(read(log), /Which one\? → the first .* The first/u);
+    assert.equal(page.node.byClass("ask").length, 0);
+  } finally {
+    page.stop();
+  }
+});
+
+test("session page: what a session is set to comes back with its options", async () => {
+  const page = await open(OPENED, shown());
+  try {
+    page.tell(TALK[8].told);
+    await wait(250);
+    assert.equal(page.reads.filter((path) => path === "/sessions/s1").length, 2, "asked again, once");
   } finally {
     page.stop();
   }
@@ -300,7 +350,7 @@ test("session page: a slash offers the commands of the session, and what is type
     { name: "own:go", about: "One of yours" },
   ];
   const can = { rewind: "no", commands: true };
-  const page = await open([{ event: "opened", ...opened() }, said], shown({ can, commands }));
+  const page = await open(OPENED, shown({ can, commands }));
   try {
     const [offer] = page.node.byClass("offer");
     const box = page.node.byTag("TEXTAREA").at(-1);
@@ -339,7 +389,7 @@ test("session page: a slash offers the commands of the session, and what is type
 });
 
 test("session page: files that are chosen, pasted or dropped go along with what is said", async () => {
-  const page = await open([{ event: "opened", ...opened() }, said], shown({ can: { rewind: "no", runs: true } }));
+  const page = await open(OPENED, shown({ can: { rewind: "no", runs: true } }));
   try {
     const file = (name, type) => new File(["1234"], name, { type });
     const [chips] = page.node.byClass("attached");
@@ -386,7 +436,7 @@ test("a large image, or one of a kind that no model takes, is drawn anew; a PDF 
 test("session page: an @ offers files where it is typed, and a ! runs a command of your own", async () => {
   const can = { rewind: "no", commands: true, runs: true };
   const files = ["src/", "src/main.rs"];
-  const page = await open([{ event: "opened", ...opened() }, said], shown({ can, files }));
+  const page = await open(OPENED, shown({ can, files }));
   try {
     const [offer] = page.node.byClass("offer");
     const box = page.node.byTag("TEXTAREA").at(-1);
@@ -415,18 +465,18 @@ test("session page: an @ offers files where it is typed, and a ! runs a command 
 });
 
 test("session page: a long history opens at its last stretch, and reads the one before when it is asked for", async () => {
-  const notes = Array.from({ length: 2 * STRETCH + 50 }, (_, n) => ({ event: "noted", id: `n${n}`, text: `note ${n}` }));
-  const page = await open(notes, shown());
+  const messages = notes(1, 2 * STRETCH + 50);
+  const page = await open([{ seq: 0, told: [{ type: "MESSAGES_SNAPSHOT", messages }] }], shown());
   try {
     const lines = () => page.node.byClass("line");
     assert.match(page.streams[0], new RegExp(`after=${STRETCH + 50}\\b`, "u"));
-    assert.deepEqual([lines().length, read(lines()[0])], [STRETCH, `✎ noted: note ${STRETCH + 50}`]);
+    assert.deepEqual([lines().length, read(lines()[0])], [STRETCH, `✎ noted: ${STRETCH + 51}`]);
     const earlier = buttonNamed(page.node, "↑ earlier");
     assert.equal(earlier.hidden, false);
     earlier.click();
     earlier.click();
     await wait(60);
-    assert.deepEqual([lines().length, read(lines()[0])], [2 * STRETCH, "✎ noted: note 50"], "a second click asks nothing");
+    assert.deepEqual([lines().length, read(lines()[0])], [2 * STRETCH, "✎ noted: 51"], "a second click asks nothing");
     earlier.click();
     await wait(60);
     assert.deepEqual([lines().length, earlier.hidden], [2 * STRETCH + 50, true], "there is nothing before the first");
@@ -437,18 +487,17 @@ test("session page: a long history opens at its last stretch, and reads the one 
 
 test("session page: a team of another machine is read, answered and followed there", async () => {
   const at = { id: "m2", label: "lab", up: true, seen_ms: NOW };
-  const ask = { id: "q", from: "s1", title: "Which one?", want: { kind: "text" }, stops: "all" };
   const mine = { ...row("s1"), at };
   const child = { ...row("s2", { title: "Tests" }, { root: "s1", parent: "s1" }), at };
   const page = await open(
-    [{ event: "opened", ...opened() }, said, { event: "asked", ...ask }],
-    shown({ now: { state: "waiting", asks: [ask] } }),
+    ASKED,
+    shown(),
     [mine, child],
     "m2/s1",
   );
   try {
     assert.deepEqual(page.reads, ["/at/m2/sessions/s1"]);
-    assert.ok(page.streams.length > 0 && page.streams.every((path) => path.startsWith("/at/m2/sessions/s1/events")));
+    assert.ok(page.streams.length > 0 && page.streams.every((path) => path.startsWith("/at/m2/sessions/s1/ui")));
     assert.match(read(page.node), /shop · lab · native/u, "the name it has on the deck");
     assert.equal(page.node.byClass("members")[0].byTag("A")[0].getAttribute("href"), "#session/m2/s2");
     const usage = page.node.byTag("A").find((link) => link.textContent === "usage");

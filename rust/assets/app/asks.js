@@ -27,6 +27,9 @@ export function authorText(by) {
 /** What a question is called where there is no room for all of it: its tag, else the sentence that asks. */
 const shortOf = ({ label, help }) => (help && help.length <= TAG ? help : asking(label).ask || label);
 
+/** A question and its answer on one line: a question mark needs no colon after it. */
+const answered = (question, shown) => `${question}${question.endsWith("?") ? "" : ":"} ${shown}`;
+
 /** An answer in words, a choice by its label, several questions a line each. A permission is answered with one of its grants; anything else is a refusal, as the daemon reads it. */
 export function answerText(ask, value) {
   const words = (one) => (typeof one === "string" ? one : JSON.stringify(one));
@@ -45,7 +48,7 @@ export function answerText(ask, value) {
       field.is.options?.find((o) => o.value === one)?.label.replace(ADVISED, "") ?? words(one);
     let shown = Array.isArray(given) ? given.map(label).join(", ") : label(given);
     if (field.is.kind === "secret") shown = "given";
-    return [fields.length === 1 ? shown : `${shortOf(field)}: ${shown}`];
+    return [fields.length === 1 ? shown : answered(shortOf(field), shown)];
   });
   return said.join("\n") || "no answer";
 }

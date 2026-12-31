@@ -1,0 +1,35 @@
+{"seq":1,"at_ms":1000,"event":"opened","format":1,"version":"1","id":"s1","root":"s1","machine":"studio","cwd":"/w/shop","harness":"native","tier":"T2"}
+{"seq":2,"at_ms":2000,"event":"window","system":"a","tools":"b","upto":0}
+{"seq":3,"at_ms":3000,"event":"said","id":"i","by":{"is":"owner","at":"terminal"},"content":[{"kind":"text","text":"go on"}]}
+{"seq":4,"at_ms":4000,"event":"said","id":"k","by":{"is":"session","session":"kid"},"content":[{"kind":"text","text":"done it"}]}
+{"seq":5,"at_ms":5000,"event":"replied","id":"r","upto":3,"stop":"calls","parts":[{"type":"thinking","thinking":"hm","signature":"x"},{"type":"redacted_thinking","data":"x"},{"type":"text","text":"I will look."},{"type":"tool_use","id":"c","name":"shell","input":{"run":"ls"}},{"type":"new_part","say":"a new part"}]}
+{"seq":6,"at_ms":6000,"event":"ran","call":"c","how":{"failed":{"exit":2}},"shown":[{"kind":"text","text":"no such folder"}],"ms":72000}
+{"seq":7,"at_ms":7000,"event":"ran","call":"other","how":"ok","shown":[]}
+{"seq":8,"at_ms":8000,"event":"asked","id":"a","title":"Publish it?","want":{"kind":"text"},"from":"s1","stops":"all"}
+{"seq":9,"at_ms":9000,"event":"answered","ask":"a","value":"yes","by":{"is":"owner","at":"terminal"}}
+{"seq":10,"at_ms":10000,"event":"asked","id":"a2","title":"UTC?","want":{"kind":"text"},"from":"s1","undoable":true,"stops":"nothing"}
+{"seq":11,"at_ms":11000,"event":"answered","ask":"a2","value":"UTC","by":{"is":"harness"},"assumed":true}
+{"seq":12,"at_ms":12000,"event":"listed","item":"i1","change":{"do":"add","text":"ship it"}}
+{"seq":13,"at_ms":13000,"event":"listed","item":"i1","change":{"do":"close","evidence":"c","level":"ran"}}
+{"seq":14,"at_ms":14000,"event":"listed","item":"i2","change":{"do":"add","text":"the export","kind":"development"}}
+{"seq":15,"at_ms":15000,"event":"listed","item":"i2","change":{"do":"start"}}
+{"seq":16,"at_ms":16000,"event":"listed","item":"i2","change":{"do":"set","rank":2,"needs":["i1"]}}
+{"seq":17,"at_ms":17000,"event":"listed","item":"i2","change":{"do":"verify","ok":false,"by":{"run":"ls"},"shown":"exit 1"}}
+{"seq":18,"at_ms":18000,"event":"listed","item":"i2","change":{"do":"give","to":"a"}}
+{"seq":19,"at_ms":19000,"event":"listed","item":"i2","change":{"do":"cancel","why":"no"}}
+{"seq":20,"at_ms":20000,"event":"noted","id":"n","text":"the port is 8003"}
+{"seq":21,"at_ms":21000,"event":"later","id":"l","due_ms":1798700000000,"prompt":"look again"}
+{"seq":22,"at_ms":22000,"event":"woke","later":"l","late_ms":0,"result":"needs_you"}
+{"seq":23,"at_ms":23000,"event":"rang","text":"It is published."}
+{"seq":24,"at_ms":24000,"event":"set","values":{"mode":"plan"}}
+{"seq":25,"at_ms":25000,"event":"shown","id":"o1","asked":"/goal","blocks":[{"kind":"text","text":"No goal is set."}]}
+{"seq":26,"at_ms":26000,"event":"folding"}
+{"seq":27,"at_ms":27000,"event":"folded","summary":"We fixed the parser.\n\nA long account of it."}
+{"seq":28,"at_ms":28000,"event":"ended","said":["i"],"how":"stopped"}
+{"seq":29,"at_ms":29000,"event":"said","id":"i3","by":{"is":"owner","at":"terminal"},"content":[{"kind":"text","text":"again"}]}
+{"seq":30,"at_ms":30000,"event":"ended","said":["i3"],"how":"refused"}
+{"seq":31,"at_ms":31000,"event":"said","id":"i4","by":{"is":"owner","at":"terminal"},"content":[{"kind":"text","text":"once more"}]}
+{"seq":32,"at_ms":32000,"event":"ended","said":["i4"],"how":{"failed":{"what":"No account has room.","next":"Add one.","again_ms":1798700000000}}}
+{"seq":33,"at_ms":33000,"event":"seen","from":0,"len":9}
+{"seq":34,"at_ms":34000,"event":"dreamt","of":["sheep"]}
+{"seq":35,"at_ms":35000,"event":"closed"}

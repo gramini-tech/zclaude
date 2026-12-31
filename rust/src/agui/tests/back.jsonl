@@ -1,0 +1,12 @@
+{"seq":1,"at_ms":1000,"event":"opened","format":1,"version":"1","id":"s1","root":"s1","machine":"studio","cwd":"/w/shop","harness":"native","tier":"T2"}
+{"seq":2,"at_ms":2000,"event":"said","id":"a","by":{"is":"owner","at":"terminal"},"content":[{"kind":"text","text":"first"}]}
+{"seq":3,"at_ms":3000,"event":"replied","id":"r1","upto":2,"stop":"calls","parts":[{"type":"tool_use","id":"c1","name":"change","input":{"path":"a.rs"}}]}
+{"seq":4,"at_ms":4000,"event":"ran","call":"c1","how":"ok","shown":[{"kind":"diff","file":{"to":"file","path":"a.rs"},"before":null,"after":"p","added":3,"removed":1}],"touched":[{"path":"a.rs","before":"absent","after":"absent"}]}
+{"seq":5,"at_ms":5000,"event":"ended","said":["a"],"how":"done"}
+{"seq":6,"at_ms":6000,"event":"said","id":"b","by":{"is":"owner","at":"terminal"},"content":[{"kind":"text","text":"second\nwith more"}]}
+{"seq":7,"at_ms":7000,"event":"replied","id":"r2","upto":6,"stop":"calls","parts":[{"type":"tool_use","id":"c2","name":"change","input":{"path":"a.rs"}},{"type":"tool_use","id":"c3","name":"shell","input":{"run":"./build"}}]}
+{"seq":8,"at_ms":8000,"event":"ran","call":"c2","how":"ok","shown":[{"kind":"diff","file":{"to":"file","path":"a.rs"},"before":null,"after":"p","added":2,"removed":0}],"touched":[{"path":"a.rs","before":"absent","after":"absent"}]}
+{"seq":9,"at_ms":9000,"event":"ran","call":"c3","how":"ok","shown":[],"touched":[{"path":"b.rs","before":"absent","after":"absent"}]}
+{"seq":10,"at_ms":10000,"event":"ended","said":["b"],"how":"done"}
+{"seq":11,"at_ms":11000,"event":"rewound","to":6,"touched":[{"path":"a.rs","before":"absent","after":"absent"}],"left":["b.rs: changed since"]}
+{"seq":12,"at_ms":12000,"event":"rewound","to":11}

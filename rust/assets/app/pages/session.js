@@ -1,14 +1,15 @@
 // One team: its history from the end, the turn as it runs, its questions after
-// the last line, and the box to steer, stop and rewind it. What it is doing is
-// the daemon's to say (`GET sessions/{id}`), asked again when an event may have
-// changed it; the history is read from a cursor, its last stretch first. While
-// the line is down, nothing is shown as current.
+// the last line, and the box to steer, stop and rewind it. All of that comes in its
+// AG-UI stream, the last stretch first. What a stream cannot know (what the session can do,
+// its options, whether its worker is alive) is asked of the daemon, again when it may be
+// another. While the line is down, nothing is shown as current.
 
-import { backoff, enc, followStream, readStretch, sendOrder, sessionHash, sessionNamed } from "../api.js";
+import { backoff, enc, followStream, sendOrder, sessionHash, sessionNamed } from "../api.js";
 import { button, el, inOrder } from "../dom.js";
 import { agoText, lengthText, rightNow } from "../format.js";
 import { rowsOf } from "../state.js";
-import { createReading } from "../reading.js";
+import { createScreen, marks, seqOf } from "../agui.js";
+import { isStopped } from "../reading.js";
 import { answeredBy, askCard, assumedRow, createAnswerer } from "../asks.js";
 import { createComposer, createSettings } from "./composer.js";
 import { countText, createListPanel } from "./list-panel.js";
@@ -24,11 +25,7 @@ export const STATES = {
   closed: ["×", "ended"],
 };
 
-/** What the daemon said of a session is asked for again after one of these, once this many ms have passed without another. */
-const MOVES = new Set([
-  ...["said", "asked", "answered", "ended", "rewound", "closed"],
-  ...["set", "told", "listed", "folding", "window"],
-]);
+/** The daemon is asked anew once this many ms have passed, for all that happened in them. */
 const SETTLE_MS = 120;
 
 /** The account a team works on: the one that answered it last, else the one it was started on. */
@@ -43,47 +40,46 @@ export const project = (cwd) =>
 function createTeam(called, actions, draft) {
   const { at, id } = sessionNamed(called);
   const api = at ? actions.api.at(at) : actions.api;
-  const reading = createReading();
+  const screen = createScreen();
   const copy = (words) => navigator.clipboard?.writeText(words);
   const cards = new Map();
   const ctx = { session: id, at, api, copy, goAsk: (ask) => log.show(cards.get(`${id}/${ask}`)?.node) };
   let can = null;
   let members = [];
   let row = null;
-  /** What the daemon said of this session last: what it does, its options and whether its worker is alive. */
+  /** What the daemon said of this session last: what it can do, its options and whether its worker is alive. */
   let shown = null;
   /** The session this one went on as, when the list says so. */
   let movedTo = null;
   /** `null` until the first connection; then when the next attempt is, or 0 while connected. */
   let retryAt = null;
   let lastBeat = 0;
+  /** When the session did something last, as far as this page saw. */
+  let lastMove = 0;
   let caughtUp = false;
   let missing = "";
   /** The number of the event before the first one held: 0 when the history is held from its start. */
   let first = 0;
 
   const answerer = createAnswerer(api, (session, ask) => {
-    const held = session === id ? reading.answerTo(ask) : null;
-    const seq = session === id ? reading.seq : (members.find((team) => team.opened.id === session)?.now.seq ?? 0);
+    const held = session === id ? answerTo(ask) : null;
+    const seq = session === id ? screen.seq : (members.find((team) => team.opened.id === session)?.now.seq ?? 0);
     return held ?? answeredBy(session, ask, { after: seq, base: api.base });
   });
+
+  const answerTo = (ask) => screen.message(`ask.${ask}`)?.content.answer;
 
   const hooks = {
     canRewind: () => ["talk", "talk_and_files"].includes(can?.rewind),
     retry: () => order({ do: "say", content: [{ kind: "text", text: "Try again." }] }),
     putBack: (seq) => order({ do: "rewind", to: seq }),
-    eventAt: (seq) => reading.events.find((event) => event.seq === seq),
-    promptAt: (seq) => {
-      const found = reading.events.find((event) => event.seq === seq && event.event === "said");
-      return found?.content?.[0]?.text?.split("\n", 1)[0];
-    },
     earlier,
     hasEarlier: () => first > 0,
   };
 
   const asks = el("div", { class: "asks" });
-  const log = createLog({ ctx, reading, hooks, foot: asks });
-  const composer = createComposer({ api, session: id, reading, draft, hooks });
+  const log = createLog({ ctx, screen, hooks, foot: asks });
+  const composer = createComposer({ api, session: id, screen, draft, hooks });
   const settings = createSettings({ api, session: id });
   const list = createListPanel({ api, id });
   const title = el("h1", { text: "reading…" });
@@ -150,7 +146,7 @@ function createTeam(called, actions, draft) {
     const keys = new Set(open.map(({ session, ask }) => `${session}/${ask.id}`));
     for (const [key, card] of cards) {
       if (keys.has(key) || card.closedAt) continue;
-      const done = reading.answerTo(key.slice(key.indexOf("/") + 1));
+      const done = answerTo(key.slice(key.indexOf("/") + 1));
       // The log tells the answer in the same place: the card goes. A member's is told in its own log.
       if (done) {
         card.forget();
@@ -226,7 +222,7 @@ function createTeam(called, actions, draft) {
       banner.append(wentOn, ".");
       return;
     }
-    const life = Math.max(lastBeat, view.at_ms ?? 0);
+    const life = Math.max(lastBeat, lastMove, view.at_ms ?? 0);
     const queued = composer.queuedCount();
     const cut = row?.at && !row.at.up ? `${row.at.label} cannot be reached.` : "Not connected.";
     banner.textContent = [
@@ -243,10 +239,11 @@ function createTeam(called, actions, draft) {
     bannerText(view);
   }
 
-  /** What the session is doing, as the daemon said last. A stop is the log's to tell. */
+  /** What the session is doing: as its stream says, and where no worker is alive as the daemon judges it. */
   function current() {
-    const now = shown?.now ?? row?.now ?? {};
-    return now.state === "idle" && reading.isStopped() ? { ...now, state: "stopped" } : now;
+    const said = shown?.now ?? row?.now ?? {};
+    const now = shown?.live && caughtUp ? (screen.state.now ?? said) : said;
+    return now.state === "idle" && isStopped(screen) ? { ...now, state: "stopped" } : now;
   }
 
   function paintHead(view) {
@@ -282,17 +279,16 @@ function createTeam(called, actions, draft) {
   }
 
   function paintWorking(view) {
-    const last = reading.events.at(-1);
     const down = (retryAt ?? 0) > 0;
     working.hidden = down || view.state !== "working";
-    if (!last || working.hidden) return;
-    const time = rightNow() - last.at_ms;
+    if (!lastMove || working.hidden) return;
+    const time = rightNow() - lastMove;
     const since = time < 1000 ? "" : ` · ${lengthText(time)}`;
-    working.textContent = `⠸ ${reading.running().join(", ") || "thinking"}${since}`;
+    working.textContent = `⠸ ${view.calls?.join(", ") || "thinking"}${since}`;
   }
 
   let painted = "";
-  /** How often the daemon was heard on this session: the forms are drawn again only then. */
+  /** How often something was heard of this session: the forms are drawn again only then. */
   let heard = 0;
   function paint() {
     const view = current();
@@ -312,26 +308,53 @@ function createTeam(called, actions, draft) {
     paintAssumed(view);
   }
 
-  /** The events that came, drawn together. */
+  /** The events that came, taken in together. */
   let pending = [];
   let scheduled = 0;
   function flush() {
     clearTimeout(scheduled);
     scheduled = 0;
-    const fresh = pending.filter((event) => reading.add(event));
+    /** The messages that something is new of. */
+    const fresh = new Set();
+    /** The parts of the state that changed, by their paths. */
+    const moved = [];
+    for (const event of pending) {
+      if (event.type === "MESSAGES_SNAPSHOT") log.quiet();
+      const message = screen.take(event);
+      if (message) fresh.add(message);
+      if (event.type === "MESSAGES_SNAPSHOT") for (const one of screen.messages) fresh.add(one);
+      if (event.type === "STATE_SNAPSHOT") moved.push("");
+      if (event.type === "STATE_DELTA") moved.push(...event.delta.map(({ path }) => path));
+      lastMove = Math.max(lastMove, event.timestamp ?? 0, marks(message).at_ms ?? 0);
+    }
     pending = [];
-    if (fresh.length === 0) return;
-    const { added, gone } = log.append(fresh);
+    ctx.cwd ??= screen.state.opened?.cwd;
+    drawFresh([...fresh]);
+    if (moved.length > 0) hearState(moved);
+    paintWorking(current());
+  }
+
+  function drawFresh(fresh) {
+    for (const message of fresh) if (seqOf(message) === undefined) log.write(message);
+    const { added, gone } = log.draw(fresh.filter((message) => seqOf(message) !== undefined));
     if (gone > 0) {
       first = gone;
-      reading.forget(gone);
+      screen.forget(gone);
       log.hasEarlier(true);
     }
     if (caughtUp && !log.atEnd() && added > 0) jump.hidden = false;
-    if (caughtUp && fresh.some((event) => MOVES.has(event.event))) refresh();
-    if (fresh.some((event) => event.event === "listed")) list.changed();
-    if (!caughtUp && reading.seq >= shown.now.seq) arrived();
-    paintWorking(current());
+  }
+
+  /** The session stands otherwise than before, in what these paths name. */
+  function hearState(moved) {
+    const has = (part) => moved.some((path) => path === "" || path.startsWith(part));
+    heard += 1;
+    if (has("/undone")) log.markUndone();
+    if (has("/list")) list.changed();
+    if (!caughtUp) arrived();
+    // The options come with what each is set to, and a session that was at rest may have a worker now.
+    else if (has("/set") || has("/opened") || !shown.live) refresh();
+    paint();
   }
 
   function arrived() {
@@ -363,7 +386,6 @@ function createTeam(called, actions, draft) {
   function hear(next) {
     shown = next;
     can = next.can ?? null;
-    ctx.cwd = next.opened?.cwd;
     heard += 1;
     paint();
   }
@@ -375,9 +397,8 @@ function createTeam(called, actions, draft) {
     isReading = true;
     try {
       const after = Math.max(0, first - STRETCH);
-      const events = await readStretch({ base: api.base, path: `/sessions/${enc(id)}/events`, after, upto: first });
-      reading.before(events);
-      log.prepend(events);
+      const { messages } = await api.get(`/sessions/${enc(id)}/messages?after=${after}&upto=${first}`);
+      log.prepend(screen.before(messages));
       first = after;
       log.hasEarlier(first > 0);
       return true;
@@ -425,15 +446,15 @@ function createTeam(called, actions, draft) {
     log.hasEarlier(first > 0);
     stream = followStream({
       base: api.base,
-      path: `/sessions/${enc(id)}/events`,
-      query: () => ({ after: Math.max(first, reading.seq, pending.at(-1)?.seq ?? 0) }),
+      path: `/sessions/${enc(id)}/ui`,
+      // What was told of the last event may have been cut in the middle: it is told again.
+      query: () => {
+        flush();
+        return { after: Math.max(first, screen.seq - 1) };
+      },
       onEvent: (event) => {
         pending.push(event);
         scheduled ||= setTimeout(flush, 30);
-      },
-      onLive: (delta) => {
-        flush();
-        log.live(delta);
       },
       onBeat: () => {
         lastBeat = Date.now();
@@ -477,8 +498,9 @@ function createTeam(called, actions, draft) {
       row = teams.find((team) => team.opened.id === id) ?? null;
       members = teams.filter((team) => team.opened.root === id && team.opened.id !== id);
       movedTo = teams.find((team) => team.opened.moved_from === id) ?? null;
-      // A worker that starts or dies leaves no event.
-      if (row && caughtUp && (row.live !== shown.live || row.now.state !== shown.now.state)) refresh();
+      // A worker that starts or dies leaves no event, and without one the daemon says what is the case.
+      const isOther = row && (row.live !== shown?.live || (!row.live && row.now.state !== shown.now.state));
+      if (isOther && caughtUp) refresh();
       paint();
     },
     stop() {

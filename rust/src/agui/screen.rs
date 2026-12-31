@@ -177,19 +177,12 @@ impl Screen {
     }
 
     /// A snapshot of what came after an event, with what is held of what came before it.
-    fn joined(&mut self, mut event: Event) -> Event {
+    fn joined(&self, mut event: Event) -> Event {
         let after = ours(event.metadata.as_ref()).and_then(|marks| marks["after"].as_u64());
         if let Kind::MessagesSnapshot { messages } = &mut event.is
             && let Some(after) = after
         {
-            let new = messages
-                .iter()
-                .map(|m| m.id.clone())
-                .collect::<BTreeSet<_>>();
-            let held = self.messages().iter().filter(|message| {
-                !new.contains(&message.id) && seq_of(message).is_some_and(|seq| seq <= after)
-            });
-            *messages = held.cloned().chain(std::mem::take(messages)).collect();
+            *messages = joined(self.messages(), std::mem::take(messages), after);
         }
         event
     }
@@ -218,6 +211,28 @@ impl Screen {
         out.extend(self.end.clone());
         out
     }
+}
+
+/// Those of `held` up to event `after`, with `new` in their place where one came again and behind
+/// them where it did not.
+fn joined(held: &[Message], new: Vec<Message>, after: u64) -> Vec<Message> {
+    let by_id: BTreeMap<&str, &Message> = new.iter().map(|m| (m.id.as_str(), m)).collect();
+    let is_before = |message: &Message| seq_of(message).is_some_and(|seq| seq <= after);
+    let mut out: Vec<Message> = Vec::new();
+    for message in held {
+        let again = by_id.get(message.id.as_str()).copied();
+        out.extend(
+            again
+                .or_else(|| is_before(message).then_some(message))
+                .cloned(),
+        );
+    }
+    let known: BTreeSet<String> = out.iter().map(|message| message.id.clone()).collect();
+    out.extend(
+        new.into_iter()
+            .filter(|message| !known.contains(&message.id)),
+    );
+    out
 }
 
 /// What cdeck adds to the standard on a message or an event.
