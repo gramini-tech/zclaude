@@ -7,7 +7,7 @@ use futures_util::stream::{self, Stream};
 use tonic::{Request, Response, Status, Streaming};
 
 use super::Links;
-use super::share::pieces;
+use super::share::{parts, pieces};
 use crate::model::pool;
 use crate::router::server::Router;
 use crate::wire::made::fleet_server::Fleet;
@@ -53,8 +53,10 @@ impl Fleet for Door {
         Ok(Response::new(pieces))
     }
 
-    async fn file(&self, _: Request<Hash>) -> Answer<Told<Chunk>> {
-        Err(Status::unimplemented(""))
+    async fn file(&self, asked: Request<Hash>) -> Answer<Told<Chunk>> {
+        let content = self.links.content(&asked.into_inner().sha256).await?;
+        let told = stream::iter(parts(&content).into_iter().map(Ok));
+        Ok(Response::new(Box::pin(told)))
     }
 
     async fn chat(&self, _: Request<Streaming<Posts>>) -> Answer<Told<Posts>> {

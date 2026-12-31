@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use super::machines::{Joined, QUICK, bring_in, is_up};
+use super::machines::{Joined, QUICK, bring_in, edits, is_up, reads};
 use crate::fleet::entries::{Key, Kind, Login};
 use crate::fleet::logins::newer;
 use crate::model::pool;
@@ -16,8 +16,8 @@ use crate::model::time::now_ms;
 /// Google, and the company of an account, which ends a login whose token comes twice.
 #[derive(Default)]
 struct World {
-    /// Name and text, by the file's id.
-    files: BTreeMap<String, (String, String)>,
+    /// Name and what is in it, by the file's id.
+    files: BTreeMap<String, (String, Vec<u8>)>,
     ids: u32,
     used: BTreeSet<String>,
     twice: bool,
@@ -45,15 +45,19 @@ fn token(world: &mut World, seen: &Seen) -> Answer {
 }
 
 /// What Drive makes of an upload: what is said of the file, and the file.
-fn uploaded(seen: &Seen) -> (Value, String) {
+fn uploaded(seen: &Seen) -> (Value, Vec<u8>) {
     let mark = seen.header("content-type").unwrap().split_once("boundary=");
-    let mark = format!("--{}", mark.unwrap().1);
-    let mut parts = seen.body.split(&*mark).filter_map(|part| {
-        let (_, text) = part.split_once("\r\n\r\n")?;
-        Some(text.trim_end().to_owned())
-    });
-    let about = serde_json::from_str(&parts.next().unwrap()).unwrap();
-    (about, parts.next().unwrap())
+    let end = format!("\r\n--{}", mark.unwrap().1);
+    let after = |bytes: &[u8], part: &[u8]| {
+        let mut windows = bytes.windows(part.len());
+        let at = windows.position(|window| window == part).unwrap();
+        (bytes[..at].to_vec(), bytes[at + part.len()..].to_vec())
+    };
+    let (_, rest) = after(&seen.bytes, b"\r\n\r\n");
+    let (about, rest) = after(&rest, end.as_bytes());
+    let (_, rest) = after(&rest, b"\r\n\r\n");
+    let (file, _) = after(&rest, end.as_bytes());
+    (serde_json::from_slice(&about).unwrap(), file)
 }
 
 /// A new file, unless there is one of its name.
@@ -69,7 +73,7 @@ fn made(world: &mut World, seen: &Seen) -> Answer {
 
 fn listed(world: &World, seen: &Seen) -> Answer {
     let asked = seen.query("q").unwrap();
-    let is = |(_, (name, _)): &(&String, &(String, String))| asked.contains(&**name);
+    let is = |(_, (name, _)): &(&String, &(String, Vec<u8>))| asked.contains(&**name);
     let found = world.files.iter().filter(is);
     let found: Vec<Value> = found.map(|(id, _)| json!({ "id": id })).collect();
     Answer::ok(&json!({ "files": found }))
@@ -85,14 +89,14 @@ fn drive(world: &mut World, seen: &Seen) -> Answer {
         ("POST", _) => made(world, seen),
         ("GET", "files") => listed(world, seen),
         ("PATCH", _) => {
-            world.files.get_mut(&id).unwrap().1.clone_from(&seen.body);
+            world.files.get_mut(&id).unwrap().1.clone_from(&seen.bytes);
             Answer::ok(&json!({}))
         }
         ("GET", _) if seen.query("alt").is_some() => {
             let file = world.files.get(&id);
             file.map_or_else(
                 || Answer::status(404, "{}"),
-                |file| Answer::status(200, &file.1),
+                |file| Answer::bytes(200, file.1.clone()),
             )
         }
         ("GET", _) => Answer::ok(&json!({ "createdTime": "2020-01-01T00:00:00.000Z" })),
@@ -192,6 +196,18 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
     let key = Kind::Login.of("grok");
     a.write(key.clone(), json!(held));
     b.has(&key).await;
+    edits(&b, "history.jsonl", "of this machine");
+    edits(&a, "CLAUDE.md", "Be brief.");
+    reads(&b, "CLAUDE.md", Some("Be brief.")).await;
+    let kept = |world: &World| {
+        world
+            .files
+            .values()
+            .any(|(name, _)| name.starts_with("cdeck-files"))
+    };
+    while !kept(&world.lock().unwrap()) {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 
     // Both see that it is due, again and again, until one of them has renewed it for both.
     while login_at(&a, &key).renewed == 0 || login_at(&b, &key).renewed == 0 {
@@ -226,6 +242,8 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
     assert_eq!(c.order("pick", take("another passphrase")).await.0, 400);
     let (status, taken) = c.order("pick", take(words)).await;
     assert_eq!(status, 200, "{taken}");
+    edits(&c, "history.jsonl", "of this machine");
+    reads(&c, "CLAUDE.md", Some("Be brief.")).await;
     let third = asked_for(&c, &key, &login_at(&c, &key)).await;
     assert!(third.renewed > first.renewed, "{third:?}");
     c.fleet(|is| is["machines"] == 3 && is["leader"] == json!(c.id()))
@@ -244,6 +262,11 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
         .values()
         .filter(|(name, _)| name == "cdeck-fleet");
     assert_eq!(stores.count(), 1);
-    let is_open = |(_, text): &(String, String)| text.contains("a-1") || text.contains("r-1");
+    let is_open = |(_, file): &(String, Vec<u8>)| {
+        let text = String::from_utf8_lossy(file);
+        ["a-1", "r-1", "Be brief"]
+            .iter()
+            .any(|one| text.contains(one))
+    };
     assert!(!world.files.values().any(is_open), "all of it is sealed");
 }

@@ -29,6 +29,10 @@ pub struct Pace {
     pub silent: Duration,
     /// How long new versions of the store are gathered before one goes to Drive.
     pub gather: Duration,
+    /// How long nobody has edited a shared file before it goes to the others.
+    pub quiet: Duration,
+    /// How soon a shared file is looked for again that no machine had.
+    pub again: Duration,
     /// How long it is asked whether a machine may join.
     pub knock: Duration,
 }
@@ -42,6 +46,8 @@ impl Pace {
         gap: Duration::from_secs(1),
         silent: Duration::from_secs(leader::SILENT_S),
         gather: Duration::from_secs(30),
+        quiet: Duration::from_secs(2),
+        again: Duration::from_secs(15),
         knock: Duration::from_mins(15),
     };
 }

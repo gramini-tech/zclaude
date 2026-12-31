@@ -6,6 +6,7 @@
 //! | [`book`] | which machines there are, from the fleet's store |
 //! | [`share`] | what this machine holds of the fleet, and the store as it travels |
 //! | [`in_step`], [`fetch`] | the leader's new versions, and everybody's changes |
+//! | [`files`] | the files that the machines share, fetched from each other |
 //! | [`gate`], [`join`], [`find`] | a machine that asks to be let in, on both sides, and how it finds a fleet |
 //! | [`renew`], [`renewal`] | the logins, renewed for everybody by one machine |
 //! | [`drive`], [`offsite`], [`pick`] | the sign-in to Google Drive, the store there, and a fleet picked up from it |
@@ -28,11 +29,13 @@
 
 pub mod book;
 mod calls;
+mod contents;
 pub mod dial;
 mod door;
 mod drive;
 pub mod facts;
 mod fetch;
+mod files;
 mod find;
 mod gate;
 mod in_step;
@@ -129,6 +132,8 @@ struct State {
     fault: Option<String>,
     /// What came of making this machine and the store the same.
     settled: Settled,
+    /// The shared files.
+    files: files::Files,
     /// Machines that ask to be let in here, by id: each waits for a yes or no.
     knocks: HashMap<String, oneshot::Sender<bool>>,
     /// This machine asks to be let in elsewhere, or did.

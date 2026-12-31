@@ -35,6 +35,31 @@ pub fn link(target: &Path, at: &Path) -> io::Result<()> {
     };
 }
 
+#[must_use]
+pub fn is_link(at: &Path) -> bool {
+    fs::symlink_metadata(at).is_ok_and(|is| is.file_type().is_symlink())
+}
+
+/// Make a link at `at` in place of what is there, which stays where the system refuses the link.
+///
+/// # Errors
+///
+/// When the system refuses.
+pub fn link_over(target: &Path, at: &Path) -> io::Result<()> {
+    if let Some(dir) = at.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let new = at.with_extension(format!("{}.link", std::process::id()));
+    // One that a program left which ended in between.
+    let _ = fs::remove_file(&new);
+    link(target, &new)?;
+    let done = fs::rename(&new, at);
+    if done.is_err() {
+        let _ = unlink(&new);
+    }
+    done
+}
+
 /// Windows knows a link to a folder from one to a file, and one that was made before its target was
 /// there is for a file: once a folder stands there, make it anew. Whether it was.
 ///

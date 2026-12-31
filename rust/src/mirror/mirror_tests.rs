@@ -5,7 +5,7 @@ use serde_json::json;
 use super::*;
 use crate::accounts::record;
 use crate::accounts::test_support::{Scratch, call, session_on};
-use crate::fleet::members::Member;
+use crate::fleet::testkit::{exchange, let_in};
 use crate::fleet::who::account_of;
 use crate::model::active::Accounts;
 
@@ -84,14 +84,8 @@ impl Machine {
 
     /// Let `new` in, as `cdeck fleet add` does.
     fn lets_in(&self, new: &Self) {
-        let (mine, its) = (self.store(), new.store());
-        let fleet = mine.held().unwrap().head.fleet;
-        let member = its.held().unwrap().entries.member(&its.keys.id).unwrap();
-        let member = member.let_in_by(&mine.keys, &fleet).unwrap();
-        let change = (Kind::Member.of(&*its.keys.id), Some(json!(member)));
-        mine.change(|_| vec![change]).unwrap();
-        mine.lead(1, Entries::default()).unwrap();
-        let sealed = mine.sealed().unwrap();
+        let mine = self.store();
+        let sealed = let_in(&mine, &new.store());
         new.ctx(|ctx| join(ctx, &sealed, &mine.keys.line)).unwrap();
     }
 
@@ -99,14 +93,8 @@ impl Machine {
     fn agrees_with(&self, other: &Self) {
         for _ in 0..2 {
             other.settles();
-            let (mine, its) = (self.store(), other.store());
-            let sent = its.held().unwrap().waiting;
-            let me: Member = mine.held().unwrap().entries.member(&mine.keys.id).unwrap();
-            let sealed = Store::sealed_for(&sent, &me).unwrap();
             self.settles();
-            mine.lead(1, mine.received(&sealed).unwrap()).unwrap();
-            its.is_with_the_leader(&sent).unwrap();
-            its.take(&mine.sealed().unwrap()).unwrap();
+            exchange(&self.store(), &other.store());
         }
         assert!(!self.settles().gave && !other.settles().gave, "it ends");
     }

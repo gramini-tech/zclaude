@@ -258,6 +258,8 @@ struct Shared {
 
 /// Read one request, answer it, and say what it was to the sign-in waiting.
 fn serve(stream: &TcpStream, shared: &Shared, done: bool) -> Option<Arrival> {
+    // macOS hands on that the listener does not wait, and what comes a moment later would be lost.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(ASK_WAIT));
     let _ = stream.set_write_timeout(Some(ASK_WAIT));
     let ask = read_ask(stream)?;
@@ -440,6 +442,27 @@ mod tests {
         assert_eq!(status, 200);
         assert!(body.contains("Signed in to GitLab."), "{body}");
         assert_eq!(waiting.join().unwrap(), Ok(6));
+    }
+
+    #[test]
+    fn a_request_may_come_a_moment_after_its_connection() {
+        use std::io::{Read as _, Write as _};
+        let flow = known_flow();
+        let port = flow.port;
+        let waiting = wait_in_other_thread(flow, quick(), |callback| Ok(callback.code.len()));
+        let mut browser = TcpStream::connect((LOOPBACK, port)).unwrap();
+        for part in [
+            "GET /cb?code=ab",
+            "c&state=s1 HTTP/1.1\r\n",
+            "Host: x\r\n\r\n",
+        ] {
+            std::thread::sleep(Duration::from_millis(120));
+            browser.write_all(part.as_bytes()).unwrap();
+        }
+        let mut page = String::new();
+        browser.read_to_string(&mut page).unwrap();
+        assert!(page.contains("Signed in to GitLab."), "{page}");
+        assert_eq!(waiting.join().unwrap(), Ok(3));
     }
 
     #[test]

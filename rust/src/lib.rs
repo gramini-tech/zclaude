@@ -26,6 +26,7 @@ pub mod providers;
 pub mod router;
 pub mod service;
 pub mod session;
+pub mod shared;
 pub mod sync;
 pub mod ui;
 pub mod wire;

@@ -15,6 +15,7 @@
 //! | [`claim`], [`turn`] | which machine may renew a login, and its asking |
 //! | [`logins`] | the logins among them, and who asks for a newer one |
 //! | [`drive`], [`offsite`] | what of it is in the owner's Google Drive |
+//! | [`seal`], [`sealed`] | files there that only the fleet's machines open |
 //! | [`store`] | the same on this machine's disk, sealed |
 
 pub mod age;
@@ -36,6 +37,10 @@ pub mod members;
 pub mod offsite;
 pub mod recovery;
 pub mod rows;
+pub mod seal;
+pub mod sealed;
 pub mod store;
+#[cfg(test)]
+pub mod testkit;
 mod turn;
 pub mod who;

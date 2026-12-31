@@ -12,6 +12,9 @@ The program, its folder, its variables, its services and its extension are calle
   renew a sign-in, and never two with the same token.
 - **Your accounts are the same on every machine of the fleet**, with their names, the routes, the account that sessions start on and those of folders, without a sync to
   turn on or a round to wait for. An account that gets another name keeps its folder on each machine, and a pin follows the new name.
+- **So is what you give Claude Code**: settings, `CLAUDE.md`, skills, agents, hooks, commands and the memory of your projects go straight from machine to machine, seconds after
+  an edit, and a deletion stays one. Two machines that changed one file before they heard of each other keep both versions. A machine that lost its files gets them back.
+- A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
 - `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.
 - Your machines tell each other what is new as it happens, where each had asked every other one again and again. `GET machines` also names the

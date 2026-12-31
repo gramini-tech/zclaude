@@ -10,6 +10,8 @@ mod now;
 mod picked;
 mod versions;
 
+pub use versions::Sent;
+
 pub use now::{now, put, stamp};
 
 use std::fs;

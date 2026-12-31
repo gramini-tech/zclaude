@@ -51,10 +51,34 @@ impl Machine {
         let sent = self.store.held().unwrap().waiting;
         let sealed = Store::sealed_for(&sent, &leader.member()).unwrap();
         let changed = leader.store.received(&sealed).unwrap();
-        leader.store.lead(term, changed).unwrap();
-        self.store.is_with_the_leader(&sent).unwrap();
-        self.store.take(&leader.store.sealed().unwrap()).unwrap();
+        let made = leader.store.lead(term, changed).unwrap();
+        let sent = Sent {
+            entries: sent,
+            made,
+        };
+        let theirs = leader.store.sealed().unwrap();
+        self.store.take_after(&theirs, &sent).unwrap();
     }
+}
+
+#[test]
+fn what_the_leader_has_waits_here_until_its_version_is_here() {
+    let (leader, other) = (machine(), machine());
+    leader.lets_in(&other, 1);
+    other.tells(&leader, 1);
+    let before = leader.store.sealed().unwrap();
+    other.set("TOKEN", Some("new"));
+    let entries = other.store.held().unwrap().waiting;
+    let made = leader.store.lead(1, entries.clone()).unwrap();
+    let sent = Sent { entries, made };
+    other.store.has_after_all(&sent).unwrap();
+    other.store.take_after(&before, &sent).unwrap();
+    assert_eq!(other.says("TOKEN").as_deref(), Some("new"));
+    assert!(!other.store.held().unwrap().waiting.0.is_empty());
+    let after = leader.store.sealed().unwrap();
+    other.store.take_after(&after, &sent).unwrap();
+    assert_eq!(other.says("TOKEN").as_deref(), Some("new"));
+    assert!(other.store.held().unwrap().waiting.0.is_empty());
 }
 
 #[test]

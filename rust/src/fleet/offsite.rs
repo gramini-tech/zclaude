@@ -15,6 +15,24 @@ type Done<T> = Result<T, Fault>;
 const STORE: &str = "cdeck-fleet";
 const CLAIM: &str = "cdeck-claim";
 
+/// What the fleet's machines share beside the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shared {
+    /// The list of the files.
+    List,
+    /// What is in many of them.
+    Pack,
+}
+
+impl Shared {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::List => "cdeck-files",
+            Self::Pack => "cdeck-pack",
+        }
+    }
+}
+
 /// A store of a fleet as it lies there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct There {
@@ -33,7 +51,7 @@ pub async fn fleets(drive: &Drive) -> Done<Vec<There>> {
     let mut all = Vec::new();
     for file in drive.named(STORE).await? {
         let text = drive.read(&file).await?;
-        let read = text.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let read = text.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
         let Some(read) = read else { continue };
         let locked = read.get("locked").and_then(Value::as_str);
         let sealed = Sealed::from_text(&read);
@@ -74,16 +92,26 @@ impl Offsite {
         let text = sealed.to_text(json!({ "locked": locked })).to_string();
         let Some((first, others)) = there.split_first() else {
             let id = self.fresh().await?;
-            return self.drive.make(&id, STORE, &text).await.map(|_| ());
+            return self
+                .drive
+                .make(&id, STORE, text.as_bytes())
+                .await
+                .map(|_| ());
         };
-        self.drive.write(&first.file, &text).await?;
+        self.drive.write(&first.file, text.into()).await?;
         for other in others {
             self.drive.remove(&other.file).await?;
         }
         Ok(())
     }
 
-    /// Remove the fleet's stores. The claims stay, which say nothing without them: a machine that
+    /// What the files of the fleet with `what` in them are called there.
+    #[must_use]
+    pub fn called(&self, what: Shared) -> String {
+        format!("{}-{}", what.name(), self.fleet)
+    }
+
+    /// Remove the fleet's stores and its files. The claims stay, which say nothing without them: a machine that
     /// comes back must not find a name free that was taken.
     ///
     /// # Errors
@@ -92,6 +120,11 @@ impl Offsite {
     pub async fn erase(&self) -> Done<()> {
         for there in self.stores().await? {
             self.drive.remove(&there.file).await?;
+        }
+        for what in [Shared::List, Shared::Pack] {
+            for file in self.drive.named(&self.called(what)).await? {
+                self.drive.remove(&file).await?;
+            }
         }
         Ok(())
     }
@@ -112,7 +145,7 @@ impl Offsite {
     /// Drive did not say whether it was made.
     pub async fn claims(&self, name: &str, claim: &Claim) -> Done<bool> {
         self.drive
-            .make(name, CLAIM, &json!(claim).to_string())
+            .make(name, CLAIM, json!(claim).to_string().as_bytes())
             .await
     }
 
@@ -125,7 +158,7 @@ impl Offsite {
         let Some(text) = self.drive.read(name).await? else {
             return Ok(None);
         };
-        let claim = serde_json::from_str(&text);
+        let claim = serde_json::from_slice(&text);
         let claim = claim.map_err(|why| Fault::Refused(format!("a claim is not read: {why}")))?;
         let age_ms = self.drive.age_ms(name).await?;
         Ok(age_ms.map(|age_ms| Found { claim, age_ms }))
@@ -135,6 +168,8 @@ impl Offsite {
     ///
     /// It was not written.
     pub async fn write(&self, name: &str, claim: &Claim) -> Done<()> {
-        self.drive.write(name, &json!(claim).to_string()).await
+        self.drive
+            .write(name, json!(claim).to_string().into())
+            .await
     }
 }

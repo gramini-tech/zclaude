@@ -35,13 +35,13 @@ pub fn bring(asked: &str, pasted: &str) -> Result<()> {
     let back =
         way_back(&asked, pasted).ok_or_else(|| refused("this one is finished on its page"))?;
     let port = back.port().ok_or_else(|| refused("it waits nowhere"))?;
-    let mut listener = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
-    write!(
-        listener,
+    let ask = format!(
         "GET {}?{} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n",
         back.path(),
         back.query().unwrap_or_default()
-    )?;
+    );
+    let mut listener = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+    listener.write_all(ask.as_bytes())?;
     // The page is for a browser; it is taken so that the listener can end.
     std::thread::spawn(move || std::io::copy(&mut listener, &mut std::io::sink()));
     Ok(())

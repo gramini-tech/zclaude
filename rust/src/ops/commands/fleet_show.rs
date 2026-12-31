@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::fleet::rows;
+use super::fleet_kept::{of_drive, of_files, outside};
 use super::{connect, text};
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -50,6 +51,7 @@ fn told(fleet: &Value, machines: &[Value]) -> Vec<String> {
     }
     let hindered = rows(fleet, "hindered").into_iter();
     says.extend(hindered.filter_map(|why| Some(format!("Not yet here: {}.", why.as_str()?))));
+    says.extend(fleet.get("files").into_iter().flat_map(of_files));
     says.extend(of_drive(fleet));
     says.extend(outside(fleet));
     let asks = rows(fleet, "knocks");
@@ -58,38 +60,6 @@ fn told(fleet: &Value, machines: &[Value]) -> Vec<String> {
         format!("{label} asks to join and shows {digits}: cdeck fleet accept {label}")
     }));
     says
-}
-
-/// How it stands with the copy in Google Drive.
-fn of_drive(fleet: &Value) -> Vec<String> {
-    let Some(drive) = fleet.get("drive").filter(|drive| drive.is_object()) else {
-        return Vec::new();
-    };
-    let of = format!("the Google Drive of {}", text(drive, "email"));
-    let fault = text(drive, "fault");
-    if fault.is_empty() {
-        vec![format!("Kept in {of}.")]
-    } else {
-        vec![format!("Not kept in {of}: {fault}.")]
-    }
-}
-
-/// The keys that a machine which was taken out still has. A login among them is renewed by itself.
-fn outside(fleet: &Value) -> Option<String> {
-    let known = rows(fleet, "known_outside");
-    let is_key = |what: &&str| !what.contains("login/");
-    let keys: Vec<&str> = known
-        .iter()
-        .map(|one| text(one, "what"))
-        .filter(is_key)
-        .collect();
-    let by = known.first().map(|one| text(one, "by").to_owned())?;
-    (!keys.is_empty()).then(|| {
-        format!(
-            "{by} was taken out and still knows {}. Replace them.",
-            keys.join(", ")
-        )
-    })
 }
 
 #[cfg(test)]
@@ -117,6 +87,16 @@ mod tests {
         assert!(
             says[2].starts_with("desk asks to join and shows 012 345"),
             "{says:?}"
+        );
+        fleet["files"] = json!({ "wants": 3, "bytes": 5_000_000, "hindered": ["a.md: no room"],
+            "beside": [{ "name": "CLAUDE.md", "of": "lab", "file": "CLAUDE.conflict-lab-1.md" }] });
+        assert_eq!(
+            told(&fleet, &machines)[2..5],
+            [
+                "On their way here: 3 shared files, 5 MB.",
+                "Not the same here: a.md: no room.",
+                "CLAUDE.md was changed on two machines. What lab had is in ~/.claude/CLAUDE.conflict-lab-1.md."
+            ]
         );
         let faulty = json!({ "fault": "no key", "taken_out_of": "work" });
         assert_eq!(

@@ -4,9 +4,8 @@
 // Test scaffolding: its helpers unwrap by design (a broken fake should fail the test loudly).
 #![allow(clippy::must_use_candidate, clippy::missing_panics_doc)]
 
-use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -19,6 +18,7 @@ pub struct Seen {
     pub target: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    pub bytes: Vec<u8>,
 }
 
 impl Seen {
@@ -111,6 +111,53 @@ impl Answer {
 
 pub type Requests = Arc<Mutex<Vec<Seen>>>;
 
+/// The next request; `None`: the line was closed without one.
+fn heard(stream: &TcpStream) -> Option<Seen> {
+    let mut reader = BufReader::new(stream);
+    let mut line = || {
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        Some(line.trim_end().to_owned()).filter(|line| !line.is_empty())
+    };
+    let first = line()?;
+    let mut parts = first.split_whitespace().map(ToOwned::to_owned);
+    let (method, target) = (parts.next()?, parts.next()?);
+    let headers: Vec<(String, String)> = std::iter::from_fn(line)
+        .filter_map(|header| {
+            let (name, value) = header.split_once(':')?;
+            Some((name.to_owned(), value.trim().to_owned()))
+        })
+        .collect();
+    let length = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"));
+    let mut bytes = vec![0; length.map_or(0, |(_, length)| length.parse().unwrap())];
+    reader.read_exact(&mut bytes).unwrap();
+    Some(Seen {
+        method,
+        target,
+        headers,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+        bytes,
+    })
+}
+
+fn say(stream: &mut TcpStream, answer: &Answer) -> std::io::Result<()> {
+    let mut all = Vec::new();
+    write!(all, "HTTP/1.1 {} X\r\n", answer.status)?;
+    let is_type = |(name, _): &(String, String)| name.eq_ignore_ascii_case("content-type");
+    if !answer.headers.iter().any(is_type) {
+        write!(all, "content-type: application/json\r\n")?;
+    }
+    for (name, value) in &answer.headers {
+        write!(all, "{name}: {value}\r\n")?;
+    }
+    let length = answer.body.len();
+    write!(all, "content-length: {length}\r\nconnection: close\r\n\r\n")?;
+    all.extend(&answer.body);
+    stream.write_all(&all)
+}
+
 /// A local HTTP server answering with `handler`; returns its base address and what it was asked.
 pub fn http_server(handler: impl Fn(&Seen) -> Answer + Send + 'static) -> (String, Requests) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -120,59 +167,13 @@ pub fn http_server(handler: impl Fn(&Seen) -> Answer + Send + 'static) -> (Strin
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            let Some(request) = heard(&stream) else {
                 continue;
-            }
-            let mut parts = line.split_whitespace();
-            let (method, target) = (
-                parts.next().unwrap().to_owned(),
-                parts.next().unwrap().to_owned(),
-            );
-            let (mut headers, mut length) = (Vec::new(), 0);
-            loop {
-                let mut header = String::new();
-                reader.read_line(&mut header).unwrap();
-                let header = header.trim_end().to_owned();
-                if header.is_empty() {
-                    break;
-                }
-                if let Some((k, v)) = header.split_once(':') {
-                    if k.eq_ignore_ascii_case("content-length") {
-                        length = v.trim().parse().unwrap();
-                    }
-                    headers.push((k.to_owned(), v.trim().to_owned()));
-                }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let request = Seen {
-                method,
-                target,
-                headers,
-                body: String::from_utf8_lossy(&body).into_owned(),
             };
             let answer = handler(&request);
             log.lock().unwrap().push(request);
-            let typed = answer
-                .headers
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
-            let mut head = format!("HTTP/1.1 {} X\r\n", answer.status);
-            if !typed {
-                head.push_str("content-type: application/json\r\n");
-            }
-            for (name, value) in &answer.headers {
-                let _ = write!(head, "{name}: {value}\r\n");
-            }
-            let _ = write!(
-                head,
-                "content-length: {}\r\nconnection: close\r\n\r\n",
-                answer.body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&answer.body);
+            // Whoever asked may be gone.
+            let _ = say(&mut stream, &answer);
         }
     });
     (base, seen)

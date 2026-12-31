@@ -2,6 +2,7 @@
 
 use std::time::SystemTime;
 
+use bytes::Bytes;
 use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,6 +17,9 @@ pub const GOOGLE: &str = "https://www.googleapis.com";
 const FILES: &str = "drive/v3/files";
 const UPLOADS: &str = "upload/drive/v3/files";
 const SPACE: &str = "appDataFolder";
+const ANY: &str = "application/octet-stream";
+/// As many files as Drive names in one answer.
+const MOST: &str = "1000";
 
 pub struct Drive {
     pub google: Google,
@@ -80,14 +84,15 @@ impl Drive {
     /// # Errors
     ///
     /// Drive did not say either.
-    pub async fn make(&self, id: &str, name: &str, text: &str) -> Done<bool> {
+    pub async fn make(&self, id: &str, name: &str, bytes: &[u8]) -> Done<bool> {
         let odd = cipher::random::<8>().map_err(|why| Fault::Away(why.to_string()))?;
         let mark = format!("cdeck{}", hex(&odd));
         let about = json!({ "id": id, "name": name, "parents": [SPACE] });
-        let kind = "content-type: application/json; charset=utf-8";
-        let body = format!(
-            "--{mark}\r\n{kind}\r\n\r\n{about}\r\n--{mark}\r\n{kind}\r\n\r\n{text}\r\n--{mark}--\r\n"
-        );
+        let json = "content-type: application/json; charset=utf-8";
+        let head =
+            format!("--{mark}\r\n{json}\r\n\r\n{about}\r\n--{mark}\r\ncontent-type: {ANY}\r\n\r\n");
+        let end = format!("\r\n--{mark}--\r\n");
+        let body = Bytes::from([head.as_bytes(), bytes, end.as_bytes()].concat());
         let at = self.at(UPLOADS, "?uploadType=multipart&fields=id");
         let kind = format!("multipart/related; boundary={mark}");
         let asked = |http: &Client| {
@@ -103,11 +108,14 @@ impl Drive {
     /// # Errors
     ///
     /// Drive did not say.
-    pub async fn read(&self, id: &str) -> Done<Option<String>> {
+    pub async fn read(&self, id: &str) -> Done<Option<Vec<u8>>> {
         let at = self.at(FILES, &format!("/{id}?alt=media"));
         let answer = self.google.ask(|http| http.get(&at)).await?;
         match unless(StatusCode::NOT_FOUND, answer).await? {
-            Some(answer) => answer.text().await.map(Some).map_err(away),
+            Some(answer) => {
+                let bytes = answer.bytes().await.map_err(away)?;
+                Ok(Some(bytes.into()))
+            }
             None => Ok(None),
         }
     }
@@ -129,16 +137,17 @@ impl Drive {
         Ok(made.and_then(time_of).map(|made| now - made))
     }
 
-    /// Write `text` over what is in the file `id`.
+    /// Write `bytes` over what is in the file `id`.
     ///
     /// # Errors
     ///
     /// It was not written.
-    pub async fn write(&self, id: &str, text: &str) -> Done<()> {
+    pub async fn write(&self, id: &str, bytes: Vec<u8>) -> Done<()> {
+        let bytes = Bytes::from(bytes);
         let at = self.at(UPLOADS, &format!("/{id}?uploadType=media"));
         let asked = |http: &Client| {
-            let asked = http.patch(&at).header("content-type", "application/json");
-            asked.body(text.to_owned())
+            let asked = http.patch(&at).header("content-type", ANY);
+            asked.body(bytes.clone())
         };
         heard(self.google.ask(asked).await?).await.map(|_| ())
     }
@@ -160,6 +169,7 @@ impl Drive {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("spaces", SPACE)
             .append_pair("orderBy", "createdTime")
+            .append_pair("pageSize", MOST)
             .append_pair("fields", "files(id)")
             .append_pair("q", &format!("name = '{name}'"))
             .finish();

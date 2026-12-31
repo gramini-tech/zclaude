@@ -35,6 +35,18 @@ impl Sealed {
     }
 }
 
+/// What was brought to the leader, and the version that it made of it.
+pub struct Sent {
+    pub entries: Entries,
+    pub made: Head,
+}
+
+impl Sent {
+    fn is_in(&self, head: &Head) -> bool {
+        head.signer == self.made.signer && version(head) >= version(&self.made)
+    }
+}
+
 impl Store {
     /// What is in `theirs`, which one of the fleet has to have signed.
     pub fn look_into(&self, theirs: &Sealed) -> Done<Entries> {
@@ -92,10 +104,25 @@ impl Store {
         self.wait(&waiting)
     }
 
-    /// The same, for a machine that is not the leader.
-    pub fn is_with_the_leader(&self, sent: &Entries) -> Done<()> {
+    /// Take `theirs` like any other, on a machine that is not the leader. Once a version is here in
+    /// which the leader put what was `sent`, that waits no more. Until then it does, or this machine
+    /// would go back to what was before.
+    pub fn take_after(&self, theirs: &Sealed, sent: &Sent) -> Done<bool> {
+        let taken = self.take(theirs)?;
+        if sent.is_in(&theirs.head) {
+            let _held = self.lock()?;
+            self.arrived(&sent.entries)?;
+        }
+        Ok(taken)
+    }
+
+    /// The same, where the version that is here has it already.
+    pub fn has_after_all(&self, sent: &Sent) -> Done<()> {
         let _held = self.lock()?;
-        self.arrived(sent)
+        if sent.is_in(&self.sealed()?.head) {
+            self.arrived(&sent.entries)?;
+        }
+        Ok(())
     }
 
     /// Take a newer version from another machine, if one that belongs to the fleet signed it. What

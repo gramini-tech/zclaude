@@ -42,13 +42,20 @@ pub(super) fn row_of(head: &Head) -> Value {
 
 /// A version in the messages that carry it, the head with the first.
 pub(super) fn pieces(sealed: Sealed) -> Vec<Chunk> {
-    let mut head = Some(sealed.head);
-    let pieces = sealed.file.chunks(PIECE);
-    let piece = |bytes: &[u8]| Chunk {
+    let mut all = parts(&sealed.file);
+    if let Some(first) = all.first_mut() {
+        first.head = Some(sealed.head);
+    }
+    all
+}
+
+/// What is larger than a message in several.
+pub(super) fn parts(bytes: &[u8]) -> Vec<Chunk> {
+    let part = |bytes: &[u8]| Chunk {
         bytes: bytes.to_vec().into(),
-        head: head.take(),
+        head: None,
     };
-    pieces.map(piece).collect()
+    bytes.chunks(PIECE).map(part).collect()
 }
 
 /// Put together again; `None`: nothing came, for there is nothing newer.

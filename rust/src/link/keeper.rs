@@ -51,10 +51,10 @@ pub fn begin(mut router: Router, home: &Home, fleet: Option<String>) -> Arc<Rout
 }
 
 /// Everything that goes on beside the lines, for as long as it is held.
-fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 8] {
+fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 9] {
     let of = || (Arc::clone(links), Arc::clone(router));
     let (told, shared, called) = (of(), of(), of());
-    let (renews, offsite) = (of(), of());
+    let (renews, offsite, files) = (of(), of(), of());
     [
         tokio::spawn(told.0.tell_of_itself(told.1)),
         tokio::spawn(shared.0.share(shared.1)),
@@ -63,6 +63,7 @@ fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 8] {
         tokio::spawn(called.0.answer_calls(called.1)),
         tokio::spawn(renews.0.renew_logins(renews.1)),
         tokio::spawn(offsite.0.keep_offsite(offsite.1)),
+        tokio::spawn(files.0.keep_files(files.1)),
         tokio::spawn(take_over(links.home.clone(), links.env.clone())),
     ]
     .map(Task)

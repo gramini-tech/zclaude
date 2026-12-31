@@ -8,7 +8,7 @@ use super::Links;
 use super::line::Line;
 use super::share::{Kept, STORE, row_of};
 use crate::fleet::entries::Entries;
-use crate::fleet::store::{Held, Store};
+use crate::fleet::store::{Held, Sent, Store};
 use crate::router::server::Router;
 use crate::wire::made;
 use crate::wire::made::fleet_client::FleetClient;
@@ -69,13 +69,18 @@ impl Links {
         leader: &str,
         router: &Arc<Router>,
     ) -> Result<(), String> {
-        if !kept.held.waiting.0.is_empty() {
-            self.hand_in(kept, leader, router).await?;
-        }
-        let theirs = self.news.one(leader, STORE);
-        match theirs.filter(|theirs| *theirs != row_of(&kept.held.head)) {
-            Some(theirs) => self.fetch(&theirs, leader, router).await,
-            None => Ok(()),
+        let sent = self.hand_in(kept, leader).await?;
+        let made = sent.as_ref().map(|sent| row_of(&sent.made));
+        let theirs = made.or_else(|| self.news.one(leader, STORE));
+        match (theirs, sent) {
+            (Some(theirs), sent) if theirs != row_of(&kept.held.head) => {
+                self.fetch(&theirs, leader, sent, router).await
+            }
+            (_, Some(sent)) => {
+                let done = self.with_store(router, move |store| store.has_after_all(&sent));
+                done.await
+            }
+            _ => Ok(()),
         }
     }
 
@@ -85,26 +90,23 @@ impl Links {
         line.filter(|line| line.is_up())
     }
 
-    /// Bring what was changed here to the leader.
-    async fn hand_in(
-        self: &Arc<Self>,
-        kept: &Kept,
-        leader: &str,
-        router: &Arc<Router>,
-    ) -> Result<(), String> {
-        let waiting = kept.held.waiting.clone();
-        self.send_to(leader, kept, &waiting).await?;
-        let done = self.with_store(router, move |store| store.is_with_the_leader(&waiting));
-        done.await
+    /// Bring what was changed here to the leader, if anything was.
+    async fn hand_in(&self, kept: &Kept, leader: &str) -> Result<Option<Sent>, String> {
+        let entries = kept.held.waiting.clone();
+        if entries.0.is_empty() {
+            return Ok(None);
+        }
+        let made = self.send_to(leader, kept, &entries).await?;
+        Ok(Some(Sent { entries, made }))
     }
 
-    /// Give the leader `changed` to write down.
+    /// Give the leader `changed` to write down; the version in which it did.
     pub(super) async fn send_to(
         &self,
         leader: &str,
         kept: &Kept,
         changed: &Entries,
-    ) -> Result<(), String> {
+    ) -> Result<made::Head, String> {
         let line = self.line_to(leader).and_then(|line| line.over());
         let member = kept.held.entries.member(leader);
         let (Some(over), Some(member)) = (line, member) else {
@@ -114,6 +116,7 @@ impl Links {
         let sealed = sealed.into();
         let mut client = FleetClient::new(over);
         let taken = client.change(made::Entries { sealed }).await;
-        taken.map(|_| ()).map_err(|why| why.message().to_owned())
+        let made = taken.map(tonic::Response::into_inner);
+        made.map_err(|why| why.message().to_owned())
     }
 }

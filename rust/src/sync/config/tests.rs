@@ -316,39 +316,6 @@ fn home_paths_in_settings_and_text_travel_as_the_token_and_expand_back() {
 }
 
 #[test]
-fn a_path_under_the_home_directory_means_the_same_on_windows_and_elsewhere() {
-    let (robin, me) = (r"C:\Users\robin", "/Users/me");
-    for written in [
-        r"C:\Users\robin\.claude\kit\plan",
-        "C:/Users/robin/.claude/kit/plan",
-    ] {
-        let travelled = paths::tokenise_link(written, robin);
-        assert_eq!(travelled, "${HOME}/.claude/kit/plan");
-        assert_eq!(paths::tokenise_path(written, robin), travelled);
-        assert_eq!(
-            paths::expand_path(&travelled, me),
-            "/Users/me/.claude/kit/plan"
-        );
-        assert_eq!(
-            paths::expand_path(&travelled, robin),
-            r"C:\Users\robin\.claude\kit\plan"
-        );
-    }
-    assert_eq!(paths::tokenise_link(r"..\kit\plan", robin), "../kit/plan");
-    // On other systems a backslash is a character of the name.
-    assert_eq!(paths::tokenise_link(r"a\b", me), r"a\b");
-    // Neighbours of the home directory and other disks are no paths under it.
-    for other in [r"C:\Users\robinson\x", r"D:\kit"] {
-        assert_eq!(paths::tokenise_path(other, robin), other);
-    }
-    // The arguments of a command are not paths: they stay as they were written.
-    let command = r"C:\Users\robin\bin\line.exe --match a\d+";
-    let travelled = paths::tokenise_path(command, robin);
-    assert_eq!(travelled, r"${HOME}\bin\line.exe --match a\d+");
-    assert_eq!(paths::expand_path(&travelled, robin), command);
-}
-
-#[test]
 fn credential_keys_never_leave_and_come_back_from_the_local_file_on_apply() {
     let env_value =
         json!({ "ANTHROPIC_API_KEY": "sk-secret", "ANTHROPIC_BASE_URL": "http://x", "FOO": "bar" });

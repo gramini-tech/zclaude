@@ -26,6 +26,8 @@ pub(super) struct Folder {
     /// The version that was put there, and when.
     kept: Option<((u64, u64), i64)>,
     fault: Option<String>,
+    /// The list of shared files that was put there with all that is in it.
+    pub(super) files: Option<String>,
     /// A sign-in by which a fleet is about to be picked up.
     pub(super) picking: Option<SignIn>,
 }
@@ -108,7 +110,11 @@ impl Links {
 
     async fn brings(self: &Arc<Self>, router: &Arc<Router>) {
         if let Some(offsite) = self.offsite().filter(|_| self.leads()) {
-            let done = self.brought(&offsite, router).await;
+            let done = async {
+                self.brought(&offsite, router).await?;
+                self.brings_files(&offsite, router).await
+            };
+            let done = done.await;
             self.folder_says(done.err());
         }
     }

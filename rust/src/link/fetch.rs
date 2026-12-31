@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::Links;
 use super::share::{STORE, joined};
-use crate::fleet::store::Sealed;
+use crate::fleet::store::{Sealed, Sent};
 use crate::router::server::Router;
 use crate::wire::made::fleet_client::FleetClient;
 use crate::wire::over::MOST;
@@ -17,16 +17,21 @@ impl Links {
         self: &Arc<Self>,
         theirs: &Value,
         leader: &str,
+        sent: Option<Sent>,
         router: &Arc<Router>,
     ) -> Result<(), String> {
-        let has_it = |machine: &String| self.news.one(machine, STORE).as_ref() == Some(theirs);
+        let is_said = |machine: &String| self.news.one(machine, STORE).as_ref() == Some(theirs);
+        let has_it = |machine: &String| machine == leader || is_said(machine);
         let mut from: Vec<String> = self.up().into_iter().filter(has_it).collect();
         from.sort_by_key(|machine| machine != leader);
         let mut why = "no machine that has the leader's store is reached".to_owned();
         for machine in from {
             match self.fetched_from(&machine).await {
                 Ok(Some(sealed)) => {
-                    let taken = self.with_store(router, move |store| store.take(&sealed));
+                    let taken = self.with_store(router, move |store| match &sent {
+                        Some(sent) => store.take_after(&sealed, sent),
+                        None => store.take(&sealed),
+                    });
                     return taken.await.map(|_| ());
                 }
                 Ok(None) => return Ok(()),

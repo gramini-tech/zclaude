@@ -1,6 +1,7 @@
 //! Several machines and one deck: each with its own home, daemon and key, in one fleet, and dialled
 //! through relays that a test can cut.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::model::router_state::{RouterState, hostname};
+use crate::model::store::write_atomic;
 use crate::router::server::Router;
 use crate::router::tests::deck_contract::{Machine, TOKEN, is, kinds, model};
 use crate::session::block::Block;
@@ -31,6 +33,8 @@ pub(super) const QUICK: Pace = Pace {
     gap: Duration::from_millis(50),
     silent: Duration::from_millis(600),
     gather: Duration::from_millis(50),
+    quiet: Duration::from_millis(50),
+    again: Duration::from_millis(200),
     knock: Duration::from_millis(60_000),
 };
 
@@ -231,6 +235,27 @@ impl Joined {
     }
 }
 
+fn claude_file(at: &Joined, name: &str) -> PathBuf {
+    let home = at.home.root().parent().unwrap();
+    home.join(".claude").join(name)
+}
+
+/// Write a file of Claude Code on the machine `at`.
+pub(super) fn edits(at: &Joined, name: &str, text: &str) {
+    write_atomic(&claude_file(at, name), text.as_bytes(), 0o644).unwrap();
+}
+
+/// Wait until such a file has `text` in it there, or is not there.
+pub(super) async fn reads(at: &Joined, name: &str, text: Option<&str>) {
+    let file = claude_file(at, name);
+    let until = Instant::now() + Duration::from_secs(20);
+    while std::fs::read_to_string(&file).ok().as_deref() != text {
+        let said = at.links().state().files.said();
+        assert!(Instant::now() < until, "{name} is not so: {said:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// The machine that both of them say leads, once they say the same and it is as `wanted`.
 async fn leader_of(a: &Joined, b: &Joined, wanted: impl Fn(&str) -> bool) -> String {
     let until = Instant::now() + Duration::from_secs(15);
@@ -374,6 +399,31 @@ async fn an_account_that_one_machine_adds_or_removes_is_on_the_other_or_gone() {
     // The other one's daemon says it to its surfaces, and removes it everywhere.
     Registry::default().write(&a.home.registry()).unwrap();
     until(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_edited_or_deleted_on_one_machine_is_so_on_the_other() {
+    let (a, b) = two(true).await;
+    edits(&a, "history.jsonl", "of this machine");
+    a.sees(&b.id(), is_up).await;
+    edits(&b, "skills/plan/SKILL.md", "Ask why.");
+    reads(&a, "skills/plan/SKILL.md", Some("Ask why.")).await;
+    edits(&a, "skills/plan/SKILL.md", "Ask why first.");
+    reads(&b, "skills/plan/SKILL.md", Some("Ask why first.")).await;
+    // One request for each file, and several messages for a large one.
+    let large = "x".repeat(3 << 20);
+    edits(&b, "skills/plan/large.txt", &large);
+    reads(&a, "skills/plan/large.txt", Some(&large)).await;
+    std::fs::remove_file(
+        a.home
+            .root()
+            .parent()
+            .unwrap()
+            .join(".claude/skills/plan/SKILL.md"),
+    )
+    .unwrap();
+    reads(&b, "skills/plan/SKILL.md", None).await;
+    reads(&b, "history.jsonl", None).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

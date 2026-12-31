@@ -1012,7 +1012,7 @@ member has and only members can open: an [age](https://age-encryption.org) file,
 `~/.cdeck/keys/private`; keep it as you would an ssh key. A machine that was removed is never taken back with its old key.
 
 **An API key or a sign-in is given once, for all of them.** The keys of your accounts, and the sign-ins that cdeck makes itself, are in that
-file too. Claude logins and settings are not yet. A sign-in is good for a few hours and is then renewed with a
+file too. Claude logins are not yet. A sign-in is good for a few hours and is then renewed with a
 token that works once, so your machines agree on which of them does it, by a file in the fleet's folder in Google Drive that only one of them can
 make. The machine that leads renews at half the life of a sign-in, any other one that cannot reach it at a quarter: none of them is
 needed for the others to go on. Without `cdeck fleet drive` only the machine that leads renews.
@@ -1023,6 +1023,14 @@ within seconds, or when a machine is back. Of two changes the later one counts. 
 removed stays where a session runs on it until that ends. A machine that joins brings its accounts along: the same account under two names becomes one, and
 another one whose name is taken gets the machine's name behind it. When a machine leaves, the accounts that came from the fleet go from it. If
 the file with your accounts is damaged or lost, nothing is removed anywhere.
+
+**What you give Claude Code is the same on every machine too**: your settings, `CLAUDE.md`, agents, commands, rules, skills, hooks, output styles, workflows,
+themes and the memory of your projects, in `~/.claude`, where Claude Code has them. An edit or a deletion is on the others a few seconds after the last
+keystroke. Files go straight from machine to machine; with `cdeck fleet drive` a sealed copy of them lies in Drive for when the machine that has one is off. A path under your
+home folder means the same on each machine, also on Windows, and a login in your settings (`ANTHROPIC_API_KEY` and the like) never leaves it. Where the same file was changed on two
+machines, settings are put together by their keys and a memory's index by its lines; of any other file the later one counts and the other lies beside it
+as `CLAUDE.conflict-lab-20261231093000.md`, which `cdeck fleet` names. A machine that joins brings its files along, one that lost them all gets them back, and when one leaves, what came
+from the fleet goes from it unless you edited it there. Transcripts, `settings.local.json`, plugins and what hooks remember stay where they are.
 
 In Drive there is one sealed copy of the store, in a folder that only cdeck sees. `cdeck fleet pick` opens it with the
 passphrase that you chose with `cdeck fleet drive`; nobody can reset that. One Google account can hold several fleets.

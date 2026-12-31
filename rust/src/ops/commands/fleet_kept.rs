@@ -1,0 +1,58 @@
+//! What `cdeck fleet` says of what the fleet keeps: the files of Claude Code, the copy in Google Drive,
+//! and what is known outside it.
+
+use serde_json::Value;
+
+use super::fleet::rows;
+use super::text;
+
+/// How it stands with the settings, skills and memory of Claude Code.
+pub(super) fn of_files(files: &Value) -> Vec<String> {
+    let number = |key: &str| files.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let wanted = Some(number("wants"))
+        .filter(|wants| *wants > 0)
+        .map(|wants| {
+            let much = number("bytes").div_ceil(1 << 20);
+            format!("On their way here: {wants} shared files, {much} MB.")
+        });
+    let hindered = rows(files, "hindered").into_iter();
+    let hindered =
+        hindered.filter_map(|why| Some(format!("Not the same here: {}.", why.as_str()?)));
+    let beside = rows(files, "beside").into_iter().map(|one| {
+        let (name, of, file) = (text(&one, "name"), text(&one, "of"), text(&one, "file"));
+        format!("{name} was changed on two machines. What {of} had is in ~/.claude/{file}.")
+    });
+    wanted.into_iter().chain(hindered).chain(beside).collect()
+}
+
+/// How it stands with the copy in Google Drive.
+pub(super) fn of_drive(fleet: &Value) -> Vec<String> {
+    let Some(drive) = fleet.get("drive").filter(|drive| drive.is_object()) else {
+        return Vec::new();
+    };
+    let of = format!("the Google Drive of {}", text(drive, "email"));
+    let fault = text(drive, "fault");
+    if fault.is_empty() {
+        vec![format!("Kept in {of}.")]
+    } else {
+        vec![format!("Not kept in {of}: {fault}.")]
+    }
+}
+
+/// The keys that a machine which was taken out still has. A login among them is renewed by itself.
+pub(super) fn outside(fleet: &Value) -> Option<String> {
+    let known = rows(fleet, "known_outside");
+    let is_key = |what: &&str| !what.contains("login/");
+    let keys: Vec<&str> = known
+        .iter()
+        .map(|one| text(one, "what"))
+        .filter(is_key)
+        .collect();
+    let by = known.first().map(|one| text(one, "by").to_owned())?;
+    (!keys.is_empty()).then(|| {
+        format!(
+            "{by} was taken out and still knows {}. Replace them.",
+            keys.join(", ")
+        )
+    })
+}

@@ -90,7 +90,7 @@ impl Links {
             let state = self.state();
             json!({
                 "fault": state.fault, "taken_out_of": state.taken_out_of,
-                "hindered": state.settled.hindered,
+                "hindered": state.settled.hindered, "files": state.files.said(),
                 "joining": state.joining.as_ref().map(super::join::Joining::said),
             })
         };
