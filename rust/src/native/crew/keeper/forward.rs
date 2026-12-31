@@ -101,7 +101,6 @@ impl Keeper {
         let name = letter(&one.child, &self.cx);
         let item = down(&name, &one.item);
         let heard = Some(self.cx.journal.list(List::seq));
-        let me = &self.cx.journal.opened().id;
         let orders = changes(one).map(|change| What::List {
             item: Some(item.clone()),
             change: Box::new(change),
@@ -111,7 +110,7 @@ impl Keeper {
         let orders = stream::iter(orders).map(Ok);
         let sent = orders.try_for_each(async |what| {
             let team = &self.cx.team;
-            team.order(me, &one.child, &what).await
+            team.order(&one.child, &what).await
         });
         let sent = sent.await;
         sent.inspect_err(|why| untold(&one.child, why)).is_ok()

@@ -124,7 +124,7 @@ fn main() -> std::process::ExitCode {
 fn process_of_ours(argv: &[String], env: &Env) -> Option<std::process::ExitCode> {
     let run: Box<dyn Fn() -> std::process::ExitCode> = match argv {
         [first, id, rest @ ..] if first == "session" => {
-            Box::new(move || cdeck::session::worker::main(id, rest == ["--inside"], env))
+            Box::new(move || cdeck::session::process::main(id, rest == ["--inside"], env))
         }
         [first, run, root] if first == "house" && run == "--run" => {
             Box::new(move || cdeck::house::start::main(std::path::Path::new(root), env))

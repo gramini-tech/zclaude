@@ -28,7 +28,14 @@ use crate::router::sessions::Sessions;
 use crate::router::sessions::testkit::on_threads;
 use crate::session::block::{Block, say_all};
 use crate::session::container::Room;
+use crate::session::daemon::Daemon;
+use crate::session::ids::OrderId;
+use crate::session::journal::Journal;
+use crate::session::order::{Refused, What};
 use crate::session::pile::Piles;
+use crate::session::wired::{Done, asked, outcome_of, packed};
+use crate::session::worker::Dial;
+use crate::wire::made::{Look, NewChild, down, up};
 
 pub const TOKEN: &str = "zcr_test-token-0123456789abcdef";
 
@@ -221,6 +228,54 @@ impl Machine {
             .await
     }
 
+    pub fn dial(&self, ticket: &str) -> Dial {
+        Dial {
+            daemon: self.url.clone(),
+            ticket: ticket.into(),
+            socket: None,
+            place: Place::Headless,
+            idle_ms: None,
+        }
+    }
+
+    /// What the daemon says to the worker of `session`, whose place this takes.
+    async fn asks(&self, session: &str, ticket: &str, what: up::Is) -> Option<down::Is> {
+        let within = Duration::from_secs(15);
+        self.asks_by(self.dial(ticket), session, what, within).await
+    }
+
+    async fn asks_by(
+        &self,
+        dial: Dial,
+        session: &str,
+        what: up::Is,
+        within: Duration,
+    ) -> Option<down::Is> {
+        let home = Home::at(self.dir.path().join("cdeck"));
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let journal = loop {
+            match Journal::resume(&home, &session.into()) {
+                Ok(journal) => break Arc::new(journal),
+                Err(error) => assert!(std::time::Instant::now() < until, "{error}"),
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let (daemon, _orders) = Daemon::of(journal);
+        let staying = tokio::spawn(daemon.clone().stay(dial));
+        let id = match &what {
+            up::Is::Order(order) => order.id.clone(),
+            up::Is::Child(child) => child.id.clone(),
+            up::Is::Look(look) => look.id.clone(),
+            _ => panic!("nobody answers that"),
+        };
+        let mut asking = daemon.ask(id, what);
+        let answer = tokio::time::timeout(within, asking.answer()).await;
+        drop(asking);
+        staying.abort();
+        let _ = staying.await;
+        answer.ok().flatten()
+    }
+
     pub async fn say(&self, session: &str, id: &str, words: &str) -> u16 {
         self.order(
             session,
@@ -284,6 +339,28 @@ impl Machine {
             .await
             .expect("it comes in time")
     }
+}
+
+/// What became of an order that `lead` has for `child`.
+async fn orders(
+    machine: &Machine,
+    lead: &str,
+    ticket: &str,
+    child: &str,
+    what: &What,
+) -> Result<Done, Refused> {
+    let order = asked(&child.into(), &OrderId::fresh(), what);
+    match machine.asks(lead, ticket, up::Is::Order(order)).await {
+        Some(down::Is::Outcome(outcome)) => outcome_of(&outcome),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What is refused has no answer by then.
+const SOON: Duration = Duration::from_secs(1);
+
+fn look() -> up::Is {
+    up::Is::Look(Look { id: "l".into() })
 }
 
 pub fn is(kind: &'static str) -> impl Fn(&Value) -> bool {
@@ -581,27 +658,18 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     // It leads nobody, and only its own parent leads it.
     let start = json!({"id": "s-9", "tier": "T4", "set": {}, "brief": theirs[1]["value"]});
     let ticket = machine.sessions.ticket(&child.into());
-    let (status, _) = machine
-        .call(
-            "POST",
-            &format!("sessions/{child}/children"),
-            &ticket,
-            &start,
-        )
-        .await;
-    assert_eq!(status, 400);
+    let new = up::Is::Child(NewChild {
+        id: "n".into(),
+        brief: packed(&start),
+    });
+    let Some(down::Is::Started(started)) = machine.asks(child, &ticket, new).await else {
+        panic!("no answer")
+    };
+    assert!(started.refused.is_some(), "{started:?}");
     machine.open("b", "native").await;
     let ticket = machine.sessions.ticket(&"b".into());
-    let stop = json!({"id": "x", "do": "stop"});
-    let (status, _) = machine
-        .call(
-            "POST",
-            &format!("sessions/b/children/{child}"),
-            &ticket,
-            &stop,
-        )
-        .await;
-    assert_eq!(status, 404);
+    let refused = orders(&machine, "b", &ticket, child, &What::Stop).await;
+    assert!(refused.unwrap_err().to_string().contains("no child"));
     // A surface cannot pass a session off as a child.
     let body = json!({"id": "c", "cwd": machine.work(), "parent": "a", "born": ["a", {}]});
     let (_, shown) = machine.call("POST", "sessions", TOKEN, &body).await;
@@ -623,6 +691,39 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     let shown = say_all(&shown);
     assert!(shown.contains(&format!("requests: {requests}")), "{shown}");
     assert!(shown.contains("exploration"), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_lead_commands_is_done_by_the_childs_process_and_costs_no_request() {
+    let machine = Machine::with(leading_model()).await;
+    machine.open("a", "native").await;
+    assert_eq!(machine.say("a", "p", "have it looked at").await, 200);
+    let events = machine.read("a", 0, is("ended")).await;
+    let by = events
+        .iter()
+        .rev()
+        .find_map(|e| e["by"]["session"].as_str());
+    let child = by.unwrap();
+    let folder = machine.dir.path().join("cdeck");
+    let requests = || crate::router::ledger::since(&folder, 0, |_| true).len();
+    let before = requests();
+    let run = What::Run {
+        command: "ls && echo $((20 + 3))".into(),
+    };
+    let set = What::Set {
+        values: [("effort".to_owned(), json!("low"))].into(),
+    };
+    let fold = What::Compact {
+        keep: "There is one file.".into(),
+    };
+    let ticket = machine.sessions.ticket(&"a".into());
+    for (what, shows) in [(run, "a.txt\n23"), (set, ""), (fold, "")] {
+        let shown = orders(&machine, "a", &ticket, child, &what).await.unwrap();
+        assert!(say_all(&shown.shown).contains(shows), "{shown:?}");
+    }
+    let theirs = machine.read(child, 0, is("folded")).await;
+    assert_eq!(theirs.last().unwrap()["summary"], "There is one file.");
+    assert_eq!(requests(), before);
 }
 
 /// A lead whose child asks which clock to use, and that settles it itself.
@@ -708,11 +809,13 @@ async fn what_a_child_asks_its_parent_can_answer_and_the_child_goes_on() {
     );
     // It is settled, and nobody but the parent could have.
     let ticket = machine.sessions.ticket(&"a".into());
-    let late = json!({"id": "x", "do": "answer", "ask": ask, "value": "local"});
-    let path = format!("sessions/a/children/{child}");
-    let (status, why) = machine.call("POST", &path, &ticket, &late).await;
-    assert_eq!(status, 400, "{why}");
-    assert!(why.to_string().contains("answered already"), "{why}");
+    let late = What::Answer {
+        ask: ask.into(),
+        value: json!("local"),
+    };
+    let why = orders(&machine, "a", &ticket, child, &late).await;
+    let why = why.unwrap_err().to_string();
+    assert!(why.contains("already"), "{why}");
     // What each request was for is on its line, by which the work finds its account.
     let rows = crate::router::ledger::since(&machine.dir.path().join("cdeck"), 0, |_| true);
     let kinds = rows
@@ -819,13 +922,13 @@ async fn a_worker_without_a_network_reaches_the_daemon_by_its_socket() {
     let at = socket.clone();
     tokio::spawn(async move { server::serve_workers(&at, router).await });
     let way = crate::harness::Models {
-        socket: Some(socket),
+        socket: Some(socket.clone()),
         ..crate::harness::Models::default()
     };
     let asks = |token: String| {
-        let url = format!("{}/__cdeck/api/sessions/s/feed", machine.url);
-        let request = way.client().post(url).bearer_auth(token);
-        async move { request.json(&json!({"seq": 1})).send().await }
+        let url = format!("{}/__cdeck/api/sessions/s/places", machine.url);
+        let request = way.client().get(url).bearer_auth(token);
+        async move { request.send().await }
     };
     let ticket = machine.sessions.ticket(&"s".into());
     let mut answer = asks(ticket.clone()).await;
@@ -838,6 +941,12 @@ async fn a_worker_without_a_network_reaches_the_daemon_by_its_socket() {
     }
     assert_eq!(answer.unwrap().status(), 200);
     assert_eq!(asks(TOKEN.into()).await.unwrap().status(), 403);
+    let dial = Dial {
+        socket: Some(socket),
+        ..machine.dial(&ticket)
+    };
+    let look = machine.asks_by(dial, "s", look(), SOON).await;
+    assert!(matches!(look, Some(down::Is::Children(_))), "{look:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -853,10 +962,8 @@ async fn a_workers_ticket_opens_its_own_session_and_nothing_else() {
         ("GET", "sessions/other/events"),
         ("POST", "sessions"),
         ("POST", "sessions/other/orders"),
-        ("POST", "sessions/other/work"),
-        ("POST", "sessions/other/feed"),
-        ("POST", "sessions/other/children"),
-        ("POST", "sessions/other/children/mine"),
+        ("GET", "sessions/other/places"),
+        ("POST", "sessions/other/code"),
         ("GET", "status"),
         ("GET", "accounts"),
         ("GET", "stats"),
@@ -872,7 +979,7 @@ async fn a_workers_ticket_opens_its_own_session_and_nothing_else() {
         );
     }
     let (status, _) = machine
-        .call("POST", "sessions/mine/feed", &ticket, &json!({"seq":1}))
+        .call("GET", "sessions/mine/places", &ticket, &Value::Null)
         .await;
     assert_eq!(status, 200);
     let (status, used) = machine
@@ -881,12 +988,17 @@ async fn a_workers_ticket_opens_its_own_session_and_nothing_else() {
     assert_eq!(status, 200, "{used}");
     let forged = ticket.replace("mine", "other");
     let (status, _) = machine
-        .call("POST", "sessions/other/feed", &forged, &json!({"seq":9}))
+        .call("GET", "sessions/other/places", &forged, &Value::Null)
         .await;
     assert!(
         (401..=403).contains(&status),
         "a ticket is good for the name it was made for"
     );
+    for (token, is_heard) in [(&*ticket, true), (&*forged, false), (TOKEN, false)] {
+        let heard = machine.asks_by(machine.dial(token), "mine", look(), SOON);
+        let heard = heard.await;
+        assert_eq!(heard.is_some(), is_heard);
+    }
     let place = machine
         .call("GET", "harnesses", TOKEN, &Value::Null)
         .await

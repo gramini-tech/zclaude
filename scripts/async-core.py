@@ -50,7 +50,7 @@ EXCEPTED = {
     ("session/container/image.rs", "program"): (5, "podman, asked by the process outside a container, which has nothing else to do"),
     ("session/log.rs", "sleep"): (1, "the lock of a log, which is somebody's for an instant only"),
     ("session/talk.rs", "sleep"): (1, "the client at a person's terminal"),
-    ("session/worker.rs", "block_on"): (1, "where a worker's runtime starts"),
+    ("session/process.rs", "block_on"): (1, "where a worker's runtime starts"),
     ("harness/agent/rows.rs", "program"): (1, A_LOOK),
     ("harness/claude_code/processes.rs", "program"): (1, A_LOOK),
     ("harness/claude_code/seat/mod.rs", "block_on"): (1, SITTING),

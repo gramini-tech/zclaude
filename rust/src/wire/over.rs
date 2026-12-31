@@ -2,6 +2,7 @@
 //! daemon's own.
 
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
@@ -10,6 +11,8 @@ use http_body_util::BodyExt as _;
 use http_body_util::combinators::UnsyncBoxBody;
 use hyper::body::Incoming;
 use hyper::client::conn::http2::SendRequest;
+use hyper::{client, server};
+use hyper_util::rt::{TokioExecutor, TokioTimer};
 use tonic::codegen::Service;
 
 /// The body of an answer, and of a request that is sent.
@@ -17,6 +20,31 @@ pub type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 
 /// The largest message; what is larger comes in pieces.
 pub const MOST: usize = 16 << 20;
+
+/// Pings show within seconds that whoever was at the other end is gone.
+pub const PING: Duration = Duration::from_secs(15);
+const PING_ANSWER: Duration = Duration::from_secs(10);
+
+/// The side of a line that asks.
+#[must_use]
+pub fn client() -> client::conn::http2::Builder<TokioExecutor> {
+    let mut line = client::conn::http2::Builder::new(TokioExecutor::new());
+    line.timer(TokioTimer::new())
+        .keep_alive_interval(PING)
+        .keep_alive_timeout(PING_ANSWER)
+        .keep_alive_while_idle(true);
+    line
+}
+
+/// The side of a line that answers.
+#[must_use]
+pub fn server() -> server::conn::http2::Builder<TokioExecutor> {
+    let mut line = server::conn::http2::Builder::new(TokioExecutor::new());
+    line.timer(TokioTimer::new())
+        .keep_alive_interval(PING)
+        .keep_alive_timeout(PING_ANSWER);
+    line
+}
 
 /// A line on which calls are made.
 #[derive(Clone)]

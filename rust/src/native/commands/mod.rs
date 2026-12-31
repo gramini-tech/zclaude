@@ -42,7 +42,7 @@ mod table;
 mod tests;
 
 pub use self::aside::WHY as ASIDE;
-pub use self::runs::{is_persons_run, untold};
+pub use self::runs::{is_told, untold};
 pub use self::table::listed;
 
 /// What an answer consists of, or why there is none.
@@ -163,46 +163,24 @@ impl Commands {
     /// Answer `order` if it calls something up.
     pub async fn take(&mut self, order: &Order) -> Result<Left, Refused> {
         if let What::Run { command } = &order.what {
-            return Ok(self.runs(order, command));
+            return match order.by {
+                Author::Session { .. } => self.led(order, command).await.map_err(unwritten),
+                _ => Ok(self.runs(order, command)),
+            };
         }
         let Some(line) = Line::of(order, &self.at.cx.journal) else {
             return Ok(Left::Prompt);
         };
-        if self
-            .at
-            .cx
-            .more
-            .skills
-            .get()
-            .iter()
-            .any(|s| s.name == line.name)
-        {
+        if is_a_skill(&self.at, &line.name) {
             return Ok(Left::Prompt);
         }
-        if self.at.cx.journal.knows(&line.id.0) || locked(&self.open).contains(&line.id) {
+        if self.has_had(&line) {
             return Ok(Left::Nothing);
         }
         match find(&line.name) {
             Some(row) => self.answer(&line, row).await.map_err(unwritten),
-            None => Ok(self.unknown(&line)),
+            None => Ok(unknown(&self.at, &line)),
         }
-    }
-
-    fn unknown(&self, line: &Line) -> Left {
-        let name = &line.name;
-        let prompts = prompts_of(self.at.cx.more.cards());
-        if prompts.iter().any(|(known, _)| known == name) {
-            return Left::Prompt;
-        }
-        let elsewhere = ELSEWHERE.iter().find(|(other, _)| other == name);
-        // A path that somebody talks about.
-        if elsewhere.is_none() && Path::new("/").join(name).exists() {
-            return Left::Prompt;
-        }
-        let none = || format!("There is nothing called /{name} here. /help lists what there is.");
-        self.at
-            .say(line, elsewhere.map_or_else(none, |(_, how)| (*how).into()));
-        Left::Nothing
     }
 
     async fn answer(&mut self, line: &Line, row: &Row) -> Result<Left, LogError> {
@@ -232,17 +210,39 @@ impl Commands {
     fn runs(&mut self, order: &Order, command: &str) -> Left {
         let line = Line {
             id: runs::shown_as(order),
-            asked: format!("! {command}"),
+            asked: format!("{}{command}", runs::SHELL),
             name: String::new(),
             rest: command.to_owned(),
         };
-        let is_known =
-            self.at.cx.journal.knows(&line.id.0) || locked(&self.open).contains(&line.id);
-        if !is_known && !line.rest.trim().is_empty() {
+        if !self.has_had(&line) && !line.rest.trim().is_empty() {
             let at = self.at.clone();
             self.do_later(&line.clone(), async move { runs::run(&at, &line).await });
         }
         Left::Nothing
+    }
+
+    /// Whether `line` is answered, or about to be.
+    fn has_had(&self, line: &Line) -> bool {
+        self.at.cx.journal.knows(&line.id.0) || locked(&self.open).contains(&line.id)
+    }
+
+    /// Do what the session's lead wants done here: what can be called up, or a shell command. It
+    /// costs no request.
+    async fn led(&mut self, order: &Order, command: &str) -> Result<Left, LogError> {
+        let (line, row) = runs::led_by(order, command);
+        if self.has_had(&line) {
+            return Ok(Left::Nothing);
+        }
+        let Some(row) = row else {
+            let at = self.at.clone();
+            self.ask_later(&line.clone(), async move { runs::judged(&at, &line).await });
+            return Ok(Left::Nothing);
+        };
+        if let Some(why) = row.does.not_for_a_lead() {
+            self.at.say(&line, why);
+            return Ok(Left::Nothing);
+        }
+        self.answer(&line, row).await
     }
 
     /// The orders of the session do not wait for a report.
@@ -275,6 +275,31 @@ impl Commands {
             locked(&open).remove(&id);
         });
     }
+}
+
+fn is_a_skill(at: &At, name: &str) -> bool {
+    at.cx
+        .more
+        .skills
+        .get()
+        .iter()
+        .any(|skill| skill.name == name)
+}
+
+fn unknown(at: &At, line: &Line) -> Left {
+    let name = &line.name;
+    let prompts = prompts_of(at.cx.more.cards());
+    if prompts.iter().any(|(known, _)| known == name) {
+        return Left::Prompt;
+    }
+    let elsewhere = ELSEWHERE.iter().find(|(other, _)| other == name);
+    // A path that somebody talks about.
+    if elsewhere.is_none() && Path::new("/").join(name).exists() {
+        return Left::Prompt;
+    }
+    let none = || format!("There is nothing called /{name} here. /help lists what there is.");
+    at.say(line, elsewhere.map_or_else(none, |(_, how)| (*how).into()));
+    Left::Nothing
 }
 
 fn rename(at: &At, line: &Line) -> Result<(), LogError> {

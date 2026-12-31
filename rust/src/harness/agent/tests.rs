@@ -17,6 +17,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::ask::{Scope, Want, allow};
 use crate::session::block::{Block, StepState};
+use crate::session::daemon::Daemon;
 use crate::session::event::{Author, Body, Event, Opened, Part, RunEnd, Stop, TurnEnd};
 use crate::session::journal::Journal;
 use crate::session::log::testkit::opened;
@@ -78,6 +79,7 @@ impl World {
 
     fn start(&self, journal: &Arc<Journal>) -> Start {
         Start {
+            daemon: Daemon::of(Arc::clone(journal)).0,
             journal: Arc::clone(journal),
             live: self.live.clone(),
             place: Place::Headless,

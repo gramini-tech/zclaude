@@ -1,5 +1,5 @@
-//! What the worker of a session may ask of the daemon, beside a model: its orders and its feed, its
-//! children, and what that session has used. All of it is about its own session.
+//! What the worker of a session may ask of the daemon, beside a model and its stream
+//! (`sessions::work`): places, logins, code, and what that session has used. All of it is about its own session.
 
 use std::ops::ControlFlow;
 use std::sync::Arc;

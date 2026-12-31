@@ -41,12 +41,7 @@ pub fn letter(child: &SessionId, cx: &Cx) -> String {
 }
 
 /// Send `words` to a child, which is at work from then on.
-pub async fn lead<'a, F>(
-    id: &SessionId,
-    words: &str,
-    cx: &'a Cx,
-    order: impl FnOnce(&'a SessionId) -> F,
-) -> Result<(), String>
+pub async fn lead<F>(id: &SessionId, words: &str, cx: &Cx, order: F) -> Result<(), String>
 where
     F: Future<Output = Result<(), String>>,
 {
@@ -62,7 +57,7 @@ where
         let told = facts::tell(&team::key(id), value, String::new(), None);
         cx.journal.append(told).map_err(|error| error.to_string())?;
     }
-    let sent = order(&cx.journal.opened().id).await;
+    let sent = order.await;
     if sent.is_err() && !was_at_work {
         let _ = team::call_off(&cx.journal, id, "");
     }
@@ -84,7 +79,7 @@ async fn order(
         of,
         heard: None,
     };
-    let sent = cx.team.order(&cx.journal.opened().id, child, &what).await;
+    let sent = cx.team.order(child, &what).await;
     sent.map_err(|why| format!("{name}: {why}"))
 }
 
@@ -123,7 +118,7 @@ pub async fn say_of(
     let since = cx.journal.list(List::seq);
     let sent = |change| order(cx, child, Some(&item.id), change, by);
     if wakes(&change) {
-        lead(child, item.text(), cx, |_| sent(change.clone())).await?;
+        lead(child, item.text(), cx, sent(change.clone())).await?;
     } else {
         sent(change.clone()).await?;
     }
@@ -136,8 +131,7 @@ async fn go_on(cx: &Cx, item: &Item, to: &str) -> Result<String, String> {
         return Err(format!("{} is yours already.", item.id));
     };
     let words = format!("Go on with {}: {}", down(to, &item.id), item.text());
-    let me = &cx.journal.opened().id;
-    lead(child, item.text(), cx, |_| cx.team.say(me, child, &words)).await?;
+    lead(child, item.text(), cx, cx.team.say(child, &words)).await?;
     Ok(format!("{to} goes on with {}.", item.id))
 }
 
@@ -155,10 +149,8 @@ pub async fn give(cx: &Cx, child: &SessionId, added: Added) -> Result<(), String
         return Err(why);
     }
     let words = added.text.clone();
-    lead(child, &words, cx, |_| {
-        order(cx, child, None, ListChange::Add(added), None)
-    })
-    .await
+    let added = order(cx, child, None, ListChange::Add(added), None);
+    lead(child, &words, cx, added).await
 }
 
 /// Why `child` cannot do this, whatever anybody thinks of it.

@@ -24,6 +24,7 @@ mod shown;
 #[cfg(test)]
 pub mod testkit;
 mod ui;
+mod work;
 mod workers;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -59,9 +60,12 @@ use crate::session::options;
 use crate::session::order::{Refused, What};
 use crate::session::pile::{INLINE_MAX, Piles};
 use crate::session::reading::{Glance, Now, Reading as _, State};
-use crate::session::worker::{self, Dial, Feed, HOLD, Orders, Queued, Settled, Work};
-use line::Line;
+use crate::session::wired::unpacked;
+use crate::session::worker::{self, Dial};
+use crate::wire::made::Fed;
+use line::{Line, Settled};
 use projects::Origin;
+pub use work::answer as answer_worker;
 pub use workers::spawn_worker;
 
 /// How long whoever gives an order waits to hear that it was taken.
@@ -189,8 +193,8 @@ impl Sessions {
         }
     }
 
-    /// The ticket of a session's worker: good for model calls and for that session's `work` and
-    /// `feed`, nothing else.
+    /// The ticket of a session's worker: good for model calls, and for what its session's
+    /// worker may ask.
     #[must_use]
     pub fn ticket(&self, id: &SessionId) -> String {
         worker::ticket(&self.key, id)
@@ -365,7 +369,17 @@ impl Sessions {
         id: &SessionId,
         by: Author,
         send: Given,
-    ) -> Result<Option<Result<(), Refused>>, ApiError> {
+    ) -> Result<Option<Settled>, ApiError> {
+        self.order_within(TAKEN, id, by, send).await
+    }
+
+    async fn order_within(
+        self: &Arc<Self>,
+        time: Duration,
+        id: &SessionId,
+        by: Author,
+        send: Given,
+    ) -> Result<Option<Settled>, ApiError> {
         // Before anything waits for a session that does not exist.
         let dir = log::dir_of(&self.home, id)?;
         if !dir.is_dir() {
@@ -373,7 +387,7 @@ impl Sessions {
         }
         let line = self.line(id);
         let mut answer = line.give(by, send);
-        let until = Instant::now() + TAKEN;
+        let until = Instant::now() + time;
         while Instant::now() < until {
             self.want_worker(id, &line).await;
             match tokio::time::timeout(LOOK, &mut answer).await {
@@ -389,45 +403,17 @@ impl Sessions {
         Ok(None)
     }
 
-    /// A worker asks for orders and says what became of those it had.
-    pub async fn work(&self, id: &SessionId, work: Work) -> Orders {
-        let line = self.line(id);
-        line.is_at_work(work.is_busy);
-        let has_news = !work.done.is_empty();
-        for Settled { n, refused } in work.done {
-            let mut queue = locked(&line.queue);
-            if let Some(at) = queue.waiting.iter().position(|w| w.queued.n == n)
-                && let Some(waiting) = queue.waiting.remove(at)
-            {
-                let _ = waiting.taken.send(refused.map_or(Ok(()), Err));
-            }
-        }
-        let until = tokio::time::Instant::now() + HOLD;
-        loop {
-            let has_orders = line.has_orders.notified();
-            let orders: Vec<Queued> = locked(&line.queue)
-                .waiting
-                .iter()
-                .map(|w| w.queued.clone())
-                .collect();
-            // Told what became of some, it asks anew: a call that carries news cannot be broken off.
-            if has_news
-                || !orders.is_empty()
-                || tokio::time::timeout_at(until, has_orders).await.is_err()
-            {
-                return Orders { orders };
-            }
-        }
-    }
-
     /// A worker says how far its log is, and passes on words.
-    pub fn feed(self: &Arc<Self>, id: &SessionId, feed: Feed) {
+    pub fn feed(self: &Arc<Self>, id: &SessionId, feed: Fed) {
         let line = self.line(id);
+        if let Some(is_busy) = feed.busy {
+            line.is_busy(is_busy);
+        }
         if !feed.live.is_empty() {
             line.spoke.send_replace(true);
             line.shows_life();
         }
-        for word in feed.live {
+        for word in feed.live.iter().filter_map(|word| unpacked(word).ok()) {
             let _ = line.words.send(word);
         }
         line.grew.send_if_modified(|seq| {
@@ -671,9 +657,9 @@ fn part(from: Option<u64>, to: Option<u64>, len: u64) -> (u64, usize) {
 }
 
 /// What becomes of an order, as the API says it.
-pub fn answer_of(taken: Option<Result<(), Refused>>) -> Reply {
+pub fn answer_of(taken: Option<Settled>) -> Reply {
     match taken {
-        Some(Ok(())) => Ok(json!({ "taken": true })),
+        Some(Ok(_)) => Ok(json!({ "taken": true })),
         None => Ok(json!({ "taken": false })),
         Some(Err(refused)) => {
             let message = refused.to_string();

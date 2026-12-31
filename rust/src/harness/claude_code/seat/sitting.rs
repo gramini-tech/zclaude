@@ -179,7 +179,7 @@ impl Sitting {
     }
 
     /// Be reachable through the daemon that runs now.
-    async fn meet_daemon(&mut self) {
+    fn meet_daemon(&mut self) {
         self.ask_daemon = Instant::now() + DAEMON;
         let Some(state) = RouterState::read(&self.desk.home) else {
             return;
@@ -203,8 +203,6 @@ impl Sitting {
             journal: Arc::clone(&self.journal),
         });
         let attended = Attended::at(&dial, &self.journal, running);
-        // Lists are told that it is there.
-        attended.say_now().await;
         self.attended = Some((state.port, attended));
     }
 
@@ -212,7 +210,7 @@ impl Sitting {
     pub async fn look(&mut self) -> Result<(), LogError> {
         let now = Instant::now();
         if now >= self.ask_daemon {
-            self.meet_daemon().await;
+            self.meet_daemon();
         }
         self.catch_up()?;
         self.follow_asks()?;

@@ -59,7 +59,7 @@ impl Sitting {
         let (desk, place) = (desk.clone(), place.clone());
         // A record can be long.
         let mut sitting = blocking(move || Self::brought_up(&desk, &place)).await?;
-        sitting.meet_daemon().await;
+        sitting.meet_daemon();
         Ok(sitting)
     }
 

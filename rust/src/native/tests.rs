@@ -27,6 +27,8 @@ mod commands;
 mod held;
 mod hooks;
 mod later;
+mod led;
+mod line;
 mod list;
 mod opinion;
 mod plan;
@@ -43,9 +45,7 @@ mod task;
 /// What only a request that checks a final message holds.
 const CHECK: &str = r#""tool_choice":{"type":"tool","name":"record_claims"}"#;
 
-/// In the calls that go to the daemon about children.
-const CHILDREN: &str = "/children";
-/// And where work of each kind goes, which this daemon does not know.
+/// In the calls about where work of each kind goes, which this daemon does not know.
 const PLACES: &str = "/places";
 
 /// What the model says next.
@@ -129,6 +129,7 @@ struct Rig {
     /// What the model says of the claims of a final message; it finds none once that is over.
     checks: Arc<Mutex<VecDeque<Says>>>,
     orders: u32,
+    line: line::Line,
 }
 
 /// Files that are there from the start.
@@ -175,9 +176,6 @@ fn replied(request: &Seen, script: &Script, checks: &Script) -> Answer {
     }
     if request.target.contains(PLACES) {
         return Answer::status(404, "{}");
-    }
-    if request.target.contains(CHILDREN) {
-        return Answer::status(200, "{}");
     }
     let next = script.lock().unwrap().pop_front();
     if let Some(Says::Once(at, _)) = &next {
@@ -258,6 +256,7 @@ impl Rig {
             seen,
             checks,
             orders: 0,
+            line: line::Line::default(),
         };
         rig.start();
         rig
@@ -271,6 +270,7 @@ impl Rig {
         ]);
         let start = Start {
             journal: Arc::clone(&self.journal),
+            daemon: self.line.to(&self.journal),
             live: Live::default(),
             place: Place::Headless,
             models: Models {
@@ -289,6 +289,7 @@ impl Rig {
     /// Start again with what was logged while nothing ran.
     fn restart_after(&mut self, logged: Vec<Body>) {
         self.running = None;
+        self.line.ends();
         let home = self.home.clone();
         self.journal = Arc::new(loop {
             // The loop's own hold on the log ends a moment after it.
@@ -309,10 +310,15 @@ impl Rig {
     }
 
     async fn ordered(&mut self, what: What) -> Result<(), Refused> {
+        self.ordered_by(Author::Owner { at: "test".into() }, what)
+            .await
+    }
+
+    async fn ordered_by(&mut self, by: Author, what: What) -> Result<(), Refused> {
         self.orders += 1;
         let order = Order {
             id: OrderId(format!("o{}", self.orders)),
-            by: Author::Owner { at: "test".into() },
+            by,
             what,
         };
         let running = self.running.as_mut().unwrap();
@@ -352,6 +358,7 @@ async fn killed_while_it_asks() -> Rig {
     let log = rig.home.sessions().join("s/log.jsonl");
     let then = std::fs::read(&log).unwrap();
     rig.running = None;
+    rig.line.ends();
     rig.journal = Arc::new(placeholder(&rig.home));
     while Journal::resume(&rig.home, &"s".into()).is_err() {
         tokio::time::sleep(Duration::from_millis(5)).await;

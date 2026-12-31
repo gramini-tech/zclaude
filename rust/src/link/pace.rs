@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::Links;
-use super::keeper::PING;
 use crate::fleet::leader;
 use crate::model::time::now_ms;
 
@@ -112,7 +111,7 @@ impl Links {
         loop {
             let before = Clocks::now();
             tokio::time::sleep(AWAKE).await;
-            if before.ago() > AWAKE + PING {
+            if before.ago() > AWAKE + crate::wire::over::PING {
                 let state = self.state();
                 state.lines.values().for_each(|line| line.hang_up());
                 drop(state);

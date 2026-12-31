@@ -10,7 +10,7 @@ use crate::model::pool::blocking;
 use crate::native::team::Brief;
 use crate::session::event::{Author, Body};
 use crate::session::list::Added;
-use crate::session::worker::Feed;
+use crate::wire::made::Fed;
 
 #[allow(clippy::unnecessary_wraps)] // as the machine tells it
 const fn memory(total: u64, free: u64) -> Option<Memory> {
@@ -187,7 +187,8 @@ impl Machine {
         let to = SessionId::from(to);
         let told = self.sessions.order(&to, by, given);
         let told = tokio::time::timeout(Duration::from_secs(3), told);
-        told.await.expect("it is answered at once").unwrap()
+        let told = told.await.expect("it is answered at once").unwrap();
+        told.map(|done| done.map(drop))
     }
 
     fn now(&self, id: &str) -> Value {
@@ -278,9 +279,9 @@ async fn a_start_is_over_once_its_worker_says_what_it_does() {
     let last = ids.last().unwrap();
     let has_first = machine.workers.has("s0", SOON);
     let is_early = machine.workers.has(last, Duration::from_millis(500));
-    let feed = Feed {
+    let feed = Fed {
         state: Some("working".into()),
-        ..Feed::default()
+        ..Fed::default()
     };
     machine.sessions.feed(&"s0".into(), feed);
     // Long before a start that says nothing counts no more.

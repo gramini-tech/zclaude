@@ -18,9 +18,9 @@ use futures_util::{Stream, StreamExt};
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited, StreamBody, combinators::UnsyncBoxBody};
 use hyper::body::{Frame, Incoming};
-use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::server::conn::auto;
 use serde_json::json;
 use tokio::net::TcpListener;
 
@@ -35,8 +35,12 @@ use crate::router::headers::{self, Answered};
 use crate::router::ledger::{self, Row, Usage};
 use crate::router::select::{Ask, Penalties, Resolved, Snapshot};
 use crate::router::sse::Tap;
+use crate::session::ids::SessionId;
+use crate::wire::over::is_call;
 
+mod caller;
 mod choosing;
+use caller::{Caller, Peer, admitted};
 use choosing::Choosing;
 
 const DEFAULT_BODY_CAP: usize = 67_108_864;
@@ -151,45 +155,43 @@ pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Resul
     }
 }
 
+/// The one gRPC call of this port.
+const WORK: &str = "/cdeck.Team/Work";
 /// How long a connection may take to say what it wants.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(70);
 
 /// Another machine's line starts with a TLS handshake; everything else is plain HTTP.
 async fn greet(stream: tokio::net::TcpStream, router: Arc<Router>, peer: SocketAddr) {
     const HANDSHAKE: u8 = 0x16;
-    if let Some(links) = &router.links {
-        let mut first = [0];
-        match tokio::time::timeout(HEAD_TIMEOUT, stream.peek(&mut first)).await {
-            Ok(Ok(1)) if first == [HANDSHAKE] => return links.accept(stream, &router).await,
-            Ok(Ok(1)) => {}
-            _ => return,
-        }
+    let mut first = [0];
+    let peeked = tokio::time::timeout(HEAD_TIMEOUT, stream.peek(&mut first)).await;
+    if !matches!(peeked, Ok(Ok(1))) {
+        return;
+    }
+    if let Some(links) = &router.links
+        && first == [HANDSHAKE]
+    {
+        return links.accept(stream, &router).await;
     }
     converse(stream, router, Peer::Address(peer)).await;
 }
 
-/// Who is at the other end of a connection.
-#[derive(Debug, Clone, Copy)]
-enum Peer {
-    Address(SocketAddr),
-    /// Whoever was given the daemon's socket: workers in containers, and nobody else is served.
-    #[cfg_attr(not(unix), expect(dead_code, reason = "no such socket there"))]
-    Socket,
-}
-
 async fn converse<S>(stream: S, router: Arc<Router>, peer: Peer)
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let service = service_fn(move |request| {
         let router = Arc::clone(&router);
         async move { Ok::<_, Infallible>(handle(&router, request, peer).await) }
     });
-    let connection = http1::Builder::new()
+    // Workers come with HTTP/2, everybody else with HTTP/1.
+    let mut either = auto::Builder::new(TokioExecutor::new());
+    either
+        .http1()
         .timer(TokioTimer::new())
         .header_read_timeout(HEAD_TIMEOUT)
-        .keep_alive(true)
-        .serve_connection(TokioIo::new(stream), service);
+        .keep_alive(true);
+    let connection = either.serve_connection(TokioIo::new(stream), service);
     if let Err(error) = connection.await {
         tracing::debug!(%error, "connection ended");
     }
@@ -463,36 +465,22 @@ async fn handle(
     if path == "/__cdeck/healthz" {
         return healthz(router);
     }
-    let from = match peer {
-        Peer::Address(peer) => Some(peer.ip().is_loopback()),
-        Peer::Socket => None,
-    };
-    let host = request.headers().get(http::header::HOST);
-    // Through the address with `https`: a proxy on this machine or another passes it on, so the
-    // peer says nothing about who asks. It leads to the page and to nothing else.
-    let is_front = host
-        .and_then(|host| host.to_str().ok())
-        .is_some_and(|host| router.control.devices.is_front(host));
-    let local = from == Some(true);
-    let named = match from {
-        _ if is_front => path.starts_with("/__cdeck/app") || path.starts_with("/__cdeck/api/"),
-        Some(true) => loopback_host(host, router.port()),
-        Some(false) => network_host(host, router.port(), &router.names),
-        None => false,
-    };
-    // The worker of a session, by its ticket. A page that rebinds a name has none, so a worker in
-    // a container may call this machine what it is called there.
-    let worker = router.sessions.as_ref().and_then(|sessions| {
-        sessions.holder(crate::router::sessions::http::ticket_of(request.headers())?)
-    });
-    if !named && worker.is_none() {
+    let Some(Caller {
+        is_front,
+        is_local,
+        worker,
+    }) = Caller::of(router, request.headers(), peer, &path)
+    else {
         return fail(
             StatusCode::FORBIDDEN,
             "permission_error",
             "this router answers to its loopback address, an IP address or this machine's own name",
         );
+    };
+    if path == WORK {
+        return attend(router, worker, request).await;
     }
-    // The control plane is not counted as served (Node counts the data plane only).
+    // The control plane is not counted as served.
     if path.starts_with("/__cdeck/") {
         return control(router, request, &path, worker, is_front).await;
     }
@@ -509,10 +497,10 @@ async fn handle(
         Ordering::Relaxed,
     );
     // On this machine a missing or wrong token is not refused: the request goes
-    // on the session's own login only (Node's passthroughOnly). From the network
+    // on the session's own login only. From the network
     // it is refused, so the daemon is never an open relay.
     let admitted = worker.is_some() || admitted(router, request.headers());
-    if !local && !admitted {
+    if !is_local && !admitted {
         return fail(
             StatusCode::UNAUTHORIZED,
             "authentication_error",
@@ -520,6 +508,24 @@ async fn handle(
         );
     }
     relay(router, request, admitted, worker.is_some()).await
+}
+
+/// Hold the line of the worker of a session.
+async fn attend(
+    router: &Router,
+    worker: Option<SessionId>,
+    request: Request<Incoming>,
+) -> Response<Body> {
+    match (&router.sessions, worker) {
+        (Some(sessions), Some(id)) if is_call(&request) => {
+            crate::router::sessions::answer_worker(sessions, id, request).await
+        }
+        _ => fail(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "only a session's worker may ask this",
+        ),
+    }
 }
 
 fn healthz(router: &Router) -> Response<Body> {
@@ -543,60 +549,6 @@ fn healthz(router: &Router) -> Response<Body> {
         http::HeaderValue::from_static("no-store"),
     );
     response
-}
-
-/// Node's Host check: a loopback name, and no port or the router's own.
-/// A `Host` header's name and port (the port empty when not given).
-fn split_host(host: &str) -> (&str, &str) {
-    let (name, given) = if host.ends_with(']') {
-        (host, "")
-    } else {
-        host.rsplit_once(':').map_or((host, ""), |(n, p)| (n, p))
-    };
-    let name = if name == "::1" && !given.is_empty() && !host.starts_with('[') {
-        host
-    } else {
-        name
-    };
-    (name, given)
-}
-
-fn loopback_host(host: Option<&http::HeaderValue>, port: u16) -> bool {
-    let Some(host) = host.and_then(|h| h.to_str().ok()) else {
-        return false;
-    };
-    let (name, given) = split_host(host);
-    ["127.0.0.1", "localhost", "[::1]", "::1"].contains(&name)
-        && (given.is_empty() || given == port.to_string())
-}
-
-/// From the network: an IP literal (a rebinding page can only use a domain
-/// name), or one of this machine's own names.
-fn network_host(host: Option<&http::HeaderValue>, port: u16, names: &[String]) -> bool {
-    let Some(host) = host.and_then(|h| h.to_str().ok()) else {
-        return false;
-    };
-    let (name, given) = split_host(host);
-    let bare = name.trim_start_matches('[').trim_end_matches(']');
-    let ours = bare.parse::<std::net::IpAddr>().is_ok()
-        || names.iter().any(|n| n.eq_ignore_ascii_case(bare));
-    ours && (given.is_empty() || given == port.to_string())
-}
-
-/// The token compared in constant time (its length is not secret).
-fn admitted(router: &Router, headers: &http::HeaderMap) -> bool {
-    let given = headers
-        .get("x-cdeck-token")
-        .and_then(|v| v.to_str().ok())
-        .map_or("", str::trim);
-    let want = router.token.as_bytes();
-    let given = given.as_bytes();
-    given.len() == want.len()
-        && given
-            .iter()
-            .zip(want)
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
 }
 
 /// The selector's state: the table, the machine as last seen, the penalties.
@@ -1632,34 +1584,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn answers_only_on_loopback_names() {
-        let host = |h: &str| http::HeaderValue::from_str(h).unwrap();
-        assert!(loopback_host(Some(&host("127.0.0.1:34317")), 34317));
-        assert!(loopback_host(Some(&host("localhost")), 34317));
-        assert!(loopback_host(Some(&host("[::1]:34317")), 34317));
-        assert!(
-            !loopback_host(Some(&host("127.0.0.1:9999")), 34317),
-            "another port"
-        );
-        assert!(
-            !loopback_host(Some(&host("evil.example:34317")), 34317),
-            "a rebinding name"
-        );
-        assert!(!loopback_host(None, 34317));
-    }
-
-    #[test]
-    fn answers_the_network_by_ip_or_its_own_names_only() {
-        let host = |h: &str| http::HeaderValue::from_str(h).unwrap();
-        let names = vec!["studio".to_owned(), "studio.local".to_owned()];
-        let ok = |h: &str| network_host(Some(&host(h)), 34317, &names);
-        assert!(ok("192.168.1.20:34317") && ok("100.101.102.103:34317") && ok("[fd7a::1]:34317"));
-        assert!(ok("studio.local:34317") && ok("STUDIO:34317"));
-        assert!(!ok("evil.example:34317"), "a rebinding name");
-        assert!(!ok("192.168.1.20:9999"), "another port");
-    }
 }
 
 #[cfg(test)]

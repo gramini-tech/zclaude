@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::future::BoxFuture;
 use tokio::sync::Notify;
 
-use self::wished::Wished;
+use self::wished::{Wish, Wished};
 use crate::harness::plan;
 use crate::harness::{
     Asks, Can, Command, GateBy, Harness, Models, Place, Ready, Rewind, Running, Start, Steer,
@@ -251,9 +251,8 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
     let mut boot = booted(start, &events)?;
     let env = shell_env::find(&start.env, opened.terminal_path(), boot.settings.env());
     let brief = Brief::of(&events);
-    let models = models(start, brief.as_ref());
     let role = role_of(&mut boot, brief.as_ref(), start);
-    let asker = asker(start, models, &env, &boot);
+    let asker = asker(start, models(start, brief.as_ref()), &env, &boot);
     let gate = Arc::new(Gate::new(
         gate::Parts {
             home: start.journal.home().clone(),
@@ -269,7 +268,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         },
         &boot,
     ));
-    let team = Arc::new(Team::new(start.models.clone()));
+    let team = Arc::new(Team::new(&start.models, &start.daemon));
     let way = Way::of(&boot.places, &keeper, &env, &team, &opened.id);
     let more = Shelf::of(&boot, way);
     let cx = tools::Cx {
@@ -332,7 +331,7 @@ fn woken_by_jobs(cx: &tools::Cx) -> Arc<Notify> {
 fn begin(start: Start, keeper: Keeper) -> Result<Box<dyn Running>, Fault> {
     let left = recover::take_up(&start.journal).map_err(fault)?;
     let (boot, asker, cx) = prepare(&start, keeper)?;
-    cx.team.dismiss(&start.journal, left.cut);
+    cx.team.dismiss(left.cut);
     let wake = woken_by_jobs(&cx);
     let wished = Wished::default();
     let cancel = Arc::new(Mutex::new(Cancel::default()));
@@ -409,7 +408,7 @@ impl AtWork {
             let off = team::call_off(journal, child, why);
             off.map_err(|error| Refused::Invalid(error.to_string()))?;
         }
-        self.cx.team.dismiss(journal, at_work);
+        self.cx.team.dismiss(at_work);
         Ok(())
     }
 
@@ -493,7 +492,10 @@ impl AtWork {
                 }
             }
             What::Compact { keep } => {
-                self.wished.set(keep);
+                self.wished.set(Wish {
+                    keep: keep.clone(),
+                    is_leads: matches!(order.by, Author::Session { .. }),
+                });
                 self.wake.notify_one();
             }
             What::Rewind { to } => {

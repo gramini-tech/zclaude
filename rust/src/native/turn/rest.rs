@@ -165,12 +165,12 @@ impl Loop {
         self.rolls(cancel).await
     }
 
-    /// The person may have wished for a new window meanwhile.
+    /// Somebody may have wished for a new window meanwhile.
     async fn rolls(&mut self, cancel: &Cancel) -> Result<Next, LogError> {
-        let Some(keep) = self.wished.take() else {
+        let Some(wish) = self.wished.now() else {
             return Ok(self.settles(cancel));
         };
-        let is_rolled = self.roll(cancel, Some(&keep)).await?;
+        let is_rolled = self.roll(cancel, Some(&wish)).await?;
         Ok(if is_rolled {
             Next::Look
         } else {

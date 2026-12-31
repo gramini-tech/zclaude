@@ -55,11 +55,22 @@ impl Line {
         locked(&self.sign).at_ms = now_ms().unsigned_abs();
     }
 
-    /// Its worker has come for orders; `is_busy`: with something that runs.
-    pub(super) fn is_at_work(&self, is_busy: bool) {
-        if is_busy {
+    /// Something runs in its worker, or does no more.
+    pub(super) fn is_busy(&self, is_busy: bool) {
+        self.shows_life();
+        self.worker.send_if_modified(|worker| {
+            worker.is_busy = is_busy;
+            false
+        });
+    }
+
+    /// Its last sign of life. What runs there is one for as long as its stream is up.
+    pub(super) fn sign_ms(&self) -> u64 {
+        let worker = *self.worker.borrow();
+        if worker.is_there && worker.is_busy {
             self.shows_life();
         }
+        locked(&self.sign).at_ms
     }
 }
 

@@ -300,7 +300,7 @@ src/harness/claude_code/screen.rs box_of: halstead.effort = 53771.6
 src/harness/claude_code/seat/clerk.rs Clerk::hear: nexits = 6.0
 src/harness/claude_code/seat/clerk.rs work: nargs = 6.0
 src/harness/claude_code/seat/mod.rs SRP_STRUCT Seat: LCOM4=2
-src/harness/claude_code/seat/sitting.rs <file>: loc.ploc = 660.0
+src/harness/claude_code/seat/sitting.rs <file>: loc.ploc = 659.0
 src/harness/claude_code/seat/sitting.rs SRP_STRUCT Sitting: LCOM4=1
 src/harness/claude_code/seat/sitting.rs Sitting: nom = 57.0
 src/harness/claude_code/seat/sitting.rs Sitting: wmc = 150.0
@@ -692,8 +692,8 @@ src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan
 src/native/mod.rs VIOLATION logic + calls  in begin
 src/native/mod.rs VIOLATION logic + calls  in prepare
 src/native/mod.rs begin: abc = 40.5
-src/native/mod.rs prepare: abc = 54.6
-src/native/mod.rs prepare: halstead.effort = 65236.0
+src/native/mod.rs prepare: abc = 53.4
+src/native/mod.rs prepare: halstead.effort = 63941.1
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
@@ -1094,9 +1094,9 @@ src/router/select.rs Picker<'_>::model_targets: halstead.effort = 75575.7
 src/router/select.rs Picker<'_>::place_by_role: halstead.effort = 86117.1
 src/router/select.rs SRP_STRUCT ModelAccount: LCOM4=2
 src/router/select.rs SRP_STRUCT Penalties: LCOM4=2
-src/router/server.rs <file>: loc.ploc = 1315.0
-src/router/server.rs <file>: loc.sloc = 1527.0
-src/router/server.rs SRP_MODULE lines = 1315.0
+src/router/server.rs <file>: loc.ploc = 1279.0
+src/router/server.rs <file>: loc.sloc = 1479.0
+src/router/server.rs SRP_MODULE lines = 1279.0
 src/router/server.rs VIOLATION logic + calls  in commit
 src/router/server.rs api: halstead.effort = 55262.7
 src/router/server.rs commit: abc = 57.4
@@ -1104,9 +1104,6 @@ src/router/server.rs commit: halstead.effort = 123819.8
 src/router/server.rs commit_whole: nargs = 6.0
 src/router/server.rs control: halstead.effort = 94439.2
 src/router/server.rs control: nexits = 6.0
-src/router/server.rs handle: abc = 42.8
-src/router/server.rs handle: cyclomatic = 18.0
-src/router/server.rs handle: halstead.effort = 69965.3
 src/router/server.rs handle: nexits = 6.0
 src/router/server.rs relay: abc = 55.9
 src/router/server.rs relay: halstead.effort = 138933.4
@@ -1119,11 +1116,10 @@ src/router/sessions/door.rs Sessions::ensure_worker: halstead.effort = 55465.2
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::busy_but
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::ensure_worker
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door
-src/router/sessions/http.rs write: nexits = 8.0
 src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
 src/router/sessions/mod.rs Following::next: halstead.effort = 65656.5
-src/router/sessions/mod.rs Sessions: nom = 37.0
-src/router/sessions/mod.rs Sessions: wmc = 81.0
+src/router/sessions/mod.rs Sessions: nom = 36.0
+src/router/sessions/mod.rs Sessions: wmc = 74.0
 src/router/sessions/mod.rs Sessions::open: abc = 54.4
 src/router/sessions/mod.rs Sessions::open: cyclomatic = 16.0
 src/router/sessions/mod.rs Sessions::open: halstead.effort = 144225.2
@@ -1298,16 +1294,13 @@ src/session/reading.rs Glance::take: cyclomatic = 20.0
 src/session/reading.rs Glance::take: halstead.effort = 105547.2
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
-src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Delta: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Live: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Models: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Running: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Start: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::self: layer import rule
-src/session/worker.rs VIOLATION logic + calls  in feed
-src/session/worker.rs VIOLATION logic + calls  in serve
-src/session/worker.rs work: halstead.effort = 58025.3
+src/session/worker.rs work: halstead.effort = 54874.8
 src/session/worker.rs work: nargs = 6.0
 src/ui/ansi.rs hard_wrap: cognitive = 16.0
 src/ui/ansi.rs hard_wrap: halstead.effort = 81050.8

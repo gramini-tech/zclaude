@@ -353,10 +353,10 @@ impl Loop {
         }
         self.sets_out().await?;
         let (size, room) = (self.size(), self.room());
-        let keep = self.wished.take();
-        if keep.is_some() || (!mind.has_rolled && self.is_full(size)) {
+        let wish = self.wished.now();
+        if wish.is_some() || (!mind.has_rolled && self.is_full(size)) {
             mind.has_rolled = true;
-            return self.rolled(cancel, keep.as_deref()).await;
+            return self.rolled(cancel, wish.as_ref()).await;
         }
         let output = self.served.as_ref().and_then(|s| s.output);
         let limit = room.map_or(REPLY, |room| {

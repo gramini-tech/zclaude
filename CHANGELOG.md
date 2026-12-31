@@ -27,6 +27,10 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck auto` starts on the account that the router ranks first. It had fallen back to the first one with a login, since it read a field that is no longer there.
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
 - `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
+- **A lead of Native can command its children, without asking their model**: run a shell command there, set tier, effort or mode, fold the
+  window with a summary of the lead's, rewind, end. The command passes the child's own checks, and what came of it is the answer.
+- A session's worker and the daemon speak over one gRPC stream, where the worker had asked again and again. After a break
+  both go on where they were. Sessions that run during the update end after their step and go on from their log.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.
 - Your machines tell each other what is new as it happens, where each had asked every other one again and again. `GET machines` also names the
   graphics cards with their free memory, the free disk, the programs that are there, and which machine leads. All machines need this version to see each other.

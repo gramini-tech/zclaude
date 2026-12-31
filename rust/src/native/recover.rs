@@ -43,7 +43,7 @@ fn settle(journal: &Journal, waits: Option<&CallId>) -> Result<bool, LogError> {
     if journal.is_folding() {
         journal.append(Body::Folding { off: true })?;
     }
-    end_jobs(journal)?;
+    end_unseen(journal)?;
     let is_lost = has_lost(journal, waits)?;
     let gives_up = is_lost && waits.is_none() && crashes(journal)? >= CRASHES;
     if gives_up {
@@ -52,19 +52,18 @@ fn settle(journal: &Journal, waits: Option<&CallId>) -> Result<bool, LogError> {
     Ok(gives_up)
 }
 
-fn end_jobs(journal: &Journal) -> Result<(), LogError> {
-    for pile in in_background(&live(&journal.events()?)) {
+/// End what ran beside the turn: background commands, and what a child was commanded to do.
+fn end_unseen(journal: &Journal) -> Result<(), LogError> {
+    let events = journal.events()?;
+    let events = live(&events);
+    tools::task::command::cut_short(journal, &events)?;
+    in_background(&events).iter().try_for_each(|pile| {
         let text = format!(
             "The background command #{pile} was ended together with the session, before it was done. What it had printed is kept."
         );
-        journal.append(facts::tell(
-            &facts::job(&pile),
-            Value::Bool(true),
-            text,
-            None,
-        ))?;
-    }
-    Ok(())
+        let told = facts::tell(&facts::job(pile), Value::Bool(true), text, None);
+        journal.append(told).map(drop)
+    })
 }
 
 /// Whether calls were cut short; each ends so.

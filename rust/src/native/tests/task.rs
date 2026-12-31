@@ -32,13 +32,7 @@ impl Rig {
 
     /// What the daemon was asked about children: where, and with what.
     pub(super) fn posted(&self) -> Vec<(String, Value)> {
-        let seen = self.seen.lock().unwrap();
-        let ours = seen.iter().filter(|r| r.target.contains(CHILDREN));
-        ours.map(|r| {
-            let at = r.target.split_once(CHILDREN).unwrap().1.to_owned();
-            (at, serde_json::from_str(&r.body).unwrap())
-        })
-        .collect()
+        self.line.posted()
     }
 
     /// Wait until the model has nothing to do itself and one child is at work.

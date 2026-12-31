@@ -220,7 +220,7 @@ impl Sessions {
     /// Put what waits for a worker into the log, where the worker finds it whenever it starts.
     /// What only a harness can do goes on waiting.
     fn write_down(&self, id: &SessionId, line: &Line) {
-        if locked(&line.queue).waiting.is_empty() {
+        if locked(&line.queue).is_empty() {
             return;
         }
         // Somebody has it open: they take the orders.
@@ -228,18 +228,19 @@ impl Sessions {
             return;
         };
         let mut left = VecDeque::new();
-        let waiting = std::mem::take(&mut locked(&line.queue).waiting);
+        let waiting = std::mem::take(&mut *locked(&line.queue));
         for one in waiting {
-            match take(&journal, &one.queued.order) {
+            let since = journal.now().seq;
+            match take(&journal, &one.order) {
                 Some(taken) => {
-                    let _ = one.taken.send(taken);
+                    let _ = one.taken.send(taken.and(Ok(since)));
                 }
                 None => left.push_back(one),
             }
         }
         let mut queue = locked(&line.queue);
-        left.append(&mut queue.waiting);
-        queue.waiting = left;
+        left.append(&mut queue);
+        *queue = left;
         drop(queue);
         drop(journal);
         line.grew.send_modify(|_| {});
@@ -259,7 +260,7 @@ impl Sessions {
             next
         };
         let line = self.line(&next);
-        if locked(&line.queue).waiting.is_empty() && !self.has_work(&next) {
+        if locked(&line.queue).is_empty() && !self.has_work(&next) {
             // It was stopped, ended or removed meanwhile.
             if let Some(queue) = locked(&QUEUES).get_mut(&all) {
                 queue.retain(|one| *one != next);

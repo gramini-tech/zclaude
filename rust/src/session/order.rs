@@ -45,7 +45,8 @@ pub enum What {
     },
     /// End the running turn. The session stays.
     Stop,
-    /// Go back to just before event `to`: the conversation, and the files changed since.
+    /// Go back to just before event `to`: the conversation, and the files changed since. 0: before
+    /// what was said last.
     Rewind {
         to: u64,
     },
@@ -55,11 +56,13 @@ pub enum What {
     },
     /// Fold the conversation up.
     Compact {
-        /// What the summary is to hold, in the person's words.
+        /// What the summary is to hold, in the person's words. From the session's lead: the summary
+        /// itself, so that no model is asked for one.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         keep: String,
     },
-    /// A command that the person runs themselves, beside the model.
+    /// A shell command, or a `/command` that the harness answers, beside the model. A person's own is
+    /// judged by nobody, that of the session's lead by the session's gate.
     Run {
         command: String,
     },
@@ -69,7 +72,31 @@ pub enum What {
     Other(Unknown),
 }
 
+/// Who carries an order out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum For {
+    /// A task: a model reads it.
+    Model,
+    /// A command, which is done at the next safe point and costs no request.
+    Code,
+}
+
 impl What {
+    #[must_use]
+    pub const fn is_for(&self) -> For {
+        match self {
+            Self::Say { .. } | Self::Answer { .. } => For::Model,
+            Self::List { .. }
+            | Self::Stop
+            | Self::Rewind { .. }
+            | Self::Set { .. }
+            | Self::Compact { .. }
+            | Self::Run { .. }
+            | Self::End
+            | Self::Other(_) => For::Code,
+        }
+    }
+
     /// Fold the conversation up, with nothing said of what to keep.
     #[must_use]
     pub const fn compact() -> Self {

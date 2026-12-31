@@ -6,7 +6,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use hyper::service::service_fn;
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::TokioIo;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -26,12 +26,10 @@ use crate::model::pool;
 use crate::router::server::{Body, Router};
 use crate::ui::notice;
 use crate::wire::made::fleet_server::FleetServer;
-use crate::wire::over::{MOST, Over};
+use crate::wire::over::{self, MOST, Over};
 
-pub(super) const PING: Duration = Duration::from_secs(15);
 /// Whoever hangs up within this did not take the key.
 const AT_ONCE: Duration = Duration::from_secs(5);
-const PING_ANSWER: Duration = Duration::from_secs(10);
 /// How often a store that could not be read is tried again.
 const AGAIN: Duration = Duration::from_secs(30);
 /// What may be on its way: a busy team's log must not wait for another's.
@@ -263,11 +261,7 @@ impl Links {
     ) where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let shaken = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
-            .timer(TokioTimer::new())
-            .keep_alive_interval(PING)
-            .keep_alive_timeout(PING_ANSWER)
-            .keep_alive_while_idle(true)
+        let shaken = over::client()
             .initial_stream_window_size(STREAM_WINDOW)
             .initial_connection_window_size(LINE_WINDOW)
             .handshake::<_, Body>(TokioIo::new(stream))
@@ -330,10 +324,7 @@ impl Links {
                     )
                 }
             });
-            let connection = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
-                .timer(TokioTimer::new())
-                .keep_alive_interval(PING)
-                .keep_alive_timeout(PING_ANSWER)
+            let connection = over::server()
                 .initial_stream_window_size(STREAM_WINDOW)
                 .initial_connection_window_size(LINE_WINDOW)
                 .serve_connection(TokioIo::new(stream), answers);

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use rustls::server::Acceptor;
@@ -13,13 +13,12 @@ use tokio::net::TcpStream;
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector, client, server};
 
 use super::Links;
-use super::keeper::PING;
 use super::key::Public;
 use super::line::Line;
 use super::tls::{self, Way};
 use crate::router::server::{Body, Router};
 use crate::wire::made::gate_client::GateClient;
-use crate::wire::over::{MOST, Over};
+use crate::wire::over::{self, MOST, Over};
 
 const HANDSHAKE: Duration = Duration::from_secs(8);
 
@@ -96,9 +95,7 @@ impl Links {
     ) -> Result<(GateClient<Over>, Public), String> {
         let stream = self.first_of(addresses, port, theirs, Way::Knock).await?;
         let key = key_of(stream.get_ref().1).ok_or("it showed no key")?;
-        let shaken = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
-            .timer(TokioTimer::new())
-            .keep_alive_interval(PING)
+        let shaken = over::client()
             .handshake::<_, Body>(TokioIo::new(stream))
             .await;
         let (send, connection) = shaken.map_err(|error| error.to_string())?;

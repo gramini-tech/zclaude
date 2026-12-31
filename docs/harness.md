@@ -418,8 +418,12 @@ or 502.
 | `GET sessions/{id}/files?like=T` | | `files`: at most 8 paths of the session's folder that fit what was typed, the best first. A folder ends in `/`; what git ignores is left out |
 | `GET sessions/{id}/list?item=I`    |                                                                                                                                                                                                               | `rows`, the list in order, as `/list` shows it, `status` and `status_ms` being the latest word on how far it is; with `item` the `steps` of that one, each with `at_ms`, `by` and `said`                                                                                                                                                                                                                                                                                                     |
 
-`work`, `feed`, `alive`, `places` and `children` under a session belong to its worker alone, which has a ticket for them and for model
-calls. With it the worker may also ask `GET stats?session=<its own id>`, and nothing else.
+A session's worker holds one stream to the daemon for as long as it lives, `cdeck.Team/Work` in `rust/proto/cdeck.proto`, over gRPC on
+the daemon's own port, or its socket in a container. Its ticket opens that stream for its own session alone. On it the daemon sends orders
+and the worker says how far its log is, what came of each order, and what it wants of its children. When the stream breaks,
+the worker dials again, says how things stand and asks anew for what nobody answered; an order or a child that arrives twice has
+one effect. `places`, `mcp`, `code` and `GET stats?session=<its own id>` are the worker's calls beside it, and model calls go to the router
+with the same ticket.
 
 ### Between machines
 
@@ -711,11 +715,25 @@ named (`02.31`), and a last message that gives an address or a version which sta
 ### Children
 
 A child is a session with a `parent`: `GET sessions` lists it, and you can read it, speak to it and stop it like any
-other. Its parent's worker starts it (`POST sessions/{id}/children`) in the parent's folder and container, and speaks to
-it, answers it or stops it (`POST sessions/{id}/children/{child}`). When a turn of the child ends, the daemon says its
+other. Its parent's worker starts it, speaks to it, answers it and commands it over its own stream to the daemon, which runs it
+in the parent's folder and container and lets no other session at it. When a turn of the child ends, the daemon says its
 answer to the parent once, as a `said` with the id `<child>#<seq of ended>`: first what the child's log shows that it
 changed and ran, then its last words, then what it chose without being told and what it still asks. The parent's turn
 stays open until every child that it waits for has answered.
+
+A task is for the child's model, a command for code. `tell` and `answer` are tasks. A `command` is carried out by the child's
+process at the next safe point, and no model is asked for it:
+
+| `do` | What happens at the child |
+| --- | --- |
+| `run` | a shell command, or a `/command` that needs no model. It passes the child's own gate and its hooks, as if the child had called it. `/btw`, `/recap` and `/goal` are refused: they are for the model |
+| `set` | its `tier`, `effort` or `mode`, from its next request. A lead never gives a wider mode than it has itself, and other options stay yours |
+| `compact` | its window begins anew with `keep`, the lead's own summary |
+| `rewind` | to before the lead's last words, or to the event `to` |
+| `stop`, `end` | it stops now, or ends |
+
+What came of it is the answer to the lead's call. After 10 seconds the call ends with "not done yet", and the end of the command is
+told with a later request; a lead that starts again before then learns that nobody saw how it ended.
 
 What a child cannot decide it asks with `ask`. The question is on the deck like any other, and it is also said to the
 parent, as a `said` with the id `<child>?<ask>`. The parent may answer it in words; the first answer counts, and the
@@ -753,7 +771,7 @@ the tiers up to the parent's, a child with a `check` starts at the one with the 
 That counts the price of a try, the time that somebody waits for it, and the stronger tries that follow a failure; the
 last 30 tries of a kind at a tier are weighed against the record of its role, worth six tries, and that against a fixed belief worth as much. Without a check nobody would see a
 failure, so the child starts at the tier of its kind. A `tier` that the parent names is taken, but none above its own.
-`placed` in the answer to `POST sessions/{id}/children` has `tier`, `up_to` and `why`.
+The lead is told of `tier`, `up_to` and `why`.
 
 When two or more children have changed files and no build or test has run since the last of them answered, the parent is
 sent back once before its turn ends: each check saw its own part only.

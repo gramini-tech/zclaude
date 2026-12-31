@@ -7,15 +7,20 @@ use reqwest::RequestBuilder;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::places::{Alive, Places};
+use super::places::Places;
 use crate::harness::Models;
 use crate::native::code::Question;
 use crate::session::block::Block;
-use crate::session::ids::SessionId;
+use crate::session::daemon::{Asking, Daemon};
+use crate::session::ids::{OrderId, SessionId};
+use crate::wire::made::{Child, Look, down, up};
 
 /// How long the daemon may take: it lets the first of several children go ahead.
 const LIMIT: Duration = Duration::from_secs(60);
 
+/// Why there is no answer.
+const AWAY: &str = "the cdeck daemon does not answer";
+pub(super) const ELSE: &str = "the cdeck daemon answered something else";
 /// So long it holds what the daemon said of the places: the record grows slowly.
 const FRESH: Duration = Duration::from_mins(10);
 
@@ -24,16 +29,18 @@ const FRESH: Duration = Duration::from_mins(10);
 pub struct Team {
     client: OnceLock<reqwest::Client>,
     models: Models,
+    daemon: Option<Daemon>,
     /// Where work of each kind goes, and when the daemon said so.
     places: tokio::sync::Mutex<Option<(Instant, Option<Arc<Places>>)>>,
 }
 
 impl Team {
     #[must_use]
-    pub fn new(models: Models) -> Self {
+    pub fn new(models: &Models, daemon: &Daemon) -> Self {
         Self {
             client: OnceLock::new(),
-            models,
+            models: models.clone(),
+            daemon: Some(daemon.clone()),
             places: tokio::sync::Mutex::default(),
         }
     }
@@ -49,7 +56,7 @@ impl Team {
             .timeout(LIMIT)
             .send()
             .await
-            .map_err(|_| "the cdeck daemon does not answer".to_owned())?;
+            .map_err(|_| AWAY.to_owned())?;
         let is_done = sent.status().is_success();
         let said: Value = sent.json().await.unwrap_or_default();
         if is_done {
@@ -57,17 +64,6 @@ impl Team {
         }
         let why = said.pointer("/error").and_then(Value::as_str);
         Err(why.unwrap_or("the daemon refused it").to_owned())
-    }
-
-    pub(super) async fn post(
-        &self,
-        parent: &SessionId,
-        path: &str,
-        body: &Value,
-    ) -> Result<Value, String> {
-        let rest = format!("sessions/{parent}/children{path}");
-        self.call(|client, api| client.post(format!("{api}/{rest}")).json(body))
-            .await
     }
 
     /// What the session and its children have used, as the daemon has it on record.
@@ -122,7 +118,24 @@ impl Team {
     }
 
     /// The last sign of life of each child at work.
-    pub async fn alive(&self, own: &SessionId) -> Result<Vec<Alive>, String> {
-        self.ask(own, "children").await
+    pub async fn alive(&self) -> Result<Vec<Child>, String> {
+        let id = OrderId::fresh().0;
+        let look = up::Is::Look(Look { id: id.clone() });
+        match self.asks(id, look).await? {
+            down::Is::Children(all) => Ok(all.children),
+            _ => Err(ELSE.to_owned()),
+        }
+    }
+
+    /// Ask the daemon something of the children.
+    pub(super) async fn asks(&self, id: String, what: up::Is) -> Result<down::Is, String> {
+        let mut asking = self.begins(id, what)?;
+        let answer = tokio::time::timeout(LIMIT, asking.answer()).await;
+        answer.ok().flatten().ok_or_else(|| AWAY.to_owned())
+    }
+
+    pub(super) fn begins(&self, id: String, what: up::Is) -> Result<Asking, String> {
+        let daemon = self.daemon.as_ref().ok_or(AWAY)?;
+        Ok(daemon.ask(id, what))
     }
 }

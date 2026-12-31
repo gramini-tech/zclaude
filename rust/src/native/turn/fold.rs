@@ -6,10 +6,11 @@ use serde_json::json;
 
 use super::Loop;
 use crate::native::cancel::Cancel;
-use crate::native::compact;
+use crate::native::compact::{self, Summary};
 use crate::native::drive::Request;
 use crate::native::gate::hooks;
 use crate::native::window::Window;
+use crate::native::wished::Wish;
 use crate::session::event::{Body, Event};
 use crate::session::log::LogError;
 use crate::session::reading::live;
@@ -27,21 +28,26 @@ enum Folded {
 }
 
 impl Loop {
-    /// Fold the conversation up, because the person said so, with what they want kept, or because it is
-    /// full. `false`: it was stopped, and nothing has changed. A hook may keep it as it is.
+    /// Fold the conversation up, because of a `wish`, or because it is full. `false`: it was stopped,
+    /// and nothing has changed. A hook may keep it as it is.
     pub(super) async fn roll(
         &mut self,
         cancel: &Cancel,
-        keep: Option<&str>,
+        wish: Option<&Wish>,
     ) -> Result<bool, LogError> {
-        let by = if keep.is_some() { "manual" } else { "auto" };
+        let by = if wish.is_some() { "manual" } else { "auto" };
         self.journal.append(Body::Folding { off: false })?;
-        let folded = match self.before_folding(by, keep.unwrap_or_default()).await {
-            Some(asked) => self.folds(&asked, cancel, by).await?,
+        let keep = wish.map_or("", |wish| &wish.keep);
+        let folded = match self.before_folding(by, keep).await {
+            Some(asked) => self.folds(&asked, cancel, wish).await?,
             None => Folded::Held,
         };
         if folded != Folded::Done {
             self.journal.append(Body::Folding { off: true })?;
+        }
+        if wish.is_some() {
+            // Only now: until then the session is at work.
+            self.wished.is_done();
         }
         Ok(folded != Folded::Stopped)
     }
@@ -61,12 +67,22 @@ impl Loop {
         (!is_held).then(|| compact::asked(&besides))
     }
 
-    async fn folds(&mut self, asked: &str, cancel: &Cancel, by: &str) -> Result<Folded, LogError> {
-        let ControlFlow::Continue(summary) = self.summary(asked, cancel).await? else {
-            return Ok(Folded::Stopped);
+    async fn folds(
+        &mut self,
+        asked: &str,
+        cancel: &Cancel,
+        wish: Option<&Wish>,
+    ) -> Result<Folded, LogError> {
+        let summary = match wish {
+            Some(wish) if wish.is_leads => Summary::Leads(wish.keep.trim().to_owned()),
+            _ => match self.summary(asked, cancel).await? {
+                ControlFlow::Continue(own) => own.map_or(Summary::None, Summary::Own),
+                ControlFlow::Break(()) => return Ok(Folded::Stopped),
+            },
         };
-        self.next_window(summary.as_deref()).await?;
-        let about = || json!({ "trigger": by, "compact_summary": summary });
+        self.next_window(&summary).await?;
+        let by = if wish.is_some() { "manual" } else { "auto" };
+        let about = || json!({ "trigger": by, "compact_summary": summary.text() });
         self.cx
             .gate
             .told(hooks::COMPACTED, by, about, &self.cx)
@@ -92,8 +108,8 @@ impl Loop {
     }
 
     /// Start a window with what the last one leaves it.
-    async fn next_window(&mut self, summary: Option<&str>) -> Result<(), LogError> {
-        if let Some(summary) = summary {
+    async fn next_window(&mut self, summary: &Summary) -> Result<(), LogError> {
+        if let Some(summary) = summary.text() {
             let summary = summary.to_owned();
             self.journal.append(Body::Folded { summary })?;
         }
@@ -105,7 +121,7 @@ impl Loop {
 }
 
 /// What the next window has of this one.
-fn carried(events: &[Event], window: &mut Window, summary: Option<&str>) -> String {
+fn carried(events: &[Event], window: &mut Window, summary: &Summary) -> String {
     let mut counted = live(events);
     let upto = window.seq();
     counted.retain(|event| event.seq <= upto);

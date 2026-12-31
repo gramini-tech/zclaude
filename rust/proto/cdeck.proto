@@ -6,7 +6,7 @@ package cdeck;
 
 // A session's worker, and the daemon of its machine.
 service Team {
-  // One stream for the worker's life. Its first message is a Hello.
+  // One stream for the worker's life, with its ticket in the header. The first message says how the session is.
   rpc Work(stream Up) returns (stream Down);
 }
 
@@ -38,11 +38,13 @@ service Gate {
 
 message Up {
   oneof is {
-    Hello hello = 1;
-    Fed fed = 2;
-    Order order = 3;
-    NewChild child = 4;
-    Outcome outcome = 5;
+    Fed fed = 1;
+    // For a child of the session.
+    Order order = 2;
+    NewChild child = 3;
+    // Of an order that came down.
+    Outcome outcome = 4;
+    Look look = 5;
   }
 }
 
@@ -51,13 +53,8 @@ message Down {
     Order order = 1;
     Outcome outcome = 2;
     Started started = 3;
+    Children children = 4;
   }
-}
-
-message Hello {
-  string session = 1;
-  string ticket = 2;
-  uint64 seq = 3;
 }
 
 // How a session is, told while it works. The events themselves are in its log.
@@ -68,7 +65,8 @@ message Fed {
   repeated string asks = 4;
   // What is being written, as JSON.
   repeated bytes live = 5;
-  bool busy = 6;
+  // Something runs that need not say a word for hours, such as a build; told when it changes.
+  optional bool busy = 6;
 }
 
 message Order {
@@ -85,10 +83,12 @@ message Order {
 
 message Outcome {
   string id = 1;
+  // The last event before it.
   uint64 seq = 2;
-  // The blocks that show what came of it, as JSON.
+  // The blocks that show what came of it, as JSON; none where there is nothing to show.
   bytes shown = 3;
-  optional string refused = 4;
+  // Why it had no effect, as JSON.
+  bytes refused = 4;
 }
 
 // Written by the daemon, never taken from the sender.
@@ -102,6 +102,24 @@ message Author {
 message NewChild {
   string id = 1;
   bytes brief = 2;
+}
+
+// How the children at work are.
+message Look {
+  string id = 1;
+}
+
+message Children {
+  string id = 1;
+  repeated Child children = 2;
+}
+
+message Child {
+  string session = 1;
+  // Its last sign of life: an event, a word of its model, or its worker's that a command runs.
+  uint64 at_ms = 2;
+  // It waits for somebody's answer.
+  bool waits = 3;
 }
 
 message NewTeam {

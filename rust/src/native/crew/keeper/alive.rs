@@ -12,16 +12,15 @@ impl Keeper {
         if self.cx.journal.children_at_work().is_empty() {
             return Ok(());
         }
-        let me = &self.cx.journal.opened().id;
         // Where it does not answer, it is asked again.
-        let all = self.cx.team.alive(me).await.unwrap_or_default();
+        let all = self.cx.team.alive().await.unwrap_or_default();
         let quiet = all
             .iter()
-            .filter(|one| !one.is_waiting && now.saturating_sub(one.at_ms) >= IDLE_MS);
+            .filter(|one| !one.waits && now.saturating_sub(one.at_ms) >= IDLE_MS);
         let idle: Vec<(ItemId, u64)> = self.cx.journal.list(|list| {
             let moment = list.at(now);
             let idle = quiet.filter_map(|one| {
-                let item = moment.idles_at(&Owner::Child(one.id.clone()))?;
+                let item = moment.idles_at(&Owner::Child(one.session.as_str().into()))?;
                 Some((item.id.clone(), one.at_ms))
             });
             idle.collect()

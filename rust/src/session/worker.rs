@@ -1,32 +1,30 @@
-//! `cdeck session <id>`: the process a session works in. It opens the log as its one writer,
-//! starts the session's harness, and dials the daemon for orders; it listens on nothing. The
-//! daemon may go and come back, and the work goes on meanwhile. When there has been nothing to
-//! do for a while it ends, and the next order starts it again.
+//! What a session's process does (`super::process`): it opens the log as its one writer, starts the
+//! session's harness, and dials the daemon for orders; it listens on nothing. The daemon may go
+//! and come back, and the work goes on meanwhile. When there has been nothing to do for a while it
+//! ends, and the next order starts it again.
 
 use std::future::ready;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+use tokio::io::AsyncWriteExt as _;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::JoinSet;
 
 use super::ask::Field;
-use super::container;
-use super::event::{Body, Fault, Opened, TurnEnd};
-use super::ids::{AskId, SessionId};
+use super::daemon::{Daemon, Orders};
+use super::event::{Fault, TurnEnd};
+use super::ids::SessionId;
 use super::journal::{Journal, Taken, unwritten};
-use super::list::List;
-use super::log::{self, LogError};
+use super::log::LogError;
 use super::options;
 use super::order::{Order, Refused, What};
-use crate::clock::{self, Keeper};
-use crate::harness::{self, Delta, Live, Models, Place, Running, Start};
+use super::wired::{Done, packed};
+use crate::harness::{self, Live, Models, Place, Running, Start};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::pool::blocking;
@@ -37,8 +35,8 @@ const IDLE: Duration = Duration::from_secs(600);
 const BROKEN: Duration = Duration::from_secs(1);
 /// How long the worker before this one may take to let go of the log.
 const HELD: Duration = Duration::from_secs(5);
-/// How long the daemon holds a request for orders that has none to give.
-pub const HOLD: Duration = Duration::from_secs(20);
+/// How often a worker that is left alone looks whether it still has something to do.
+const LOOKS: Duration = Duration::from_secs(20);
 /// How often a worker looks whether somebody else waits for its session.
 const LOOKS_UP: Duration = Duration::from_secs(1);
 
@@ -105,166 +103,8 @@ pub fn session_in(ticket: &str) -> Option<&str> {
         .map(|(id, _)| id)
 }
 
-/// What a worker says when it asks for orders: what became of the ones it got.
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct Work {
-    pub done: Vec<Settled>,
-    /// Something runs that need not say a word for hours, such as a build.
-    #[serde(default)]
-    pub is_busy: bool,
-}
-
-/// An order's end, by its number in the daemon's queue.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Settled {
-    pub n: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refused: Option<Refused>,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct Orders {
-    pub orders: Vec<Queued>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Queued {
-    pub n: u64,
-    pub order: Order,
-}
-
-/// What a worker tells the daemon while it works. The events themselves are in the log.
-#[derive(Debug, Default, Serialize, Deserialize)]
-pub struct Feed {
-    /// The last event's number.
-    pub seq: u64,
-    /// What the session is doing, when the log grew.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    /// The last change of its list, told with the state.
-    #[serde(default)]
-    pub list: u64,
-    /// The questions that are open, told with the state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub asks: Vec<AskId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub live: Vec<Delta>,
-}
-
-impl Feed {
-    fn tell(&mut self, journal: &Journal) {
-        let now = journal.now();
-        self.list = journal.list(List::seq);
-        self.state = Some(now.state.word().to_owned());
-        self.asks = now.asks.iter().map(|open| open.ask.id.clone()).collect();
-    }
-}
-
-/// `inside`: in the container that the session has, started by the process outside it.
-pub fn main(id: &str, inside: bool, env: &Env) -> ExitCode {
-    match start(id, inside, env) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            tracing::error!(session = id, "{error:#}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn start(id: &str, inside: bool, env: &Env) -> anyhow::Result<()> {
-    let run = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()?;
-    let ended = run.block_on(async {
-        clock::begin(&Home::from_env(env)?, env, Keeper::Worker);
-        if inside {
-            crate::fleet::variables::hide_what_was_given(env);
-            in_container(id.into(), env).await
-        } else {
-            here(id.into(), env).await
-        }
-    });
-    // Nothing is left that has to end by itself.
-    run.shutdown_background();
-    ended
-}
-
-/// The worker in a session's container: what comes after the first line is the other side's.
-async fn in_container(id: SessionId, env: &Env) -> anyhow::Result<()> {
-    let (from, to) = container::wire::ends()?;
-    let mut from = tokio::io::BufReader::new(from);
-    let mut said = String::new();
-    from.read_line(&mut said).await?;
-    let dial = serde_json::from_str(&said)?;
-    container::wire::begin(from, to).await?;
-    let (home, program) = this(env)?;
-    work(&home, &id, env.clone(), dial, program, None).await
-}
-
-async fn here(id: SessionId, env: &Env) -> anyhow::Result<()> {
-    let dial = given().await?;
-    let (home, program) = this(env)?;
-    let opened = opened(&home, &id)?;
-    let mut fault = None;
-    if opened.image.is_some() {
-        fault = led(&home, &opened, &dial, env).await?;
-        if fault.is_none() {
-            return Ok(());
-        }
-    }
-    work(&home, &id, env.clone(), dial, program, fault).await
-}
-
-/// Who to dial, from the standard input.
-async fn given() -> anyhow::Result<Dial> {
-    let said = blocking(|| std::io::read_to_string(std::io::stdin())).await?;
-    Ok(serde_json::from_str(&said)?)
-}
-
-/// Where this program keeps its things, and what it is.
-fn this(env: &Env) -> anyhow::Result<(Home, PathBuf)> {
-    Ok((Home::from_env(env)?, std::env::current_exe()?))
-}
-
-fn opened(home: &Home, id: &SessionId) -> Result<Opened, LogError> {
-    log::ends(&log::dir_of(home, id)?, 0).map(|(opened, _)| opened)
-}
-
-/// Lead the session's container, and say in the session what takes long meanwhile.
-async fn led(
-    home: &Home,
-    opened: &Opened,
-    dial: &Dial,
-    env: &Env,
-) -> anyhow::Result<Option<Fault>> {
-    let (tell, mut told) = unbounded_channel();
-    let ahead = async {
-        while let Some(text) = told.recv().await {
-            if let Err(error) = tell_ahead(home, &opened.id, dial, text).await {
-                tracing::warn!(%error, "the session was not told what takes long");
-            }
-        }
-    };
-    let (led, ()) = tokio::join!(container::lead(home, opened, dial, env, tell), ahead);
-    led
-}
-
-/// Say something in the session before its worker runs: only whoever holds the log can.
-async fn tell_ahead(home: &Home, id: &SessionId, dial: &Dial, text: String) -> anyhow::Result<()> {
-    let journal = open(home, id).await?;
-    journal.append(Body::Told {
-        key: "box".to_owned(),
-        value: serde_json::Value::Null,
-        text,
-        quoted: None,
-    })?;
-    Link::new(id, dial).say_last(&journal).await;
-    Ok(())
-}
-
 /// Open the log, waiting for a worker that is just ending.
-async fn open(home: &Home, id: &SessionId) -> Result<Journal, LogError> {
+pub(super) async fn open(home: &Home, id: &SessionId) -> Result<Journal, LogError> {
     let until = Instant::now() + HELD;
     loop {
         let (home, id) = (home.clone(), id.clone());
@@ -297,12 +137,12 @@ pub async fn work(
     fault: Option<Fault>,
 ) -> anyhow::Result<()> {
     let journal = Arc::new(open(home, id).await?);
-    let live = Live::default();
-    let link = Link::new(id, &dial);
-    let feeding = tokio::spawn(feed(link.clone(), Arc::clone(&journal), live.clone()));
+    let words = Live::default();
+    let mut line = Line::to(&dial, &journal, words.clone());
     let start = Start {
         journal: Arc::clone(&journal),
-        live,
+        daemon: line.daemon.clone(),
+        live: words,
         place: dial.place,
         models: Models {
             profile: journal.opened().profile.clone(),
@@ -331,21 +171,40 @@ pub async fn work(
             })
         }
     };
-    serve(&link, &journal, running.as_mut(), &offered, idle).await;
+    serve(&mut line, &journal, running.as_mut(), &offered, idle).await;
     drop(running);
-    // The last events reach whoever watches before the process is gone.
-    link.say_last(&journal).await;
-    feeding.abort();
+    line.daemon.leave().await;
     Ok(())
+}
+
+/// A session's line to the daemon, and what comes and goes on it for as long as this is held.
+#[derive(Debug)]
+struct Line {
+    daemon: Daemon,
+    orders: Orders,
+    _tasks: JoinSet<()>,
+}
+
+impl Line {
+    fn to(dial: &Dial, journal: &Arc<Journal>, live: Live) -> Self {
+        let (daemon, orders) = Daemon::of(Arc::clone(journal));
+        let mut tasks = JoinSet::new();
+        tasks.spawn(daemon.clone().stay(dial.clone()));
+        tasks.spawn(feed(daemon.clone(), Arc::clone(journal), live));
+        Self {
+            daemon,
+            orders,
+            _tasks: tasks,
+        }
+    }
 }
 
 /// A session on the deck whose process somebody else started and ends.
 #[derive(Debug)]
 pub struct Attended {
-    link: Link,
-    journal: Arc<Journal>,
+    daemon: Daemon,
     /// Ended with this.
-    _tasks: JoinSet<()>,
+    _serving: JoinSet<()>,
 }
 
 impl Attended {
@@ -353,26 +212,21 @@ impl Attended {
     /// it, for as long as this is held.
     #[must_use]
     pub fn at(dial: &Dial, journal: &Arc<Journal>, mut running: Box<dyn Running>) -> Self {
-        let link = Link::new(&journal.opened().id, dial);
-        let mut tasks = JoinSet::new();
-        tasks.spawn(feed(link.clone(), Arc::clone(journal), Live::default()));
-        let (to, log) = (link.clone(), Arc::clone(journal));
-        tasks.spawn(async move { serve(&to, &log, running.as_mut(), &[], Duration::MAX).await });
+        let mut line = Line::to(dial, journal, Live::default());
+        let (daemon, log) = (line.daemon.clone(), Arc::clone(journal));
+        let mut serving = JoinSet::new();
+        serving.spawn(async move {
+            serve(&mut line, &log, running.as_mut(), &[], Duration::MAX).await;
+        });
         Self {
-            link,
-            journal: Arc::clone(journal),
-            _tasks: tasks,
+            daemon,
+            _serving: serving,
         }
-    }
-
-    /// Tell the daemon how it is now.
-    pub async fn say_now(&self) {
-        self.link.say_last(&self.journal).await;
     }
 
     /// The last events reach whoever watches before the process is gone.
     pub async fn leave(self) {
-        self.link.say_last(&self.journal).await;
+        self.daemon.leave().await;
     }
 }
 
@@ -386,37 +240,43 @@ async fn wanted(journal: &Journal) {
     }
 }
 
+/// Whether the session has something to do by itself.
+fn is_at_work(journal: &Journal, running: &dyn Running) -> bool {
+    !journal.unanswered().is_empty() || running.is_busy() || journal.is_waiting_for_a_wake()
+}
+
 /// Take orders until the session is over or has been idle.
 async fn serve(
-    link: &Link,
+    line: &mut Line,
     journal: &Journal,
     running: &mut dyn Running,
     offered: &[Field],
     idle: Duration,
 ) {
-    let mut work = Work::default();
+    // One that is over still says so to whoever orders something.
+    let was_over = journal.is_closed();
+    let idle = if was_over { idle.min(BROKEN) } else { idle };
     let mut quiet_since = Instant::now();
     loop {
-        let has_news = !work.done.is_empty();
-        work.is_busy = running.is_busy();
-        let orders = tokio::select! {
-            orders = link.work(&work) => orders,
-            () = tokio::time::sleep(idle.min(HOLD)), if !has_news => Orders::default(),
-            () = wanted(journal), if !has_news => Orders::default(),
+        line.daemon.is_busy(running.is_busy());
+        let order = tokio::select! {
+            order = line.orders.recv() => order,
+            () = tokio::time::sleep(idle.min(LOOKS)) => None,
+            () = wanted(journal) => None,
         };
-        work.done.clear();
-        for Queued { n, order } in orders.orders {
-            let refused = carry_out(journal, running, offered, &order).await.err();
-            work.done.push(Settled { n, refused });
+        if let Some(order) = &order {
+            let since = journal.now().seq;
+            let done = carry_out(journal, running, offered, order).await;
+            let shown = vec![];
+            // Whoever hears what became of it knows whether more is to come.
+            line.daemon.is_busy(running.is_busy());
+            line.daemon
+                .settled(&order.id.0, &done.map(|()| Done { since, shown }));
         }
-        if journal.is_closed() && work.done.is_empty() {
+        if journal.is_closed() && !was_over {
             return;
         }
-        if !work.done.is_empty()
-            || !journal.unanswered().is_empty()
-            || running.is_busy()
-            || journal.is_waiting_for_a_wake()
-        {
+        if order.is_some() || is_at_work(journal, running) {
             quiet_since = Instant::now();
         } else if quiet_since.elapsed() >= idle || journal.is_wanted() {
             return;
@@ -472,107 +332,30 @@ impl Running for Broken {
     }
 }
 
-/// Nobody is told of what a power cut could take back.
-async fn settle(journal: &Journal) {
-    if let Err(error) = journal.settled().await {
-        tracing::error!(%error, "the log does not reach the disk");
-    }
-}
-
 /// Tell the daemon that the log grew, and pass on the words as they come.
-async fn feed(link: Link, journal: Arc<Journal>, live: Live) {
+async fn feed(daemon: Daemon, journal: Arc<Journal>, live: Live) {
     let mut grew = journal.follow();
     let mut words = live.follow();
     let mut last = 0;
     loop {
-        let mut feed = Feed::default();
+        let mut said = Vec::new();
         tokio::select! {
             changed = grew.changed() => if changed.is_err() { return },
             word = words.recv() => match word {
-                Ok(word) => feed.live.push(word),
+                Ok(word) => said.push(packed(&word)),
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             },
         }
-        // Everything that came meanwhile goes with it: at most one request is under way.
+        // Everything that came meanwhile goes with it: at most one message is under way.
         while let Ok(word) = words.try_recv() {
-            feed.live.push(word);
+            said.push(packed(&word));
         }
-        feed.seq = *grew.borrow_and_update();
-        if feed.seq > last {
-            settle(&journal).await;
-            feed.tell(&journal);
-        }
-        if feed.seq > last || !feed.live.is_empty() {
-            last = feed.seq;
-            link.feed(&feed).await;
-        }
-    }
-}
-
-/// The way to the daemon.
-#[derive(Debug, Clone)]
-struct Link {
-    client: reqwest::Client,
-    base: String,
-    ticket: String,
-}
-
-impl Link {
-    fn new(id: &SessionId, dial: &Dial) -> Self {
-        Self {
-            client: dial.models().client(),
-            base: format!("{}/__cdeck/api/sessions/{id}", dial.daemon),
-            ticket: dial.ticket.clone(),
-        }
-    }
-
-    async fn post<T: Serialize + Sync>(
-        &self,
-        what: &str,
-        body: &T,
-        limit: Duration,
-    ) -> Result<bytes::Bytes, reqwest::Error> {
-        self.client
-            .post(format!("{}/{what}", self.base))
-            .bearer_auth(&self.ticket)
-            .json(body)
-            .timeout(limit)
-            .send()
-            .await?
-            .error_for_status()?
-            .bytes()
-            .await
-    }
-
-    /// The next orders, however long it takes; while the daemon is away it is asked again.
-    async fn work(&self, work: &Work) -> Orders {
-        let mut pause = Duration::from_millis(100);
-        loop {
-            match self.post("work", work, HOLD * 2).await {
-                Ok(body) => return serde_json::from_slice(&body).unwrap_or_default(),
-                Err(error) => tracing::debug!(%error, "the daemon is away"),
-            }
-            tokio::time::sleep(pause).await;
-            pause = (pause * 2).min(Duration::from_secs(5));
-        }
-    }
-
-    async fn say_last(&self, journal: &Journal) {
-        settle(journal).await;
-        let now = journal.now();
-        let mut feed = Feed {
-            seq: now.seq,
-            ..Feed::default()
-        };
-        feed.tell(journal);
-        self.feed(&feed).await;
-    }
-
-    /// Not repeated: the next one says more, and what was missed is in the log.
-    async fn feed(&self, feed: &Feed) {
-        if let Err(error) = self.post("feed", feed, Duration::from_secs(5)).await {
-            tracing::debug!(%error, "the daemon did not take the feed");
+        let seq = *grew.borrow_and_update();
+        let has_grown = seq > last;
+        if has_grown || !said.is_empty() {
+            last = seq;
+            daemon.feed(seq, has_grown, said).await;
         }
     }
 }

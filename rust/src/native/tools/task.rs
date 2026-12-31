@@ -22,6 +22,7 @@ use crate::session::list::{Added, Item, down};
 use crate::session::reading::OUTCOME;
 
 mod brief;
+pub mod command;
 mod fit;
 mod role;
 use brief::prepared;
@@ -37,6 +38,7 @@ enum Input {
     Start(Child),
     Tell { id: String, text: String },
     Answer { question: String, text: String },
+    Command(command::Given),
     Stop(String),
 }
 
@@ -75,7 +77,7 @@ impl Tool for Task {
     }
 
     fn about(&self) -> &'static str {
-        "Give independent work to a child: a session of its own in this folder, called a, b, c. `start` it with the `outcome` that is to be true, the `evidence` that shows it, a `brief` with all it has to know (it sees nothing of this conversation), its `kind`, which chooses account and model, and the `paths` it may change, none if it only looks. `item` hands over one of the list. Name a `check` wherever a command can tell: a child that fails it tries again, then a stronger model does. A `review` judges what this session has changed. `tier` (T4 grunt work to T2 hard work) and `role` only where the user named one or you know better. Its answer comes by itself: go on with your own work, or end your turn. No two at work share a path; leave theirs alone. What one asks comes to you: `answer` it if you can."
+        "Give independent work to a child: a session of its own in this folder, called a, b, c. `start` it with the `outcome` that is to be true, the `evidence` that shows it, a `brief` (it sees nothing of this conversation), its `kind` (chooses account and model), and the `paths` it may change, if any. `item` hands over one of the list. Name a `check` if a command can tell: failing it, the child tries again, then a stronger model. A `review` judges what this session has changed. `tier` (T4 grunt to T2 hard) and `role` only if the user named one or you know better. Its answer comes by itself: go on, or end your turn. No two share a path; leave theirs alone. `answer` what one asks if you can. `command` (`id`, `do`) acts there without its model: `run` (`command`, a shell line), `set` (`values`: tier, effort, mode), `compact` (`keep`, your summary), `rewind` (your last words) or `end`."
     }
 
     fn input(&self) -> Value {
@@ -94,8 +96,9 @@ impl Tool for Task {
                     },
                     "required": ["outcome", "evidence", "brief", "paths", "kind"]
                 },
-                "tell": { "type": "object", "properties": { "id": text, "text": text }, "required": ["id", "text"] },
-                "answer": { "type": "object", "properties": { "question": text, "text": text }, "required": ["question", "text"] },
+                "tell": { "type": "object", "properties": { "id": text, "text": text } },
+                "answer": { "type": "object", "properties": { "question": text, "text": text } },
+                "command": { "type": "object" },
                 "stop": text
             }
         })
@@ -147,8 +150,11 @@ async fn led(input: &Value, cx: &Cx) -> Result<String, String> {
         Ok(Input::Start(child)) => start(child, cx).await,
         Ok(Input::Tell { id, text }) => tell(&id, &text, cx).await,
         Ok(Input::Answer { question, text }) => answer(&question, &text, cx).await,
+        Ok(Input::Command(given)) => command::give(given, cx).await,
         Ok(Input::Stop(id)) => stop(&id, cx).await,
-        Err(error) => Err(format!("Give `start`, `tell`, `answer` or `stop`: {error}")),
+        Err(error) => Err(format!(
+            "Give `start`, `tell`, `answer`, `command` or `stop`: {error}"
+        )),
     }
 }
 
@@ -221,8 +227,7 @@ async fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
     });
     let told = crate::native::facts::tell(&team::key(&start.id), value, String::new(), None);
     cx.journal.append(told).map_err(|error| error.to_string())?;
-    let me = &cx.journal.opened().id;
-    let sent = cx.team.start(me, start, words).await;
+    let sent = cx.team.start(start, words).await;
     match sent {
         Ok(placed) => {
             let said = format!(
@@ -258,7 +263,7 @@ fn at(placed: &Value) -> String {
 
 async fn tell(id: &str, text: &str, cx: &Cx) -> Result<String, String> {
     let id = crew::known(id, cx)?;
-    crew::lead(&id, text, cx, |me| cx.team.say(me, &id, text))
+    crew::lead(&id, text, cx, cx.team.say(&id, text))
         .await
         .map_err(|why| format!("It was not told: {why}."))?;
     Ok(format!(
@@ -285,7 +290,7 @@ async fn answer(question: &str, text: &str, cx: &Cx) -> Result<String, String> {
         _ => None,
     });
     let (id, asked) = asked.ok_or_else(|| format!("No child has asked you {question}."))?;
-    crew::lead(&id, text, cx, |me| cx.team.answer(me, &id, &asked, text))
+    crew::lead(&id, text, cx, cx.team.answer(&id, &asked, text))
         .await
         .map_err(|why| format!("It was not answered: {why}."))?;
     Ok(format!(
@@ -301,8 +306,7 @@ async fn stop(id: &str, cx: &Cx) -> Result<String, String> {
         return Ok(format!("{name} is not at work."));
     }
     team::call_off(&cx.journal, &id, "").map_err(|error| error.to_string())?;
-    let me = &cx.journal.opened().id;
-    let stopped = cx.team.stop(me, &id).await;
+    let stopped = cx.team.stop(&id).await;
     stopped
         .map_err(|why| format!("Nobody waits for it any more, but it was not stopped: {why}."))?;
     Ok(format!("{name} is stopped. What it changed stays."))

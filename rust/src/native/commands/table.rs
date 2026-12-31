@@ -32,6 +32,20 @@ pub enum Does {
     There(&'static str),
 }
 
+impl Does {
+    /// Why whoever leads the session cannot call this up, where that is so.
+    pub(super) const fn not_for_a_lead(self) -> Option<&'static str> {
+        match self {
+            Self::Aside | Self::Recap | Self::Goal => {
+                Some("That is a question to its model: `tell` it.")
+            }
+            // It may be given no wider one than its lead has, which `set` sees to.
+            Self::Set(_) => Some("`set` does that."),
+            _ => None,
+        }
+    }
+}
+
 /// What a person has here beside the session, and adds to.
 #[derive(Clone, Copy)]
 pub enum Things {

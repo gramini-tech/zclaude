@@ -9,14 +9,13 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures_util::stream::{self, Stream};
 use hyper::service::service_fn;
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 use tonic::{Request, Response, Status, Streaming};
 
 use super::join::unreached;
-use super::keeper::PING;
 use super::key::Public;
 use super::{Kept, Links, share};
 use crate::fleet::entries::{Entries, Kind};
@@ -30,7 +29,7 @@ use crate::model::time::now_ms;
 use crate::router::server::Router;
 use crate::wire::made::gate_server::{Gate, GateServer};
 use crate::wire::made::{Found, Heard, Host, Knocking, Named, Newcomer, heard, knocking};
-use crate::wire::over::answered;
+use crate::wire::over::{self, answered};
 
 /// What the names of the rows begin with, one for each machine that asks.
 pub(super) const KNOCK: &str = "knock/";
@@ -305,9 +304,7 @@ impl Links {
             let gate = gate.clone();
             async move { Ok::<_, std::convert::Infallible>(answered(gate, request).await) }
         });
-        let connection = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
-            .timer(TokioTimer::new())
-            .keep_alive_interval(PING)
+        let connection = over::server()
             .max_concurrent_streams(2)
             .serve_connection(TokioIo::new(stream), answers);
         // Whoever stays longer than anybody has to is cut off.

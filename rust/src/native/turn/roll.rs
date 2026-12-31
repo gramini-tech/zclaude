@@ -9,6 +9,7 @@ use crate::native::cancel::Cancel;
 use crate::native::compact;
 use crate::native::opinion::signs;
 use crate::native::window::Window;
+use crate::native::wished::Wish;
 use crate::native::{commands, prompt, tools};
 use crate::session::event::{Author, Body, Event, Fault, TurnEnd};
 use crate::session::log::{LogError, Tail};
@@ -18,17 +19,18 @@ use crate::session::reading::{Reading as _, live};
 const RESERVE: u64 = 20_000;
 
 impl Loop {
-    /// Roll the window now, because the person said so.
+    /// Roll the window now, because somebody said so.
     pub async fn compact(&mut self, cancel: &Cancel) -> Result<(), LogError> {
         self.catch_up().await?;
-        let keep = self.wished.keep().unwrap_or_default();
+        let Some(wish) = self.wished.now() else {
+            return Ok(());
+        };
         if self.window.messages().len() > 1 {
-            self.roll(cancel, Some(&keep)).await?;
+            self.roll(cancel, Some(&wish)).await?;
         } else {
             self.journal.append(Body::Folding { off: true })?;
+            self.wished.is_done();
         }
-        // Only now: until then the session is at work.
-        let _ = self.wished.take();
         Ok(())
     }
 
@@ -59,7 +61,7 @@ impl Loop {
                 };
                 self.unread.insert(event.seq, unread);
             }
-            Body::Shown { id, .. } => self.has_run |= commands::is_persons_run(id),
+            Body::Shown { id, asked, .. } => self.has_run |= commands::is_told(id, asked),
             Body::Told { key, .. } => self
                 .unread
                 .retain(|_, unread| *key != prompt::key_of(&unread.prompt.0)),
@@ -139,9 +141,9 @@ impl Loop {
     pub(super) async fn rolled(
         &mut self,
         cancel: &Cancel,
-        keep: Option<&str>,
+        wish: Option<&Wish>,
     ) -> Result<Option<TurnEnd>, LogError> {
-        let done = self.roll(cancel, keep).await?;
+        let done = self.roll(cancel, wish).await?;
         Ok((!done).then_some(TurnEnd::Stopped))
     }
 

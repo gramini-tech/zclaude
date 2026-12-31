@@ -1,5 +1,5 @@
-//! The calls about sessions, under `/__cdeck/api/`. A surface uses all but the last four, which
-//! are a worker's: it has a ticket for its own session and for nothing else here.
+//! The calls about sessions, under `/__cdeck/api/`. Some are a worker's alone ([`Asked::worker_of`]),
+//! which has a ticket for its own session; its orders come on a stream (`super::work`).
 
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ use http::{HeaderMap, HeaderValue, Request, Response, header};
 use http_body_util::{BodyExt as _, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub use super::asked::Asked;
 use super::looks::looked_up;
@@ -116,18 +116,8 @@ async fn write(sessions: &Arc<Sessions>, asked: Asked, body: Value) -> Result<Va
             answer_of(sessions.order(&id, by, given).await?)
         }
         Asked::Move(id) => sessions.go_elsewhere(&id, read(body)?).await,
-        Asked::Work(id) => {
-            let orders = sessions.work(&id, read(body)?).await;
-            Ok(serde_json::to_value(orders).unwrap_or_default())
-        }
-        Asked::Feed(id) => {
-            sessions.feed(&id, read(body)?);
-            Ok(json!({}))
-        }
         Asked::Login(_) => sessions.signs_in(body).await,
         Asked::Code(id) => sessions.knows_of_code(id, body).await,
-        Asked::Child(id) => sessions.open_child(&id, read(body)?).await,
-        Asked::Tell(id, child) => sessions.order_child(&id, &child, read(body)?).await,
         _ => Err(ApiError::invalid("that call takes no body")),
     }
 }

@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::kinds::Kind;
 use crate::model::tiers::Tier;
-use crate::session::ids::SessionId;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
@@ -22,13 +21,3 @@ pub struct Place {
 }
 
 pub type Places = BTreeMap<Kind, Place>;
-
-/// A child as the daemon knows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Alive {
-    pub id: SessionId,
-    /// Its last sign of life: an event, a word of its model, or its worker's that a command runs.
-    pub at_ms: u64,
-    /// It waits for somebody's answer.
-    pub is_waiting: bool,
-}

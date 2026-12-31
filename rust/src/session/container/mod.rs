@@ -6,6 +6,7 @@
 
 pub mod gives;
 pub mod image;
+mod led;
 pub mod person;
 pub mod roots;
 pub mod wants;
@@ -31,6 +32,7 @@ use crate::model::pool::blocking;
 use crate::native::boot::Places;
 use crate::native::gate::trust;
 use crate::native::tools::shell::ShellEnv;
+pub use led::led;
 pub use wants::{NONE, Room};
 
 /// What podman calls the machine it runs on.

@@ -11,7 +11,8 @@ use crate::model::paths::Home;
 use crate::session::event::Body;
 use crate::session::ids::SessionId;
 use crate::session::log::{Writer, testkit::opened};
-use crate::session::worker::Feed;
+use crate::session::wired::packed;
+use crate::wire::made::Fed;
 
 /// The daemon's sessions with their folder under `dir`, and nobody to work on them.
 fn sessions_in(dir: &std::path::Path) -> std::sync::Arc<Sessions> {
@@ -38,8 +39,12 @@ async fn words_that_come_after_their_reply_are_not_said_again() {
         .unwrap();
     // The log has the whole reply before the daemon is told of its last words.
     let word = |item: &str| json!({ "item": item, "text": "Hello" });
-    let feed = json!({ "seq": 2, "live": [word("r1"), word("r2")] });
-    sessions.feed(&id, serde_json::from_value::<Feed>(feed).unwrap());
+    let fed = Fed {
+        seq: 2,
+        live: vec![packed(&word("r1")), packed(&word("r2"))],
+        ..Fed::default()
+    };
+    sessions.feed(&id, fed);
 
     let Some(Piece::Events(lines)) = following.next().await else {
         panic!("the reply comes first")
@@ -93,7 +98,11 @@ async fn a_front_end_is_told_where_a_session_stands_and_then_what_happens() {
     assert_eq!(messages["metadata"]["cdeck"]["before"], 2);
 
     said("i3", "third");
-    sessions.feed(&id, serde_json::from_value(json!({ "seq": 4 })).unwrap());
+    let fed = Fed {
+        seq: 4,
+        ..Fed::default()
+    };
+    sessions.feed(&id, fed);
     let next = told(&stream.next().await.unwrap());
     assert_eq!(next[0].1["messageId"], "i3");
     assert!(next.iter().all(|(seq, _)| *seq == 4));

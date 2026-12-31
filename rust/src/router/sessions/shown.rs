@@ -4,15 +4,16 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::{Sessions, locked};
+use super::Sessions;
 use crate::model::api::{ApiError, Reply};
 use crate::model::time::now_ms;
-use crate::native::team::places::{Alive, Places};
+use crate::native::team::places::Places;
 use crate::router::placing;
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::list::{history, saved};
 use crate::session::log::{self, LogError};
 use crate::session::reading::{Glance, Reading as _, live};
+use crate::wire::made::Child;
 
 impl Sessions {
     /// The list of a session in order, or what happened to one item of it.
@@ -45,24 +46,24 @@ impl Sessions {
     }
 
     /// The children at work of `lead`, each with its last sign of life.
-    pub(super) fn alive(self: &Arc<Self>, lead: &SessionId) -> Result<Vec<Alive>, ApiError> {
+    pub(super) fn alive(self: &Arc<Self>, lead: &SessionId) -> Result<Vec<Child>, ApiError> {
         let list = saved::load(&self.home, lead)?.list;
         let at_work = list.children().iter().filter(|(_, child)| child.at_work);
-        let all: Result<Vec<Alive>, LogError> = at_work.map(|(id, _)| self.sign_of(id)).collect();
+        let all: Result<Vec<Child>, LogError> = at_work.map(|(id, _)| self.sign_of(id)).collect();
         Ok(all?)
     }
 
     /// The last sign of life of a child at work; one whose worker has ended goes on.
-    fn sign_of(self: &Arc<Self>, id: &SessionId) -> Result<Alive, LogError> {
+    fn sign_of(self: &Arc<Self>, id: &SessionId) -> Result<Child, LogError> {
         let is_live = log::is_live(&log::dir_of(&self.home, id)?);
         (!is_live).then(|| self.go_on_with(id));
         let events = log::read(&self.home, id, 0)?;
         let glance = Glance::of(live(&events));
         let last = events.last().map_or(0, |event| event.at_ms);
-        Ok(Alive {
-            id: id.clone(),
-            at_ms: locked(&self.line(id).sign).at_ms.max(last),
-            is_waiting: !glance.out().asks.is_empty(),
+        Ok(Child {
+            session: id.0.clone(),
+            at_ms: self.line(id).sign_ms().max(last),
+            waits: !glance.out().asks.is_empty(),
         })
     }
 }
@@ -74,7 +75,7 @@ mod tests {
     use crate::model::paths::Home;
     use crate::session::event::{Body, Call, Part, Stop};
     use crate::session::log::{Writer, testkit::opened};
-    use crate::session::worker::Work;
+    use futures_util::stream;
     use std::time::Duration;
 
     #[tokio::test]
@@ -104,22 +105,14 @@ mod tests {
             Box::new(|_| {}),
         ));
         let id: SessionId = "k".into();
-        let began = sessions.sign_of(&id).unwrap().at_ms;
         for is_busy in [false, true] {
+            let line = sessions.line(&id);
+            let _downs = sessions.attend(&id, stream::pending());
+            line.is_busy(is_busy);
+            let told = sessions.sign_of(&id).unwrap().at_ms;
             tokio::time::sleep(Duration::from_millis(5)).await;
-            let work = Work {
-                is_busy,
-                ..Work::default()
-            };
-            let asks = sessions.work(&id, work);
-            // Nobody has an order for it.
-            assert!(
-                tokio::time::timeout(Duration::from_millis(5), asks)
-                    .await
-                    .is_err()
-            );
-            let now = sessions.sign_of(&id).unwrap();
-            assert_eq!(now.at_ms > began, is_busy);
+            let now = sessions.sign_of(&id).unwrap().at_ms;
+            assert_eq!(now > told, is_busy);
         }
     }
 }

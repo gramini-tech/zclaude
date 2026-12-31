@@ -230,7 +230,7 @@ impl Host {
             },
         };
         match self.sessions.order(&id, by(), say).await? {
-            Some(Ok(())) => Ok(task),
+            Some(Ok(_)) => Ok(task),
             Some(Err(refused)) => Err(Refused::plain(refused.to_string())),
             None => Err(Refused::down("its session did not start", DOWN_SIT_OUT_MS)),
         }

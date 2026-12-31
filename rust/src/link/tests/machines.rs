@@ -347,7 +347,7 @@ async fn a_team_on_another_machine_is_led_from_here() {
         ("GET", "profiles"),
         ("GET", "overview"),
         ("POST", "setup/restart"),
-        ("POST", "sessions/t1/work"),
+        ("POST", "sessions/t1/code"),
         ("GET", "at/studio/sessions"),
         ("GET", "machines"),
         ("GET", "fleet"),

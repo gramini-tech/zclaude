@@ -75,7 +75,7 @@ impl Loop {
         self.catch_up().await
     }
 
-    /// Tell what the person has run themselves since the last request.
+    /// Tell what others have run here since the last request.
     async fn tell_run(&mut self) -> Result<(), LogError> {
         if !std::mem::take(&mut self.has_run) {
             return Ok(());

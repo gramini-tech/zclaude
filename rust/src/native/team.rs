@@ -14,6 +14,7 @@ use self::brief::checked;
 pub use self::brief::{
     BRIEF, Brief, CHECKED, PLAIN, at_work, in_the_way, is_built_in, is_looker, settled, tries,
 };
+pub use self::orders::Coming;
 pub use self::way::Team;
 use super::gate::act::real;
 use super::opinion::{claims, is_scratch, steps};

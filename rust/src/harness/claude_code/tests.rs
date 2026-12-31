@@ -4,6 +4,7 @@ use super::*;
 use crate::harness::Models;
 use crate::harness::seen::Seen;
 use crate::session::ask::allow;
+use crate::session::daemon::Daemon;
 use crate::session::event::Author;
 use crate::session::event::Event;
 use crate::session::event::RunEnd;
@@ -38,6 +39,7 @@ impl World {
         let journal = Arc::new(Journal::resume(&self.home, &"s".into()).unwrap());
         let running = ClaudeCode
             .open(Start {
+                daemon: Daemon::of(Arc::clone(&journal)).0,
                 journal: Arc::clone(&journal),
                 live: Live::default(),
                 place: Place::Headless,

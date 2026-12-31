@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::{Given, Open, Sessions, answer_of, locked};
+use super::{Given, Open, Sessions, Settled, locked};
 use crate::model::api::{ApiError, Reply};
 use crate::native::team::{self, Start};
 use crate::session::event::{Author, Body, Listed, Opened};
@@ -21,6 +21,8 @@ use crate::session::reading::{Glance, live};
 /// The first child on a model is let go ahead this long at most: once its reply begins, the others
 /// find what all of them start with in the provider's cache.
 const AHEAD: Duration = Duration::from_secs(15);
+/// How long a child may take to take an order: a container of its own may have to start.
+const TAKEN: Duration = Duration::from_secs(50);
 /// So long that cache lasts at least.
 const CACHED: Duration = Duration::from_mins(5);
 
@@ -39,7 +41,11 @@ impl Sessions {
     }
 
     /// Open a child of `parent`, on the word of the parent's worker.
-    pub async fn open_child(self: &Arc<Self>, parent: &SessionId, mut start: Start) -> Reply {
+    pub(super) async fn open_child(
+        self: &Arc<Self>,
+        parent: &SessionId,
+        mut start: Start,
+    ) -> Reply {
         let (of, asked) = (parent.clone(), start.clone());
         let (from, placed) = self.beside(move |all| all.place(&of, &asked)).await?;
         start.brief.up_to.clone_from(&placed.up_to);
@@ -72,13 +78,13 @@ impl Sessions {
         }
     }
 
-    /// What `parent` says to a child of its own.
-    pub async fn order_child(
+    /// What `parent` orders a child of its own.
+    pub(super) async fn order_child(
         self: &Arc<Self>,
         parent: &SessionId,
         child: &SessionId,
         given: Given,
-    ) -> Reply {
+    ) -> Result<Settled, ApiError> {
         let (of, id) = (parent.clone(), child.clone());
         let given = self
             .beside(move |all| all.for_child(&of, &id, given))
@@ -86,7 +92,10 @@ impl Sessions {
         let by = Author::Session {
             session: parent.clone(),
         };
-        answer_of(self.order(child, by, given).await?)
+        let taken = self.order_within(TAKEN, child, by, given).await?;
+        taken.ok_or_else(|| {
+            ApiError::internal("its process does not start; it gets this once it does")
+        })
     }
 
     /// The order as the child is to have it.
@@ -99,14 +108,8 @@ impl Sessions {
         if self.opened(child)?.parent.as_ref() != Some(parent) {
             return Err(ApiError::not_found(format!("There is no child {child}.")));
         }
-        match &mut given.what {
-            What::Say { .. } | What::Stop | What::List { .. } => {}
-            What::Answer { ask, value } => *value = self.decided(child, ask, value)?,
-            _ => {
-                return Err(ApiError::invalid(
-                    "a child is only told something, answered, stopped or given an item",
-                ));
-            }
+        if let What::Answer { ask, value } = &mut given.what {
+            *value = self.decided(child, ask, value)?;
         }
         Ok(given)
     }
@@ -160,7 +163,7 @@ mod tests {
     use super::*;
     use crate::model::env::Env;
     use crate::model::paths::Home;
-    use crate::session::worker::Feed;
+    use crate::wire::made::Fed;
 
     #[test]
     fn a_parent_decides_what_a_session_may_and_leaves_leave_and_secrets_to_the_user() {
@@ -249,11 +252,13 @@ mod tests {
         assert!(goes("a", "T4").await);
         assert!(goes("b", "T3").await, "another model");
         assert!(!goes("c", "T4").await, "a has said nothing yet");
-        let word = serde_json::from_value(serde_json::json!({
-            "live": [{ "item": "r", "kind": "text", "text": "Yes" }], "seq": 3
-        }));
-        let feed: Feed = word.unwrap();
-        sessions.feed(&"a".into(), feed);
+        let word = br#"{ "item": "r", "kind": "text", "text": "Yes" }"#;
+        let fed = Fed {
+            seq: 3,
+            live: vec![word.as_slice().into()],
+            ..Fed::default()
+        };
+        sessions.feed(&"a".into(), fed);
         assert!(goes("d", "T4").await);
     }
 
@@ -271,8 +276,13 @@ mod tests {
         ));
         let one = ["q1"].as_slice();
         for (asks, times) in [(one, 1), (one, 1), (&["q1", "q2"], 2), (&[], 3)] {
-            let feed = serde_json::json!({ "seq": 1, "state": "working", "asks": asks });
-            sessions.feed(&"a".into(), serde_json::from_value(feed).unwrap());
+            let fed = Fed {
+                seq: 1,
+                state: Some("working".into()),
+                asks: asks.iter().map(|&ask| ask.to_owned()).collect(),
+                ..Fed::default()
+            };
+            sessions.feed(&"a".into(), fed);
             assert_eq!(*told.lock().unwrap(), times, "{asks:?}");
         }
     }

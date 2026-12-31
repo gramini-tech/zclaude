@@ -27,10 +27,7 @@ impl Rig {
     pub(super) fn requests(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
         let plain = |r: &Seen| r.body.replace(window::MARK, "}");
-        let is_ours = |r: &&Seen| {
-            let is_daemons = [CHILDREN, PLACES].iter().any(|at| r.target.contains(at));
-            !is_daemons && !r.body.contains(CHECK)
-        };
+        let is_ours = |r: &&Seen| !r.target.contains(PLACES) && !r.body.contains(CHECK);
         let ours = seen.iter().filter(is_ours);
         ours.map(plain).collect()
     }

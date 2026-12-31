@@ -53,10 +53,46 @@ pub fn asked(besides: &[String]) -> String {
 
 const INTRO: &str = "The conversation so far was folded up to make room. All of it is still in the session's log; this is what you go on with.";
 
+/// What stands for the conversation that was folded up.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Summary {
+    /// The model's.
+    Own(String),
+    /// That of the session's lead, which may be empty.
+    Leads(String),
+    /// The model had none to give.
+    None,
+}
+
+impl Summary {
+    #[must_use]
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Own(text) | Self::Leads(text) => Some(&**text).filter(|text| !text.is_empty()),
+            Self::None => None,
+        }
+    }
+
+    const fn head(&self) -> &'static str {
+        match self {
+            Self::Own(_) => "Your own summary of the work until then:",
+            Self::Leads(text) if text.is_empty() => {
+                "The session that leads you had it folded up and gave no summary. Find out how things stand from the files, git and your list before you go on."
+            }
+            Self::Leads(_) => {
+                "The session that leads you had it folded up. What it says of the work until then:"
+            }
+            Self::None => {
+                "No summary could be made. Find out how things stand from the files, git and the session's list before you go on."
+            }
+        }
+    }
+}
+
 /// The messages that the next window opens with. `events` are those that still count;
 /// `messages` is the window up to now. Without a summary it says so.
 #[must_use]
-pub fn carried(events: &[&Event], messages: &[Message], summary: Option<&str>) -> String {
+pub fn carried(events: &[&Event], messages: &[Message], summary: &Summary) -> String {
     let tail = tail_of(messages);
     // A reply knows how far its request read: what was said up to there is not in the tail.
     let upto = tail.first().map_or(u64::MAX, |m| m.upto);
@@ -66,15 +102,8 @@ pub fn carried(events: &[&Event], messages: &[Message], summary: Option<&str>) -
         blocks.push(fact("What the user said until then, word for word:"));
         blocks.push(words(&said));
     }
-    match summary {
-        Some(summary) => {
-            blocks.push(fact("Your own summary of the work until then:"));
-            blocks.push(words(summary.trim()));
-        }
-        None => blocks.push(fact(
-            "No summary could be made. Find out how things stand from the files, git and the session's list before you go on.",
-        )),
-    }
+    blocks.push(fact(summary.head()));
+    blocks.extend(summary.text().map(|summary| words(summary.trim())));
     let own = course(events, upto);
     if !own.is_empty() {
         blocks.push(fact(
@@ -377,7 +406,7 @@ mod tests {
             message(Role::Assistant, "ok", 4),
             message(Role::User, "And this.", 5),
         ];
-        let text = carried(&events, &messages, Some("We are half way."));
+        let text = carried(&events, &messages, &Summary::Own("We are half way.".into()));
         assert_eq!(text.matches("Never touch the vault.").count(), 1);
         assert_eq!(text.matches("And this.").count(), 1);
         for part in [
@@ -391,7 +420,7 @@ mod tests {
         assert!(text.starts_with(r#"[["user",["#));
         assert_eq!(text.matches(r#"["assistant",["#).count(), 1);
         assert!(!text.contains(&long));
-        assert!(carried(&events, &messages, None).contains("No summary could be made"));
+        assert!(carried(&events, &messages, &Summary::None).contains("No summary could be made"));
     }
 
     #[test]
@@ -409,7 +438,7 @@ mod tests {
             message(Role::User, &huge, 3),
         ];
         assert!(tail_of(&messages).is_empty());
-        let text = carried(&[], &messages, None);
+        let text = carried(&[], &messages, &Summary::None);
         assert!(text.contains("Go on with the work."));
     }
 }

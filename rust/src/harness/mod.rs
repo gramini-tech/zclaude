@@ -13,6 +13,7 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::web;
 use crate::session::ask::Field;
+use crate::session::daemon::Daemon;
 use crate::session::event::{Body, Fault, Opened};
 use crate::session::ids::ItemId;
 use crate::session::journal::Journal;
@@ -186,6 +187,8 @@ pub enum GateBy {
 /// What a harness is given to work with.
 pub struct Start {
     pub journal: Arc<Journal>,
+    /// The line to the daemon, for what it wants of other sessions.
+    pub daemon: Daemon,
     pub live: Live,
     pub place: Place,
     pub models: Models,

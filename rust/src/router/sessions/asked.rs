@@ -25,22 +25,14 @@ pub enum Asked {
     Commands(SessionId),
     /// The files of its folder that a few letters may mean.
     Files(SessionId),
-    Work(SessionId),
-    Feed(SessionId),
     /// Its list, or one item of it.
     List(SessionId),
     /// Where work goes that it gives to a child.
     Places(SessionId),
-    /// Its children at work.
-    Alive(SessionId),
     /// What language servers know of its code.
     Code(SessionId),
     /// The person's login to an MCP server, and the token of the moment.
     Login(SessionId),
-    /// A session starts a child.
-    Child(SessionId),
-    /// A session says something to a child of its own.
-    Tell(SessionId, SessionId),
 }
 
 impl Asked {
@@ -58,9 +50,6 @@ impl Asked {
             ("GET", ["sessions", id, what]) => return Self::seen_of((*id).into(), what),
             ("POST", ["sessions", id, what]) => return Self::done_to((*id).into(), what),
             ("GET", ["sessions", id, "piles", pile]) => Self::Pile((*id).into(), (*pile).into()),
-            ("POST", ["sessions", id, "children", child]) => {
-                Self::Tell((*id).into(), (*child).into())
-            }
             _ => return None,
         })
     }
@@ -73,7 +62,6 @@ impl Asked {
             "files" => Self::Files(id),
             "list" => Self::List(id),
             "places" => Self::Places(id),
-            "children" => Self::Alive(id),
             _ => return None,
         })
     }
@@ -83,11 +71,8 @@ impl Asked {
             "orders" => Self::Order(id),
             "move" => Self::Move(id),
             "piles" => Self::Image(id),
-            "work" => Self::Work(id),
-            "feed" => Self::Feed(id),
             "mcp" => Self::Login(id),
             "code" => Self::Code(id),
-            "children" => Self::Child(id),
             _ => return None,
         })
     }
@@ -104,7 +89,6 @@ impl Asked {
                 | Self::Files(_)
                 | Self::List(_)
                 | Self::Places(_)
-                | Self::Alive(_)
         )
     }
 
@@ -112,14 +96,7 @@ impl Asked {
     #[must_use]
     pub const fn worker_of(&self) -> Option<&SessionId> {
         match self {
-            Self::Work(id)
-            | Self::Feed(id)
-            | Self::Login(id)
-            | Self::Code(id)
-            | Self::Child(id)
-            | Self::Tell(id, _)
-            | Self::Places(id)
-            | Self::Alive(id) => Some(id),
+            Self::Login(id) | Self::Code(id) | Self::Places(id) => Some(id),
             _ => None,
         }
     }

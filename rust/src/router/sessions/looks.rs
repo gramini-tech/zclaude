@@ -21,7 +21,6 @@ pub(super) fn looked_up(sessions: &Arc<Sessions>, asked: Asked, query: Option<&s
         Asked::Files(id) => sessions.files(&id, &text(query, "like").unwrap_or_default()),
         Asked::List(id) => sessions.list(&id, text(query, "item").as_deref()),
         Asked::Places(id) => Ok(json!(sessions.places(&id)?)),
-        Asked::Alive(id) => Ok(json!(sessions.alive(&id)?)),
         _ => Err(ApiError::invalid("that call takes a body")),
     }
 }

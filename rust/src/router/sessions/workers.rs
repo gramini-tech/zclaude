@@ -91,7 +91,7 @@ impl Sessions {
         locked(&line.starts).running = false;
         line.grew.send_modify(|_| {});
         (self.changed)(json!({ "kind": "session", "id": id }));
-        let waits = !locked(&line.queue).waiting.is_empty();
+        let waits = !locked(&line.queue).is_empty();
         let goes_on = waits || (ended.is_err() && self.has_work(id));
         goes_on.then(|| self.ensure_worker(id, line));
         // Whatever it did not say itself while it was there.
@@ -114,7 +114,7 @@ impl Sessions {
     /// Nothing starts for this session: say so in its log, and to whoever waits.
     fn give_up(&self, id: &SessionId, line: &Line) {
         tracing::error!(session = %id, "three workers in a row got nowhere");
-        locked(&line.queue).waiting.clear();
+        locked(&line.queue).clear();
         if let Ok(journal) = Journal::resume(&self.home, id) {
             let fault =
                 Fault::new("The session's process ended three times without getting anywhere.")
