@@ -1,0 +1,182 @@
+//! The chat between the person and the sessions of a fleet, on two real daemons: it is the same on
+//! both, a session hears once what was written anywhere, and nobody outside the fleet gets a word.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::machines::{Joined, is_up, two};
+use crate::harness::testkit::program;
+use crate::router::tests::deck_contract::{TOKEN, is};
+
+const WITHIN: Duration = Duration::from_secs(15);
+
+impl Joined {
+    async fn inbox(&self, path: &str) -> (u16, Value) {
+        let path = format!("inbox/{path}");
+        self.machine.call("GET", &path, TOKEN, &Value::Null).await
+    }
+
+    /// Write in the inbox of this machine, as its page does.
+    async fn writes(&self, path: &str, body: Value) -> (u16, Value) {
+        let path = format!("inbox/{path}");
+        self.machine.call("POST", &path, TOKEN, &body).await
+    }
+
+    /// The conversation `room` as this machine shows it, once it is as `wanted`.
+    async fn talk(&self, room: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        let until = Instant::now() + WITHIN;
+        loop {
+            let (_, talk) = self.inbox(room).await;
+            if wanted(&talk) {
+                return talk;
+            }
+            assert!(Instant::now() < until, "not so in {talk:#}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// The words of the person that `session` has heard.
+    fn was_told(&self, session: &str) -> Vec<String> {
+        let said = self.said_by("owner", session);
+        let words = said.iter().map(|e| e["content"][0]["text"].as_str());
+        words.map(|words| words.unwrap().to_owned()).collect()
+    }
+}
+
+/// The post `id` in what a conversation shows.
+fn post<'a>(talk: &'a Value, id: &str) -> &'a Value {
+    let posts = talk["posts"].as_array().map(Vec::as_slice);
+    let mut posts = posts.unwrap_or_default().iter();
+    posts.find(|post| post["id"] == id).unwrap_or(&Value::Null)
+}
+
+fn is_answered(id: &'static str) -> impl Fn(&Value) -> bool {
+    move |talk| post(talk, id)["about"]["answer"].is_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_is_written_on_one_machine_is_heard_and_answered_on_another_and_read_on_both() {
+    let (a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    b.machine.open("t2", "native").await;
+    a.knows(&there, "t2").await;
+    let asks = json!({ "id": "p1", "at": "console", "text": "What is here?" });
+    let (status, told) = a.writes("t2", asks.clone()).await;
+    assert_eq!((status, &told["id"]), (200, &json!("p1")), "{told}");
+    assert_eq!(a.writes("t2", asks).await.0, 200, "sent twice it is one");
+
+    let talk = a.talk("t2", is_answered("p1")).await;
+    let answer = post(&talk, "p1")["about"]["answer"].as_str().unwrap();
+    assert_eq!(post(&talk, "p1")["about"]["is"], json!(["read"]));
+    let answer = post(&talk, answer);
+    assert_eq!(answer["message"]["content"], "It holds a file.");
+    assert_eq!(
+        (&answer["thread"], &answer["about"]["is"]),
+        (&json!("p1"), &json!(["unread"]))
+    );
+    assert_eq!(b.was_told("t2"), ["What is here?"]);
+    let same = |talk: &Value| talk["posts"].as_array().map(Vec::len);
+    let theirs = b.talk("t2", |other| same(other) == same(&talk)).await;
+    assert_eq!(theirs["posts"], talk["posts"]);
+
+    // Read there, it is read here.
+    assert_eq!(b.writes("read", json!({ "room": "t2" })).await.0, 200);
+    a.talk("t2", |talk| talk["head"]["unread"] == 0).await;
+    let (_, list) = a.inbox("").await;
+    let row = &list["rooms"][0];
+    assert_eq!(
+        (&row["id"], &row["title"]),
+        (&json!("t2"), &json!("What is here?"))
+    );
+    assert_eq!(row["presence"]["state"], "idle", "{row}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_question_there_is_answered_from_here_and_an_answer_too_late_is_told_as_words() {
+    let (a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    program(b.machine.dir.path(), &b.machine.work(), "t2");
+    b.machine.open("t2", "claude-code").await;
+    a.knows(&there, "t2").await;
+    a.writes("t2", json!({ "id": "p1", "text": "list" })).await;
+    let talk = a
+        .talk("t2", |talk| talk["head"]["open"][0].is_object())
+        .await;
+    let asked = talk["head"]["open"][0]["post"].as_str().unwrap().to_owned();
+    let answers = |id: &str, value: Value| {
+        let path = format!("t2/{asked}/answer");
+        let body = json!({ "id": id, "value": value });
+        let a = &a;
+        async move { a.writes(&path, body).await }
+    };
+    let (status, why) = answers("a0", json!("sure")).await;
+    assert_eq!(status, 400, "only a grant allows: {why}");
+    assert_eq!(answers("a1", json!({ "allow": 0 })).await.0, 200);
+    let talk = a.talk("t2", is_answered("p1")).await;
+    assert_eq!(talk["head"]["open"], json!([]));
+    assert_eq!(post(&talk, &asked)["about"]["question"]["is"], "answered");
+    // The person changes their mind: the question is closed, so the session is told in words.
+    assert_eq!(
+        answers("a2", json!({ "deny": "Not that one." })).await.0,
+        200
+    );
+    let until = Instant::now() + WITHIN;
+    while b.was_told("t2").len() < 2 {
+        assert!(Instant::now() < until, "{:?}", b.was_told("t2"));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let told = b.was_told("t2").remove(1);
+    assert!(told.contains("which was closed already"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_was_away_gets_what_was_written_meanwhile_and_its_session_hears_it_once() {
+    let (a, b) = two(false).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    b.machine.open("t2", "native").await;
+    a.knows(&there, "t2").await;
+    a.relay.cut().await;
+    a.sees(&there, |row| row["up"] == false).await;
+    let asks = json!({ "id": "p1", "text": "What is here?" });
+    assert_eq!(a.writes("t2", asks).await.0, 200, "it waits");
+    let talk = a.talk("t2", |talk| post(talk, "p1").is_object()).await;
+    assert_eq!(post(&talk, "p1")["about"], json!({}), "nobody has read it");
+    assert_eq!(b.was_told("t2"), Vec::<String>::new());
+    a.relay.mend().await;
+    a.talk("t2", is_answered("p1")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(b.was_told("t2"), ["What is here?"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_that_is_said_in_the_inbox_goes_to_anybody_outside_the_fleet() {
+    let (a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    b.sees(&a.id(), is_up).await;
+    a.machine.open("t1", "native").await;
+    a.writes("t1", json!({ "id": "p1", "text": "Before" }))
+        .await;
+    b.talk("t1", is_answered("p1")).await;
+
+    // Whom no machine of the fleet has, nobody writes to.
+    let (status, why) = a
+        .writes("a-stranger", json!({ "text": "Are you there?" }))
+        .await;
+    assert_eq!(status, 404, "{why}");
+    let stranger = a.machine.call("GET", "inbox", "zcr_wrong", &Value::Null);
+    assert_eq!(stranger.await.0, 401);
+
+    // Taken out of the fleet, a machine gets no more, and what the others wrote leaves it.
+    let (status, _) = a.order("remove", json!({ "name": there })).await;
+    assert_eq!(status, 200);
+    a.writes("t1", json!({ "id": "p2", "text": "After" })).await;
+    a.talk("t1", is_answered("p2")).await;
+    b.fleet(|is| is["taken_out_of"].is_string()).await;
+    b.talk("t1", |talk| talk["posts"].is_null()).await;
+    a.machine.read("t1", 0, is("ended")).await;
+}

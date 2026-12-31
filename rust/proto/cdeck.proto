@@ -184,11 +184,11 @@ message Hash {
 }
 
 message Posts {
-  repeated bytes posts = 1;
+  repeated Row posts = 1;
   // What the sender has, by writer.
   repeated Seen have = 2;
-  // A post while it is being written; it is not kept.
-  repeated bytes writing = 3;
+  // Machines whose posts the sender gets from themselves.
+  repeated string but = 3;
 }
 
 message Named {

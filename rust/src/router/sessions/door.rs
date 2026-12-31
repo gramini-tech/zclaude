@@ -219,7 +219,7 @@ impl Sessions {
 
     /// Put what waits for a worker into the log, where the worker finds it whenever it starts.
     /// What only a harness can do goes on waiting.
-    fn write_down(&self, id: &SessionId, line: &Line) {
+    pub(super) fn write_down(&self, id: &SessionId, line: &Line) {
         if locked(&line.queue).is_empty() {
             return;
         }
@@ -277,7 +277,9 @@ impl Sessions {
 /// What becomes of `order` where no harness runs. `None`: one has to.
 fn take(journal: &Journal, order: &Order) -> Option<Result<(), Refused>> {
     let taken = match &order.what {
-        What::Say { .. } | What::Answer { .. } | What::End => journal.take(order),
+        What::Say { .. } | What::Note { .. } | What::Answer { .. } | What::End => {
+            journal.take(order)
+        }
         What::Set { values } => {
             let harness = crate::harness::find(&journal.opened().harness);
             let offered = harness.map(|h| h.options(Place::Headless));

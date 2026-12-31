@@ -29,7 +29,7 @@ impl Account {
 
     pub fn take(&mut self, event: &Event) {
         match &event.body {
-            Body::Replied { parts, .. } => self.add(words(parts)),
+            Body::Replied { parts, .. } => self.add(Part::texts(parts).join("\n")),
             Body::Told { key, .. } if key == KEY && !self.last.is_empty() => {
                 self.kept.push(std::mem::take(&mut self.last));
             }
@@ -56,15 +56,6 @@ impl Account {
         let all = all.map(String::as_str).filter(|text| !text.is_empty());
         all.collect::<Vec<_>>().join("\n\n")
     }
-}
-
-/// What a reply says in words.
-fn words(parts: &[Part]) -> String {
-    let texts = parts.iter().filter_map(|part| match part {
-        Part::Text { text } => Some(text.trim()).filter(|text| !text.is_empty()),
-        _ => None,
-    });
-    texts.collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]

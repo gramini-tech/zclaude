@@ -5,6 +5,8 @@ mod google;
 #[cfg(unix)]
 mod holds;
 #[cfg(unix)]
+mod inbox;
+#[cfg(unix)]
 mod machines;
 #[cfg(unix)]
 mod together;

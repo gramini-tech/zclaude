@@ -5,9 +5,66 @@ use serde_json::Value;
 use super::{Inner, Taken, late, unwritten};
 use crate::session::ask::{Ask, Stops, Want};
 use crate::session::block::Block;
-use crate::session::event::{Author, Body};
+use crate::session::event::{Author, Body, Event};
 use crate::session::ids::{AskId, ItemId, OrderId};
 use crate::session::order::Refused;
+use crate::session::pile::{INLINE_MAX, Piles};
+
+/// What the person had passed on; its value is the order's id.
+pub const NOTE: &str = "noted";
+
+/// What there is to know beside the words of event `upto`, and was not told with any before them.
+#[must_use]
+pub fn noted(events: &[Event], upto: u64) -> Vec<Block> {
+    let before = events.iter().rev().skip_while(|event| event.seq >= upto);
+    let since = before.take_while(|event| !matches!(event.body, Body::Said { .. }));
+    let mut notes: Vec<Block> = since.filter_map(|event| note_of(&event.body)).collect();
+    notes.reverse();
+    notes
+}
+
+/// The words of `body`, where the person had it passed on.
+#[must_use]
+pub fn note_of(body: &Body) -> Option<Block> {
+    match body {
+        Body::Told { key, text, .. } if key == NOTE => Some(Block::text(text)),
+        _ => None,
+    }
+}
+
+/// Text that is too long for a line of the log: its start, and the number of all of it.
+pub(super) fn short(piles: &Piles, block: &Block) -> Block {
+    let Block::Text { text } = block else {
+        return block.clone();
+    };
+    if text.len() <= INLINE_MAX {
+        return block.clone();
+    }
+    match piles.keep(text.as_bytes()) {
+        Ok(pile) => {
+            let mut cut = INLINE_MAX / 8;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            Block::text(format!(
+                "{}\n[pasted, {} bytes; all of it is #{pile}]",
+                text.get(..cut).unwrap_or_default(),
+                text.len()
+            ))
+        }
+        // Better a long line than a lost word.
+        Err(_) => block.clone(),
+    }
+}
+
+/// The order that `body` came from, where it is one that is taken once.
+pub(super) fn item_of(body: &Body) -> Option<ItemId> {
+    match body {
+        Body::Said { id, .. } | Body::Shown { id, .. } => Some(id.clone()),
+        Body::Told { key, value, .. } if key == NOTE => value.as_str().map(ItemId::from),
+        _ => None,
+    }
+}
 
 impl Inner {
     pub(super) fn write(&mut self, body: Body) -> Result<Taken, Refused> {
@@ -31,6 +88,19 @@ impl Inner {
         }
         let by = by.clone();
         self.write(Body::Said { id, by, content })
+    }
+
+    /// Something to know, once.
+    pub(super) fn take_note(&mut self, order: &OrderId, text: &str) -> Result<Taken, Refused> {
+        if self.items.contains(&ItemId(order.0.clone())) {
+            return Ok(Taken::Again);
+        }
+        self.write(Body::Told {
+            key: NOTE.to_owned(),
+            value: Value::String(order.0.clone()),
+            text: text.to_owned(),
+            quoted: None,
+        })
     }
 
     /// The question that an answer is for, and what was assumed instead of one.

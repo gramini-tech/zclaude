@@ -43,6 +43,10 @@ pub enum What {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         heard: Option<u64>,
     },
+    /// Something to know, which goes along with the next request and wakes nobody.
+    Note {
+        text: String,
+    },
     /// End the running turn. The session stays.
     Stop,
     /// Go back to just before event `to`: the conversation, and the files changed since. 0: before
@@ -87,6 +91,7 @@ impl What {
         match self {
             Self::Say { .. } | Self::Answer { .. } => For::Model,
             Self::List { .. }
+            | Self::Note { .. }
             | Self::Stop
             | Self::Rewind { .. }
             | Self::Set { .. }
@@ -143,6 +148,9 @@ mod tests {
                 change: Box::new(ListChange::Start),
                 of: Some(Author::Harness),
                 heard: Some(4),
+            },
+            What::Note {
+                text: "seen".into(),
             },
             What::Stop,
             What::Rewind { to: 7 },

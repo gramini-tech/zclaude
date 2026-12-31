@@ -28,6 +28,7 @@ pub mod testkit;
 mod ui;
 mod work;
 mod workers;
+mod written;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
@@ -76,7 +77,7 @@ const TAKEN: Duration = Duration::from_secs(10);
 /// How often it is looked whether a worker is there for an order that waits.
 const LOOK: Duration = Duration::from_millis(250);
 /// A line that says the stream is alive.
-const BEAT: Duration = Duration::from_secs(15);
+pub const BEAT: Duration = Duration::from_secs(15);
 /// Starts a worker, and is done when it has ended.
 pub type Spawn = dyn Fn(SessionId, Dial) -> BoxFuture<'static, io::Result<()>> + Send + Sync;
 
@@ -101,6 +102,7 @@ pub struct Sessions {
     memory: fn() -> Option<Memory>,
     /// There is a letter to another main agent.
     pub letters: Notify,
+    written: written::Written,
 }
 
 /// What a harness is set to by the first facts of a log.
@@ -201,6 +203,7 @@ impl Sessions {
             changed,
             memory,
             letters: Notify::new(),
+            written: written::Written::default(),
         }
     }
 
@@ -251,29 +254,18 @@ impl Sessions {
             return Err(ApiError::invalid(why));
         }
         self.tidy();
-        let parent = open.born.map(|(parent, ..)| parent);
-        // A child starts none, so this is all there is above it.
-        let root = parent.clone().unwrap_or_else(|| open.id.clone());
         let opened = Opened {
-            parent,
-            root,
             profile: open.profile,
             tier: open.tier,
             image: works_in.as_ref().map(|room| room.image.clone()),
             path: open.path,
             begun: open.begun,
-            ..Opened::here(open.id.clone(), known.id(), open.cwd)
+            ..self.born(&open.id, open.born, known.id(), open.cwd)?
         };
         match Writer::open(&self.home, opened) {
             // Only the first time: opened again, it is the same session, as it is by now.
-            Ok(mut writer) if writer.last() == 1 => {
-                if let Some(room) = &works_in {
-                    room.keep(&self.home, &open.id)
-                        .map_err(|error| ApiError::internal(error.to_string()))?;
-                }
-                for body in first {
-                    writer.append(body)?;
-                }
+            Ok(writer) if writer.last() == 1 => {
+                self.begins(&open.id, writer, works_in.as_ref(), first)?;
             }
             // Or it is at work.
             Ok(_) | Err(LogError::Held { .. }) => {}
@@ -417,11 +409,14 @@ impl Sessions {
         for word in feed.live.iter().filter_map(|word| unpacked(word).ok()) {
             let _ = line.words.send(word);
         }
-        line.grew.send_if_modified(|seq| {
+        let has_grown = line.grew.send_if_modified(|seq| {
             let more = feed.seq > *seq;
             *seq = feed.seq.max(*seq);
             more
         });
+        if has_grown {
+            self.written.add(id);
+        }
         // Lists are told of a new state and of another question, not of each event.
         if let Some(state) = feed.state {
             self.heard_of_list(id, &line, feed.list);

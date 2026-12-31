@@ -506,8 +506,8 @@ impl AtWork {
                     .blocking(move |cx| rewind::to(cx, is_wished, to))
                     .await;
             }
-            // The commands have taken it.
-            What::Run { .. } => {}
+            // It is in the log for the next request, or the commands have taken it.
+            What::Note { .. } | What::Run { .. } => {}
             What::Other(_) => {
                 return Err(Refused::Cannot(
                     "Native does not know that order.".to_owned(),

@@ -32,6 +32,7 @@ impl Links {
                 Err(refused) => refused,
             },
             (_, "fleet", _) => self.about_the_fleet(router, rest, request).await,
+            (_, "inbox", _) => self.about_the_inbox(rest, request).await,
             (_, "at", Some((machine, rest))) => {
                 let machine = crate::model::js::decode_uri_component(machine);
                 self.pass(router, &machine, rest, request).await

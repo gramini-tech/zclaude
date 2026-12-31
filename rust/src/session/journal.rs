@@ -9,12 +9,11 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use super::ask::{Ask, Stops, Want, deny};
-use super::block::Block;
 use super::event::{Author, Body, Event, Later, Opened};
 use super::ids::{AskId, ItemId, SessionId};
 use super::log::{LogError, Writer};
 use super::order::{Order, Refused, What};
-use super::pile::{INLINE_MAX, Piles};
+use super::pile::Piles;
 use super::reading::{Glance, Now, Reading as _, live};
 use crate::harness::Place;
 use crate::model::paths::Home;
@@ -27,6 +26,7 @@ mod refused;
 
 pub use disk::OnDisk;
 pub use list::{Proof, Unlisted};
+pub use orders::{NOTE, note_of, noted};
 
 #[derive(Debug)]
 pub struct Journal {
@@ -61,10 +61,8 @@ impl Inner {
     }
 
     fn note(&mut self, event: &Event) {
+        self.items.extend(orders::item_of(&event.body));
         match &event.body {
-            Body::Said { id, .. } | Body::Shown { id, .. } => {
-                self.items.insert(id.clone());
-            }
             Body::Asked(ask) => {
                 self.asked.insert(ask.id.clone(), ask.clone());
             }
@@ -202,44 +200,23 @@ impl Journal {
         match &order.what {
             What::List { .. } => inner.take_list(&order.what, &order.by).map(list::taken),
             What::Say { content } => {
-                let content = content.iter().map(|b| self.short(b)).collect();
+                let content = content
+                    .iter()
+                    .map(|b| orders::short(&self.piles, b))
+                    .collect();
                 inner.take_words(&order.id, &order.by, content)
             }
             What::Answer { ask, value } => inner.take_answer(ask, value, &order.by),
             What::Set { values } => inner.write(Body::Set {
                 values: values.clone(),
             }),
+            What::Note { text } => inner.take_note(&order.id, text),
             What::End => inner.write(Body::Closed),
             What::Stop | What::Rewind { .. } | What::Compact { .. } => Ok(Taken::New),
             What::Run { .. } | What::Other(_) => {
                 let why = "nothing in this session carries out that order";
                 Err(Refused::Cannot(why.to_owned()))
             }
-        }
-    }
-
-    /// Text that is too long for a line of the log: its start, and the number of all of it.
-    fn short(&self, block: &Block) -> Block {
-        let Block::Text { text } = block else {
-            return block.clone();
-        };
-        if text.len() <= INLINE_MAX {
-            return block.clone();
-        }
-        match self.piles.keep(text.as_bytes()) {
-            Ok(pile) => {
-                let mut cut = INLINE_MAX / 8;
-                while !text.is_char_boundary(cut) {
-                    cut -= 1;
-                }
-                Block::text(format!(
-                    "{}\n[pasted, {} bytes; all of it is #{pile}]",
-                    text.get(..cut).unwrap_or_default(),
-                    text.len()
-                ))
-            }
-            // Better a long line than a lost word.
-            Err(_) => block.clone(),
         }
     }
 

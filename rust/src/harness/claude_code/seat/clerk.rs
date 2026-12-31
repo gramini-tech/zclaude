@@ -7,6 +7,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
+use super::handed::Noted;
 use super::sitting::{Order, Sitting};
 use super::{Hands, Heard};
 use crate::harness::claude_code::{text, uuid_of};
@@ -39,6 +40,8 @@ pub struct Desk {
     pub profile: String,
     pub hands: Arc<dyn Hands>,
     pub orders: mpsc::UnboundedSender<(SessionId, Order)>,
+    /// For the next hook that the model hears.
+    pub noted: Noted,
 }
 
 struct Clerk {
@@ -51,22 +54,13 @@ struct Clerk {
 }
 
 pub async fn work(
-    home: Home,
-    env: Env,
-    profile: String,
-    hands: Arc<dyn Hands>,
+    desk: Desk,
     mut hooked: mpsc::UnboundedReceiver<Heard>,
+    mut ordered: mpsc::UnboundedReceiver<(SessionId, Order)>,
     mut left: oneshot::Receiver<()>,
 ) {
-    let (orders, mut ordered) = mpsc::unbounded_channel();
     let mut clerk = Clerk {
-        desk: Desk {
-            home,
-            env,
-            profile,
-            hands,
-            orders,
-        },
+        desk,
         sitting: None,
         next: None,
         owed: vec![],

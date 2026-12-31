@@ -179,7 +179,9 @@ impl Teller {
 
 type End = Result<Outcome, Fault>;
 
-fn interrupt(ask: &Ask) -> Interrupt {
+/// An ask as the standard knows it.
+#[must_use]
+pub fn interrupt(ask: &Ask) -> Interrupt {
     let reason = match &ask.want {
         Want::Permit { .. } => "permission",
         Want::Form { .. } | Want::Text => "question",

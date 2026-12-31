@@ -131,7 +131,7 @@ pub(super) fn ended(how: &RunEnd) -> Option<String> {
     })
 }
 
-pub(super) fn fault(fault: &Fault) -> String {
+pub fn fault(fault: &Fault) -> String {
     [fault.what.as_str(), fault.next.as_str()]
         .join("\n")
         .trim_end()

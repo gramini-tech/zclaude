@@ -11,7 +11,7 @@ use tokio::net::TcpStream;
 use tokio::time::Instant;
 
 use super::clerk::Desk;
-use super::{Dialog, Input};
+use super::{Dialog, Input, WRITING};
 use crate::harness::claude_code::asks::{self, Pending};
 use crate::harness::claude_code::transcript::{self, Calls, Line, Lines, Record};
 use crate::harness::claude_code::{BEHIND, SOON, content_of, text, uuid_of};
@@ -45,8 +45,6 @@ const CLEARS: Duration = Duration::from_secs(1);
 /// How long a question stands in the window before anything is done about it: by then its hook
 /// has said whose it is.
 const UNTOLD: Duration = Duration::from_secs(3);
-const WRITING: &str = "Somebody is writing there now. Say it again when the line is empty.";
-const ASKING: &str = "It is starting there, or asks something that only its own window shows.";
 /// Said of a turn that nobody's words began: a hook that sends it back, or a wake it set itself.
 const BY_ITSELF: &str = "It went on by itself.";
 
@@ -713,11 +711,11 @@ impl Running for Reached {
                 if content.iter().any(|b| matches!(b, Block::Image { .. })) {
                     return cannot("A picture or a PDF can only be given in its own window.");
                 }
-                self.has_room()
+                self.desk.hands.has_room()
             }
-            What::Say { .. } | What::Compact { .. } => self.has_room(),
+            What::Say { .. } | What::Compact { .. } => self.desk.hands.has_room(),
             // The log refuses what nobody knows.
-            What::Answer { .. } | What::Stop | What::Other(_) => Ok(()),
+            What::Answer { .. } | What::Note { .. } | What::Stop | What::Other(_) => Ok(()),
             What::End => cannot("It ends where it runs."),
             What::Set { .. } | What::Rewind { .. } | What::List { .. } | What::Run { .. } => {
                 cannot("Claude Code does that in its own window.")
@@ -747,19 +745,14 @@ impl Reached {
                 value: value.clone(),
             },
             What::Compact { keep } => Order::Compact(keep.clone()),
+            What::Note { text } => {
+                self.desk.noted.add(text.clone());
+                return Ok(());
+            }
             _ => Order::Stop,
         };
         let id = self.journal.opened().id.clone();
         let sent = self.desk.orders.send((id, order));
         sent.map_err(|_| Refused::Cannot("It is not open there any more.".to_owned()))
-    }
-
-    fn has_room(&self) -> Result<(), Refused> {
-        let why = match self.desk.hands.input() {
-            Input::Free => return Ok(()),
-            Input::Holds(_) => WRITING,
-            Input::Asks(_) | Input::Away => ASKING,
-        };
-        Err(Refused::Cannot(why.to_owned()))
     }
 }

@@ -353,6 +353,10 @@ async fn a_team_on_another_machine_is_led_from_here() {
         ("GET", "fleet"),
         ("POST", "fleet/remove"),
         ("POST", "fleet/knocks/nobody"),
+        ("GET", "inbox"),
+        ("GET", "inbox/t1"),
+        ("GET", "inbox/search?q=here"),
+        ("POST", "inbox/t1"),
     ] {
         let (status, body) = a.machine.call(method, &at(path), TOKEN, &json!({})).await;
         assert_eq!(status, 404, "{method} {path}: {body}");

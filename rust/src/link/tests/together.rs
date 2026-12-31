@@ -22,11 +22,17 @@ impl Joined {
         self.machine.call("POST", &path, &ticket, &asked).await
     }
 
-    /// What main agents have said to `session` so far, each as (who, words).
-    fn heard(&self, session: &str) -> Vec<(Value, String)> {
+    /// Everything that `who` has said to `session` so far.
+    pub(super) fn said_by(&self, who: &str, session: &str) -> Vec<Value> {
         let log = crate::session::log::read(&self.home, &session.into(), 0).unwrap();
         let events = log.iter().map(|event| serde_json::to_value(event).unwrap());
-        let by_peer = events.filter(|e| e["event"] == "said" && e["by"]["is"] == "peer");
+        let said = events.filter(|e| e["event"] == "said" && e["by"]["is"] == who);
+        said.collect()
+    }
+
+    /// What main agents have said to `session` so far, each as (who, words).
+    fn heard(&self, session: &str) -> Vec<(Value, String)> {
+        let by_peer = self.said_by("peer", session).into_iter();
         by_peer
             .map(|e| {
                 let blocks = e["content"].as_array().unwrap().iter();
@@ -49,7 +55,7 @@ impl Joined {
     }
 
     /// The row of `session` in what this machine knows of `at`.
-    async fn knows(&self, at: &str, session: &str) {
+    pub(super) async fn knows(&self, at: &str, session: &str) {
         let has = |row: &Value| {
             let teams = row["is"]["teams"].as_array().cloned().unwrap_or_default();
             row["is"]["api"].is_u64() && teams.iter().any(|one| one["opened"]["id"] == session)

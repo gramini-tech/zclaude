@@ -13,7 +13,7 @@ use crate::accounts::{fsx, paths};
 use crate::model::env::Env;
 use crate::model::lock::{Lock, Policy};
 use crate::model::paths::Home;
-use crate::model::store::write_atomic;
+use crate::model::store::{there, write_atomic};
 
 pub struct Place {
     pub root: PathBuf,
@@ -25,13 +25,6 @@ pub struct Place {
 fn is_a_name(part: &str) -> bool {
     let is_odd = cfg!(windows) && part.contains(['\\', ':']);
     !part.is_empty() && part != ".." && !is_odd
-}
-
-fn missing_is_none<T>(done: io::Result<T>) -> io::Result<Option<T>> {
-    match done {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        done => done.map(Some),
-    }
 }
 
 impl Place {
@@ -61,7 +54,7 @@ impl Place {
     ///
     /// It is not read, or somebody is in the middle of writing it.
     pub fn settings(&self) -> io::Result<Option<Map<String, Value>>> {
-        let Some(bytes) = missing_is_none(fs::read(self.root.join(SETTINGS)))? else {
+        let Some(bytes) = there(fs::read(self.root.join(SETTINGS)))? else {
             return Ok(None);
         };
         serde_json::from_slice(&bytes).map(Some).map_err(|why| {
@@ -89,7 +82,7 @@ impl Place {
             return Ok(value.map(|value| self.setting_everywhere(key, value)));
         }
         let file = self.file(name).map(|file| self.read(&file));
-        file.map_or(Ok(None), missing_is_none)
+        file.map_or(Ok(None), there)
     }
 
     /// What is in a file or a link, as every machine reads it.
@@ -133,7 +126,7 @@ impl Place {
         let Some(file) = self.file(name) else {
             return Ok(());
         };
-        missing_is_none(fsx::unlink(&file))?;
+        there(fsx::unlink(&file))?;
         let is_kept =
             |dir: &Path| dir == self.root || TREES.iter().any(|t| dir == self.root.join(t));
         let empty = file.ancestors().skip(1).take_while(|dir| !is_kept(dir));

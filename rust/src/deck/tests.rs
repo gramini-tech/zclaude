@@ -87,6 +87,7 @@ fn opened() -> Body {
         image: None,
         path: None,
         begun: None,
+        room: None,
     })
 }
 

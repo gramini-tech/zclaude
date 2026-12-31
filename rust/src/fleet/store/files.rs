@@ -1,6 +1,6 @@
 //! The files that the store is made of.
 
-use std::{fs, io};
+use std::fs;
 
 use prost::Message as _;
 use sha2::{Digest as _, Sha256};
@@ -9,16 +9,12 @@ use super::{Done, NEXT, SIGNED, STORE, Sealed, Store, Trouble, WAITING};
 use crate::fleet::age;
 use crate::fleet::entries::Entries;
 use crate::fleet::keys::NoKey;
-use crate::model::store::write_private;
+use crate::model::store::{there, write_private};
 use crate::wire::made::Head;
 
 impl Store {
     pub(super) fn read(&self, name: &'static str) -> Done<Option<Vec<u8>>> {
-        match fs::read(self.at.join(name)) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(Trouble::File(name, error)),
-        }
+        there(fs::read(self.at.join(name))).map_err(|error| Trouble::File(name, error))
     }
 
     pub(super) fn open(&self, name: &'static str, file: &[u8]) -> Done<Entries> {

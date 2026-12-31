@@ -39,6 +39,11 @@ The program, its folder, its variables, its services and its extension are calle
 - **Main agents of your machines work together.** One of Native sees the others of the fleet and what each machine has free, writes to them, and starts a new
   one where the work fits, such as training a model on the machine with a free graphics card. Files of yours go along with the work. The deck, the Fleet page and VS Code show each card and what is free on it. It knows your machines from its first request on. A message to a machine that is asleep arrives when it is back, and
   the answer comes to whoever asked by itself.
+- **The inbox: one live chat with all your main agents.** Everything that you and a main agent say to each other, its questions and your answers are kept there, one conversation for each
+  session, on every machine of the fleet, with what is unread and what waits for you. A status that you asked for stands under your question, however much the agent has
+  done since. What you write for a session on a machine that is off arrives once that is back. Nothing of it leaves the fleet. The screens for it come later;
+  [docs/inbox.md](docs/inbox.md) has the calls.
+- `cdeck attach` to a session of another machine shows every event. It had lost some where the answer came in pieces.
 - A session's worker and the daemon speak over one gRPC stream, where the worker had asked again and again. After a break
   both go on where they were. Sessions that run during the update end after their step and go on from their log.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.

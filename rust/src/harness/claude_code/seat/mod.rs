@@ -22,12 +22,14 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::store;
 use crate::session::event::Body;
+use crate::session::order::Refused;
 
 mod clerk;
 mod handed;
 mod sitting;
 
-use handed::Ear;
+use clerk::Desk;
+use handed::{Ear, Noted};
 
 pub use super::screen::input;
 
@@ -49,6 +51,10 @@ const HOOKS: [(&str, u32, &str); 6] = [
 ];
 /// How long the last events may take to reach whoever watches.
 const LEAVES: Duration = Duration::from_secs(4);
+
+pub(super) const WRITING: &str =
+    "Somebody is writing there now. Say it again when the line is empty.";
+const ASKING: &str = "It is starting there, or asks something that only its own window shows.";
 
 /// What its input box holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +82,16 @@ pub trait Hands: Send + Sync {
     fn place(&self) -> Place;
 
     fn input(&self) -> Input;
+
+    /// Whether something can be typed there now, and why not.
+    fn has_room(&self) -> Result<(), Refused> {
+        let why = match self.input() {
+            Input::Free => return Ok(()),
+            Input::Holds(_) => WRITING,
+            Input::Asks(_) | Input::Away => ASKING,
+        };
+        Err(Refused::Cannot(why.to_owned()))
+    }
 
     /// Give it words to act on: typed and sent in a terminal, a line of its protocol in an
     /// editor. `false`: it could not be done now.
@@ -107,6 +123,7 @@ pub struct Seat {
     home: Home,
     env: Env,
     profile: String,
+    noted: Noted,
 }
 
 impl Seat {
@@ -115,7 +132,8 @@ impl Seat {
         let plugin = home.root().join("harness").join("claude-code");
         write_plugin(&plugin, program)?;
         let (tell, hooked) = mpsc::unbounded_channel();
-        let ear = Arc::new(Ear::new(home.clone(), env.clone(), tell));
+        let noted = Noted::default();
+        let ear = Arc::new(Ear::new(home.clone(), env.clone(), noted.clone(), tell));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -132,6 +150,7 @@ impl Seat {
             home: home.clone(),
             env: env.clone(),
             profile: profile.to_owned(),
+            noted,
         })
     }
 
@@ -160,10 +179,20 @@ impl Seat {
             home,
             env,
             profile,
+            noted,
             ..
         } = self;
+        let (orders, ordered) = mpsc::unbounded_channel();
+        let desk = Desk {
+            home,
+            env,
+            profile,
+            hands,
+            orders,
+            noted,
+        };
         let thread = std::thread::spawn(move || {
-            runtime.block_on(clerk::work(home, env, profile, hands, hooked, left));
+            runtime.block_on(clerk::work(desk, hooked, ordered, left));
             drop(door);
             runtime.shutdown_background();
         });

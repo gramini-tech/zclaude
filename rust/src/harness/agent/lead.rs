@@ -30,7 +30,7 @@ use crate::native::tools::shell::Keeper;
 use crate::native::tools::{Cx, Done};
 use crate::session::block::Block;
 use crate::session::event::{Body, Fault, RunEnd, TurnEnd};
-use crate::session::journal::Journal;
+use crate::session::journal::{Journal, note_of};
 use crate::session::log::LogError;
 
 mod asks;
@@ -242,18 +242,18 @@ impl Lead {
         if waits.is_empty() {
             return Ok(None);
         }
-        let mut found: Option<(u64, Vec<Block>)> = None;
-        for event in self.journal.history().await? {
+        let (mut upto, mut all) = (0, Vec::new());
+        let events = self.journal.history().await?;
+        for event in events.into_iter().filter(|event| event.seq > self.sent) {
+            all.extend(note_of(&event.body));
             if let Body::Said { id, content, .. } = event.body
-                && event.seq > self.sent
                 && waits.contains(&id)
             {
-                let (upto, all) = found.get_or_insert_default();
-                *upto = event.seq;
+                upto = event.seq;
                 all.extend(content);
             }
         }
-        Ok(found)
+        Ok((upto > 0).then_some((upto, all)))
     }
 
     async fn carry_out(&mut self, order: Do) -> Result<bool, LogError> {

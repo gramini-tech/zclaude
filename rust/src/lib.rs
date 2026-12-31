@@ -14,6 +14,7 @@ pub mod former;
 pub mod harness;
 pub mod host;
 pub mod house;
+pub mod inbox;
 pub mod launch;
 pub mod link;
 pub mod mcp;

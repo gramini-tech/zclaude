@@ -56,19 +56,11 @@ impl Way {
 }
 
 /// Whose keys are accepted.
-trait Known: Send + Sync {
-    fn knows(&self, key: &Public) -> bool;
-}
-
-impl<F: Fn(&Public) -> bool + Send + Sync> Known for F {
-    fn knows(&self, key: &Public) -> bool {
-        self(key)
-    }
-}
+type Known = dyn Fn(&Public) -> bool + Send + Sync;
 
 /// Accepts a key that is known, and a signature made with it.
 struct Pinned {
-    known: Box<dyn Known>,
+    known: Box<Known>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -80,7 +72,7 @@ impl std::fmt::Debug for Pinned {
 
 impl Pinned {
     fn check(&self, key: &CertificateDer<'_>) -> Result<(), Error> {
-        if self.known.knows(&Public::of(key)) {
+        if (self.known)(&Public::of(key)) {
             Ok(())
         } else {
             Err(CertificateError::ApplicationVerificationFailure.into())

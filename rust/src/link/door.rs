@@ -67,8 +67,9 @@ impl Fleet for Door {
         Ok(Response::new(given))
     }
 
-    async fn chat(&self, _: Request<Streaming<Posts>>) -> Answer<Told<Posts>> {
-        Err(Status::unimplemented(""))
+    async fn chat(&self, asks: Request<Streaming<Posts>>) -> Answer<Told<Posts>> {
+        let told = self.links.passes_on(asks.into_inner()).await?;
+        Ok(Response::new(Box::pin(told)))
     }
 }
 

@@ -21,22 +21,49 @@ use crate::native::boot::taught::{Entry, Taught};
 use crate::native::opinion::rules::Book;
 use crate::session::event::{Body, Call};
 
+/// The hook that Claude Code runs before a tool.
+const BEFORE: &str = "PreToolUse";
+
+/// What the model is to know with the next hook that it hears.
+#[derive(Clone, Default)]
+pub struct Noted(Arc<Mutex<Vec<String>>>);
+
+impl Noted {
+    pub fn add(&self, note: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(note);
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 /// Hears the hooks. What Claude Code waits for is answered here, in the task of
 /// its call, however long the clerk has to read; the clerk is told of it.
 pub struct Ear {
     home: Home,
     env: Env,
     clerk: mpsc::UnboundedSender<Heard>,
+    noted: Noted,
     /// What the project taught, for the session that is open.
     handed: Mutex<Option<Handed>>,
 }
 
 impl Ear {
     #[must_use]
-    pub const fn new(home: Home, env: Env, clerk: mpsc::UnboundedSender<Heard>) -> Self {
+    pub const fn new(
+        home: Home,
+        env: Env,
+        noted: Noted,
+        clerk: mpsc::UnboundedSender<Heard>,
+    ) -> Self {
         Self {
             home,
             env,
+            noted,
             clerk,
             handed: Mutex::new(None),
         }
@@ -47,7 +74,13 @@ impl Ear {
         let ear = Arc::clone(&self);
         let (event, told, answer) = blocking(move || {
             let told = ear.hand_over(&kind, &event);
-            let answer = answer(&kind, &told);
+            // Those are in the log already.
+            let notes = if kind == BEFORE {
+                ear.noted.take()
+            } else {
+                vec![]
+            };
+            let answer = answer(&kind, &told, notes);
             (event, told, answer)
         })
         .await;
@@ -80,7 +113,7 @@ impl Ear {
             *handed = Handed::read(&at);
             return handed.as_mut().map_or(vec![], Handed::begin);
         }
-        if kind != "PreToolUse" {
+        if kind != BEFORE {
             return vec![];
         }
         let handed = handed.as_mut();
@@ -170,14 +203,12 @@ fn call_of(event: &Value) -> Option<Call> {
 }
 
 /// What the hook prints for the model to read; nothing when there is nothing to say.
-fn answer(event: &str, bodies: &[Body]) -> Vec<u8> {
-    let words: Vec<&str> = bodies
-        .iter()
-        .filter_map(|body| match body {
-            Body::Told { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
+fn answer(event: &str, bodies: &[Body], notes: Vec<String>) -> Vec<u8> {
+    let words = bodies.iter().filter_map(|body| match body {
+        Body::Told { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    let words: Vec<String> = words.chain(notes).collect();
     if words.is_empty() {
         return vec![];
     }

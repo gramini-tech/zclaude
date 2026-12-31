@@ -90,6 +90,7 @@ impl Sessions {
         );
         locked(&line.starts).running = false;
         line.grew.send_modify(|_| {});
+        self.written.add(id);
         (self.changed)(json!({ "kind": "session", "id": id }));
         let waits = !locked(&line.queue).is_empty();
         let goes_on = waits || (ended.is_err() && self.has_work(id));

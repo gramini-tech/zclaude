@@ -1,0 +1,28 @@
+//! The inbox: one live chat between a person and all main agents. It holds what was said to
+//! somebody; what an agent thinks and does stays in its session's log.
+//!
+//! | file | what is in it |
+//! |---|---|
+//! | [`post`] | one post |
+//! | [`book`] | the posts of one machine, as they lie on the disk of each |
+//! | [`room`] | what the posts of a conversation come to: threads, marks, what is unread and open |
+//! | [`scribe`] | which posts a session's log makes |
+//! | [`handed`] | what a post of the person's comes to for the sessions |
+//! | [`search`] | what was said somewhere |
+//! | [`is`], [`books`] | whose folder it is, and all its books |
+//! | [`chat`] | all books and conversations of this machine's copy |
+//! | [`exchange`], [`looks`] | what another machine gets of it, and what a surface shows |
+
+pub mod book;
+mod books;
+pub mod chat;
+pub mod exchange;
+pub mod handed;
+mod is;
+pub mod looks;
+pub mod post;
+pub mod room;
+pub mod scribe;
+pub mod search;
+#[cfg(test)]
+mod tests;

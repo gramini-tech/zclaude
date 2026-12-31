@@ -42,14 +42,14 @@ pub(super) fn read<T: DeserializeOwned>(body: Value) -> Result<T, ApiError> {
     serde_json::from_value(body).map_err(|error| ApiError::invalid(error.to_string()))
 }
 
-pub(super) fn text(query: Option<&str>, name: &str) -> Option<String> {
+pub(crate) fn text(query: Option<&str>, name: &str) -> Option<String> {
     url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.into_owned())
 }
 
 /// A number from the query, 0 where it is missing.
-fn number(query: Option<&str>, name: &str) -> u64 {
+pub(crate) fn number(query: Option<&str>, name: &str) -> u64 {
     text(query, name)
         .and_then(|value| value.parse().ok())
         .unwrap_or(0)
@@ -131,7 +131,8 @@ pub(crate) async fn off<T: Send + 'static>(
         .unwrap_or_else(|_| Err(ApiError::internal("the call failed inside the daemon")))
 }
 
-fn events<S>(stream: Result<S, ApiError>) -> Response<Body>
+/// `stream` as server-sent events.
+pub(crate) fn events<S>(stream: Result<S, ApiError>) -> Response<Body>
 where
     S: Stream<Item = Bytes> + Send + 'static,
 {

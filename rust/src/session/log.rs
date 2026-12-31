@@ -473,6 +473,7 @@ pub(crate) mod testkit {
             image: None,
             path: None,
             begun: None,
+            room: None,
         }
     }
 }

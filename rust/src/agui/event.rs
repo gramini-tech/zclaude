@@ -276,6 +276,25 @@ pub struct Message {
     pub more: Object,
 }
 
+impl Message {
+    /// Its text, whatever else is in it.
+    #[must_use]
+    pub fn words(&self) -> String {
+        let text = |part: &Part| match part {
+            Part::Text { text } => Some(text.clone()),
+            _ => None,
+        };
+        match &self.content {
+            Some(Content::Words(words)) => words.clone(),
+            Some(Content::Parts(parts)) => {
+                let texts: Vec<String> = parts.iter().filter_map(text).collect();
+                texts.join("\n\n")
+            }
+            Some(Content::Object(_)) | None => String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Content {

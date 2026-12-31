@@ -23,6 +23,18 @@ fn temp_for(path: &Path) -> std::path::PathBuf {
     path.with_file_name(name)
 }
 
+/// What was asked of the disk; `None`: there is no such thing.
+///
+/// # Errors
+///
+/// The disk does not give it.
+pub fn there<T>(got: io::Result<T>) -> io::Result<Option<T>> {
+    match got {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        got => got.map(Some),
+    }
+}
+
 /// Write `text` to `path` atomically with the given mode (0600 for cdeck's files).
 pub fn write_text_atomic(path: &Path, text: &str, mode: u32) -> io::Result<()> {
     write_atomic(path, text.as_bytes(), mode)

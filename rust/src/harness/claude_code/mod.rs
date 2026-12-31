@@ -27,7 +27,7 @@ use crate::session::block::Block;
 use crate::session::event::{Body, Fault, Opened, Part, TurnEnd, calls};
 use crate::session::handoff;
 use crate::session::ids::{AskId, ItemId};
-use crate::session::journal::Journal;
+use crate::session::journal::{Journal, noted};
 use crate::session::log::{self, LogError};
 use crate::session::options::{self, Chosen, EFFORT, MODE, SET, TIER};
 use crate::session::order::{Order, Refused, What};
@@ -250,6 +250,8 @@ impl AtWork {
                 value: value.clone(),
             },
             What::Stop | What::End => Do::Stop,
+            // It is in the log, and goes along with what is said next.
+            What::Note { .. } => return Ok(()),
             What::Set { values } => Do::Set(values.clone()),
             _ => {
                 let why = "Claude Code does that in its own window.";
@@ -488,7 +490,9 @@ impl Team {
             return Ok(());
         }
         let uuid = uuid_of(said.id.as_str());
+        let events = self.journal.history().await?;
         let mut content = std::mem::take(&mut self.opening);
+        content.extend(noted(&events, upto));
         content.extend(said.content);
         let line = json!({
             "type": "user",

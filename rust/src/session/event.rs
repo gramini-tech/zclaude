@@ -203,6 +203,9 @@ pub struct Opened {
     /// Another main agent of the fleet started it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub begun: Option<Begun>,
+    /// Its conversation in the inbox, where that was begun by the session whose work it goes on with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
 }
 
 impl Opened {
@@ -224,6 +227,7 @@ impl Opened {
             image: None,
             path: None,
             begun: None,
+            room: None,
         }
     }
 
@@ -234,6 +238,7 @@ impl Opened {
             image: self.image.clone(),
             path: self.path.clone(),
             begun: self.begun.clone(),
+            room: Some(self.room.clone().unwrap_or_else(|| self.root.0.clone())),
             ..Self::here(id, harness, self.cwd.clone())
         }
     }
@@ -292,6 +297,18 @@ pub enum Part {
     Call(Call),
     #[serde(untagged)]
     Other(Unknown),
+}
+
+impl Part {
+    /// What a reply says in words, piece by piece.
+    #[must_use]
+    pub fn texts(reply: &[Self]) -> Vec<&str> {
+        let texts = reply.iter().filter_map(|part| match part {
+            Self::Text { text } => Some(text.trim()),
+            _ => None,
+        });
+        texts.filter(|text| !text.is_empty()).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -561,6 +578,7 @@ mod tests {
                 image: None,
                 path: None,
                 begun: None,
+                room: None,
             }),
             Body::Window {
                 system: "a".into(),

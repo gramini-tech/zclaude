@@ -3,6 +3,7 @@
 //! its parent here, once, whichever of the two was at work at that moment.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,11 +12,12 @@ use tokio::sync::watch;
 
 use super::{Given, Open, Sessions, Settled, locked};
 use crate::model::api::{ApiError, Reply};
-use crate::native::team::{self, Start};
+use crate::native::team::{self, Brief, Start};
+use crate::session::container::Room;
 use crate::session::event::{Author, Body, Listed, Opened};
 use crate::session::ids::{AskId, SessionId};
-use crate::session::list::ListChange;
-use crate::session::log;
+use crate::session::list::{Added, ListChange};
+use crate::session::log::{self, Writer};
 use crate::session::order::What;
 use crate::session::reading::{Glance, TITLE, live};
 
@@ -141,6 +143,43 @@ impl Sessions {
 
     pub(super) fn is_child(&self, id: &SessionId) -> bool {
         self.opened(id).is_ok_and(|opened| opened.parent.is_some())
+    }
+
+    /// A session as it begins: a child under its lead, in whose conversation it is.
+    pub(super) fn born(
+        &self,
+        id: &SessionId,
+        born: Option<(SessionId, Brief, Added)>,
+        harness: &str,
+        cwd: PathBuf,
+    ) -> Result<Opened, ApiError> {
+        let opened = Opened::here(id.clone(), harness, cwd);
+        let Some((parent, ..)) = born else {
+            return Ok(opened);
+        };
+        Ok(Opened {
+            room: self.opened(&parent)?.room,
+            root: parent.clone(),
+            parent: Some(parent),
+            ..opened
+        })
+    }
+
+    /// Write down what a session starts with, and the container that it works in.
+    pub(super) fn begins(
+        &self,
+        id: &SessionId,
+        mut log: Writer,
+        works_in: Option<&Room>,
+        first: Vec<Body>,
+    ) -> Result<(), ApiError> {
+        if let Some(room) = works_in {
+            room.keep(&self.home, id)?;
+        }
+        for body in first {
+            log.append(body)?;
+        }
+        Ok(())
     }
 
     /// The first facts of a log. A child's work is the first item of its list.

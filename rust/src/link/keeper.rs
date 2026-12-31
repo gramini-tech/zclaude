@@ -52,11 +52,11 @@ pub fn begin(mut router: Router, home: &Home, fleet: Option<String>) -> Arc<Rout
 }
 
 /// Everything that goes on beside the lines, for as long as it is held.
-fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 11] {
+fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 12] {
     let of = || (Arc::clone(links), Arc::clone(router));
     let (told, shared, called) = (of(), of(), of());
     let (renews, offsite, files, usage) = (of(), of(), of(), of());
-    let letters = of();
+    let (letters, inbox) = (of(), of());
     [
         tokio::spawn(told.0.tell_of_itself(told.1)),
         tokio::spawn(shared.0.share(shared.1)),
@@ -68,6 +68,7 @@ fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 11] {
         tokio::spawn(files.0.keep_files(files.1)),
         tokio::spawn(usage.0.tell_usage(usage.1)),
         tokio::spawn(letters.0.carry_letters(letters.1)),
+        tokio::spawn(inbox.0.keeps_the_inbox(inbox.1)),
         tokio::spawn(take_over(links.home.clone(), links.env.clone())),
     ]
     .map(Task)
@@ -283,7 +284,8 @@ impl Links {
                             line.failed(format!("the line broke ({error})"));
                         }
                     }
-                    () = links.hears(&line, &router, n, Over(send)) => {}
+                    () = links.hears(&line, &router, n, Over(send.clone())) => {}
+                    () = links.gets_posts(&line, n, Over(send)) => {}
                 }
             };
             line.while_known(ends).await;

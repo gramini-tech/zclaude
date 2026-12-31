@@ -1,0 +1,137 @@
+//! Which posts the log of a session makes. Code decides it, from what the log shows, so nothing
+//! that was said to somebody is lost because a model forgot to send it, and nothing is lost by
+//! the surface it was typed on. A post is named after its order or event: made twice, it is one.
+
+mod known;
+mod turn;
+mod voice;
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use super::chat::Chat;
+use super::handed::told_by;
+use super::post::{By, Post, PostId, What};
+use crate::session::block::{Block, say_all};
+use crate::session::event::{Author, Body, Event, Opened, Part};
+use crate::session::ids::ItemId;
+use crate::session::reading::{TITLE, title_of};
+use known::Known;
+use turn::Turn;
+use voice::Voice;
+pub use voice::{message, room_of};
+
+/// Reads one session, event by event.
+#[derive(Debug)]
+pub struct Scribe {
+    voice: Voice,
+    turn: Turn,
+    title: String,
+}
+
+impl Scribe {
+    #[must_use]
+    pub fn of(opened: Opened, child: Option<String>, title: String) -> Self {
+        Self {
+            voice: Voice { opened, child },
+            turn: Turn::default(),
+            title,
+        }
+    }
+
+    #[must_use]
+    pub const fn opened(&self) -> &Opened {
+        &self.voice.opened
+    }
+
+    /// The posts that `event` makes. What a child says beside its questions is for its lead.
+    pub fn take(&mut self, event: &Event, chat: &Chat) -> Vec<Post> {
+        let known = &Known::of(chat, &self.voice.opened);
+        let mut posts = self.voice.asks(event, known);
+        let is_child = self.voice.opened.parent.is_some();
+        let tells = (!is_child).then(|| self.tells(event, known));
+        posts.extend(tells.into_iter().flatten());
+        posts
+    }
+
+    fn tells(&mut self, event: &Event, known: &Known<'_>) -> Vec<Post> {
+        match &event.body {
+            Body::Said { id, by, content } => self.said(event, (id, by, content), known),
+            Body::Shown { id, asked, blocks } => self.voice.shown(event, id, asked, blocks),
+            Body::Replied { parts, .. } => self.replied(parts),
+            Body::Ended { said, how } => self.turn.ends(&self.voice, event, (said, how), known),
+            Body::Rewound { to, .. } => self.rewound(event, *to),
+            Body::Set { values } => self.titled(event, values),
+            _ => self.voice.tells_beside(event),
+        }
+    }
+
+    /// Its last words are for the person, once the turn is over.
+    fn replied(&mut self, parts: &[Part]) -> Vec<Post> {
+        self.turn.says(parts);
+        Vec::new()
+    }
+
+    fn rewound(&mut self, event: &Event, to: u64) -> Vec<Post> {
+        self.turn = Turn::default();
+        let what = What::Unlearned { from: to };
+        vec![self.voice.post(event, By::Harness, what)]
+    }
+
+    fn titled(&mut self, event: &Event, values: &BTreeMap<String, Value>) -> Vec<Post> {
+        let title = values.get(TITLE).and_then(Value::as_str).map(title_of);
+        let title = title.into_iter().map(|title| {
+            self.title.clone_from(&title);
+            self.voice.post(event, By::Harness, What::Titled { title })
+        });
+        title.collect()
+    }
+
+    /// The conversation begins with the first thing that anybody says in it.
+    fn begins(&mut self, event: &Event, content: &[Block], known: &Known<'_>) -> Option<Post> {
+        if self.title.is_empty() {
+            self.title = title_of(&say_all(content));
+        }
+        if known.has_begun() {
+            return None;
+        }
+        let opened = &self.voice.opened;
+        let from = opened.begun.as_ref().map(|begun| begun.by.name.clone());
+        let what = What::Began {
+            session: opened.id.clone(),
+            title: self.title.clone(),
+            project: opened.cwd.to_string_lossy().into_owned(),
+            machine: opened.machine.clone(),
+            from: from.or_else(|| opened.moved_from.as_ref().map(ToString::to_string)),
+        };
+        let id = PostId(format!("{}.began", opened.id));
+        Some(self.voice.post_as(id, event, By::Harness, what))
+    }
+
+    fn said(
+        &mut self,
+        event: &Event,
+        (id, by, content): (&ItemId, &Author, &[Block]),
+        known: &Known<'_>,
+    ) -> Vec<Post> {
+        let mut posts: Vec<Post> = self.begins(event, content, known).into_iter().collect();
+        if let Some(post) = told_by(id.as_str()) {
+            let taken = What::Taken { of: post.clone() };
+            posts.push(self.voice.post(event, By::Harness, taken));
+            self.turn.hears(post);
+            return posts;
+        }
+        // The answer to a question stands there as one.
+        let is_yours = matches!(by, Author::Owner { .. }) && !id.is_answer();
+        if is_yours {
+            let id = PostId(id.0.clone());
+            posts.extend(
+                self.voice
+                    .yours(event, &id, self.voice.by(by, false), content),
+            );
+            self.turn.hears(id);
+        }
+        posts
+    }
+}

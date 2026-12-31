@@ -190,11 +190,7 @@ fn no_file(path: &Path, why: &impl ToString) -> NoKey {
 
 /// What is in the file, if there is one.
 fn text_of(file: &Path) -> Result<Option<String>, NoKey> {
-    match std::fs::read_to_string(file) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(no_file(file, &error)),
-    }
+    store::there(std::fs::read_to_string(file)).map_err(|error| no_file(file, &error))
 }
 
 /// Whether another computer than this one wrote the file.

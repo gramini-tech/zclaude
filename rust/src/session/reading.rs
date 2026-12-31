@@ -238,7 +238,8 @@ fn title_in(body: &Body) -> Option<String> {
 }
 
 /// The first line, at most 80 characters of it.
-fn title_of(text: &str) -> String {
+#[must_use]
+pub fn title_of(text: &str) -> String {
     let line = text
         .lines()
         .map(str::trim)

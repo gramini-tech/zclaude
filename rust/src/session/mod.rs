@@ -24,6 +24,7 @@ pub mod log;
 pub mod options;
 pub mod order;
 pub mod pile;
+pub mod posted;
 pub mod process;
 pub mod reading;
 pub mod retain;

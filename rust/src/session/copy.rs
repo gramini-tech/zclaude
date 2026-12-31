@@ -8,6 +8,7 @@ use super::event::Event;
 use super::ids::SessionId;
 use super::log::{LOG, LogError, dir_of, make_private, private};
 use super::pile::Piles;
+use super::posted::Posted;
 use crate::model::paths::Home;
 
 /// Make session `id` out of `events`, which another one's log starts with, and of the piles that
@@ -17,6 +18,8 @@ pub fn write(home: &Home, id: &SessionId, events: &[Event], piles: &Piles) -> Re
     make_private(&dir)?;
     copy_piles(piles.folder(), Piles::of(&dir).folder())?;
     write_log(&dir, events)?;
+    // The person has heard it from the other one.
+    Posted::pass_over(&dir, events.len() as u64)?;
     Ok(())
 }
 

@@ -3,9 +3,10 @@
 //! An area (profiles, sync, services, ...) answers the calls whose path it owns
 //! and returns `None` for the rest, so the daemon asks each area in turn.
 //!
-//! [`Client`] is the command line's side: a blocking HTTP/1.1 call over the
-//! loopback, authenticated with the router token, so a CLI command is parse,
-//! call, print.
+//! [`Client`] is the command line's side: a blocking call over the loopback,
+//! authenticated with the router token, so a CLI command is parse, call, print.
+//! It asks in HTTP/1.0, to which nobody may answer in chunks: a body is what comes
+//! until its length, or the end.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -454,7 +455,7 @@ impl Client {
     ) -> Result<Vec<u8>, ApiError> {
         let mut stream = self.open()?;
         let head = format!(
-            "{method} /__cdeck/api/{}{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+            "{method} /__cdeck/api/{}{} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
             self.at,
             path.trim_start_matches('/'),
             self.address.port(),
@@ -497,7 +498,7 @@ impl Client {
             .set_read_timeout(None)
             .map_err(|e| unreachable_daemon(&e))?;
         let head = format!(
-            "GET /__cdeck/api/{}{} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n",
+            "GET /__cdeck/api/{}{} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n",
             self.at,
             path.trim_start_matches('/'),
             self.address.port(),
@@ -569,7 +570,7 @@ fn not_reached(error: &std::io::Error) -> ApiError {
     .with_hint("`cdeck router status` shows whether it runs.")
 }
 
-/// The status line and the content length (none for a chunked or closed-by-end body).
+/// The status line and the content length (none for a body that ends with the connection).
 fn read_head(reader: &mut impl BufRead) -> Result<(u16, Option<usize>), ApiError> {
     let mut line = String::new();
     reader
@@ -610,14 +611,32 @@ mod tests {
         )
     }
 
+    /// How a server may cut a body of unknown length for whoever speaks HTTP/1.1.
+    fn in_chunks(reply: &str) -> String {
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        if head.contains("Content-Length") {
+            return reply.to_owned();
+        }
+        let (one, two) = body.split_at(8);
+        let chunk = |part: &str| format!("{:x}\r\n{part}\r\n", part.len());
+        let chunks = [chunk(one), chunk(two)].concat();
+        format!("{head}\r\nTransfer-Encoding: chunked\r\n\r\n{chunks}0\r\n\r\n")
+    }
+
     fn serve_once(reply: String) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0u8; 4096];
-            let _ = stream.read(&mut buf);
-            stream.write_all(reply.as_bytes()).unwrap();
+            let read = stream.read(&mut buf).unwrap_or_default();
+            let asked = String::from_utf8_lossy(&buf[..read]).into_owned();
+            let sent = if asked.contains(" HTTP/1.0\r\n") {
+                reply
+            } else {
+                in_chunks(&reply)
+            };
+            stream.write_all(sent.as_bytes()).unwrap();
             stream.shutdown(std::net::Shutdown::Write).unwrap();
             // Closed with something unread, Windows throws away what the reader has not taken yet.
             let _ = std::io::copy(&mut stream, &mut std::io::sink());

@@ -240,8 +240,9 @@ impl AtWork {
         let upto = self.journal.now().seq;
         let what = match &order.what {
             What::Say { .. } => lead::Do::Say,
-            // The gate asks through the log, so the answer is already where it waits.
-            What::Answer { .. } => return Ok(()),
+            // The gate asks through the log, so the answer is already where it waits; and a note
+            // that is in the log goes along with what is said next.
+            What::Answer { .. } | What::Note { .. } => return Ok(()),
             What::Stop => lead::Do::Stop(upto),
             What::End => lead::Do::End(upto),
             What::Set { values } => lead::Do::Set {

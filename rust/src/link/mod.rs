@@ -22,6 +22,7 @@
 //! | [`lead`] | whether it leads |
 //! | [`door`], [`served`] | what another machine may call here, over gRPC, and for a page |
 //! | [`pace`] | how often, how long |
+//! | [`inbox`] | what is said between the person and the sessions, on every machine |
 //! | [`facts`] | what this machine is and has room for |
 //! | [`start`], [`placing`] | a new team, on the machine that has room for it, and its project there |
 //! | [`together`], [`who`], [`letters`] | what a main agent sees of the others, and what they write to each other |
@@ -44,6 +45,7 @@ mod fit;
 mod gate;
 mod holds;
 mod in_step;
+mod inbox;
 mod join;
 pub mod keeper;
 pub mod key;
@@ -89,6 +91,7 @@ use tokio::sync::{Semaphore, oneshot, watch};
 
 use crate::fleet::entries::Kind;
 use crate::fleet::rows::News;
+use crate::inbox::chat::Chat;
 use crate::mirror::Settled;
 use crate::model::api::{ApiError, ErrorKind};
 use crate::model::env::Env;
@@ -128,6 +131,8 @@ pub struct Links {
     moved: watch::Sender<()>,
     /// The machine that leads.
     leads: watch::Sender<Option<String>>,
+    /// This machine's copy of the inbox, once it was read.
+    inbox: watch::Sender<Option<Arc<Chat>>>,
     /// The store was read anew.
     renewed: watch::Sender<()>,
     /// One reads the store at a time.
@@ -177,6 +182,7 @@ impl Links {
             news: Arc::new(News::new(HERE, crate::model::time::now_ms().unsigned_abs())),
             moved: watch::channel(()).0,
             leads: watch::channel(None).0,
+            inbox: watch::Sender::new(None),
             renewed: watch::channel(()).0,
             reading: tokio::sync::Mutex::default(),
             gate: Semaphore::new(gate::MOST_AT_THE_GATE),
