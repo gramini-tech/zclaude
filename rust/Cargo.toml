@@ -72,13 +72,7 @@ landlock = { version = "0.4.8" }
 # Mozilla's root certificates, for a system that has none (model::web): about 150 KB.
 webpki-root-certs = { version = "1.0.12" }
 
-# Linux needs no dependency for the Secret Service: cdeck drives the system's own `secret-tool`
-# and `busctl` (model::keychain/secret_service.rs). The Secret Service crates (zbus underneath)
-# measured +1,145,072 bytes on the static musl binary (9,151,824 against the 8 MiB budget that
-# the build already fills to 8,005,752 on 21 Dec 2026).
-# Windows: the same secrets go to the Credential Manager. (The crate has no store on other targets.)
 [target.'cfg(windows)'.dependencies]
-keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 # The user's PATH lives in HKCU\Environment (launch::shims on Windows) and is read and written through
 # the registry: `setx` truncates a value at 1024 characters.
 winreg = { version = "0.10.1" }

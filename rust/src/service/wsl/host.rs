@@ -1,9 +1,8 @@
 //! What Windows keeps for itself, so that work in the distribution may use the whole machine and
 //! never starve what runs around it.
 
+use crate::model::disk::GIGABYTE as GB;
 use crate::model::runner::Run;
-
-const GB: u64 = 1 << 30;
 
 /// The machine around the distribution, in bytes; what Windows does not say is `None`.
 #[derive(Debug, Default, PartialEq, Eq)]

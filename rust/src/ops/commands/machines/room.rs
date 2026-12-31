@@ -6,21 +6,13 @@ use serde_json::Value;
 use crate::link::facts::Gpu;
 use crate::model::disk::Room;
 
-const GIGABYTE: u64 = 1 << 30;
-
-fn free_of(room: Room) -> String {
-    let (free, total) = (room.free / GIGABYTE, room.total / GIGABYTE);
-    format!("{free} of {total} GB free")
-}
-
 /// The graphics cards, each with what is free on it where it has a memory of its own.
 fn cards(is: &Value) -> impl Iterator<Item = String> {
     let all = is.get("gpus").map(Vec::<Gpu>::deserialize);
     let all = all.and_then(Result::ok).unwrap_or_default();
     all.into_iter().map(|card| {
-        let free = card.memory.map(free_of);
-        let free = free.map_or_else(String::new, |free| format!(" with {free}"));
-        card.name + &free
+        let free = card.memory.map(|room| format!(" with {room} free"));
+        card.name + &free.unwrap_or_default()
     })
 }
 
@@ -35,7 +27,7 @@ pub(super) fn room(is: &Value) -> Vec<String> {
         _ => {}
     }
     if let (Some(free), Some(total)) = (number("/memory/free"), number("/memory/total")) {
-        says.push(format!("memory {}", free_of(Room { total, free })));
+        says.push(format!("memory {} free", Room { total, free }));
     }
     says.extend(cards(is));
     if let Some(room) = number("/room") {

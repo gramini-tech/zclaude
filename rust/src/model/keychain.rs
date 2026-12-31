@@ -1,26 +1,12 @@
-//! cdeck's own secrets, each under a service name of its own, in whatever secure store the
-//! machine has. Which items may be touched is a type: [`OwnItem`] cannot name the default login's
-//! bare `Claude Code-credentials`, which belongs to Claude Code.
+//! The macOS login Keychain, through the pinned `/usr/bin/security` ([`mac`]). cdeck's own secrets
+//! are in the fleet's store ([`crate::fleet::store`]); what is left here is what Claude Code keeps for
+//! its profiles, and what cdeck kept before that store, to read and to remove. Which items may be
+//! touched is a type: [`OwnItem`] cannot name the default login's bare `Claude Code-credentials`,
+//! which belongs to Claude Code.
 //!
-//!   macOS    the login Keychain, through the pinned `/usr/bin/security`, in the shape Claude Code
-//!            uses itself ([`mac`])
-//!   Linux    the Secret Service on the session bus (`org.freedesktop.secrets`: GNOME Keyring,
-//!            `KWallet`) when one is running ([`secret_service`]); else the file fallback
-//!   Windows  the Credential Manager, generic credentials ([`wincred`])
-//!   none     0600 files under `CDECK_HOME`, each area's own fallback ([`Store::Files`]);
-//!            `cdeck self doctor` names the store in use
-//!
-//! Claude Code's own logins follow Claude Code, not this choice: on macOS they are Keychain items
-//! too ([`crate::model::credentials`]), elsewhere `.credentials.json` files; [`claude_uses_keychain`]
-//! says which, and nothing here writes a login.
-//!
-//! Every write is read back before it is reported done, on every store: this is a secret.
+//! Every write is read back before it is reported done: this is a secret.
 
 pub mod mac;
-#[cfg(target_os = "linux")]
-pub mod secret_service;
-#[cfg(windows)]
-pub mod wincred;
 
 use crate::model::env::Env;
 
@@ -39,7 +25,7 @@ pub enum KeychainError {
     Failed(String),
 }
 
-/// A machine's secure store, as the three operations cdeck needs.
+/// The Keychain, as the three operations cdeck needs.
 pub trait Keychain: Send + Sync {
     /// An item's text; `None` when there is none. A refusal is an error, never "absent".
     fn read(&self, service: &str, account: &str) -> Result<Option<String>, KeychainError>;
@@ -47,153 +33,42 @@ pub trait Keychain: Send + Sync {
     fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), KeychainError>;
     /// Remove an item; whether there was one (a missing item is not an error).
     fn remove(&self, service: &str, account: &str) -> Result<bool, KeychainError>;
-    /// Whether this machine keeps secrets in it.
+    /// Whether this machine has one that may be used.
     fn is_there(&self, env: &Env) -> bool {
-        available(env)
+        claude_uses_keychain(env)
     }
 }
 
-/// The real store of this machine, never one from a test's script.
+/// The real one of this machine, never one from a test's script. Other systems have none: nothing is
+/// found there.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemKeychain;
 
 impl Keychain for SystemKeychain {
     fn read(&self, service: &str, account: &str) -> Result<Option<String>, KeychainError> {
-        platform::read(service, account)
+        if HAS_ONE {
+            mac::read(service, account)
+        } else {
+            Ok(None)
+        }
     }
 
     fn write(&self, service: &str, account: &str, secret: &str) -> Result<(), KeychainError> {
-        platform::write(service, account, secret)
+        mac::write(service, account, secret)
     }
 
     fn remove(&self, service: &str, account: &str) -> Result<bool, KeychainError> {
-        platform::remove(service, account)
+        Ok(HAS_ONE && mac::remove(service, account)?)
     }
 }
 
-#[cfg(target_os = "linux")]
-use self::secret_service as platform;
-#[cfg(target_os = "macos")]
-use mac as platform;
-#[cfg(windows)]
-use wincred as platform;
-
-/// Where cdeck's own secrets are kept on this machine, for this process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Store {
-    /// The macOS login Keychain.
-    MacKeychain,
-    /// The Secret Service, on the session bus.
-    SecretService,
-    /// The Windows Credential Manager.
-    CredentialManager,
-    /// No secure store here (a headless server, or `CDECK_NO_KEYCHAIN`): 0600 files under `CDECK_HOME`.
-    Files,
-}
-
-impl Store {
-    /// The store in use now. On Linux a Secret Service that is not on the bus this process can
-    /// reach counts as none, so the same machine may answer differently from a desktop session and
-    /// from cron; each area's file fallback takes the latter.
-    #[must_use]
-    pub fn now(env: &Env) -> Self {
-        if env.flag("CDECK_NO_KEYCHAIN") {
-            Self::Files
-        } else {
-            Self::of_this_system()
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn of_this_system() -> Self {
-        Self::MacKeychain
-    }
-
-    #[cfg(target_os = "linux")]
-    fn of_this_system() -> Self {
-        linux_store()
-    }
-
-    #[cfg(windows)]
-    fn of_this_system() -> Self {
-        Self::CredentialManager
-    }
-
-    /// The name a person knows the store by, for lines that say where a key is.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::MacKeychain => "Keychain",
-            Self::SecretService => "Secret Service",
-            Self::CredentialManager => "Credential Manager",
-            Self::Files => "files",
-        }
-    }
-}
-
-/// Whether this process keeps cdeck's own secrets in the machine's secure store (Node's
-/// `keychainAvailable`, which knew only the macOS Keychain).
-#[must_use]
-pub fn available(env: &Env) -> bool {
-    Store::now(env) != Store::Files
-}
+const HAS_ONE: bool = cfg!(target_os = "macos");
 
 /// Whether Claude Code itself reads a login from the Keychain here: macOS only (its
 /// `credentials/keychain.js`; 2.1.220 on Windows and 2.1.353 on Linux read `.credentials.json`).
 #[must_use]
 pub fn claude_uses_keychain(env: &Env) -> bool {
-    cfg!(target_os = "macos") && !env.flag("CDECK_NO_KEYCHAIN")
-}
-
-/// What `self doctor` says about the store.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Health {
-    /// The store answers, and its collection (where it has one) is unlocked.
-    Ready(Store),
-    /// A Secret Service is on the bus but its default collection is locked.
-    Locked,
-    /// No secure store; why, in a sentence.
-    Files(String),
-}
-
-/// One look at the store for a person: [`available`] with the reason attached.
-#[must_use]
-pub fn health(env: &Env) -> Health {
-    if env.flag("CDECK_NO_KEYCHAIN") {
-        return Health::Files("CDECK_NO_KEYCHAIN is set".to_owned());
-    }
-    system_health()
-}
-
-#[cfg(target_os = "linux")]
-fn system_health() -> Health {
-    linux_health()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn system_health() -> Health {
-    Health::Ready(Store::of_this_system())
-}
-
-/// Linux's store: a Secret Service that is on the session bus right now, else none.
-#[cfg(target_os = "linux")]
-fn linux_store() -> Store {
-    if secret_service::running() {
-        Store::SecretService
-    } else {
-        Store::Files
-    }
-}
-
-/// Linux's answer for a person, by what is on the session bus ([`secret_service::status`]).
-#[cfg(target_os = "linux")]
-fn linux_health() -> Health {
-    use secret_service::Status;
-    match secret_service::status() {
-        Status::Running => Health::Ready(Store::SecretService),
-        Status::Locked => Health::Locked,
-        Status::Absent(why) => Health::Files(why),
-    }
+    HAS_ONE && !env.flag("CDECK_NO_KEYCHAIN")
 }
 
 /// A Keychain item that is cdeck's own: its Z.ai keys (`cdeck`), its own
@@ -448,19 +323,11 @@ mod tests {
     }
 
     #[test]
-    fn the_store_follows_the_platform_and_the_flag() {
-        let on = Env::default();
+    fn it_is_used_on_macos_alone_and_not_against_the_flag() {
         let off = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
-        assert_eq!(Store::now(&off), Store::Files);
-        assert!(!available(&off));
-        if cfg!(target_os = "macos") {
-            assert_eq!(Store::now(&on), Store::MacKeychain);
-            assert!(claude_uses_keychain(&on));
-        } else {
-            assert!(!claude_uses_keychain(&on), "Claude Code reads a file here");
-        }
-        assert!(!claude_uses_keychain(&off));
-        assert!(matches!(health(&off), Health::Files(_)));
+        let has_one = cfg!(target_os = "macos");
+        assert_eq!(SystemKeychain.is_there(&Env::default()), has_one);
+        assert!(!SystemKeychain.is_there(&off));
     }
 
     /// The one writer: no source file outside `model/keychain` may hand a store a write, so every

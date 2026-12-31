@@ -114,7 +114,8 @@ export function dateTime(value) {
   if (!value) return "";
   const ms = typeof value === "number" ? value : Date.parse(value);
   if (!Number.isFinite(ms) || ms <= 0) return "";
-  return new Date(ms).toLocaleString();
+  // The month by its name: 1/2 is another day for every second reader.
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** A usage bar's tone. */

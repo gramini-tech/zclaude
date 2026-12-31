@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::super::roster;
 use super::*;
+use crate::model::disk::GIGABYTE as GB;
 
 /// Three machines: a Mac that is the one asked, a small one with a card of its own, a big shared one.
 fn fleet() -> Value {

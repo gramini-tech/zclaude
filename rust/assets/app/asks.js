@@ -5,7 +5,7 @@
 
 import { enc, followStream, newId, sendOrder } from "./api.js";
 import { button, el, input, labelled, statusLine, text } from "./dom.js";
-import { agoText, inText, rightNow } from "./format.js";
+import { agoText, dateTime, inText, rightNow } from "./format.js";
 import { blocksNodes, refNode, unknownText } from "./blocks.js";
 import { inline, markdown } from "./markdown.js";
 
@@ -60,7 +60,7 @@ const scopeText = ({ scope, label }) => {
   if (scope === "once") return "";
   if (scope === "session") return label.includes("session") ? "" : "for this session";
   if (!scope?.project) return "";
-  const until = scope.project.until_ms ? ` until ${new Date(scope.project.until_ms).toLocaleString()}` : "";
+  const until = scope.project.until_ms ? ` until ${dateTime(scope.project.until_ms)}` : "";
   return `in ${scope.project.root}${until}`;
 };
 

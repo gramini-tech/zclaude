@@ -6,11 +6,9 @@ use std::cmp::Reverse;
 use super::API;
 use super::facts::Gpu;
 use super::roster::{Machine, Session};
-use crate::model::disk::Room;
+use crate::model::disk::{GIGABYTE, Room};
 use crate::model::time::{now_ms, span};
 use crate::session::fleet::Needs;
-
-const GB: u64 = 1 << 30;
 
 /// What there is of something, less what others asked for and may not have taken yet.
 struct Left {
@@ -29,7 +27,7 @@ impl Left {
         };
         for session in &machine.is.teams {
             if let Some(gb) = session.holds().and_then(&need) {
-                left.asked += gb * GB;
+                left.asked += gb * GIGABYTE;
                 left.by.push(machine.name_of(session));
             }
         }
@@ -42,7 +40,7 @@ impl Left {
 
     /// Why `gb` do not fit; `what`: "of memory".
     fn lacks(&self, gb: u64, what: &str) -> Option<String> {
-        if self.free() >= gb * GB {
+        if self.free() >= gb * GIGABYTE {
             return None;
         }
         let asked = if self.by.is_empty() {
@@ -50,12 +48,11 @@ impl Left {
         } else {
             format!(
                 ", {} GB of it asked for by {}",
-                self.asked / GB,
+                self.asked / GIGABYTE,
                 self.by.join(", ")
             )
         };
-        let (free, total) = (self.room.free / GB, self.room.total / GB);
-        Some(format!("{free} of {total} GB {what} free{asked}, not {gb}"))
+        Some(format!("{} {what} free{asked}, not {gb}", self.room))
     }
 }
 
@@ -182,7 +179,7 @@ fn rank(machine: &Machine, needs: &Needs) -> impl Ord + use<> {
         !is_shared,
         is.room != Some(0),
         !is_met,
-        free / GB,
+        free / GIGABYTE,
         Reverse(load),
         machine.me,
     )

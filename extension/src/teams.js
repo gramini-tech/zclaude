@@ -210,11 +210,11 @@ function pickRows({ rows, folder = null, now = rightNow() }) {
  * @param {{load?: number | null, cores?: number | null, room?: number | null, gpus?: {name: string, memory?: {free: number, total: number}}[]}} [is]
  */
 function roomOf({ load, cores, room, gpus = [] } = {}) {
-  const gb = (/** @type {number} */ bytes) => Math.round(bytes / 2 ** 30);
+  const gb = (/** @type {number} */ bytes) => bytes / 2 ** 30;
   return [
     Number.isSafeInteger(room) ? `room for ${room || "no"} more ${room === 1 ? "team" : "teams"}` : "",
     cores && Number.isFinite(load) ? `load ${load.toFixed(1)} on ${cores} cores` : "",
-    ...gpus.map(({ name, memory }) => (memory ? `${name} with ${gb(memory.free)} of ${gb(memory.total)} GB free` : name)),
+    ...gpus.map(({ name, memory }) => (memory ? `${name} with ${Math.floor(gb(memory.free))} of ${Math.round(gb(memory.total))} GB free` : name)),
   ]
     .filter(Boolean)
     .join(", ");

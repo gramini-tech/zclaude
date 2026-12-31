@@ -103,9 +103,9 @@ export function cardBody(team, overview, now) {
   ].filter(Boolean);
 }
 
-const gigabytes = (bytes) => Math.round(bytes / 2 ** 30);
-
-const freeOf = ({ free, total }) => `${gigabytes(free)} of ${gigabytes(total)} GB free`;
+// As `model::disk::Room` says it: what is free is never said to be more.
+const wholeGb = (free) => Math.floor(free / 2 ** 30);
+const freeOf = ({ free, total }) => `${wholeGb(free)} of ${Math.round(total / 2 ** 30)} GB free`;
 
 /** A graphics card, and what is free on it where it has a memory of its own. */
 const cardText = ({ name, memory }) => (memory ? `${name} with ${freeOf(memory)}` : name);
@@ -116,7 +116,7 @@ export function roomText({ load, cores, memory, disk, gpus = [], room } = {}) {
     load === null || load === undefined ? "" : `load ${load < 10 ? load.toFixed(1) : Math.round(load)}`,
     cores ? `${cores} cores` : "",
     memory ? `memory ${freeOf(memory)}` : "",
-    disk ? `disk ${gigabytes(disk.free)} GB free` : "",
+    disk ? `disk ${wholeGb(disk.free)} GB free` : "",
     ...gpus.map(cardText),
     Number.isSafeInteger(room) ? `room for ${room || "no"} more ${room === 1 ? "team" : "teams"}` : "",
   ]

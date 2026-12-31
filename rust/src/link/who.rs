@@ -8,14 +8,11 @@ use crate::model::disk::Room;
 use crate::model::time::span;
 use crate::session::fleet::Machines;
 
-const GB: u64 = 1 << 30;
 /// As many sessions of a machine are named; the ones active last come first.
 const NAMED: usize = 8;
 
 fn room(room: Option<Room>, what: &str) -> Option<String> {
-    let room = room?;
-    let (free, total) = (room.free / GB, room.total / GB);
-    Some(format!("{what} {free} of {total} GB free"))
+    Some(format!("{what} {} free", room?))
 }
 
 fn gpu(gpu: &Gpu) -> String {
@@ -59,14 +56,14 @@ pub(super) fn has(machine: &Machine) -> String {
 fn is(machine: &Machine) -> String {
     let is = &machine.is;
     let gpu = |gpu: &Gpu| {
-        let of = gpu.memory.map(|room| format!(" ({} GB)", room.total / GB));
+        let of = gpu.memory.map(|room| format!(" ({} GB)", room.total_gb()));
         format!("{}{}", gpu.name, of.unwrap_or_default())
     };
     let known = [
         (!is.os.is_empty()).then(|| format!("{} {}", is.os, is.arch)),
         is.cores.map(|cores| format!("{cores} cores")),
         is.memory
-            .map(|room| format!("{} GB of memory", room.total / GB)),
+            .map(|room| format!("{} GB of memory", room.total_gb())),
     ];
     let mut all: Vec<String> = known.into_iter().flatten().collect();
     all.extend(is.gpus.iter().map(gpu));
@@ -157,6 +154,7 @@ pub(super) fn told(all: &[Machine], own: &str, now_ms: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::model::disk::GIGABYTE as GB;
     use serde_json::json;
 
     use super::super::roster;

@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use crate::model::api::{Api, ErrorKind};
 use crate::model::env::Env;
-use crate::model::keychain::{self, Health};
 use crate::model::kill_switch;
 use crate::model::paths::Home;
 use crate::model::router_state::RouterState;
@@ -24,6 +23,7 @@ use serde_json::{Value, json};
 use crate::admin::editor::{self, Editors};
 use crate::admin::layout::{self, Kind};
 use crate::admin::release::this_asset;
+use crate::fleet::store;
 use crate::launch::envs::vars_of;
 use crate::launch::profiles::state_flag;
 use crate::model::runner::Run;
@@ -383,34 +383,24 @@ fn services(home: &Home, env: &Env, probe: &Probe<'_>) -> Value {
     )
 }
 
-/// Whether the Keychain can be read from here, which Claude Code's own logins are in
-/// (`model::keychain`).
-fn secrets(env: &Env, home: &Home) -> Value {
-    match keychain::health(env) {
-        Health::Ready(store) => check(
-            "secrets",
-            "ok",
-            format!("cdeck's own secrets are in the {}", store.name()),
-            None,
-        ),
-        Health::Locked => check(
-            "secrets",
-            "warn",
-            "the Secret Service is running but its default collection is locked",
-            Some(
-                "Unlock the keyring in your desktop session; until then no secret can be read or written.",
-            ),
-        ),
-        Health::Files(why) => check(
+/// Whether what the fleet has in common opens here: keys, sign-ins and settings.
+fn secrets(home: &Home) -> Value {
+    match store::now(home) {
+        Ok(_) => check(
             "secrets",
             "ok",
             format!(
-                "{why}: cdeck's own secrets are 0600 files under {}",
-                home.root().display()
+                "in {}, sealed; {} opens it",
+                home.fleet().display(),
+                home.keys().display()
             ),
-            Some(
-                "Fine on a single-user machine. For a keyring, install and unlock GNOME Keyring or KWallet, or clear CDECK_NO_KEYCHAIN.",
-            ),
+            None,
+        ),
+        Err(trouble) => check(
+            "secrets",
+            "fail",
+            trouble.to_string(),
+            trouble.cure().as_deref(),
         ),
     }
 }
@@ -554,7 +544,7 @@ pub fn run_with(home: &Home, env: &Env, exe: &Path, version: &str, probe: &Probe
         services(home, env, probe),
         shims(home, env),
         claude_code(env, home),
-        secrets(env, home),
+        secrets(home),
         logs(env),
         sessions(env),
         editors(env),

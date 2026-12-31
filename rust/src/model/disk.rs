@@ -1,5 +1,6 @@
 //! The room on a disk.
 
+use std::fmt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,29 @@ use serde::{Deserialize, Serialize};
 pub struct Room {
     pub total: u64,
     pub free: u64,
+}
+
+/// What a machine's makers and its system call a gigabyte of memory.
+pub const GIGABYTE: u64 = 1 << 30;
+
+impl Room {
+    /// All of it. A card of 48 has a little less.
+    #[must_use]
+    pub const fn total_gb(self) -> u64 {
+        (self.total + GIGABYTE / 2) / GIGABYTE
+    }
+
+    /// What is free, never more than there is.
+    #[must_use]
+    pub const fn free_gb(self) -> u64 {
+        self.free / GIGABYTE
+    }
+}
+
+impl fmt::Display for Room {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} of {} GB", self.free_gb(), self.total_gb())
+    }
 }
 
 /// The disk that holds the folder `at`.
@@ -52,6 +76,13 @@ mod tests {
     fn the_room_on_this_disk_is_read() {
         let is = room(Path::new(".")).unwrap();
         assert!(0 < is.free && is.free <= is.total, "{is:?}");
+    }
+
+    #[test]
+    fn what_is_free_is_never_said_to_be_more_and_a_card_has_what_it_is_sold_as() {
+        let of = |total: u64, free: u64| Room { total, free }.to_string();
+        assert_eq!(of(51_527_024_640, 10_001_317_888), "9 of 48 GB");
+        assert_eq!(of(64 * GIGABYTE, 8 * GIGABYTE - 1), "7 of 64 GB");
     }
 
     #[cfg(not(windows))]
