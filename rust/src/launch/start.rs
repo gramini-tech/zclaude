@@ -18,8 +18,10 @@ use crate::model::settings::permission_mode;
 
 use crate::harness::Harness;
 use crate::launch::claude_bin::{find_claude, require_claude};
-use crate::launch::conflicts::{self, Found};
-use crate::launch::envs::{Vars, overriding_auth_vars, process_vars, with_the_newest_models};
+use crate::launch::conflicts::{self, explain, files_of};
+use crate::launch::envs::{
+    Vars, overriding_auth_vars, process_vars, with_the_keys, with_the_newest_models,
+};
 use crate::launch::layered::{self, Layered, ModelFlags};
 use crate::launch::modes::with_permission_mode;
 use crate::launch::on::{self, On};
@@ -31,6 +33,7 @@ use crate::launch::profiles::{
 use crate::launch::prompt;
 use crate::launch::route::{Routing, maybe_route};
 use crate::launch::run::{RunOptions, SessionSeed, run_claude};
+use crate::launch::servers::with_the_servers;
 use crate::launch::{auto, relay::Wanted};
 use crate::model::pairs::Pairs;
 use crate::providers::{ProviderId, driver};
@@ -509,6 +512,7 @@ fn launch_anthropic(
     }
     chosen.extend(request.claude_input.iter().cloned());
     let args = with_permission_mode(chosen, &request.claude_input, mode);
+    let args = with_the_servers(args, &request.claude_input, ctx.home);
     let mut extra = layered::extra_env(request.layered);
     if let Some(routing) = &routing {
         merge(&mut extra, &routing.inject);
@@ -533,7 +537,7 @@ fn launch_anthropic(
         relay: request.relay,
         host: request.host,
     };
-    let child = with_the_newest_models(child, ctx.home);
+    let child = with_the_newest_models(with_the_keys(child, ctx.home), ctx.home);
     run_claude(ctx.home, &request.bin, &args, &child, options, on_spawn)
 }
 
@@ -563,6 +567,21 @@ fn merge(into: &mut Pairs, from: &Pairs) {
 }
 
 /// Pick the models, and hand off to claude on the profile's Z.ai key.
+fn zai_key(home: &Home, name: &str) -> Result<String, CliError> {
+    let key = crate::accounts::store::load_key(home, name);
+    let key = key.map_err(|why| format!("The Z.ai key for \"{name}\" could not be read: {why}"));
+    let key = key.map_err(|why| CliError::new(exit::AUTH, why))?;
+    let lacks = || {
+        CliError::new(
+            exit::AUTH,
+            format!("Profile \"{name}\" has no Z.ai key stored."),
+        )
+    };
+    let hint = || format!("Run `cdeck account login {name}` first.");
+    let key = key.ok_or_else(|| lacks().with_hint(hint()))?;
+    Ok(key.api_key)
+}
+
 fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl FnOnce()) -> Outcome {
     let Plan {
         session,
@@ -573,25 +592,7 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
     let (Some(record), Some(prepared)) = (request.profile.login(), prepared) else {
         return Err(CliError::internal("a Z.ai profile without a directory"));
     };
-    let key = match crate::accounts::store::load_key(ctx.home, &record.name) {
-        Ok(Some(key)) => key.api_key,
-        Ok(None) => {
-            return Err(CliError::new(
-                exit::AUTH,
-                format!("Profile \"{}\" has no Z.ai key stored.", record.name),
-            )
-            .with_hint(format!("Run `cdeck account login {}` first.", record.name)));
-        }
-        Err(why) => {
-            return Err(CliError::new(
-                exit::AUTH,
-                format!(
-                    "The Z.ai key for \"{}\" could not be read: {why}",
-                    record.name
-                ),
-            ));
-        }
-    };
+    let key = zai_key(ctx.home, &record.name)?;
     let models = layered::resolve_models(&request.models, ctx.env, request.layered);
     let extra = layered::extra_env(request.layered);
     let child = launch_vars(
@@ -623,12 +624,14 @@ fn launch_zai(ctx: &Ctx<'_>, request: Request<'_>, plan: Plan, on_spawn: impl Fn
         .cloned()
         .collect();
     let args = with_permission_mode(chosen, &request.claude_input, mode);
+    let args = with_the_servers(args, &request.claude_input, ctx.home);
     let options = RunOptions {
         session: Some(session),
         forward_signals: request.forward_signals,
         relay: request.relay,
         host: request.host,
     };
+    let child = with_the_keys(child, ctx.home);
     run_claude(ctx.home, &request.bin, &args, &child, options, on_spawn)
 }
 
@@ -692,27 +695,6 @@ fn resolve_settings_conflict(
         exit::INTERRUPTED,
         "Stopped to let you edit the settings file.",
     ))
-}
-
-fn files_of(found: &[Found]) -> String {
-    found
-        .iter()
-        .map(|f| format!("{} ({})", f.path.display(), f.tier.name()))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn explain(found: &[Found]) -> String {
-    let verb = if found.len() == 1 {
-        "has an env block"
-    } else {
-        "have env blocks"
-    };
-    format!(
-        "{} {verb} that Claude Code applies over the environment cdeck sets:\n{}",
-        files_of(found),
-        conflicts::describe(found).join("\n")
-    )
 }
 
 /// An API key inherited from the shell replaces an account login. It is

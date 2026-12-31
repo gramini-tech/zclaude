@@ -24,7 +24,7 @@ pub const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024
 /// The tool's name; with the server's name it is `mcp__cdeck__antigravity_task` in Claude Code.
 pub const TOOL: &str = "antigravity_task";
 /// The name the server is registered under.
-pub const SERVER_NAME: &str = "cdeck";
+pub const SERVER_NAME: &str = crate::native::mcp::own::CDECK;
 
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;

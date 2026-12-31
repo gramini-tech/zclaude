@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::fleet::rows;
-use super::fleet_kept::{of_drive, of_files, outside};
+use super::fleet_kept::{held, of_drive, of_files, outside};
 use super::{connect, text};
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -52,6 +52,7 @@ fn told(fleet: &Value, machines: &[Value]) -> Vec<String> {
     let hindered = rows(fleet, "hindered").into_iter();
     says.extend(hindered.filter_map(|why| Some(format!("Not yet here: {}.", why.as_str()?))));
     says.extend(fleet.get("files").into_iter().flat_map(of_files));
+    says.extend(held(fleet));
     says.extend(of_drive(fleet));
     says.extend(outside(fleet));
     let asks = rows(fleet, "knocks");
@@ -97,6 +98,11 @@ mod tests {
                 "Not the same here: a.md: no room.",
                 "CLAUDE.md was changed on two machines. What lab had is in ~/.claude/CLAUDE.conflict-lab-1.md."
             ]
+        );
+        let holds = json!({ "name": "home", "keys": ["GH_TOKEN", "MAPS_KEY"], "servers": [{ "name": "db" }] });
+        assert_eq!(
+            told(&holds, &[])[1..],
+            ["Keys for commands: GH_TOKEN, MAPS_KEY.", "MCP servers: db."]
         );
         let faulty = json!({ "fault": "no key", "taken_out_of": "work" });
         assert_eq!(

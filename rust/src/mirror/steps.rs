@@ -4,13 +4,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::decide::{Step, step};
+use super::decide::{Agreed, Step, step};
 use super::here::Here;
 use super::take::take;
 use super::{MIRRORED, Round};
 use crate::accounts::support;
 use crate::fleet::entries::{Key, Kind};
 use crate::fleet::store::Store;
+
+/// Whether it is a server that this machine did not have when both last `agreed`. Its own stays its
+/// own, also after another machine changed it.
+fn is_a_new_server(key: &Key, agreed: Option<&Agreed>) -> bool {
+    key.kind == Kind::McpServer && agreed.is_none_or(|agreed| agreed.here.is_null())
+}
 
 impl Round<'_> {
     /// What has to happen with each entry that is on either side.
@@ -40,8 +46,12 @@ impl Round<'_> {
             self.later(why);
             return false;
         }
-        if comes && self.theirs.members().len() > 1 {
+        let is_shared = self.theirs.members().len() > 1;
+        if comes && is_shared {
             self.known.came.insert(key.name.clone());
+        }
+        if is_a_new_server(key, self.known.agreed.get(key)) && is_shared && !value.is_null() {
+            self.known.servers.came.insert(key.name.clone());
         }
         true
     }

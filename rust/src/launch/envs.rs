@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::fleet::variables;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::service::models::newest_claude;
@@ -58,6 +59,14 @@ pub fn with_the_newest_models(mut child: Vars, home: &Home) -> Vars {
         let key = format!("ANTHROPIC_DEFAULT_{}_MODEL", family.to_ascii_uppercase());
         child.entry(key).or_insert(id);
     }
+    child
+}
+
+/// The variables of a window with the keys of the fleet.
+#[must_use]
+pub fn with_the_keys(mut child: Vars, home: &Home) -> Vars {
+    let add = variables::lacking(home, &|name| child.get(name).cloned());
+    child.extend(add);
     child
 }
 

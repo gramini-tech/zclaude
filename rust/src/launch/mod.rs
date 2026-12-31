@@ -27,6 +27,7 @@ mod prompt;
 mod relay;
 mod route;
 mod run;
+mod servers;
 mod setup;
 pub(crate) mod shims;
 mod start;

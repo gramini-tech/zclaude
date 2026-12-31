@@ -99,7 +99,7 @@ pub(super) struct Joined {
 
 impl Joined {
     /// A machine alone in a fleet of its own; `is_reachable`: whether others can dial it.
-    async fn new(is_reachable: bool) -> Self {
+    pub(super) async fn new(is_reachable: bool) -> Self {
         Self::at(is_reachable, QUICK).await
     }
 
@@ -276,7 +276,7 @@ pub(super) fn is_up(row: &Value) -> bool {
 }
 
 /// Two machines in one fleet, the second brought in as `cdeck fleet add` does it.
-async fn two(second_is_reachable: bool) -> (Joined, Joined) {
+pub(super) async fn two(second_is_reachable: bool) -> (Joined, Joined) {
     let (a, b) = tokio::join!(Joined::new(true), Joined::new(second_is_reachable));
     bring_in(&a, &b).await;
     (a, b)

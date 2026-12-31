@@ -39,6 +39,18 @@ pub(super) fn of_drive(fleet: &Value) -> Vec<String> {
     }
 }
 
+/// What every session finds on every machine.
+pub(super) fn held(fleet: &Value) -> Vec<String> {
+    let keys = rows(fleet, "keys");
+    let keys: Vec<&str> = keys.iter().filter_map(Value::as_str).collect();
+    let servers = rows(fleet, "servers");
+    let servers: Vec<&str> = servers.iter().map(|one| text(one, "name")).collect();
+    let both = [("Keys for commands", keys), ("MCP servers", servers)];
+    let both = both.into_iter().filter(|(_, names)| !names.is_empty());
+    both.map(|(what, names)| format!("{what}: {}.", names.join(", ")))
+        .collect()
+}
+
 /// The keys that a machine which was taken out still has. A login among them is renewed by itself.
 pub(super) fn outside(fleet: &Value) -> Option<String> {
     let known = rows(fleet, "known_outside");

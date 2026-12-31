@@ -10,11 +10,13 @@
 //! | [`steps`] | taking from the store, and giving to it |
 //! | [`take`] | writing what the store has into this machine's files |
 //! | [`known`] | what both had when they last agreed |
+//! | [`servers`] | the MCP servers, and what Claude Code has of them |
 
 mod called;
 mod decide;
 mod here;
 mod known;
+mod servers;
 mod steps;
 mod take;
 
@@ -28,6 +30,7 @@ use crate::fleet::keys::Public;
 use crate::fleet::store::{Sealed, Store, Trouble};
 use crate::model::active;
 use crate::model::api::Ctx;
+use crate::model::env::Env;
 use crate::model::lock::{Lock, Policy};
 use crate::model::paths::Home;
 use crate::model::store::{Mark, mark};
@@ -37,7 +40,13 @@ use known::Known;
 use take::Later;
 
 /// What this machine has in files of its own, and the store has too.
-const MIRRORED: [Kind; 4] = [Kind::Profile, Kind::Pin, Kind::Router, Kind::Active];
+const MIRRORED: [Kind; 5] = [
+    Kind::Profile,
+    Kind::Pin,
+    Kind::Router,
+    Kind::Active,
+    Kind::McpServer,
+];
 
 /// What came of making both the same.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -52,8 +61,10 @@ pub struct Settled {
 
 /// Tells whether this machine's files are others than before.
 #[must_use]
-pub fn stamp(home: &Home) -> [Mark; 3] {
-    [home.registry(), home.route_table(), active::file(home)].map(|file| mark(&file))
+pub fn stamp(home: &Home, env: &Env) -> impl PartialEq + Send + use<> {
+    let files: [Mark; 3] =
+        [home.registry(), home.route_table(), active::file(home)].map(|file| mark(&file));
+    (files, servers::stamp(home, env))
 }
 
 /// Make this machine and its copy of the store the same.
@@ -73,6 +84,7 @@ pub fn settle(ctx: &Ctx<'_>) -> Result<Settled, String> {
         settled: Settled::default(),
     };
     round.leave();
+    servers::bring(ctx.home, ctx.env, &round.theirs);
     round.call_them_as_there()?;
     round.agree(&store)?;
     known::write(ctx.home, &round.known).map_err(|why| why.to_string())?;
@@ -119,6 +131,12 @@ impl Round<'_> {
             if let Err(why) = take::remove(self.ctx, &name) {
                 self.later(why);
                 self.known.leaving.insert(name);
+            }
+        }
+        for name in std::mem::take(&mut self.known.servers.leaving) {
+            if let Err(why) = servers::take(self.ctx.home, &self.folders, &name, &Value::Null) {
+                self.later(why);
+                self.known.servers.leaving.insert(name);
             }
         }
     }

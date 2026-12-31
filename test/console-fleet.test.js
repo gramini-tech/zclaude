@@ -8,7 +8,9 @@ import {
   acceptQuestion,
   ERASE_QUESTION,
   leaveQuestion,
+  removeKeyQuestion,
   removeQuestion,
+  removeServerQuestion,
   troubles,
 } from "../rust/assets/app/pages/fleet.js";
 import { buttonNamed, read } from "./console-dom.js";
@@ -212,6 +214,53 @@ test("a machine alone picks a fleet up from Google with its passphrase, and says
   await fill(main, "Pick up home", "wrong words");
   assert.deepEqual(sent(world)[1], ["POST fleet/pick", { step: "take", fleet: "f-9", passphrase: "wrong words" }]);
   assert.match(read(main), /That passphrase does not open it\./u);
+});
+
+test("a key is kept unseen and removed after a question, and a value that was refused is not lost", async () => {
+  const world = daemon();
+  fleetOf(world, { keys: ["MAPS_KEY"] });
+  const { main, questions } = await opened(world);
+  world.refuse["POST fleet/key"] = [400, { error: "PATH decides how the programs themselves run, so it is no key." }];
+  await fill(main, "Keep the key", "PATH", "invented");
+  assert.match(read(main), /it is no key\./u);
+  delete world.refuse["POST fleet/key"];
+  const form = main.byTag("form").find((one) => one.byTag("button").some((b) => b.textContent === "Keep the key"));
+  assert.equal(form.byTag("input")[1].getAttribute("type"), "password");
+  await fill(main, "Keep the key", " GH_TOKEN ", "invented");
+  const row = main.byTag("tr").find((one) => read(one).startsWith("MAPS_KEY"));
+  await press(row, "Remove");
+  assert.deepEqual(questions, [removeKeyQuestion("MAPS_KEY")]);
+  assert.deepEqual(sent(world), [
+    ["POST fleet/key", { name: "PATH", value: "invented" }],
+    ["POST fleet/key", { name: "GH_TOKEN", value: "invented" }],
+    ["POST fleet/key", { name: "MAPS_KEY" }],
+  ]);
+});
+
+test("an MCP server is added by its address, signed in to on the page, and removed after a question", async () => {
+  const world = daemon();
+  const url = "https://notes.example/mcp";
+  const notes = { name: "notes", is: url, url, signed: false, flow: null };
+  const db = { name: "db", is: "db --all", url: null, signed: null, flow: null };
+  fleetOf(world, { servers: [db, notes] });
+  const { app, main, questions } = await opened(world);
+  assert.match(read(main), /db db --all runs on the machine/u);
+  await fill(main, "Add the server", "maps", "https://maps.example/mcp");
+  const row = () => main.byTag("tr").find((one) => read(one).startsWith("notes"));
+  await press(row(), "Sign in");
+  notes.flow = { state: "waiting", url: "https://notes.example/sign-in", startedAtMs: 5, result: null };
+  await app.store.handle({ kind: "mcp" });
+  assert.ok(row().byTag("a").some((one) => one.getAttribute("href") === "https://notes.example/sign-in"));
+  Object.assign(notes, { signed: true, flow: { state: "done", result: { ok: true } } });
+  await app.store.handle({ kind: "mcp" });
+  assert.match(read(row()), /signed in/u);
+  await press(row(), "Remove");
+  assert.deepEqual(questions, [removeServerQuestion("notes")]);
+  assert.deepEqual(sent(world), [
+    ["POST fleet/server", { name: "maps", url: "https://maps.example/mcp" }],
+    ["POST mcp/login", { step: "start", url }],
+    ["POST fleet/server", { name: "notes" }],
+  ]);
 });
 
 test("leaving asks first by the fleet's name", async () => {

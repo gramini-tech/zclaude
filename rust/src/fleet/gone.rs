@@ -27,15 +27,21 @@ fn mark(key: &Key, entry: &Entry) -> Option<[i64; 2]> {
     Some([login.sign_in, login.renewed.cast_signed()])
 }
 
+/// Whether a server is let in by something that stands in its entry.
+fn has_a_key(server: &Entry) -> bool {
+    let value = server.value.as_ref().map(|value| &value.0);
+    let has = |table: &str| value.is_some_and(|value| value.get(table).is_some());
+    has("env") || has("headers")
+}
+
 impl Entries {
     /// The secrets, each with what tells it from the ones before and after it.
     fn secrets(&self) -> impl Iterator<Item = (&Key, [i64; 2])> {
-        use Kind::{ApiKey, Google, Login, McpLogin, Recovery, Var, YearToken};
+        use Kind::{ApiKey, Google, Login, McpLogin, McpServer, Recovery, Var, YearToken};
         let secret = [ApiKey, Google, Login, McpLogin, Recovery, Var, YearToken];
-        let all = self
-            .0
-            .iter()
-            .filter(move |(key, _)| secret.contains(&key.kind));
+        let all = self.0.iter().filter(move |(key, entry)| {
+            secret.contains(&key.kind) || (key.kind == McpServer && has_a_key(entry))
+        });
         all.filter_map(|(key, entry)| Some((key, mark(key, entry)?)))
     }
 

@@ -187,6 +187,13 @@ pub async fn add(home: &Path, name: &str) -> Result<String, String> {
         .to_owned())
 }
 
+/// Whether `entry` runs a program that cdeck fetched.
+#[must_use]
+pub fn is_its_own(home: &Path, entry: &Value) -> bool {
+    let folder = home.join(FOLDER);
+    own::run_by(entry).any(|run| run.starts_with(&folder))
+}
+
 /// Take a server off the `list`, and its program from the disk where cdeck fetched it and no other
 /// server of the list runs it; whether there was one. Blocking.
 ///

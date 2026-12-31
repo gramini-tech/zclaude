@@ -39,6 +39,7 @@ mod fetch;
 mod files;
 mod find;
 mod gate;
+mod holds;
 mod in_step;
 mod join;
 pub mod keeper;
@@ -61,6 +62,7 @@ mod share;
 pub mod start;
 pub mod tailscale;
 pub mod tls;
+mod usage;
 
 #[cfg(test)]
 mod tests;

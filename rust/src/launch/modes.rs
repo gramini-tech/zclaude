@@ -16,9 +16,20 @@ fn mode_flags(mode: &str) -> &'static [&'static str] {
     }
 }
 
+/// Whether what the person or the editor passed starts a session: `claude mcp list` and
+/// `claude --version` start none.
+#[must_use]
+pub fn is_a_session(input: &[String]) -> bool {
+    let is_command = input
+        .first()
+        .is_some_and(|first| !first.starts_with('-') && CLAUDE_COMMANDS.contains(&first.as_str()));
+    let only_says = input.iter().any(|a| NOT_A_SESSION.contains(&a.as_str()));
+    !is_command && !only_says
+}
+
 /// The arguments a session starts with in `mode`: the mode's flags first,
 /// unless the launch already chose a permission mode (the editor's own setting
-/// wins) or is not a session at all (`claude mcp list`, `claude --version`).
+/// wins) or is not a session at all.
 /// `input` is what the person or the editor passed; `args` is the whole list.
 #[must_use]
 pub fn with_permission_mode(args: Vec<String>, input: &[String], mode: &str) -> Vec<String> {
@@ -29,11 +40,7 @@ pub fn with_permission_mode(args: Vec<String>, input: &[String], mode: &str) -> 
     let chosen = args
         .iter()
         .any(|a| a == "--dangerously-skip-permissions" || a.starts_with("--permission-mode"));
-    let command = input
-        .first()
-        .is_some_and(|first| !first.starts_with('-') && CLAUDE_COMMANDS.contains(&first.as_str()));
-    let not_a_session = input.iter().any(|a| NOT_A_SESSION.contains(&a.as_str()));
-    if chosen || command || not_a_session {
+    if chosen || !is_a_session(input) {
         return args;
     }
     flags.iter().map(|f| (*f).to_owned()).chain(args).collect()

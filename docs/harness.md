@@ -529,7 +529,9 @@ with the conversation in another folder. That is a session of its own, since ins
 ### Servers of tools (MCP)
 
 Native reads the `mcpServers` of Claude Code (`.claude.json`, for everything and for the project), of [plugins](#plugins), of the project's
-`.mcp.json` once you trust it, and of its own list, `~/.cdeck/mcp.json`, which `cdeck setup mcp add` writes. Files of other
+`.mcp.json` once you trust it, and of cdeck's own list, `~/.cdeck/mcp.json`, which `cdeck setup mcp add` writes. That list is the same on every machine of the
+fleet: a path below the home folder means the same on each, a program that cdeck fetched is fetched there too, and what `.claude.json` has for every project is put on it once. A window
+of Claude Code gets the list by `--mcp-config` as it starts, without the agents on it, unless it was started with `--strict-mcp-config`. Files of other
 programs are never written. `off` in its own list names, by project folder, the servers that `/mcp disable` has switched off.
 
 | Field of an entry | What Native does with it |

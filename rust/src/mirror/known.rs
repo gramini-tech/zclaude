@@ -24,6 +24,16 @@ pub struct Known {
     pub came: BTreeSet<String>,
     /// Those of a fleet that this machine left, which a session still runs on.
     pub leaving: BTreeSet<String>,
+    pub servers: Servers,
+}
+
+/// MCP servers by their names.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Servers {
+    /// Those that came from the fleet, and those of one that this machine left.
+    pub came: BTreeSet<String>,
+    pub leaving: BTreeSet<String>,
 }
 
 fn file(home: &Home) -> PathBuf {
@@ -47,6 +57,7 @@ impl Known {
             fleet.clone_into(&mut known.fleet);
             known.agreed.clear();
             known.leaving.append(&mut known.came);
+            known.servers.leaving.append(&mut known.servers.came);
         }
         known
     }

@@ -1,6 +1,6 @@
 //! What `cdeck fleet add` runs on the machine that it brings in, over ssh.
 
-use std::io::Read as _;
+use super::fleet_keys::piped;
 
 use serde_json::{Value, json};
 
@@ -42,10 +42,7 @@ pub fn take(env: &Env) -> Outcome {
                 .with_hint("Leave it first: cdeck fleet leave"),
         );
     }
-    let mut given = String::new();
-    let read = std::io::stdin().read_to_string(&mut given);
-    read.map_err(|e| CliError::internal(e.to_string()))?;
-    let given: Value = serde_json::from_str(&given).unwrap_or_default();
+    let given: Value = serde_json::from_str(&piped()?).unwrap_or_default();
     let by = given
         .get("by")
         .cloned()

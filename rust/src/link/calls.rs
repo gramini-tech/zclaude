@@ -43,6 +43,10 @@ impl Links {
         rest: &str,
         request: Request<Incoming>,
     ) -> Response<Body> {
+        if self.kept().is_none() {
+            // The daemon began a moment ago.
+            self.read_again(router).await;
+        }
         if request.method() == Method::GET && rest.is_empty() {
             return said(Ok(self.fleet()));
         }
@@ -78,6 +82,8 @@ impl Links {
             "remove" => self.remove(router, text(body, "name")).await,
             "leave" => self.leave(router).await,
             "note" => self.note(router, body).await,
+            "key" => self.key(router, body).await,
+            "server" => self.server(router, body).await,
             "drive" => self.about_drive(router, body).await,
             "pick" => self.about_picking(router, body).await,
             _ => Err(ApiError::not_found("no such endpoint")),
@@ -113,6 +119,8 @@ impl Links {
                         json!(kept.held.entries.recovery().is_some()),
                     ),
                     ("known_outside", known_outside(&kept.held.entries)),
+                    ("keys", super::holds::keys(&kept.held.entries)),
+                    ("servers", super::holds::servers(&kept.held.entries)),
                 ]
                 .map(|(name, value)| (name.to_owned(), value)),
             );

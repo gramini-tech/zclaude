@@ -18,6 +18,10 @@ The program, its folder, its variables, its services and its extension are calle
   every system, whichever machine is up, so the renewal schedule and the services for sync and keys are gone; they are taken off at the first start. The logins that your
   accounts have now are taken over, each once no window is open on it; until then the router leaves that account out if the fleet has no login for it.
 - Claude Code finds the token of the moment in a profile and nothing that renews it. A window takes a renewed one with its next message, and works with the router off too.
+- **Keys for commands and MCP servers are given once for the fleet.** `cdeck fleet key set GH_TOKEN`, or the Fleet page, gives every session's commands a variable on every
+  machine, and git signs in to GitHub with that one. An MCP server that you add is on every machine, for Native, for Claude Code windows and for other agents. What Claude Code has
+  for every project is put on the list once.
+- An account's usage is asked for by one machine and told to the others, where each machine had asked by itself. A plan that you change is noticed with the next renewal.
 - **`cdeck sync` is gone**; `cdeck fleet` does its work, and the console and VS Code have the fleet in its place, with who asks to join, what each machine is for, and
   Google Drive. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
 - `cdeck auto` starts on the account that the router ranks first. It had fallen back to the first one with a login, since it read a field that is no longer there.

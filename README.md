@@ -737,7 +737,8 @@ on it.
 
 Usage costs a network call per account; the launch menu makes none. Answers are cached for a
 minute and a `Retry-After` is obeyed across every surface, so the CLI and the extension cannot
-saturate the endpoint between them. Numbers served from that cache are marked `(cached)`.
+saturate the endpoint between them. A reading that one machine took is on the others of its fleet at once, so an account is asked for
+once and not by each. Numbers served from that cache are marked `(cached)`.
 
 ## Sessions that stay: Native and the deck
 
@@ -789,8 +790,8 @@ whose output goes into the text, a child to do it, and notes that a role keeps. 
 **Hooks** run at 28 moments, as a program, an address, a tool of a server or a question to a small model.
 [More](docs/harness.md#what-a-hook-is-told-by-native).
 
-**MCP servers** are those that Claude Code has here, those of the project, and any that you add for Native alone. Claude Code is not needed for
-any of it:
+**MCP servers** are those that Claude Code has here, those of the project, and any that you add, which every machine of your
+[fleet](#sessions-that-stay-native-and-the-deck) then has, with the Claude Code windows on it. Claude Code is not needed for any of it:
 
 ```sh
 cdeck setup mcp list                                  # what a session here has
@@ -801,7 +802,7 @@ cdeck setup mcp add browser                           # known by name: browser, 
 
 `/ios` and `/android` work with a simulator, an emulator or a phone.
 
-The daemon keeps that login and renews it for every session, so you sign in once a machine. [More](docs/harness.md#servers-of-tools-mcp).
+The daemon keeps that login and renews it for every session, so you sign in once for all your machines. [More](docs/harness.md#servers-of-tools-mcp).
 
 Plugins and marketplaces made for Claude Code work in Native, and it needs no Claude Code to fetch them:
 
@@ -865,6 +866,7 @@ cdeck fleet add lab                      # or from here, for a machine that you 
 cdeck fleet                              # which machine leads, and who asks
 cdeck fleet note lab "ask before you use the graphics card" --shared
 cdeck fleet remove lab                   # cuts a lost machine off; cdeck fleet leave takes this one out
+cdeck fleet key set GH_TOKEN             # a key for the commands of every session; also remove, list
 cdeck fleet drive                        # keep the fleet in your Google Drive, sealed
 cdeck fleet pick                         # on a new machine, when none of the others is on
 ```
@@ -894,6 +896,13 @@ home folder means the same on each machine, also on Windows, and a login in your
 machines, settings are put together by their keys and a memory's index by its lines; of any other file the later one counts and the other lies beside it
 as `CLAUDE.conflict-lab-20261231093000.md`, which `cdeck fleet` names. A machine that joins brings its files along, one that lost them all gets them back, and when one leaves, what came
 from the fleet goes from it unless you edited it there. Transcripts, `settings.local.json`, plugins and what hooks remember stay where they are.
+
+**Keys for commands and MCP servers are given once as well.** `cdeck fleet key set GH_TOKEN` asks for a key, or reads one that is piped in, and every session's
+commands find it as a variable, in a container too. git signs in to GitHub with `GH_TOKEN` where nothing else of yours does. A variable that your own shell sets goes
+before one of these. Native hides the values from the model and from its logs; Claude Code and other agents run their commands themselves, so a command that prints a key shows it to
+them. An MCP server that you add on one machine is on every one, for Native, for the Claude Code windows that cdeck starts and for other agents, and so is its sign-in for Native. What
+Claude Code has for you in every project comes onto that list once, and its file is never written. A program below your home folder has to lie there on each machine. The Fleet page shows both lists.
+A session that runs keeps what it started with.
 
 In Drive there is one sealed copy of the store, in a folder that only cdeck sees. `cdeck fleet pick` opens it with the
 passphrase that you chose with `cdeck fleet drive`; nobody can reset that. One Google account can hold several fleets.

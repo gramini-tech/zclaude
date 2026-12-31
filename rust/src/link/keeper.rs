@@ -54,10 +54,10 @@ pub fn begin(mut router: Router, home: &Home, fleet: Option<String>) -> Arc<Rout
 }
 
 /// Everything that goes on beside the lines, for as long as it is held.
-fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 9] {
+fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 10] {
     let of = || (Arc::clone(links), Arc::clone(router));
     let (told, shared, called) = (of(), of(), of());
-    let (renews, offsite, files) = (of(), of(), of());
+    let (renews, offsite, files, usage) = (of(), of(), of(), of());
     [
         tokio::spawn(told.0.tell_of_itself(told.1)),
         tokio::spawn(shared.0.share(shared.1)),
@@ -67,6 +67,7 @@ fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 9] {
         tokio::spawn(renews.0.renew_logins(renews.1)),
         tokio::spawn(offsite.0.keep_offsite(offsite.1)),
         tokio::spawn(files.0.keep_files(files.1)),
+        tokio::spawn(usage.0.tell_usage(usage.1)),
         tokio::spawn(take_over(links.home.clone(), links.env.clone())),
     ]
     .map(Task)
@@ -80,8 +81,8 @@ pub async fn keep(links: Arc<Links>, router: Arc<Router>) {
     let mut asked = Instant::now();
     loop {
         renewed.mark_unchanged();
-        let home = links.home.clone();
-        let now = pool::blocking(move || (stamp_of(&home), mirror::stamp(&home))).await;
+        let (home, env) = (links.home.clone(), links.env.clone());
+        let now = pool::blocking(move || (stamp_of(&home), mirror::stamp(&home, &env))).await;
         let again = links.has_more_to_do() && asked.elapsed() > AGAIN;
         let is_store = |was: &(_, _)| was.0 == now.0;
         if !stamp.as_ref().is_some_and(is_store) || again {

@@ -30,6 +30,7 @@ pub mod pairs;
 pub mod paths;
 pub mod pool;
 pub mod proc;
+pub mod readings;
 pub mod registry;
 pub mod rhythm;
 pub mod roles;

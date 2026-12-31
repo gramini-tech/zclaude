@@ -135,16 +135,16 @@ impl News {
     #[must_use]
     pub fn all(&self, machine: &str, kind: &str) -> Vec<(String, Value)> {
         let table = self.table();
-        let Some(told) = table.of.get(machine) else {
-            return Vec::new();
-        };
-        let of_kind = told.rows.range(kind.to_owned()..);
-        let of_kind =
-            of_kind.map_while(|(what, (_, value))| Some((what.strip_prefix(kind)?, value)));
-        let read = |(name, value): (&str, &Bytes)| {
-            Some((name.to_owned(), serde_json::from_slice(value).ok()?))
-        };
-        of_kind.filter_map(read).collect()
+        let told = table.of.get(machine);
+        told.map_or_else(Vec::new, |told| told.of_kind(kind).collect())
+    }
+
+    /// The same of all machines but this one.
+    #[must_use]
+    pub fn of_others(&self, kind: &str) -> Vec<(String, Value)> {
+        let table = self.table();
+        let others = table.of.iter().filter(|(machine, _)| **machine != table.me);
+        others.flat_map(|(_, told)| told.of_kind(kind)).collect()
     }
 
     #[must_use]
@@ -211,6 +211,15 @@ impl Table {
 }
 
 impl Told {
+    fn of_kind<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = (String, Value)> + 'a {
+        let rows = self.rows.range(kind.to_owned()..);
+        let rows =
+            rows.map_while(move |(what, (_, value))| Some((what.strip_prefix(kind)?, value)));
+        rows.filter_map(|(name, value)| {
+            Some((name.to_owned(), serde_json::from_slice(value).ok()?))
+        })
+    }
+
     fn newer(&self, machine: &str, upto: &mut Upto, left: &mut usize) -> Vec<Row> {
         let (born, _) = self.upto;
         let after = if upto.0 == born { upto.1 } else { 0 };

@@ -354,6 +354,11 @@ const FLEET: &str = r"Share one set of accounts among your machines
   cdeck fleet sign-in           sign in to each account that needs it, one page after the other, for
                                   all machines at once; name accounts, or --all. Over ssh, add
                                   --no-browser and open the links yourself
+  cdeck fleet key set <NAME>    a key for commands, such as GH_TOKEN, typed unseen or piped in: every
+                                  session's commands find it as a variable, on every machine, and git
+                                  signs in to GitHub with that one. Native hides the value from the
+                                  model; Claude Code and other agents run commands themselves, so one
+                                  that prints it shows it. `key remove <NAME>`, `key list`
   cdeck fleet drive             keep the fleet in your Google Drive, sealed: the machine that leads
                                   does it, and any machine can then renew a login. You sign in to
                                   Google and choose a passphrase
@@ -371,6 +376,10 @@ const FLEET: &str = r"Share one set of accounts among your machines
   styles, workflows, themes, hooks, skills and each project's auto-memory. A file changed on two
   machines at once keeps the newer one and a copy of the other beside it.
   Never: your default login, transcripts and history, usage and logs.
+
+  An MCP server that `cdeck setup mcp add` puts on the list is on every machine, for Native, for
+  every Claude Code window that cdeck starts and for other agents. What `claude mcp add --scope user`
+  gave Claude Code comes onto the list once.
 
   A sign-in is made once, on any machine, and one of them renews it. All of it lies on each machine
   sealed to the keys of the fleet's machines, and in Google Drive only if you say so:

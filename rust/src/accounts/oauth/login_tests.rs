@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 
+use super::super::claude::{self, Claude};
 use super::super::exchange::Issued;
 use super::super::sign_in::{At, Step, sign_in};
 use super::super::whose::{PER_USER_QUOTA, USER_API_VERSION, whose};
@@ -836,6 +837,30 @@ fn a_claude_sign_in_speaks_json_and_says_whose_account_and_plan_it_is() {
     assert_eq!(body["grant_type"], "refresh_token");
     assert_eq!(body["refresh_token"], "cr-1");
     assert_eq!(renewed.claude, login.claude, "the plan stays");
+    assert_eq!(claude::with_the_plan_of_now(&renewed), None);
+}
+
+#[test]
+fn a_plan_that_changed_since_the_sign_in_is_looked_up_for_the_same_account_alone() {
+    let (base, seen) = http_server(anthropic);
+    let said = |id: &str, tier: &str| Claude {
+        identity: serde_json::json!({ "accountUuid": "a-1", "organizationUuid": id }),
+        subscription_type: Some("max".to_owned()),
+        rate_limit_tier: Some(tier.to_owned()),
+    };
+    let login = |id: &str| Login {
+        company: "anthropic".to_owned(),
+        claude: Some(said(id, "default_claude_max_5x")),
+        ..gitlab_login(&format!("{base}/v1/oauth/token"))
+    };
+    let of_now = claude::with_the_plan_of_now;
+    let is = of_now(&login("o-1")).unwrap();
+    let tier = is.claude.as_ref().unwrap().rate_limit_tier.as_deref();
+    assert_eq!(tier, Some("default_claude_max_20x"));
+    assert_eq!(is.access_token, login("o-1").access_token);
+    assert_eq!(of_now(&is), None, "nothing new");
+    assert_eq!(of_now(&login("o-2")), None, "another account's");
+    assert_eq!(saw(&seen, "/api/oauth/profile").len(), 3);
 }
 
 #[test]

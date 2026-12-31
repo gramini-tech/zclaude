@@ -14,7 +14,9 @@ pub use bash::{bash, command};
 pub use parse::{MARK, parse};
 
 use super::tools::shell::ShellEnv;
+use crate::fleet::variables;
 use crate::model::env::Env;
+use crate::model::pool::blocking;
 use crate::model::proc::{self, Ran};
 
 /// Slower than this, a start-up file waits for something it will not get.
@@ -88,22 +90,34 @@ pub fn program(env: &Env, name: &str) -> Option<PathBuf> {
     asked.as_ref().and_then(|(_, _, its)| its.program(name))
 }
 
-/// All of them, waited for: for a program whose own parts read them as it starts. Where the shell
+/// All of them with the fleet's keys, waited for: for a program whose own parts read them as it starts. Where the shell
 /// does not say, this process's.
 pub async fn whole(env: &Env) -> Vec<(OsString, OsString)> {
+    let mut all = asked(env).await.unwrap_or_else(own);
+    let env = env.clone();
+    let with_keys = move || {
+        variables::add_to(&mut all, &env);
+        all
+    };
+    blocking(with_keys).await
+}
+
+async fn asked(env: &Env) -> Option<Vec<(OsString, OsString)>> {
     if cfg!(windows) {
-        return own();
+        return None;
     }
     let shell = shell_of(env);
     let ran = proc::awaited(question(&shell), None, LIMIT).await;
-    said(&shell, ran).unwrap_or_else(own)
+    said(&shell, ran)
 }
 
 /// The same for a command of the person's, which has nothing else to do meanwhile.
 #[must_use]
 pub fn whole_held(env: &Env) -> Vec<(OsString, OsString)> {
     let asked = cfg!(unix).then(|| ask(&shell_of(env))).flatten();
-    asked.unwrap_or_else(own)
+    let mut all = asked.unwrap_or_else(own);
+    variables::add_to(&mut all, env);
+    all
 }
 
 /// This process's variables, without those of a session that it was started from.

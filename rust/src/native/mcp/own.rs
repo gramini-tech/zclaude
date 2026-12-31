@@ -9,7 +9,9 @@ use serde_json::{Map, Value, json};
 use super::Server;
 use crate::model::store::{self, Read};
 
-const SERVERS: &str = "mcpServers";
+pub const SERVERS: &str = "mcpServers";
+/// The name that cdeck itself has as a server of Claude Code.
+pub const CDECK: &str = "cdeck";
 const OFF: &str = "off";
 
 /// The list for everything, in cdeck's folder `home`.
@@ -103,20 +105,23 @@ pub fn remove(file: &Path, name: &str) -> Result<bool, String> {
 pub fn runs(file: &Path) -> Result<Vec<PathBuf>, String> {
     let all = read(file)?;
     let servers = all.get(SERVERS).and_then(Value::as_object);
-    let run = |entry: &Value| {
-        let args = entry.get("args").and_then(Value::as_array);
-        let all = entry
-            .get("command")
-            .into_iter()
-            .chain(args.into_iter().flatten());
-        all.filter_map(|one| one.as_str().map(PathBuf::from))
-            .collect::<Vec<_>>()
-    };
-    Ok(servers
-        .into_iter()
-        .flat_map(Map::values)
-        .flat_map(run)
-        .collect())
+    let all = servers.into_iter().flat_map(Map::values);
+    Ok(all.flat_map(run_by).collect())
+}
+
+/// The program of one entry, and the files that it is given.
+pub fn run_by(entry: &Value) -> impl Iterator<Item = PathBuf> {
+    let args = entry.get("args").and_then(Value::as_array);
+    let all = entry.get("command").into_iter();
+    let all = all.chain(args.into_iter().flatten());
+    all.filter_map(|one| one.as_str().map(PathBuf::from))
+}
+
+/// Whether `file` has a server of this name.
+#[must_use]
+pub fn has(file: &Path, name: &str) -> bool {
+    let all = read(file).unwrap_or_default();
+    all.get(SERVERS).is_some_and(|all| all.get(name).is_some())
 }
 
 /// Switch a server on or off for the project at `root`.

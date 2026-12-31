@@ -5,6 +5,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::here::Folders;
+use super::servers;
 use crate::accounts::{change, login_flow, record, support};
 use crate::fleet::entries::{Key, Kind};
 use crate::model::active::{self, AUTO_ACCOUNT, DEFAULT_ACCOUNT};
@@ -44,6 +45,7 @@ pub fn take(ctx: &Ctx<'_>, folders: &Folders, key: &Key, value: &Value) -> Taken
             let set = active::set_active(ctx.home, name, &iso(now_ms()), &support::cwd());
             set.map(|_| ()).map_err(hindered)
         }
+        Kind::McpServer => servers::take(ctx.home, folders, &key.name, value),
         Kind::Pin => of_folder(ctx, &folders.here(&key.name), value.as_str()),
         _ => Ok(()),
     }

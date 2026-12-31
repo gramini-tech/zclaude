@@ -3,11 +3,14 @@ use std::path::PathBuf;
 use serde_json::json;
 
 use super::*;
+use crate::accounts::paths::config_file_path;
 use crate::accounts::record;
 use crate::accounts::test_support::{Scratch, call, session_on};
 use crate::fleet::testkit::{exchange, let_in};
 use crate::fleet::who::account_of;
 use crate::model::active::Accounts;
+use crate::model::store::{Read, read_json};
+use crate::native::mcp::own;
 
 struct Machine {
     of: Scratch,
@@ -262,4 +265,78 @@ fn what_the_fleet_brought_goes_when_the_machine_leaves_but_not_under_a_session()
     b.settles();
     assert_eq!(b.has(), ["own 3"]);
     assert_eq!(a.has(), ["own 3", "play 2", "work 1"]);
+}
+
+/// The servers of cdeck's own list there, as they stand in it.
+fn servers(of: &Machine) -> Value {
+    let list = own::everywhere(of.of.home.root());
+    let Read::Json(all) = read_json(&list) else {
+        return Value::Null;
+    };
+    all[own::SERVERS].clone()
+}
+
+#[test]
+fn an_mcp_server_added_on_one_machine_runs_from_the_same_place_on_the_other() {
+    let (a, b) = two();
+    let at = |of: &Machine| own::everywhere(of.of.home.root());
+    let program = |of: &Machine| {
+        let run = format!("{}/bin/db", of.folder(""));
+        json!({ "type": "stdio", "command": run, "args": ["--all", "/etc/db"], "env": { "KEY": "k" } })
+    };
+    let web = json!({ "type": "http", "url": "https://a.example/mcp" });
+    // Here as the variables spell the home directory, which on a Mac goes through a link.
+    let mut spelled = program(&a);
+    spelled["command"] = json!(a.of.path("home/bin/db"));
+    own::add(&at(&a), "db", spelled.clone()).unwrap();
+    own::add(&at(&b), "web", web.clone()).unwrap();
+    a.agrees_with(&b);
+    assert_eq!(servers(&a), json!({ "db": spelled, "web": web }));
+    assert_eq!(servers(&b), json!({ "web": web, "db": program(&b) }));
+    // Removed on the one that it came to.
+    own::remove(&at(&b), "db").unwrap();
+    a.agrees_with(&b);
+    assert_eq!(
+        (servers(&a), servers(&b)),
+        (json!({ "web": web }), json!({ "web": web }))
+    );
+    // The list was lost there: nobody took a server off it.
+    std::fs::remove_file(at(&b)).unwrap();
+    a.agrees_with(&b);
+    assert_eq!(servers(&b), json!({ "web": web }));
+    // What the fleet brought goes with it.
+    own::add(&at(&a), "late", program(&a)).unwrap();
+    a.agrees_with(&b);
+    assert_eq!(servers(&b), json!({ "web": web, "late": program(&b) }));
+    b.store().leave(&b.of.home).unwrap();
+    b.settles();
+    assert_eq!(servers(&b), json!({ "web": web }), "its own stays");
+}
+
+#[test]
+fn what_claude_code_has_for_every_project_comes_onto_the_list_once() {
+    let (a, b) = two();
+    let its = |of: &Machine, all: Value| {
+        let file = config_file_path(&of.of.env);
+        std::fs::write(
+            file,
+            json!({ "mcpServers": all, "numStartups": 1 }).to_string(),
+        )
+        .unwrap();
+    };
+    let notes = json!({ "type": "http", "url": "https://notes.example/mcp" });
+    let own_one = json!({ "command": "/opt/cdeck", "args": ["mcp", "serve"] });
+    let stamp_of = |of: &Machine| stamp(&of.of.home, &of.of.env);
+    let before = stamp_of(&a);
+    its(&a, json!({ "notes": notes, "cdeck": own_one }));
+    assert!(stamp_of(&a) != before, "it is looked at");
+    a.agrees_with(&b);
+    assert_eq!(servers(&b), json!({ "notes": notes }));
+    // Taken off the list, it does not come back from there.
+    own::remove(&own::everywhere(b.of.home.root()), "notes").unwrap();
+    a.agrees_with(&b);
+    assert_eq!((servers(&a), servers(&b)), (json!({}), json!({})));
+    let file = config_file_path(&a.of.env);
+    let kept = std::fs::read_to_string(file).unwrap();
+    assert!(kept.contains("notes.example"), "its file is never written");
 }

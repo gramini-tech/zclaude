@@ -179,6 +179,7 @@ fn start(id: &str, inside: bool, env: &Env) -> anyhow::Result<()> {
     let ended = run.block_on(async {
         clock::begin(&Home::from_env(env)?, env, Keeper::Worker);
         if inside {
+            crate::fleet::variables::hide_what_was_given(env);
             in_container(id.into(), env).await
         } else {
             here(id.into(), env).await

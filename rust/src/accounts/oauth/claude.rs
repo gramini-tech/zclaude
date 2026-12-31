@@ -49,6 +49,27 @@ pub(super) fn whose(urls: &Urls, issued: &Issued) -> Result<(String, Claude), Fa
     told(urls.user.as_deref().unwrap_or_default(), token)
 }
 
+/// `login` with the plan that its account has by now. `None`: it says so already, or nobody knows.
+#[must_use]
+pub fn with_the_plan_of_now(login: &Login) -> Option<Login> {
+    let known = login.claude.as_ref()?;
+    let usual = row(&login.company)?.urls(None);
+    let is_usual = usual.token == login.token_url;
+    let urls = if is_usual {
+        usual
+    } else {
+        usual.at(&login.token_url)
+    };
+    let (_, claude) = told(&urls.user?, &login.access_token).ok()?;
+    let ids =
+        |of: &Claude| ["accountUuid", "organizationUuid"].map(|id| of.identity.get(id).cloned());
+    let is_its_own = ids(known) == ids(&claude);
+    (is_its_own && *known != claude).then(|| Login {
+        claude: Some(claude),
+        ..login.clone()
+    })
+}
+
 /// What a profile says of the account. Without both ids it is nobody's.
 fn of(profile: &Value) -> Option<(String, Claude)> {
     let text = |at: &str| profile.pointer(at).and_then(Value::as_str);

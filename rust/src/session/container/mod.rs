@@ -23,6 +23,7 @@ use super::event::{Fault, Opened};
 use super::ids::SessionId;
 use super::log;
 use super::worker::Dial;
+use crate::fleet::variables;
 use crate::harness::plan;
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -202,6 +203,20 @@ fn how_it_is_set(home: &Home, places: &Places) -> impl Iterator<Item = Mount> {
     all.filter(|at| at.exists()).map(|at| same(at, false))
 }
 
+/// The program that leaves the person's groups to a box; podman's own drops them.
+fn that_keeps_groups(env: &Env) -> Result<PathBuf, Fault> {
+    let lacks = "The devices of the project's box are open to a group of yours, which podman's runc leaves behind.";
+    let crun = env.program("crun");
+    crun.ok_or_else(|| Fault::new(lacks).with_next("Install crun; podman then takes it."))
+}
+
+/// The keys of the fleet by their names: on podman's command line everybody here could read them.
+fn give_the_keys(podman: &mut std::process::Command, home: &Home) {
+    for (name, value) in variables::for_a_box(home) {
+        podman.arg(format!("--env={name}")).env(name, value);
+    }
+}
+
 impl Rig<'_> {
     fn places(&self) -> Places {
         Places::of(&self.room.cwd, self.home, self.env)
@@ -254,16 +269,12 @@ impl Rig<'_> {
         // The image is here or it is not. Without this, a registry login that has run out stops
         // podman before it looks.
         podman.env("REGISTRY_AUTH_FILE", self.home.root().join("no-registries"));
-        let mut runtime = None;
-        if hardware.by_group && !image::keeps_groups(self.vars) {
-            let Some(crun) = self.env.program("crun") else {
-                return Err(Fault::new(
-                    "The devices of the project's box are open to a group of yours, which podman's runc leaves behind.",
-                )
-                .with_next("Install crun; podman then takes it."));
-            };
-            runtime = Some(crun);
-        }
+        let by_group = hardware.by_group && !image::keeps_groups(self.vars);
+        let runtime = if by_group {
+            Some(that_keeps_groups(self.env)?)
+        } else {
+            None
+        };
         let folders = self.folders(id, tell).map_err(|error| {
             Fault::new(format!("The box's own folders could not be made: {error}"))
         })?;
@@ -271,6 +282,7 @@ impl Rig<'_> {
             podman.arg("--runtime").arg(runtime);
         }
         podman.args(self.arguments(id, socket, &folders));
+        give_the_keys(&mut podman, self.home);
         podman.args(hardware.args).arg(image);
         if let Some(id) = id {
             podman.args([

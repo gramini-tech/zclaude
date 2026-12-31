@@ -190,6 +190,104 @@ function fieldsForm(fields, draft, submitLabel, send) {
   return el("form", { class: "form", on: { submit: go } }, ...controls, buttonRow(submit));
 }
 
+export const removeKeyQuestion = (name) =>
+  `Remove ${name} from every machine? Sessions that start afterwards do not have it.`;
+export const removeServerQuestion = (name) => `Take the MCP server ${name} off the list of every machine?`;
+
+/** Rows that can be removed after a question, below them a form for a new one. */
+function heldBlock({ title, about, columns, rows, fields, draft, submit, keep, changed }) {
+  const add = async () => {
+    const values = fields.map(([key]) => [key, draft[key]?.trim() ?? ""]);
+    const kept = await keep(Object.fromEntries(values));
+    draft.error = kept.error;
+    if (kept.ok) for (const [key] of fields) draft[key] = "";
+    changed();
+  };
+  return section(
+    title,
+    el("p", { class: "muted", text: about }),
+    rows.length > 0 ? table(columns, rows) : null,
+    fieldsForm(fields, draft, submit, add),
+    draft.error ? notice(draft.error, "error") : null,
+  );
+}
+
+function keysBlock(fleet, view, actions) {
+  const remove = async (name) => {
+    if (await actions.confirm(removeKeyQuestion(name))) await actions.keepKey({ name });
+    actions.changed();
+  };
+  return heldBlock({
+    title: "Keys for commands",
+    about:
+      "Every session's commands find them as variables, on every machine, and git signs in to GitHub with GH_TOKEN. Native hides the values from the model. Claude Code and other agents run their commands themselves, so a command that prints a key shows it to them.",
+    columns: ["Key", ""],
+    rows: (fleet.keys ?? []).map((name) => [name, button("Remove", () => remove(name))]),
+    fields: [
+      ["name", "Name of the variable"],
+      ["value", "Value", "password"],
+    ],
+    draft: view.key,
+    submit: "Keep the key",
+    keep: actions.keepKey,
+    changed: actions.changed,
+  });
+}
+
+/** What can be done about the sign-in to a server that has an address. */
+function serverAnswer(one, view, actions) {
+  if (one.signed === null) return "runs on the machine";
+  const step = async (body) => {
+    const done = await actions.serverLogin({ ...body, url: one.url });
+    view.server.error = done.error;
+    actions.changed();
+    return done;
+  };
+  if (one.flow?.state === "waiting") {
+    return waitingFor(one.flow, view.code, {
+      send: (code) => step({ step: "code", code }),
+      cancel: () => step({ step: "cancel" }),
+      changed: actions.changed,
+    });
+  }
+  const failed = one.flow?.result?.ok === false && !one.signed ? refusal(one.flow.result) : "";
+  return el(
+    "span",
+    {},
+    one.signed ? "signed in " : failed,
+    one.signed
+      ? button("Sign out", () => step({ step: "logout" }))
+      : button("Sign in", () => step({ step: "start" })),
+  );
+}
+
+function serversBlock(fleet, view, actions) {
+  const remove = async (name) => {
+    if (await actions.confirm(removeServerQuestion(name))) await actions.keepServer({ name });
+    actions.changed();
+  };
+  const row = (one) => [
+    one.name,
+    one.is,
+    serverAnswer(one, view, actions),
+    button("Remove", () => remove(one.name)),
+  ];
+  return heldBlock({
+    title: "MCP servers",
+    about: "On every machine, for Native, for the Claude Code windows that cdeck starts and for other agents. One that is a program is added in a terminal: cdeck setup mcp add.",
+    columns: ["Server", "Is", "Sign-in", ""],
+    rows: (fleet.servers ?? []).map(row),
+    fields: [
+      ["name", "Name of the server"],
+      ["url", "Its address"],
+    ],
+    draft: view.server,
+    submit: "Add the server",
+    keep: actions.keepServer,
+    changed: actions.changed,
+  });
+}
+
 /** A sign-in to Google that this page began, while it runs or after it failed. */
 function signing(fleet, view, actions, order) {
   const flow = fleet.signing;
@@ -320,6 +418,8 @@ export function createFleetPage(actions) {
     drive: {},
     join: {},
     pick: {},
+    key: {},
+    server: {},
   };
   return {
     render(data, { now } = {}) {
@@ -347,6 +447,8 @@ export function createFleetPage(actions) {
         ...troubles(fleet).map((text) => notice(text, "error")),
         machinesBlock(data, view, actions, now),
         accountsBlock(data.profiles ?? [], actions),
+        keysBlock(fleet, view, actions),
+        serversBlock(fleet, view, actions),
         isAlone ? joinBlock(view, actions) : null,
         // Both sign in to the same Google by the same flow; picking up ends with the fleets it found.
         isAlone && !fleet.drive ? pickBlock(fleet, view, actions) : null,

@@ -212,8 +212,7 @@ pub fn settings_conflicts(child: &Vars, cwd: &Path, outranked: &[&str]) -> Vec<F
 }
 
 /// One line per conflicting key, named by the file a reader would open.
-#[must_use]
-pub fn describe(found: &[Found]) -> Vec<String> {
+fn describe(found: &[Found]) -> Vec<String> {
     found
         .iter()
         .flat_map(|f| {
@@ -230,6 +229,31 @@ pub fn describe(found: &[Found]) -> Vec<String> {
             })
         })
         .collect()
+}
+
+/// The files, each with its tier.
+#[must_use]
+pub fn files_of(found: &[Found]) -> String {
+    found
+        .iter()
+        .map(|f| format!("{} ({})", f.path.display(), f.tier.name()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What is wrong, for the person.
+#[must_use]
+pub fn explain(found: &[Found]) -> String {
+    let verb = if found.len() == 1 {
+        "has an env block"
+    } else {
+        "have env blocks"
+    };
+    format!(
+        "{} {verb} that Claude Code applies over the environment cdeck sets:\n{}",
+        files_of(found),
+        describe(found).join("\n")
+    )
 }
 
 #[cfg(test)]

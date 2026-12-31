@@ -8,9 +8,11 @@ use std::time::Duration;
 use super::Links;
 use super::renewal::{At, World};
 use super::share::Kept;
+use crate::accounts::company;
 use crate::fleet::claim::{self, Done, share_left};
 use crate::fleet::entries::{Key, Kind, Login, NEVER};
 use crate::fleet::logins::{self, Wanted};
+use crate::model::pool;
 use crate::model::time::now_ms;
 use crate::router::server::Router;
 
@@ -97,7 +99,23 @@ impl Links {
         let turn = self.turns.of(key);
         let _one = turn.lock().await;
         if let Some((at, held)) = self.at(router, key, held) {
-            told(key, &self.renewed_at(at, held).await);
+            let done = self.renewed_at(at, held).await;
+            told(key, &done);
+            if let Done::Newer(login) = done {
+                self.look_at_the_plan(router, key, login).await;
+            }
+        }
+    }
+
+    /// A plan can change between two sign-ins, and how much an account can take with it.
+    async fn look_at_the_plan(self: &Arc<Self>, router: &Arc<Router>, key: &Key, login: Login) {
+        let (home, at) = (self.home.clone(), key.clone());
+        let look = move || {
+            let grant = company::with_the_plan_of_now(&login.grant)?;
+            logins::keep(&home, &at, &Login { grant, ..login }).ok()
+        };
+        if pool::blocking(look).await == Some(true) {
+            self.read_again(router).await;
         }
     }
 

@@ -495,14 +495,13 @@ src/launch/shims/windows.rs ARCHITECTURE layer launch ↛ admin via crate::admin
 src/launch/shims/windows.rs VIOLATION logic + calls  in plain_command
 src/launch/shims/windows.rs VIOLATION logic + calls  in refresh
 src/launch/signals_unix.rs SignalGuard::new: halstead.effort = 53368.5
-src/launch/start.rs <file>: loc.ploc = 685.0
-src/launch/start.rs SRP_MODULE lines = 685.0
+src/launch/start.rs <file>: loc.ploc = 668.0
+src/launch/start.rs SRP_MODULE lines = 668.0
 src/launch/start.rs VIOLATION logic + calls  in cmd_launch
 src/launch/start.rs VIOLATION logic + calls  in launch_profile
 src/launch/start.rs cmd_launch: abc = 49.1
 src/launch/start.rs cmd_launch: halstead.effort = 95416.1
 src/launch/start.rs cmd_launch: nexits = 9.0
-src/launch/start.rs launch_zai: halstead.effort = 57740.8
 src/launch/start.rs open_ours: nargs = 6.0
 src/launch/start.rs select_profile: halstead.effort = 54603.1
 src/launch/table.rs shell_table: halstead.effort = 94652.5
@@ -1257,12 +1256,12 @@ src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::na
 src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::native::gate::trust: layer import rule
 src/session/container/mod.rs ARCHITECTURE layer session ↛ native via crate::native::tools::shell::ShellEnv: layer import rule
 src/session/container/mod.rs Rig<'_>: nom = 21.0
-src/session/container/mod.rs Rig<'_>: wmc = 44.0
+src/session/container/mod.rs Rig<'_>: wmc = 43.0
 src/session/container/mod.rs Rig<'_>::arguments: abc = 48.4
 src/session/container/mod.rs Rig<'_>::arguments: halstead.effort = 73997.3
 src/session/container/mod.rs Rig<'_>::folders: abc = 53.5
 src/session/container/mod.rs Rig<'_>::folders: halstead.effort = 108272.1
-src/session/container/mod.rs Rig<'_>::podman: halstead.effort = 54126.1
+src/session/container/mod.rs Rig<'_>::podman: halstead.effort = 52357.3
 src/session/container/mod.rs lead: halstead.effort = 63723.4
 src/session/container/person.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule
 src/session/container/wants.rs ARCHITECTURE layer session ↛ native via crate::native::boot::Places: layer import rule

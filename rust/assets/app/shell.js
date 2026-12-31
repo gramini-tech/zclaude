@@ -248,6 +248,11 @@ function createActions(api, store, confirm, open) {
         ["machines"],
         (done) => `Every session is told so before it uses ${done.machine}.`,
       ),
+    /** A key for commands, or an MCP server, on every machine; without `value` or `url` it goes. */
+    keepKey: (body) => form(() => api.post("/fleet/key", body), ["fleet"]),
+    keepServer: (body) => form(() => api.post("/fleet/server", body), ["fleet"]),
+    /** One step of the sign-in to an MCP server. */
+    serverLogin: (body) => form(() => api.post("/mcp/login", body), ["fleet"]),
     /** One step of the fleet's sign-in to Google Drive, and of picking a fleet up from there. */
     drive: (body) => form(() => api.post("/fleet/drive", body), ["fleet"]),
     pick: (body) => form(() => api.post("/fleet/pick", body), store.pageKeys()),

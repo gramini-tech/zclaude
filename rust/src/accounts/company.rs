@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use super::oauth::claude;
 use super::oauth::http::{CALL, Request, send};
 use super::oauth::login::{Login, Refused, refresh};
 use super::servers::grant::Grant;
@@ -10,6 +11,13 @@ use crate::fleet::claim::{Answer, Away};
 use crate::fleet::entries::{Kind, NEVER};
 use crate::model::pool;
 use crate::model::time::now_ms;
+
+/// The same grant with the plan that its account has by now, where that is another. Blocks.
+#[must_use]
+pub fn with_the_plan_of_now(grant: &Value) -> Option<Value> {
+    let login = claude::with_the_plan_of_now(&Login::of(grant).ok()?)?;
+    serde_json::to_value(login).ok()
+}
 
 /// A login that can be renewed, by whose it is.
 #[derive(Debug, Clone)]

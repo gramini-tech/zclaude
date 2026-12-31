@@ -4,14 +4,14 @@
 use serde_json::{Value, json};
 
 use super::{
-    connect, fleet_add, fleet_drive, fleet_join, fleet_out, fleet_show, fleet_sign_in, fleet_there,
-    text,
+    connect, fleet_add, fleet_drive, fleet_join, fleet_keys, fleet_out, fleet_show, fleet_sign_in,
+    fleet_there, text,
 };
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 
 /// Words after `fleet` that are orders, so no fleet can be called so.
-const WAYS: &str = "cdeck fleet [<name> [--at <machine>] | add <ssh host> | accept | refuse | remove <machine> | leave | note <machine> \"...\" [--shared] | drive [anew | out [--erase]] | pick [<name>] | sign-in [<account> ...] [--all]]";
+const WAYS: &str = "cdeck fleet [<name> [--at <machine>] | add <ssh host> | accept | refuse | remove <machine> | leave | note <machine> \"...\" [--shared] | drive [anew | out [--erase]] | pick [<name>] | sign-in [<account> ...] [--all] | key set|remove <NAME> | key list]";
 
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     match (parsed.arg(0), parsed.arg(1)) {
@@ -25,9 +25,9 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         (Some("drive"), _) => fleet_drive::drive(parsed, env),
         (Some("pick"), _) => fleet_drive::pick(parsed, env),
         (Some("sign-in"), _) => fleet_sign_in::run(parsed, env),
-        (Some("key"), None) => fleet_there::key(env),
+        (Some("key"), _) => fleet_keys::run(parsed, env),
         (Some("take"), None) => fleet_there::take(env),
-        (Some("add" | "remove" | "leave" | "note" | "key" | "take"), _) => {
+        (Some("add" | "remove" | "leave" | "note" | "take"), _) => {
             Err(CliError::usage("That is not a way to use it.").with_hint(WAYS))
         }
         (Some(name), None) => fleet_join::run(parsed, env, name),
