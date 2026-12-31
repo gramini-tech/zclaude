@@ -20,20 +20,24 @@ use super::gate::mark;
 use super::gate::mode::Mode;
 use super::gate::word::PLANS;
 use super::guide::Guide;
-use super::mcp::McpError;
 use super::model::Served;
 use super::opinion::gates;
 use super::tools::{Cx, shown_path};
 use crate::session::event::Body;
+use crate::session::fleet::Machines;
 use crate::session::ids::PileId;
 use crate::session::options::Limit;
 
+mod fleet;
 pub mod list;
 mod role;
+mod servers;
 mod start;
 mod used;
 
+use fleet::Fleet;
 use role::OwnRole;
+use servers::Servers;
 use used::{Room, Time};
 
 /// A server's own words, and those of one instruction file that changed: at most this much.
@@ -57,6 +61,8 @@ pub struct Here<'a> {
     pub ran: bool,
     /// The sources as they are now.
     pub now: Sources,
+    /// The person's machines, where the daemon could be asked.
+    pub machines: Option<Machines>,
 }
 
 /// The sources that may change while a session is open.
@@ -106,8 +112,9 @@ pub trait Fact: Sync {
     }
 }
 
-static ALL: [&dyn Fact; 12] = [
-    &OwnRole, &Place, &Date, &Git, &Model, &Leave, &Room, &Time, &Follow, &Skills, &Roles, &Servers,
+static ALL: [&dyn Fact; 13] = [
+    &OwnRole, &Place, &Fleet, &Date, &Git, &Model, &Leave, &Room, &Time, &Follow, &Skills, &Roles,
+    &Servers,
 ];
 
 /// The events that tell what is new against `told`, the last values of this window.
@@ -649,48 +656,6 @@ impl Fact for Roles {
     }
 }
 
-struct Servers;
-
-/// A server that nobody needs is no news to the person at the end of each piece of work.
-const UNMENTIONED: &str = "Say so to the user only where the work needs that server.";
-
-impl Fact for Servers {
-    fn key(&self) -> &'static str {
-        "servers"
-    }
-
-    fn read(&self, here: &Here<'_>) -> Option<Value> {
-        let stands = here.cx.more.stands();
-        (!stands.is_empty()).then(|| json!(stands))
-    }
-
-    fn first(&self, now: &Value, _: &Here<'_>) -> String {
-        let lines: Vec<String> = now
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(name, stand)| format!("- {name}: {}", stand.as_str().unwrap_or_default()))
-            .collect();
-        format!(
-            "MCP servers, whose tools `more` finds and uses:\n{}",
-            lines.join("\n")
-        )
-    }
-
-    fn changed(&self, was: &Value, now: &Value, _: &Here<'_>) -> String {
-        let (changed, _) = differs(was, now);
-        let lines: Vec<String> = changed
-            .iter()
-            .map(|name| format!("The MCP server {name}: {}.", words(now, name)))
-            .collect();
-        let sign_in = McpError::SignIn.to_string();
-        let is_closed = changed.iter().any(|name| words(now, name) == sign_in);
-        let aside = is_closed.then_some(UNMENTIONED);
-        let lines = lines.iter().map(String::as_str).chain(aside);
-        lines.collect::<Vec<_>>().join("\n")
-    }
-}
-
 /// The key under which the end of a background command is told.
 #[must_use]
 pub fn job(pile: &PileId) -> String {
@@ -724,6 +689,7 @@ mod tests {
         told: BTreeMap<String, Value>,
         ran: bool,
         used: Option<u64>,
+        machines: Option<Machines>,
     }
 
     impl Rig {
@@ -743,6 +709,7 @@ mod tests {
                 told: BTreeMap::new(),
                 ran: false,
                 used: None,
+                machines: None,
             }
         }
 
@@ -757,6 +724,7 @@ mod tests {
                 within: None,
                 ran: self.ran,
                 now: Sources::read(&self.boot),
+                machines: self.machines.clone(),
             };
             let mut said = Vec::new();
             for body in news(&self.told, &here) {
@@ -826,6 +794,45 @@ mod tests {
         assert_eq!(gone.len(), 1, "{gone:?}");
         assert!(gone[0].ends_with("no longer holds: it was removed."));
         assert_eq!(rig.tell(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn other_machines_are_told_once_and_then_only_what_is_otherwise() {
+        let mut rig = Rig::new();
+        rig.tell();
+        let with = |others: &[(&str, &str)]| {
+            let others = others
+                .iter()
+                .map(|(name, is)| ((*name).into(), (*is).into()));
+            Some(Machines {
+                here: "den (macos arm64)".to_owned(),
+                others: others.collect(),
+            })
+        };
+        rig.machines = with(&[]);
+        assert_eq!(rig.tell(), Vec::<String>::new(), "there is no other");
+        rig.machines = with(&[("lab", "linux; A6000 (48 GB)")]);
+        let said = rig.tell();
+        assert_eq!(said.len(), 1, "{said:?}");
+        for part in [
+            "You are on den (macos",
+            "\n- lab: linux; A6000 (48 GB)\n",
+            "`fleet.start`",
+        ] {
+            assert!(said[0].contains(part), "{part:?} is not in {said:?}");
+        }
+        assert_eq!(rig.tell(), Vec::<String>::new());
+        rig.machines = with(&[("hall", "windows")]);
+        assert_eq!(
+            rig.tell(),
+            ["fleet: The user's machine hall: windows.\nNo longer among the user's machines: lab."]
+        );
+        rig.machines = None;
+        assert_eq!(
+            rig.tell(),
+            Vec::<String>::new(),
+            "the daemon was not reached"
+        );
     }
 
     #[test]

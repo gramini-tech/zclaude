@@ -129,6 +129,8 @@ pub fn run(host: &str, env: &Env) -> Outcome {
     };
     let is_new = is_taken_in(&client, &fleet, &ssh)?;
     let already = if is_new { "" } else { " already" };
+    // A fleet that got its name a moment ago has it by now.
+    let fleet = client.get("fleet")?;
     cli::success(&format!("{host} is in {}{already}.", text(&fleet, "name")));
     Ok(exit::OK)
 }

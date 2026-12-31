@@ -133,7 +133,11 @@ impl HomeDir {
 
     #[must_use]
     pub fn setting_here(&self, value: &Value) -> Value {
-        each_text(value, &|text| self.path_here(text))
+        each_text(value, &|text| match text.strip_prefix(HOME) {
+            // It may be a command, and a shell on Windows drops each `\` of it.
+            Some(below) if below.starts_with('/') => format!("{}{below}", self.forward(&self.0)),
+            _ => self.path_here(text),
+        })
     }
 
     fn text_everywhere(&self, text: &str) -> String {

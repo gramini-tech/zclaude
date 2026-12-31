@@ -13,6 +13,7 @@ use crate::native::tools::Cx;
 use crate::native::{commands, house, prompt, team};
 use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
+use crate::session::fleet::Machines;
 use crate::session::ids::ItemId;
 use crate::session::log::LogError;
 use crate::session::reading::live;
@@ -49,8 +50,7 @@ impl Loop {
         let (used, within) = (self.used(), self.chosen.within);
         let guide = self.guide();
         let told = self.window.told().clone();
-        let of = Arc::clone(&boot);
-        let now = cx.blocking(move |cx| reread(&of, cx)).await;
+        let (now, machines) = read_now(&boot, &cx).await;
         let given = prompt::attached_to_all(&unread, &now.skills, &cx).await;
         let news = begin(move || {
             let here = Here {
@@ -62,6 +62,7 @@ impl Loop {
                 within,
                 ran,
                 now,
+                machines,
             };
             facts::news(&told, &here)
         });
@@ -117,6 +118,22 @@ impl Loop {
         );
         Ok((!names.is_empty()).then(|| facts::tell("unheard", Value::Null, text, None)))
     }
+}
+
+/// What may have changed outside the session.
+async fn read_now(boot: &Arc<Boot>, cx: &Cx) -> (Sources, Option<Machines>) {
+    let of = Arc::clone(boot);
+    let sources = cx.blocking(move |cx| reread(&of, cx));
+    tokio::join!(sources, machines(cx))
+}
+
+/// The person's machines, for a main agent: a child speaks with nobody but its lead.
+async fn machines(cx: &Cx) -> Option<Machines> {
+    let own = cx.journal.opened();
+    if own.parent.is_some() {
+        return None;
+    }
+    cx.team.machines(&own.id).await
 }
 
 /// The sources as they are now; what the tools know of skills and roles follows them.

@@ -1,6 +1,8 @@
 //! What main agents of a fleet say to each other. Each is a session of its own: one may write to
 //! another and start a new one, and none commands another.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::block::Block;
@@ -26,6 +28,15 @@ pub struct Peer {
 pub fn name_of(label: &str, session: &str) -> String {
     let short: String = session.chars().take(SHORT).collect();
     format!("{label}/{short}")
+}
+
+/// The person's machines, each in words that stay the same from day to day.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machines {
+    /// The one that the session runs on, with its name.
+    pub here: String,
+    /// The others by name.
+    pub others: BTreeMap<String, String>,
 }
 
 /// What a session has to have on its machine.

@@ -11,6 +11,7 @@ use crate::harness::Models;
 use crate::native::code::Question;
 use crate::session::block::Block;
 use crate::session::daemon::{Asking, Daemon};
+use crate::session::fleet::Machines;
 use crate::session::ids::{OrderId, SessionId};
 use crate::wire::made::{Child, Look, down, up};
 
@@ -23,7 +24,9 @@ const FETCHED: Duration = Duration::from_mins(31);
 /// Why there is no answer.
 const AWAY: &str = "the cdeck daemon does not answer";
 pub(super) const ELSE: &str = "the cdeck daemon answered something else";
-/// So long it holds what the daemon said of the places: the record grows slowly.
+/// How long a request to a model may wait for what the daemon knows of the machines.
+const MACHINES: Duration = Duration::from_secs(2);
+/// So long it holds what the daemon said of places and machines: both change slowly.
 const FRESH: Duration = Duration::from_mins(10);
 
 /// The way to the children, through the daemon.
@@ -34,6 +37,8 @@ pub struct Team {
     daemon: Option<Daemon>,
     /// Where work of each kind goes, and when the daemon said so.
     places: tokio::sync::Mutex<Option<(Instant, Option<Arc<Places>>)>>,
+    /// The person's machines, and when the daemon was asked for them.
+    machines: tokio::sync::Mutex<Option<(Instant, Option<Machines>)>>,
 }
 
 impl Team {
@@ -44,6 +49,7 @@ impl Team {
             models: models.clone(),
             daemon: Some(daemon.clone()),
             places: tokio::sync::Mutex::default(),
+            machines: tokio::sync::Mutex::default(),
         }
     }
 
@@ -102,6 +108,26 @@ impl Team {
         let places = asked.ok().map(Arc::new);
         *known = Some((Instant::now(), places.clone()));
         places
+    }
+
+    /// The person's machines, as the daemon said last; `None` before it could say so.
+    pub async fn machines(&self, own: &SessionId) -> Option<Machines> {
+        let mut known = self.machines.lock().await;
+        if let Some((at, machines)) = &*known
+            && at.elapsed() < FRESH
+        {
+            return machines.clone();
+        }
+        let path = format!("sessions/{own}/fleet");
+        let asked = json!({ "machines": {} });
+        let said = self.call(MACHINES, &path, Some(&asked)).await;
+        let machines = match said.map(serde_json::from_value) {
+            Ok(Ok(machines)) => Some(machines),
+            // What was known goes on to hold.
+            _ => known.take().and_then(|(_, before)| before),
+        };
+        *known = Some((Instant::now(), machines.clone()));
+        machines
     }
 
     /// One step of the person's login to an MCP server (`accounts::servers::Step`).

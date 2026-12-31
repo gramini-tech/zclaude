@@ -21,6 +21,8 @@ struct World {
     ids: u32,
     used: BTreeSet<String>,
     twice: bool,
+    /// Nobody is signed in to Google any more.
+    is_over: bool,
 }
 
 fn token(world: &mut World, seen: &Seen) -> Answer {
@@ -30,6 +32,10 @@ fn token(world: &mut World, seen: &Seen) -> Answer {
             "refresh_token": "g-lasting", "scope": scope }));
     }
     let given = seen.form("refresh_token").unwrap();
+    if given == "g-lasting" && world.is_over {
+        let why = r#"{"error":"invalid_grant","error_description":"Bad Request"}"#;
+        return Answer::status(400, why);
+    }
     if given == "g-lasting" {
         return Answer::ok(&json!({ "access_token": "g", "expires_in": 3600 }));
     }
@@ -114,6 +120,7 @@ fn answers(world: &Mutex<World>, seen: &Seen) -> Answer {
         })),
         "/token" if seen.method == "HEAD" => Answer::status(405, ""),
         "/token" => token(world, seen),
+        _ if world.is_over => Answer::status(401, "{}"),
         _ => drive(world, seen),
     }
 }
@@ -152,6 +159,25 @@ async fn sign_in(at: &Joined, what: &str, body: Value) -> Value {
     result
 }
 
+/// A login of the company at `base` that has more than half of its life behind it.
+fn due_at(base: &str) -> Login {
+    let now = now_ms();
+    Login {
+        grant: json!({
+            "company": "xai", "accessToken": "a-0", "refreshToken": "r-0", "expiresAtMs": now,
+            "clientId": "c", "account": "me", "site": base, "tokenUrl": format!("{base}/token"),
+            "apiBase": base,
+        }),
+        until_ms: now + 1_000_000,
+        from_ms: now - 9_000_000,
+        sign_in: now,
+        renewed: 0,
+        claim: None,
+        came_by: None,
+        ended: None,
+    }
+}
+
 fn login_at(at: &Joined, key: &Key) -> Login {
     at.store().held().unwrap().entries.get(key).unwrap()
 }
@@ -178,21 +204,7 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
     assert_eq!(a.order("drive", short).await.0, 400);
     sign_in(&a, "drive", json!({ "step": "start", "passphrase": words })).await;
 
-    let now = now_ms();
-    let held = Login {
-        grant: json!({
-            "company": "xai", "accessToken": "a-0", "refreshToken": "r-0", "expiresAtMs": now,
-            "clientId": "c", "account": "me", "site": base, "tokenUrl": format!("{base}/token"),
-            "apiBase": base,
-        }),
-        until_ms: now + 1_000_000,
-        from_ms: now - 9_000_000,
-        sign_in: now,
-        renewed: 0,
-        claim: None,
-        came_by: None,
-        ended: None,
-    };
+    let held = due_at(&base);
     let key = Kind::Login.of("grok");
     a.write(key.clone(), json!(held));
     b.has(&key).await;
@@ -269,4 +281,30 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
             .any(|one| text.contains(one))
     };
     assert!(!world.files.values().any(is_open), "all of it is sealed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_to_google_that_has_ended_keeps_no_login_from_being_renewed() {
+    let world = Arc::new(Mutex::new(World::default()));
+    let of = Arc::clone(&world);
+    let (base, _) = http_server(move |seen| answers(&of, seen));
+    let a = machine(&base).await;
+    let start = json!({ "step": "start", "passphrase": "correct horse battery" });
+    sign_in(&a, "drive", start).await;
+    a.fleet(|is| is["drive"]["kept_ms"].is_i64()).await;
+
+    world.lock().unwrap().is_over = true;
+    let key = Kind::Login.of("grok");
+    a.write(key.clone(), json!(due_at(&base)));
+    let renewed = async {
+        while login_at(&a, &key).renewed == 0 {
+            a.links().renew_the_due(&a.router_arc()).await;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    let limit = std::time::Duration::from_secs(20);
+    tokio::time::timeout(limit, renewed).await.unwrap();
+    let is = a.fleet(|is| is["drive"]["fault"].is_string()).await;
+    let fault = is["drive"]["fault"].as_str().unwrap();
+    assert!(fault.contains("has ended"), "{fault}");
 }

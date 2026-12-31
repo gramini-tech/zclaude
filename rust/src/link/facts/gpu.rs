@@ -85,8 +85,12 @@ fn of_drm(cards: &Path) -> Vec<Gpu> {
         })
     };
     let cards = std::fs::read_dir(cards).into_iter().flatten().flatten();
-    // `card1-DP-1` is a plug of `card1`.
-    let cards = cards.filter(|card| !card.file_name().to_string_lossy().contains('-'));
+    // `card1-DP-1` is a plug of `card1`, and `renderD128` the same card once more.
+    let is_card = |name: &str| {
+        let number = name.strip_prefix("card").unwrap_or_default();
+        number.parse::<u32>().is_ok()
+    };
+    let cards = cards.filter(|card| is_card(&card.file_name().to_string_lossy()));
     let mut all: Vec<Gpu> = cards.filter_map(one).collect();
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all
@@ -136,6 +140,7 @@ mod tests {
         for (name, total, used) in [
             ("card0", "2147483648\n", "96624640\n"),
             ("card0-DP-1", "", ""),
+            ("renderD128", "2147483648\n", "96624640\n"),
         ] {
             let device = dir.path().join(name).join("device");
             std::fs::create_dir_all(&device).unwrap();

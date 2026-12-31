@@ -498,6 +498,10 @@ A main agent of Native finds `fleet` with `more`: `who`, `tell` and `start` (`ru
 (`POST sessions/{id}/fleet`, with its ticket) and gets words back. A child does not have it: only its lead speaks with others. No model is woken by news,
 and an agent that uses none of it pays for one sentence in the text of `more`.
 
+With its first request it is told which other machines there are: system, cores, memory, graphics cards and the person's rule for each, and that work for
+another one goes to a main agent there and not over ssh. A machine that joins, leaves or changes is told later; what is free at the moment is not, `who` has
+it. The worker asks its daemon for this at most every 10 minutes. Without other machines nothing is said.
+
 `who` shows each machine with what is free on it now, the person's rule for it, and its main agents with their item in hand and last sign of life. An
 agent is called by its machine and the first 8 letters of its session's id.
 

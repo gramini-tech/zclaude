@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::accounts::test_support::Scratch;
@@ -186,6 +186,12 @@ fn a_path_from_windows_means_the_same_everywhere() {
     assert_eq!(mac.link_everywhere(r"a\b"), r"a\b");
     for other in [r"C:\Users\robinson\x", r"D:\kit"] {
         assert_eq!(windows.path_everywhere(other), other);
+    }
+    for setting in ["/.claude/hooks/look.py", "/.claude/hooks/look.py --all a/b"] {
+        let here = windows.setting_here(&json!(format!("${{HOME}}{setting}")));
+        assert_eq!(here, json!(format!("C:/Users/robin{setting}")));
+        let travels = windows.setting_everywhere(&here);
+        assert_eq!(travels, json!(format!("${{HOME}}{setting}")));
     }
     // What follows a command is no path.
     let command = r"C:\Users\robin\bin\line.exe --match a\d+";

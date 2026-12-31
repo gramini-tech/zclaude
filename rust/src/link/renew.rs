@@ -130,7 +130,10 @@ impl Links {
     }
 
     async fn renewed_at(&self, at: At, held: Login) -> Done {
-        match (self.offsite(), &held.claim) {
+        // A sign-in to Google that has ended serves no machine: it is as if there were no folder.
+        let offsite = self.offsite();
+        let offsite = offsite.filter(|offsite| !offsite.drive.google.has_ended());
+        match (offsite, &held.claim) {
             (Some(offsite), Some(_)) => claim::renew(&World { at, offsite }, &held).await,
             (Some(offsite), None) if self.leads() => at.gives_it_a_claim(&offsite, held).await,
             (None, _) if self.leads() => at.alone(held).await,

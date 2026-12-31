@@ -202,6 +202,12 @@ async fn a_main_agent_starts_another_where_the_work_fits_and_hears_what_came_of_
     assert_eq!(status, 200, "{said}");
     assert_eq!(a.hears_within("t1", 2).await[1].0["machine"], json!(here));
 
+    let (_, machines) = a.fleet_tool("t1", json!({ "machines": {} })).await;
+    let others = machines["others"].as_object().unwrap();
+    assert!(
+        others.len() == 1 && machines["here"].is_string(),
+        "{machines}"
+    );
     let (_, who) = a.fleet_tool("t1", json!({ "who": {} })).await;
     let who = who["said"].as_str().unwrap();
     assert!(

@@ -25,6 +25,8 @@ const TAKEN: Duration = Duration::from_secs(12);
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Asked {
+    /// What the harness tells the agent by itself when it begins.
+    Machines {},
     Who {},
     Tell(Tell),
     Start(Box<Wanted>),
@@ -97,6 +99,9 @@ impl Links {
         let asked = Asked::deserialize(body);
         let asked = asked.map_err(|error| ApiError::invalid(error.to_string()))?;
         let said = match asked {
+            Asked::Machines {} => {
+                return Ok(json!(who::lasting(&roster::of(&self.machines()))));
+            }
             Asked::Who {} => self.who(own),
             Asked::Tell(tell) => self.writes(router, own, tell).await?,
             Asked::Start(wanted) => self.starts(router, own, *wanted).await?,

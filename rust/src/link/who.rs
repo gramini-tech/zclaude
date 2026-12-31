@@ -3,9 +3,10 @@
 use std::fmt::Write as _;
 
 use super::facts::Gpu;
-use super::roster::{Machine, Session};
+use super::roster::{Machine, Note, Session};
 use crate::model::disk::Room;
 use crate::model::time::span;
+use crate::session::fleet::Machines;
 
 const GB: u64 = 1 << 30;
 /// As many sessions of a machine are named; the ones active last come first.
@@ -54,6 +55,47 @@ pub(super) fn has(machine: &Machine) -> String {
     all.join("; ")
 }
 
+/// What a machine is, without what is free on it now.
+fn is(machine: &Machine) -> String {
+    let is = &machine.is;
+    let gpu = |gpu: &Gpu| {
+        let of = gpu.memory.map(|room| format!(" ({} GB)", room.total / GB));
+        format!("{}{}", gpu.name, of.unwrap_or_default())
+    };
+    let known = [
+        (!is.os.is_empty()).then(|| format!("{} {}", is.os, is.arch)),
+        is.cores.map(|cores| format!("{cores} cores")),
+        is.memory
+            .map(|room| format!("{} GB of memory", room.total / GB)),
+    ];
+    let mut all: Vec<String> = known.into_iter().flatten().collect();
+    all.extend(is.gpus.iter().map(gpu));
+    if all.is_empty() {
+        all.push("not heard of yet".to_owned());
+    }
+    all.extend(machine.note.as_ref().map(rule));
+    all.join("; ")
+}
+
+fn rule(note: &Note) -> String {
+    let shared = if note.shared {
+        "Others use it too. "
+    } else {
+        ""
+    };
+    format!("the user says: {shared}{}", note.text)
+}
+
+/// The machines in words that hold for days.
+pub(super) fn lasting(all: &[Machine]) -> Machines {
+    let here = all.iter().find(|machine| machine.me);
+    let others = all.iter().filter(|machine| !machine.me);
+    Machines {
+        here: here.map_or_else(String::new, |me| format!("{} ({})", me.label, is(me))),
+        others: others.map(|one| (one.label.clone(), is(one))).collect(),
+    }
+}
+
 fn session(machine: &Machine, one: &Session, now_ms: i64) -> String {
     let now = &one.now;
     let ago = now_ms.saturating_sub(now.at_ms).unsigned_abs();
@@ -99,12 +141,7 @@ pub(super) fn told(all: &[Machine], own: &str, now_ms: i64) -> String {
             let _ = writeln!(out, "  has {programs}");
         }
         if let Some(note) = &machine.note {
-            let shared = if note.shared {
-                "Others use it too. "
-            } else {
-                ""
-            };
-            let _ = writeln!(out, "  the user says: {shared}{}", note.text);
+            let _ = writeln!(out, "  {}", rule(note));
         }
         let mains = machine.is.mains().filter(|one| one.now.state != "closed");
         for one in mains.take(NAMED) {
@@ -167,5 +204,11 @@ mod tests {
             assert!(told.contains(says), "{says:?} is not in:\n{told}");
         }
         assert!(!told.contains("child"), "{told}");
+        let lasting = lasting(&roster::of(&all));
+        assert_eq!(lasting.here, "den (not heard of yet)");
+        assert_eq!(
+            lasting.others["lab"],
+            "linux x86_64; 8 cores; 64 GB of memory; A6000 (48 GB); Built in; Odd one; the user says: Others use it too. Nights only."
+        );
     }
 }

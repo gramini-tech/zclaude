@@ -1,6 +1,7 @@
 //! The owner's sign-in to Google, and asking there with it.
 
 use std::sync::PoisonError;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
@@ -65,6 +66,7 @@ pub struct Google {
     is: SignIn,
     /// The token, and when it ends.
     token: std::sync::Mutex<Option<(String, i64)>>,
+    has_ended: AtomicBool,
 }
 
 pub(super) fn away(why: reqwest::Error) -> Fault {
@@ -105,12 +107,19 @@ impl Google {
             http: http.map_err(away)?,
             is,
             token: std::sync::Mutex::default(),
+            has_ended: AtomicBool::new(false),
         })
     }
 
     #[must_use]
     pub const fn sign_in(&self) -> &SignIn {
         &self.is
+    }
+
+    /// Whether Google said that nobody is signed in with it any more: that holds for every machine.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        self.has_ended.load(Ordering::Relaxed)
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Option<(String, i64)>> {
@@ -147,6 +156,9 @@ impl Google {
         let answer = asked.body(form).send().await.map_err(away)?;
         if answer.status().is_client_error() {
             let refusal: Refusal = read(answer).await?;
+            if refusal.error == "invalid_grant" {
+                self.has_ended.store(true, Ordering::Relaxed);
+            }
             let why = refusal.error_description.unwrap_or(refusal.error);
             return Err(Fault::Ended(why));
         }
