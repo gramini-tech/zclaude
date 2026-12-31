@@ -782,7 +782,6 @@ src/ops/commands/accounts.rs pin_command: nexits = 9.0
 src/ops/commands/accounts.rs show_overview: abc = 51.0
 src/ops/commands/accounts.rs show_overview: halstead.effort = 71553.2
 src/ops/commands/accounts.rs use_command: nexits = 10.0
-src/ops/commands/machines.rs SRP_MODULE lines = 117.0
 src/ops/commands/machines.rs line: abc = 40.8
 src/ops/commands/machines.rs line: halstead.effort = 75754.0
 src/ops/commands/mod.rs VIOLATION logic + calls  in session_of

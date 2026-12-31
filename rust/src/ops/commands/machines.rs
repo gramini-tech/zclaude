@@ -3,11 +3,14 @@
 
 use serde_json::Value;
 
+use self::room::room;
 use super::{connect, fleet_out, text};
 use crate::model::cli::{self, CliError, Outcome, Parsed, Style, exit};
 use crate::model::env::Env;
 use crate::model::view::{self, style};
 use crate::ops::when::elapsed;
+
+mod room;
 
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     match (parsed.arg(0), parsed.arg(1), parsed.arg(2)) {
@@ -16,35 +19,6 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         _ => Err(CliError::usage("That is not a way to use it.")
             .with_hint("cdeck machines [remove <name>]")),
     }
-}
-
-const GIGABYTE: u64 = 1 << 30;
-
-/// What a machine has room for. What it cannot tell is left out.
-fn room(is: &Value) -> Vec<String> {
-    let number = |at: &str| is.pointer(at).and_then(Value::as_u64);
-    let load = is.get("load").and_then(Value::as_f64);
-    let mut says = Vec::new();
-    match (load, number("/cores")) {
-        (Some(load), Some(cores)) => says.push(format!("load {load:.1} on {cores} cores")),
-        (None, Some(cores)) => says.push(format!("{cores} cores")),
-        _ => {}
-    }
-    if let (Some(free), Some(total)) = (number("/memory/free"), number("/memory/total")) {
-        says.push(format!(
-            "{} of {} GB free",
-            free / GIGABYTE,
-            total / GIGABYTE
-        ));
-    }
-    if let Some(room) = number("/room") {
-        says.push(match room {
-            0 => "room for no more teams".to_owned(),
-            1 => "room for 1 more team".to_owned(),
-            n => format!("room for {n} more teams"),
-        });
-    }
-    says
 }
 
 fn counted(count: usize, one: &str, many: &str) -> Option<String> {
@@ -143,14 +117,16 @@ mod tests {
         ]);
         let mut one = json!({"id": "m1", "label": "lab", "me": false, "up": true, "seen_ms": 1_000,
             "is": {"api": 1, "version": "0.8.0", "cores": 18, "load": 3.06, "teams": teams,
-                   "memory": {"total": 64_u64 << 30, "free": 12_u64 << 30}}});
+                   "memory": {"total": 64_u64 << 30, "free": 12_u64 << 30},
+                   "gpus": [{"name": "A6000", "shares": false, "memory": {"total": 48_u64 << 30, "free": 9_u64 << 30}},
+                            {"name": "Built in", "shares": true}]}});
         let said = |one: &Value, api| line(one, api, 6, 1_000.0 + 7_200_000.0, &view::UNICODE);
         assert_eq!(
             said(&one, 1),
-            "● lab     load 3.1 on 18 cores, 12 of 64 GB free, 1 team, 2 questions wait"
+            "● lab     load 3.1 on 18 cores, memory 12 of 64 GB free, A6000 with 9 of 48 GB free, Built in, 1 team, 2 questions wait"
         );
         one["is"]["room"] = json!(1);
-        assert!(said(&one, 1).contains("GB free, room for 1 more team, 1 team, 2"));
+        assert!(said(&one, 1).contains("Built in, room for 1 more team, 1 team, 2"));
         assert!(said(&one, 2).ends_with("needs an update (it runs 0.8.0)"));
         one["up"] = json!(false);
         one["why"] = json!("no answer");
