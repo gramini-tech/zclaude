@@ -37,7 +37,7 @@
     },
     {
       "name": "start",
-      "about": "Start a session of its own for work that this machine is not fit for, such as training or testing a model on a GPU, or that belongs on another system. The machine is chosen by what is needed and free. It knows nothing of your conversation. Its last words come back to you by themselves.",
+      "about": "Start a session of its own for work that this machine is not fit for, such as training or testing a model on a GPU, or that belongs on another system. The machine is chosen by what is needed and free. It knows nothing of your conversation. Say what is to come of it and what it has to know, and leave the how to it: it sees that machine. Its last words come back to you by themselves.",
       "input": {
         "type": "object",
         "properties": {
@@ -96,6 +96,13 @@
           "project": {
             "type": "string",
             "description": "Its folder here (\".\" for yours), to work on it there from its remote; without it, an empty folder"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Files and folders of yours that go along into the empty folder"
           }
         },
         "required": [

@@ -58,6 +58,7 @@ mod newcomer;
 mod offsite;
 pub mod own;
 mod pace;
+mod parcel;
 mod pick;
 mod placing;
 mod renew;
@@ -137,6 +138,8 @@ pub struct Links {
     turns: renew::Turns,
     /// One session is started here at a time for the main agents, each after a look at what is left.
     starting: tokio::sync::Mutex<()>,
+    /// Files that go along with them.
+    ready: parcel::Ready,
     /// Tells the person beside the decks.
     notify: fn(&str),
 }
@@ -180,6 +183,7 @@ impl Links {
             folder: Mutex::default(),
             turns: renew::Turns::default(),
             starting: tokio::sync::Mutex::default(),
+            ready: parcel::Ready::default(),
             notify: |_| {},
         }
     }

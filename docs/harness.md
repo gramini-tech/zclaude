@@ -520,6 +520,9 @@ taken. Where none fits, the answer names what each lacks. The machine that is ch
 room is gone. The new session has the harness, tier, effort and mode of its starter, works in the project's clone there or in an
 empty folder under `~/cdeck/`, and is nobody's child: its starter can write to it and not command it. Its last words come back as an answer.
 
+`files` names files and folders of the starter's own folder that go along into the empty one: of a folder all but what its `.gitignore` leaves out, and never
+a login. They go over the line between the two machines, each checked by its hash, and lie in place before the new session begins.
+
 ### What is not done twice
 
 Native answers a line that only checks (linters, type checkers, tests) from the log when every check in it has passed,

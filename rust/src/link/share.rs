@@ -20,7 +20,7 @@ use crate::wire::made::{Chunk, Head};
 /// The row that says which version a machine has.
 pub(super) const STORE: &str = "store";
 /// What is larger goes in several messages.
-const PIECE: usize = 1 << 20;
+pub(super) const PIECE: usize = 1 << 20;
 /// What this machine holds of its fleet.
 pub struct Kept {
     pub store: Store,

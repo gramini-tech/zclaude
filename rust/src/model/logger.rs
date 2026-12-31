@@ -33,7 +33,7 @@ pub use files::{
     DEFAULT_KEEP, format_entry, keep_count, list_logs, list_logs_in, logs_dir, prune, read_log,
     run_log_name,
 };
-pub use redact::{MASK, keep_out, redact, redact_shown};
+pub use redact::{MASK, keep_out, keep_out_of, redact, redact_shown};
 
 const LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
 

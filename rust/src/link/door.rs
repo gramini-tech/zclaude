@@ -8,7 +8,7 @@ use tonic::{Request, Response, Status, Streaming};
 
 use super::Links;
 use super::line::Line;
-use super::share::{parts, pieces};
+use super::share::pieces;
 use crate::model::pool;
 use crate::router::server::Router;
 use crate::wire::made::fleet_server::Fleet;
@@ -63,9 +63,8 @@ impl Fleet for Door {
     }
 
     async fn file(&self, asked: Request<Hash>) -> Answer<Told<Chunk>> {
-        let content = self.links.content(&asked.into_inner().sha256).await?;
-        let told = stream::iter(parts(&content).into_iter().map(Ok));
-        Ok(Response::new(Box::pin(told)))
+        let given = self.links.gives(&asked.into_inner().sha256).await?;
+        Ok(Response::new(given))
     }
 
     async fn chat(&self, _: Request<Streaming<Posts>>) -> Answer<Told<Posts>> {

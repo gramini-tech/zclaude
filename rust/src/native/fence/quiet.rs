@@ -53,10 +53,15 @@ const NAMED_CACHES: [&str; 10] = [
     "SCCACHE_DIR",
 ];
 
-fn temporary() -> Vec<PathBuf> {
+pub(super) fn temporary() -> Vec<PathBuf> {
     let mut all = vec![std::env::temp_dir()];
     if cfg!(unix) {
         all.extend(["/tmp", "/var/tmp", "/dev"].map(PathBuf::from));
+    }
+    if cfg!(target_os = "linux") {
+        // A program names its threads there, and CUDA does not start where it cannot. The system
+        // itself keeps what is there of others and of the kernel.
+        all.push("/proc".into());
     }
     if cfg!(target_os = "macos") {
         all.push("/private/var/folders".into());

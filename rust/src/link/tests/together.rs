@@ -197,10 +197,23 @@ async fn a_main_agent_starts_another_where_the_work_fits_and_hears_what_came_of_
     let answer = a.hears_within("t1", 1).await;
     assert_eq!(answer[0].0["session"], new);
 
-    // On this machine it goes the same way.
-    let (status, said) = a.fleet_tool("t1", start(json!({ "machine": here }))).await;
-    assert_eq!(status, 200, "{said}");
-    assert_eq!(a.hears_within("t1", 2).await[1].0["machine"], json!(here));
+    // On this machine it goes the same way, and files go along on both.
+    let mine = a.machine.work();
+    std::fs::create_dir_all(mine.join("data")).unwrap();
+    std::fs::write(mine.join("data/list"), "one\ntwo\n".repeat(400_000)).unwrap();
+    for at in [&there, &here] {
+        let mut start = start(json!({ "machine": at, "memory_gb": 0 }));
+        start["start"]["files"] = json!(["data"]);
+        let (status, said) = a.fleet_tool("t1", start).await;
+        assert_eq!(status, 200, "{said}");
+        let said = said["said"].as_str().unwrap();
+        assert!(said.contains("Your file went along (3.1 MB)."), "{said}");
+        let folder = said.split(", in ").nth(1).unwrap().split(" on ").next();
+        let came = std::fs::read(format!("{}/data/list", folder.unwrap())).unwrap();
+        assert_eq!(came, std::fs::read(mine.join("data/list")).unwrap());
+    }
+    let heard = a.hears_within("t1", 3).await;
+    assert!(heard.iter().any(|(by, _)| by["machine"] == json!(here)));
 
     let (_, machines) = a.fleet_tool("t1", json!({ "machines": {} })).await;
     let others = machines["others"].as_object().unwrap();

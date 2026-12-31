@@ -5,6 +5,8 @@
 //! of a test's `Bearer first-account` would end up in the file.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::path::Path;
 use std::sync::Mutex;
 
 use serde_json::Value;
@@ -44,13 +46,27 @@ fn tokens(value: &Value, named: bool) {
         Value::Array(items) => items.iter().for_each(|item| tokens(item, named)),
         Value::Object(map) => {
             for (key, value) in map {
-                let key = key.to_ascii_lowercase();
-                let endings = ["token", "secret", "key", "password"];
-                // `keyName`, `tokenUrl`, `tokenType` say something about one.
-                tokens(value, endings.iter().any(|end| key.ends_with(end)));
+                tokens(value, names_one(key));
             }
         }
         _ => {}
+    }
+}
+
+/// Whether `key` stands before a secret. `keyName`, `tokenUrl`, `tokenType` say something about one.
+fn names_one(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    let endings = ["token", "secret", "key", "password"];
+    endings.iter().any(|end| key.ends_with(end))
+}
+
+/// Keep out what the variables hold whose names say that it is a secret, such as `MAPS_API_KEY`. One
+/// that says where a key lies holds none.
+pub fn keep_out_of(vars: &[(OsString, OsString)]) {
+    for (name, value) in vars {
+        if names_one(&name.to_string_lossy()) && !Path::new(value).is_absolute() {
+            register(&value.to_string_lossy());
+        }
     }
 }
 
@@ -275,6 +291,19 @@ mod tests {
             redact("first-made-up-token second-made-up-token a-made-up-plan a-made-up-name"),
             "****oken ****oken a-made-up-plan a-made-up-name"
         );
+    }
+
+    #[test]
+    fn of_variables_those_are_hidden_whose_names_say_that_they_are_secret() {
+        let key = crate::model::spelling::whole("/keys/an-invented-place");
+        let vars = [
+            ("MAPS_API_KEY", "an-invented-key-of-maps"),
+            ("SSH_KEY", key.as_str()),
+            ("MAX_OUTPUT_TOKENS", "an-invented-number"),
+        ];
+        keep_out_of(&vars.map(|(name, value)| (name.into(), value.into())));
+        let shown = redact_shown(&vars.map(|(_, value)| value).join(" "));
+        assert_eq!(shown, format!("****maps {key} an-invented-number"));
     }
 
     #[test]

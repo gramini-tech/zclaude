@@ -11,12 +11,15 @@ use tonic::{Code, Status};
 use super::fit::choose;
 use super::letters::sessions_of;
 use super::newcomer::Team;
+use super::parcel::Packed;
 use super::placing::Placed;
 use super::roster::Machine;
 use super::start::Target;
 use super::{Links, roster, who};
 use crate::model::api::ApiError;
+use crate::model::disk::GIGABYTE;
 use crate::router::server::Router;
+use crate::session::block::size;
 use crate::session::event::Opened;
 use crate::session::fleet::{Needs, name_of};
 use crate::session::ids::SessionId;
@@ -25,6 +28,9 @@ use crate::session::reading::OUTCOME;
 use crate::session::wired::packed;
 use crate::wire::made::fleet_client::FleetClient;
 use crate::wire::made::{Author as Sender, NewTeam};
+
+/// Said where a project is not there and nothing says where it comes from.
+const BRING: &str = "The project has no remote to be cloned from: leave out `project` and name in `files` what is to go along.";
 
 /// What a main agent asks for.
 #[derive(Debug, Deserialize)]
@@ -38,6 +44,9 @@ pub(super) struct Wanted {
     needs: Needs,
     /// A folder of the project that it is to work in, as it is called here.
     project: Option<String>,
+    /// Files and folders of its starter's that go along.
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 /// Why a machine that was chosen does not do it.
@@ -74,7 +83,34 @@ impl Wanted {
                 return Err(ApiError::invalid(format!("`{name}` is empty.")));
             }
         }
+        if self.project.is_some() && !self.files.is_empty() {
+            return Err(ApiError::invalid(
+                "`files` go into an empty folder: leave out `project`, or bring them there by a commit.",
+            ));
+        }
         Ok(())
+    }
+}
+
+fn size_of(files: &[Packed]) -> u64 {
+    files.iter().map(|file| file.len).sum()
+}
+
+/// `needs` with room for what goes along.
+fn with_room(mut needs: Needs, files: &[Packed]) -> Needs {
+    let more = size_of(files).div_ceil(GIGABYTE);
+    let all = needs.disk_gb.unwrap_or(0) + more;
+    needs.disk_gb = (all > 0).then_some(all);
+    needs
+}
+
+/// What went along, for the one that sent it.
+fn went_along(files: &[Packed]) -> String {
+    let size = size(size_of(files));
+    match files.len() {
+        0 => String::new(),
+        1 => format!(" Your file went along ({size})."),
+        many => format!(" {many} files of yours went along ({size})."),
     }
 }
 
@@ -90,6 +126,7 @@ fn set_as(chosen: &Chosen) -> BTreeMap<String, Value> {
 struct Starter {
     opened: Opened,
     chosen: Chosen,
+    files: Vec<Packed>,
 }
 
 impl Starter {
@@ -104,6 +141,7 @@ impl Starter {
             from: placed.and_then(|placed| placed.from.clone()),
             needs: wanted.needs.clone(),
             work: wanted.work(),
+            files: self.files.clone(),
         }
     }
 }
@@ -129,13 +167,21 @@ impl Links {
         self: &Arc<Self>,
         router: &Arc<Router>,
         own: &SessionId,
-        wanted: Wanted,
+        mut wanted: Wanted,
     ) -> Result<String, ApiError> {
         wanted.check()?;
         let (opened, chosen) = sessions_of(router)?.main_agent(own).await?;
-        let starter = Starter { opened, chosen };
-        let all = roster::of(&self.machines());
         let id = SessionId::fresh();
+        let parcel = self.makes_ready(&id, &opened.cwd, &wanted.files).await;
+        let parcel = parcel.map_err(ApiError::invalid)?;
+        wanted.needs = with_room(wanted.needs, &parcel.files);
+        let files = parcel.files.clone();
+        let starter = Starter {
+            opened,
+            chosen,
+            files,
+        };
+        let all = roster::of(&self.machines());
         let fits = choose(&all, &wanted.needs).map_err(ApiError::conflict)?;
         self.start_on(router, fits, &id, (&starter, &wanted)).await
     }
@@ -186,13 +232,20 @@ impl Links {
             }),
             brief: packed(&starter.team(wanted, placed.as_ref())),
         };
-        let cwd = self.begin_at(router, &target, new).await?;
+        let has_no_source = placed.as_ref().is_some_and(|placed| placed.from.is_none());
+        let cwd = match self.begin_at(router, &target, new).await {
+            Err(No::Failed(error)) if has_no_source => {
+                return Err(No::Failed(error.with_hint(BRING)));
+            }
+            begun => begun?,
+        };
         let note = placed.and_then(|placed| placed.note);
         Ok(format!(
-            "{} has the work, in {cwd} on {} ({}). It goes on by itself, and its last words come to you when it is done, also after your turn has ended: do not wait for it.{}",
+            "{} has the work, in {cwd} on {} ({}). It goes on by itself, and its last words come to you when it is done, also after your turn has ended: do not wait for it.{}{}",
             name_of(&machine.label, id.as_str()),
             machine.label,
             who::has(machine),
+            went_along(&starter.files),
             note.map_or_else(String::new, |note| format!("\n{note}"))
         ))
     }

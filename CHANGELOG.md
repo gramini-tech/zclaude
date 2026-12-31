@@ -29,12 +29,15 @@ The program, its folder, its variables, its services and its extension are calle
   machine that has keys there with the release before this one first, or give those keys again.
 - A Claude Code window that was opened before the update works on and is shown, and takes orders from the deck again once you open it anew.
 - Native goes on with another account where a Claude plan cannot be used, for example on a machine without Claude Code. The turn had ended there with an error.
+- CUDA works in Native's commands on Linux. The write fence had kept it from naming its threads, so no program could use a graphics card.
+- A key in the variables of your shell or of Claude Code's settings (`..._KEY`, `..._TOKEN`, `..._SECRET`, `..._PASSWORD`) is masked in what a model of Native reads, as the fleet's keys were. A command
+  such as `env` had shown it.
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
 - `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
 - **A lead of Native can command its children, without asking their model**: run a shell command there, set tier, effort or mode, fold the
   window with a summary of the lead's, rewind, end. The command passes the child's own checks, and what came of it is the answer.
 - **Main agents of your machines work together.** One of Native sees the others of the fleet and what each machine has free, writes to them, and starts a new
-  one where the work fits, such as training a model on the machine with a free graphics card. The deck, the Fleet page and VS Code show each card and what is free on it. It knows your machines from its first request on. A message to a machine that is asleep arrives when it is back, and
+  one where the work fits, such as training a model on the machine with a free graphics card. Files of yours go along with the work. The deck, the Fleet page and VS Code show each card and what is free on it. It knows your machines from its first request on. A message to a machine that is asleep arrives when it is back, and
   the answer comes to whoever asked by itself.
 - A session's worker and the daemon speak over one gRPC stream, where the worker had asked again and again. After a break
   both go on where they were. Sessions that run during the update end after their step and go on from their log.

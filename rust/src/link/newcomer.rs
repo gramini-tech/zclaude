@@ -12,9 +12,11 @@ use super::book::Peer as Machine;
 use super::fit::lacks;
 use super::letters::{bad, hear, peer_of, sessions_of};
 use super::own::facts_of;
+use super::parcel::Packed;
 use super::{Links, roster};
 use crate::model::api::ApiError;
 use crate::model::env::Env;
+use crate::model::pool;
 use crate::model::spelling::slug;
 use crate::router::server::Router;
 use crate::router::sessions::http::off;
@@ -42,6 +44,9 @@ pub(super) struct Team {
     pub from: Option<Origin>,
     pub needs: Needs,
     pub work: String,
+    /// What goes along into the empty folder.
+    #[serde(default)]
+    pub files: Vec<Packed>,
 }
 
 /// The words with which it begins, as if they had come in a letter.
@@ -89,7 +94,42 @@ impl Links {
         machine: &Machine,
         new: NewTeam,
     ) -> Result<Started, Status> {
-        let (id, by, team) = read(&new)?;
+        let (id, by, mut team) = read(&new)?;
+        if team.files.is_empty() {
+            return self.begins(router, machine, (id, by), team).await;
+        }
+        // Not brought for nothing.
+        self.has_now(router, &team.needs).await?;
+        let folder = self.unpacks(machine, &id, &team).await.map_err(bad)?;
+        team.cwd = Some(folder.clone());
+        let begun = self.begins(router, machine, (id, by), team).await;
+        if begun.is_err() {
+            pool::beside(move || drop(std::fs::remove_dir_all(folder)));
+        }
+        begun
+    }
+
+    /// An empty folder with the files that came along.
+    async fn unpacks(
+        &self,
+        machine: &Machine,
+        id: &SessionId,
+        team: &Team,
+    ) -> Result<PathBuf, String> {
+        let (env, title, of) = (self.env.clone(), team.title.clone(), id.clone());
+        let folder = off(move || own_folder(&env, &title, &of)).await;
+        let folder = folder.map_err(|error| error.message)?;
+        self.lays(&machine.machine, &team.files, &folder).await?;
+        Ok(folder)
+    }
+
+    async fn begins(
+        &self,
+        router: &Arc<Router>,
+        machine: &Machine,
+        (id, by): (SessionId, SessionId),
+        team: Team,
+    ) -> Result<Started, Status> {
         let _one = self.starting.lock().await;
         self.has_now(router, &team.needs).await?;
         let sessions = sessions_of(router).map_err(|error| Status::not_found(error.message))?;
@@ -103,7 +143,7 @@ impl Links {
         // It waits where there is no place yet, and is said as soon as there is one.
         hear(sessions, machine, &work).await?;
         Ok(Started {
-            id: new.id,
+            id: id.0.clone(),
             session: id.0,
             said: cwd.into(),
             refused: None,
@@ -113,7 +153,7 @@ impl Links {
     /// Refuse what this machine has no room for at this moment.
     async fn has_now(&self, router: &Arc<Router>, needs: &Needs) -> Result<(), Status> {
         let (home, of, needs) = (self.home.clone(), Arc::clone(router), needs.clone());
-        let lacks = crate::model::pool::blocking(move || {
+        let lacks = pool::blocking(move || {
             let mut is = facts_of(&home, &of);
             if let Some(is) = is.as_object_mut() {
                 is.insert("teams".to_owned(), shelf::list(&home).into());

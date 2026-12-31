@@ -375,7 +375,8 @@ pub fn say_all(blocks: &[Block]) -> String {
 }
 
 #[allow(clippy::cast_precision_loss)] // shown with one digit
-fn size(len: u64) -> String {
+#[must_use]
+pub fn size(len: u64) -> String {
     Unit::Bytes.say(len as f64)
 }
 

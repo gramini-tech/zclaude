@@ -5,9 +5,7 @@ use crate::accounts::oauth::store::signed_in;
 use crate::accounts::store::patch_state;
 use crate::accounts::support;
 use crate::accounts::test_support::{Scratch, add, claude_login, identity, own_text, put};
-use crate::model::credentials::credential_account;
 use crate::model::keychain::fake::Memory;
-use crate::model::paths::claude_credential_service;
 
 const NOBODY: &dyn Fn(&str) -> bool = &|_| false;
 const SOMEBODY: &dyn Fn(&str) -> bool = &|_| true;
@@ -143,8 +141,8 @@ fn a_login_made_in_a_window_is_taken_out_of_the_keychain_at_the_next_start() {
     desk.scratch.env = Env::from_pairs([("HOME", home.to_str().unwrap()), ("USER", "me")]);
     desk.sign_in("t-1");
     desk.lay(Look::Quick, NOBODY);
-    let item = claude_credential_service(Some(&desk.dir));
-    let account = credential_account(&desk.scratch.env);
+    let item = crate::model::paths::claude_credential_service(Some(&desk.dir));
+    let account = crate::model::credentials::credential_account(&desk.scratch.env);
     desk.kc.write(&item, &account, &own_text("mine")).unwrap();
     let before = desk.kc.calls().len();
     assert_eq!(desk.lay(Look::Quick, NOBODY), Laid::Fleets);

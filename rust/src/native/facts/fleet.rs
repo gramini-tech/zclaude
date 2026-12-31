@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::{Fact, Here, differs, words};
 
 /// How work gets to another machine.
-const HOW: &str = "Work that this machine is not fit for, or that belongs on another, is for a main agent there, which the user sees and can lead; do not go there by ssh for it. `more` with `use`: `fleet.start` picks the machine by what you say the work needs, and brings the last words back; `fleet.who` shows what is free now and who is at work; `fleet.tell` writes to one of them.";
+const HOW: &str = "Work that this machine is not fit for, or that belongs on another, is for a main agent there, which the user sees and can lead; do not go there by ssh for it. `more` with `use`: `fleet.start` picks the machine by what you say the work needs, takes files of yours along and brings the last words back; `fleet.who` shows what is free now and who is at work; `fleet.tell` writes to one of them.";
 
 /// The other machines of the fleet, without what changes from minute to minute.
 pub struct Fleet;

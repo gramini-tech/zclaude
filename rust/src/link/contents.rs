@@ -20,7 +20,7 @@ use crate::wire::made::fleet_client::FleetClient;
 use crate::wire::over::MOST;
 
 /// Files that are fetched at once.
-const READERS: usize = 8;
+pub(super) const READERS: usize = 8;
 
 impl Links {
     /// Put `wants` into `stock`: how many there were, and the list that Google Drive has, where that
@@ -151,7 +151,7 @@ async fn kept_list(there: There, stock: &Arc<Stock>) -> Result<String, String> {
     kept.map_err(|why| why.to_string())
 }
 
-fn bytes_of(sha: &str) -> Option<Vec<u8>> {
+pub(super) fn bytes_of(sha: &str) -> Option<Vec<u8>> {
     let two = |at: usize| u8::from_str_radix(sha.get(at..at + 2)?, 16).ok();
     (0..sha.len()).step_by(2).map(two).collect()
 }

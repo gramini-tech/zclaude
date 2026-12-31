@@ -73,6 +73,24 @@ fn beside(hide: &[PathBuf]) -> BTreeSet<PathBuf> {
 mod tests {
     use super::*;
 
+    /// CUDA gives its threads names, and does not start where it cannot.
+    #[test]
+    fn a_program_within_can_name_its_threads() {
+        if !is_there() {
+            return;
+        }
+        std::thread::spawn(|| {
+            enter(&super::super::quiet::temporary(), &[]).unwrap();
+            let names = "echo counting > /proc/self/task/$$/comm";
+            let ran = std::process::Command::new("sh")
+                .args(["-c", names])
+                .status();
+            assert!(ran.unwrap().success());
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn a_thread_that_went_in_cannot_write_outside_or_read_what_is_hidden() {
         let dir = tempfile::tempdir().unwrap();

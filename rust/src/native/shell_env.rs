@@ -16,6 +16,7 @@ pub use parse::{MARK, parse};
 use super::tools::shell::ShellEnv;
 use crate::fleet::variables;
 use crate::model::env::Env;
+use crate::model::logger;
 use crate::model::pool::blocking;
 use crate::model::proc::{self, Ran};
 
@@ -36,6 +37,7 @@ pub fn find(env: &Env, path: Option<String>, more: Vec<(String, String)>) -> Arc
             put_before(&mut all, &first);
         }
         all.extend(more.into_iter().map(|(k, v)| (k.into(), v.into())));
+        logger::keep_out_of(&all);
         let _ = slot.set(all);
     });
     found
