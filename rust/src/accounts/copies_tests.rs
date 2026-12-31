@@ -133,6 +133,19 @@ fn signed_out_of_the_fleet_is_signed_out_of_the_folder_but_not_of_a_login_of_its
     assert_eq!(desk.token(), "mine");
 }
 
+#[test]
+fn a_folder_tells_by_which_login_claude_code_goes() {
+    let desk = Desk::new();
+    assert_eq!(way_of(&desk.dir, 0), None);
+    desk.signs_in_by_itself("mine");
+    assert_eq!(way_of(&desk.dir, 0), Some(Way::Own));
+    let desk = Desk::new();
+    desk.sign_in("t-1");
+    desk.lay(Look::Quick, NOBODY);
+    assert_eq!(way_of(&desk.dir, 0), Some(Way::Fleets));
+    assert_eq!(way_of(&desk.dir, i64::MAX), Some(Way::Ended));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_login_made_in_a_window_is_taken_out_of_the_keychain_at_the_next_start() {

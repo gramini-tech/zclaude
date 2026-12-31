@@ -5,6 +5,7 @@ mod chats;
 mod drafts;
 mod handing;
 mod saying;
+mod speed;
 
 use serde_json::{Value, json};
 

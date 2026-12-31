@@ -119,3 +119,9 @@ you choose another passphrase. What it has read it still knows, so `cdeck fleet`
 | `fleet/letters/` | words of main agents here that have not arrived |
 | `fleet/inbox/` | the chat, see [inbox.md](inbox.md#where-it-lies) |
 | `before-fleet/` | the logins of profiles from before, sealed to this machine |
+
+## When something is wrong
+
+`cdeck fleet` names which machine leads, who renewed each login and when, what has not arrived yet and why, and the machines that run another cdeck. `cdeck self doctor` looks at what every machine of
+a fleet needs: that the store opens, that the disk under it is encrypted, that Claude Code finds the fleet's login in each account's folder, and that the others are in reach. On a Mac it names the
+setting that keeps a program from the local network.

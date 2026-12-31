@@ -201,3 +201,34 @@ fn a_program_that_ends_while_it_writes_leaves_a_whole_store() {
         assert_eq!(version, u64::from(written >= 2), "{written} of 3 written");
     }
 }
+
+/// Two hundred entries as a fleet of ten machines with five accounts has them.
+fn full(machine: &Machine) {
+    let grant = json!({ "accessToken": "a".repeat(110), "refreshToken": "r".repeat(110), "scope": "s".repeat(120) });
+    let login = json!({ "grant": grant, "until_ms": 9, "from_ms": 5, "sign_in": 1, "renewed": 2 });
+    let logins = (0..20).map(|n| (Kind::Login.of(format!("l{n}")), Some(login.clone())));
+    let note = json!("Ask before you use the graphics card; at night it is free for anybody.");
+    let notes = (0..170).map(|n| (Kind::Note.of(format!("n{n}")), Some(note.clone())));
+    let all: Vec<_> = logins.chain(notes).collect();
+    assert!(machine.store.change(|_| all).unwrap());
+}
+
+#[test]
+fn a_store_with_two_hundred_entries_stays_small() {
+    let machine = machine();
+    full(&machine);
+    let bytes = machine.store.sealed().unwrap().file.len();
+    assert!(bytes < 200_000, "{bytes}");
+}
+
+#[test]
+#[ignore = "speed: run with --release -- --ignored"]
+fn a_store_is_changed_in_under_50_ms() {
+    let machine = machine();
+    full(&machine);
+    let begun = std::time::Instant::now();
+    machine.set("GH_TOKEN", Some("invented"));
+    let took = begun.elapsed();
+    crate::model::cli::out(&format!("changed and sealed in {took:?}"));
+    assert!(took.as_millis() < 50, "{took:?}");
+}

@@ -193,6 +193,9 @@ the editor item, the PATH line and the binary itself, in that order, so nothing 
 a binary that is gone. It asks first (`--yes` skips the question and is needed without a terminal),
 and it deletes `~/.cdeck` only when `CDECK_HOME` is a folder cdeck made.
 
+`cdeck self doctor` also says whether the disk under the fleet's logins is encrypted, whether each account's folder goes by
+the fleet's login, and whether the other machines are in reach.
+
 `cdeck self info` and `cdeck self doctor` say when a newer release exists, from a lookup on
 GitHub remembered for a day (`CDECK_NO_UPDATE_CHECK=1` skips the lookup).
 
@@ -694,7 +697,8 @@ there too; `subagentPromptCacheTtl` in your settings, or `CLAUDE_CODE_SUBAGENT_P
 
 `cdeck stats` adds that up: what each account, model and session used, what it went on (turns, children, checks,
 summaries, the house), how often a conversation was read again although it had been in the cache and why, how long
-questions and finished turns waited for you, and which rules spoke up. Tokens are weighted the way they are priced: input
+questions and finished turns waited for you, what your main agents wrote to each other and how the work ended that they
+handed over, and which rules spoke up. For one session it adds what that started on this machine, and what those started in turn. Tokens are weighted the way they are priced: input
 1, from the cache 0.1, kept in it 1.25 for five minutes and 2 for an hour, output 5. The newest models read from the
 cache at 0.05, so there the figure for reading is too high.
 
@@ -863,7 +867,7 @@ for its teams, and is given the fleet's store. A machine that nobody can dial, b
 cdeck fleet home                         # on each machine; the first one makes it, the next ones ask to join
 cdeck fleet accept                       # on any machine that is in it already, once both show the same six digits
 cdeck fleet add lab                      # or from here, for a machine that you reach over ssh: nothing to compare
-cdeck fleet                              # which machine leads, and who asks
+cdeck fleet                              # which machine leads, who renewed each login and when, and who asks
 cdeck fleet note lab "ask before you use the graphics card" --shared
 cdeck fleet remove lab                   # cuts a lost machine off; cdeck fleet leave takes this one out
 cdeck fleet key set GH_TOKEN             # a key for the commands of every session; also remove, list

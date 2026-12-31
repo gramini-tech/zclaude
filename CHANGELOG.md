@@ -24,6 +24,9 @@ The program, its folder, its variables, its services and its extension are calle
 - An account's usage is asked for by one machine and told to the others, where each machine had asked by itself. A plan that you change is noticed with the next renewal.
 - **`cdeck sync` is gone**; `cdeck fleet` does its work, and the console and VS Code have the fleet in its place, with who asks to join, what each machine is for, and
   Google Drive. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
+- `cdeck fleet` names who renewed each login, when, and for how long it is good, and which machine has another cdeck. `cdeck self doctor` says whether the disk under those logins is
+  encrypted, whether each account's folder goes by the fleet's login, and whether the other machines are in reach.
+- `cdeck stats` counts what your main agents wrote to each other and how the work ended that they handed over; for one session it adds what that one started here.
 - `cdeck auto` starts on the account that the router ranks first. It had fallen back to the first one with a login, since it read a field that is no longer there.
 - Linux's Secret Service and the Windows Credential Manager are no longer asked for anything, and `cdeck self doctor` says whether the fleet's store opens. Update a
   machine that has keys there with the release before this one first, or give those keys again.

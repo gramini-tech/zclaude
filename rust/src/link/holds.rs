@@ -9,7 +9,7 @@ use super::Links;
 use super::calls::text;
 use crate::accounts::login_flow;
 use crate::accounts::servers::kept_at;
-use crate::fleet::entries::{Entries, Kind, Login};
+use crate::fleet::entries::{Entries, Kind, Login, NEVER};
 use crate::fleet::variables;
 use crate::model::api::{ApiError, Reply};
 use crate::model::logger::redact_shown;
@@ -34,6 +34,19 @@ pub(super) fn servers(entries: &Entries) -> Value {
         json!({ "name": name, "is": is(&entry), "url": url, "signed": signed, "flow": flow })
     };
     entries.all(Kind::McpServer).map(one).collect()
+}
+
+/// Each account's login: who had it last, since when it holds and how long. Never the login itself.
+pub(super) fn logins(entries: &Entries) -> Value {
+    let all = entries.all::<Login>(Kind::Login).map(|(name, login)| {
+        let entry = entries.0.get(&Kind::Login.of(name));
+        json!({
+            "name": name, "by": entry.map(|entry| &entry.by), "from_ms": login.from_ms,
+            "until_ms": (login.until_ms != NEVER).then_some(login.until_ms),
+            "renewed": login.renewed, "ended": login.ended,
+        })
+    });
+    all.collect()
 }
 
 /// A server in a few words: its address, or the program that it is. What may be a key is left out:
@@ -127,6 +140,13 @@ mod tests {
         let web = json!({ "url": "https://a.example/mcp?v=1", "headers": headers });
         put(Kind::McpServer, "web", web);
         put(Kind::McpServer, "known", json!({ "kit": "known" }));
+        let login = |until_ms: i64| json!({ "grant": "invented-secret", "until_ms": until_ms, "from_ms": 5, "sign_in": 1, "renewed": 2 });
+        put(Kind::Login, "work", login(9));
+        put(Kind::Login, "always", login(NEVER));
+        let held = logins(&entries);
+        assert!(!held.to_string().contains("invented-secret"));
+        let row = json!({ "name": "work", "by": "m", "from_ms": 5, "until_ms": 9, "renewed": 2, "ended": null });
+        assert_eq!((&held[1], &held[0]["until_ms"]), (&row, &Value::Null));
         assert_eq!(keys(&entries), json!(["MAPS_KEY"]));
         let said = servers(&entries);
         assert!(!said.to_string().contains("invented-secret"));

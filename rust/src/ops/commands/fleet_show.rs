@@ -4,14 +4,10 @@ use serde_json::Value;
 
 use super::fleet::rows;
 use super::fleet_kept::{kept, of_files};
+use super::fleet_logins::{label_of, logins};
 use super::{connect, text};
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
-
-fn label_of(machines: &[Value], id: &str) -> String {
-    let one = machines.iter().find(|one| text(one, "id") == id);
-    one.map_or_else(|| id.to_owned(), |one| text(one, "label").to_owned())
-}
 
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     let client = connect(env)?;
@@ -51,6 +47,7 @@ fn told(fleet: &Value, machines: &[Value]) -> Vec<String> {
     }
     let hindered = rows(fleet, "hindered").into_iter();
     says.extend(hindered.filter_map(|why| Some(format!("Not yet here: {}.", why.as_str()?))));
+    says.extend(logins(fleet, machines));
     says.extend(fleet.get("files").into_iter().flat_map(of_files));
     says.extend(kept(fleet));
     let asks = rows(fleet, "knocks");

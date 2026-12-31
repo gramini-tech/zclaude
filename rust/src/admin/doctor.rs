@@ -7,6 +7,7 @@
 //! setting, the editor extension, and the kill switch (everything else reads green while no
 //! claude goes through cdeck).
 
+mod fleet;
 mod versions;
 
 use std::net::{SocketAddr, TcpStream};
@@ -23,7 +24,6 @@ use serde_json::{Value, json};
 use crate::admin::editor::{self, Editors};
 use crate::admin::layout::{self, Kind};
 use crate::admin::release::this_asset;
-use crate::fleet::store;
 use crate::launch::envs::vars_of;
 use crate::launch::profiles::state_flag;
 use crate::model::runner::Run;
@@ -383,28 +383,6 @@ fn services(home: &Home, env: &Env, probe: &Probe<'_>) -> Value {
     )
 }
 
-/// Whether what the fleet has in common opens here: keys, sign-ins and settings.
-fn secrets(home: &Home) -> Value {
-    match store::now(home) {
-        Ok(_) => check(
-            "secrets",
-            "ok",
-            format!(
-                "in {}, sealed; {} opens it",
-                home.fleet().display(),
-                home.keys().display()
-            ),
-            None,
-        ),
-        Err(trouble) => check(
-            "secrets",
-            "fail",
-            trouble.to_string(),
-            trouble.cure().as_deref(),
-        ),
-    }
-}
-
 fn worst_of<'a>(a: &'a str, b: &'a str) -> &'a str {
     if a == "fail" || b == "fail" {
         "fail"
@@ -544,13 +522,13 @@ pub fn run_with(home: &Home, env: &Env, exe: &Path, version: &str, probe: &Probe
         services(home, env, probe),
         shims(home, env),
         claude_code(env, home),
-        secrets(home),
         logs(env),
         sessions(env),
         editors(env),
         extension(probe),
         versions::newer_release(home, env, version),
     ];
+    checks.extend(fleet::all(home, probe));
     checks.extend(versions::old_node_install(home));
     let ok = checks
         .iter()

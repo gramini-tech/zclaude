@@ -16,9 +16,11 @@ use crate::session::ids::{AskId, SessionId};
 use crate::session::log;
 use crate::session::reading::Reading;
 
+mod among;
 mod passed;
 mod worked;
 
+use among::among;
 use passed::passed;
 use worked::Worked;
 
@@ -34,7 +36,8 @@ const SHORT_KEPT: u64 = 5 * 60 * 1000;
 /// A question or a finished turn that waited longer than this made somebody's work stand still.
 const LONG_WAIT: u64 = 10 * 60 * 1000;
 
-/// `days` back, and `session` for one session and its children alone, which is as far back as there
+/// `days` back, and `session` for one session with its children and the sessions that it started
+/// here alone, which is as far back as there
 /// is a record where nobody says how far.
 pub fn get(home: &Home, call: &Call) -> Reply {
     let only = call.query("session").map(SessionId::from);
@@ -112,22 +115,6 @@ fn by(row: &Value) -> &str {
     word(row, "via")
         .or_else(|| word(row, "target"))
         .unwrap_or("nobody")
-}
-
-/// What a request was for.
-fn purpose(row: &Value, worked: &Worked) -> String {
-    if let Some(why) = word(row, "why") {
-        return why.to_owned();
-    }
-    if row.get("commandCheck").is_some() {
-        return "command check".to_owned();
-    }
-    if let Some(agent) = word(row, "agent") {
-        return format!("subagent {agent}");
-    }
-    let team = team_of(row).and_then(|id| worked.teams.get(id));
-    let is_child = team.is_some_and(|team| team.is_child);
-    if is_child { "children" } else { "turns" }.to_owned()
 }
 
 /// Sums by a key, the dearest first.
@@ -338,7 +325,7 @@ fn blocks(rows: &[Value], worked: &Worked) -> Vec<Block> {
     out.extend(table(
         "What for",
         &["what for"],
-        sums(rows, |row| purpose(row, worked))
+        sums(rows, |row| worked.purpose(row))
             .into_iter()
             .map(|(what, sum)| (vec![words(&what)], sum))
             .collect(),
@@ -353,6 +340,7 @@ fn blocks(rows: &[Value], worked: &Worked) -> Vec<Block> {
     ));
     out.extend(read_again(&misses(rows)));
     out.extend(waited(&worked.waited));
+    out.extend(among(worked.heard, &worked.works()));
     out.extend(rules(&worked.rules));
     out
 }
@@ -533,10 +521,12 @@ fn rules(report: &Report) -> Option<Block> {
 
 #[cfg(test)]
 mod tests {
+    use super::among::Heard;
     use super::*;
     use crate::router::ledger::{Row, Usage};
     use crate::session::ask::Ask;
     use crate::session::event::{Opened, TurnEnd};
+    use crate::session::fleet::{Begun, Needs, Peer};
     use crate::session::log::{Writer, testkit::opened};
 
     const MINUTE: u64 = 60_000;
@@ -705,6 +695,50 @@ mod tests {
         assert!(text("stats?days=30").contains("requests: 5"));
         assert_eq!(get("stats?days=0").unwrap_err().kind.status(), 400);
         assert_eq!(get("stats?session=none").unwrap_err().kind.status(), 404);
+    }
+
+    #[test]
+    fn what_main_agents_write_and_how_the_work_they_gave_ended_is_counted_to_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path());
+        let begins = |id: &str, by: Option<&str>, how: Option<TurnEnd>| {
+            let peer = |session: &str| Peer {
+                machine: "m".into(),
+                session: session.into(),
+                name: "den/x".into(),
+                reply: true,
+            };
+            let begun = by.map(|by| Begun {
+                by: peer(by),
+                needs: Needs::default(),
+            });
+            let of = Opened {
+                begun,
+                ..opened(id)
+            };
+            let mut log = Writer::open(&home, of).unwrap();
+            let by = by.map_or(Author::Harness, |by| Author::Peer(peer(by)));
+            log.append(said(by)).unwrap();
+            if let Some(how) = how {
+                let said = vec!["p".into()];
+                log.append(Body::Ended { said, how }).unwrap();
+            }
+        };
+        begins("first", None, Some(TurnEnd::Done));
+        begins("second", Some("first"), Some(TurnEnd::Done));
+        begins("third", Some("second"), Some(TurnEnd::Refused));
+        begins("fourth", Some("first"), None);
+        begins("other", Some("elsewhere"), None);
+        let of = |only: Option<&str>| Worked::read(&home, 0, only.map(SessionId::from).as_ref());
+        let all = of(Some("first"));
+        let works = [("done", 1), ("failed", 1), ("at work", 1)];
+        assert_eq!((all.teams.len(), all.works()), (4, works.into()));
+        assert_eq!(all.heard.letters, 3);
+        assert_eq!(of(Some("second")).teams.len(), 2);
+        assert_eq!(of(None).works()["at work"], 2);
+        let shown = among(all.heard, &all.works()).unwrap().say();
+        assert!(shown.contains("messages heard | 3"), "{shown}");
+        assert_eq!(among(Heard::default(), &BTreeMap::new()), None);
     }
 
     #[test]

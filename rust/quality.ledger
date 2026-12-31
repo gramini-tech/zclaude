@@ -164,7 +164,7 @@ src/admin/commands.rs uninstall: cognitive = 23.0
 src/admin/commands.rs uninstall: cyclomatic = 18.0
 src/admin/commands.rs uninstall: halstead.effort = 78082.4
 src/admin/commands.rs uninstall: nexits = 9.0
-src/admin/doctor.rs SRP_MODULE lines = 508.0
+src/admin/doctor.rs SRP_MODULE lines = 488.0
 src/admin/doctor.rs shims: cyclomatic = 19.0
 src/admin/doctor.rs shims: halstead.effort = 73690.3
 src/admin/flow_tests.rs DUPLICATE similar  in a_checksum_mismatch_is_refused_and_the_binary_stays
@@ -777,7 +777,7 @@ src/ops/commands/usage.rs render_table: halstead.effort = 101042.5
 src/ops/live.rs DUPLICATE similar  in record
 src/ops/live.rs count_by: halstead.effort = 77610.4
 src/ops/stats.rs REPEATED_MATCH Self
-src/ops/stats.rs SRP_MODULE lines = 474.0
+src/ops/stats.rs SRP_MODULE lines = 463.0
 src/ops/stats.rs VIOLATION logic + calls  in get
 src/ops/stats.rs VIOLATION logic + calls  in used
 src/ops/stats.rs misses: halstead.effort = 75109.0

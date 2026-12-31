@@ -10,6 +10,7 @@ use crate::session::event::Event;
 mod led;
 /// What was told of each recorded log, for the page's own reader of the stream.
 mod recorded;
+mod speed;
 
 fn read(lines: &str) -> Vec<Event> {
     let events = lines

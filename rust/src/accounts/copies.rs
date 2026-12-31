@@ -176,6 +176,34 @@ fn for_claude_code(login: &Login) -> Option<String> {
     Some(text.to_string())
 }
 
+/// By what Claude Code lets itself in with an account's folder, as the folder alone tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// The fleet's token, good for now.
+    Fleets,
+    /// The fleet's token, which has ended and was not replaced.
+    Ended,
+    /// A login that it can renew itself.
+    Own,
+}
+
+/// The way in at `now_ms`; `None` where the folder holds no login.
+#[must_use]
+pub fn way_of(dir: &str, now_ms: i64) -> Option<Way> {
+    let text = std::fs::read_to_string(credentials_in(dir)).ok()?;
+    let held: Value = serde_json::from_str(&text).ok()?;
+    let login = held.get("claudeAiOauth")?;
+    let is_own = login
+        .get("refreshToken")
+        .is_some_and(|token| !token.is_null());
+    let until = login.get("expiresAt").and_then(Value::as_i64);
+    Some(match until {
+        _ if is_own => Way::Own,
+        Some(until) if until <= now_ms => Way::Ended,
+        _ => Way::Fleets,
+    })
+}
+
 #[cfg(test)]
 #[path = "copies_tests.rs"]
 mod tests;

@@ -169,7 +169,8 @@ const fn usual_port(is_in_wsl: bool) -> f64 {
 }
 
 /// Whether this Linux is Windows' subsystem: its kernel says so (`6.18.58.1-microsoft-standard-WSL2`).
-fn is_in_wsl() -> bool {
+#[must_use]
+pub fn is_in_wsl() -> bool {
     static IS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *IS.get_or_init(|| {
         cfg!(target_os = "linux")

@@ -122,6 +122,7 @@ impl Links {
                     ("known_outside", known_outside(&kept.held.entries)),
                     ("keys", super::holds::keys(&kept.held.entries)),
                     ("servers", super::holds::servers(&kept.held.entries)),
+                    ("logins", super::holds::logins(&kept.held.entries)),
                 ]
                 .map(|(name, value)| (name.to_owned(), value)),
             );
