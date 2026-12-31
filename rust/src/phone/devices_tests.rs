@@ -1,5 +1,6 @@
 use super::super::push::tests::Browser;
 use super::*;
+use crate::phone::turns::Turn;
 
 const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Safari/604.1";
 
@@ -97,12 +98,19 @@ fn a_device_is_told_until_it_no_longer_wants_to_be_and_the_list_keeps_its_secret
     let (entered, name) = devices.add(IPHONE, 1).unwrap();
     assert!(devices.told_at().is_empty());
     let at = Browser::new().at("https://push.example.com/send/secret");
-    devices.tell(&name, Some(at.clone()), true).unwrap();
+    let wish = Wish {
+        finished: true,
+        quiet: None,
+    };
+    devices.tell(&name, Some(at.clone()), wish).unwrap();
+    assert!(devices.is_reached(&name, &at));
     devices.arrived(&name, Err("403".to_owned()));
     let kept = Devices::of(&home);
     let told = kept.told_at();
-    assert_eq!((&told[0].at, told[0].finished), (&at, true));
+    assert_eq!(told[0].at, at);
+    assert!(!kept.is_reached(&name, &at), "a first notice is to say so");
     let list = kept.list(Some("iPhone"));
+    assert_eq!(list["devices"][0]["finished"], true);
     let text = list.to_string();
     assert!(
         !text.contains("secret") && !text.contains(&at.keys.auth) && !text.contains(&entered.id)
@@ -114,7 +122,7 @@ fn a_device_is_told_until_it_no_longer_wants_to_be_and_the_list_keeps_its_secret
     );
     kept.arrived(&name, Ok(()));
     assert_eq!(kept.list(None)["devices"][0]["fault"], Value::Null);
-    kept.tell(&name, None, false).unwrap();
+    kept.tell_no_more(&name).unwrap();
     assert!(kept.told_at().is_empty());
 }
 
@@ -133,4 +141,43 @@ fn what_cannot_be_written_is_not_so() {
     std::fs::write(home.root(), "in the way").unwrap();
     assert!(devices.add(IPHONE, 1).is_err());
     assert_eq!(devices.list(None)["devices"], json!([]));
+}
+
+#[test]
+fn each_device_has_its_own_turn_and_one_turned_on_anew_starts_afresh() {
+    let (_dir, home) = home();
+    let devices = Devices::of(&home);
+    let at = || Some(Browser::new().at("https://push.example.com/send/1"));
+    let on = |name: &str| devices.tell(name, at(), Wish::default()).unwrap();
+    for _ in 0..2 {
+        let (_, name) = devices.add(IPHONE, 1).unwrap();
+        on(&name);
+    }
+    let took = || {
+        let mut held = Vec::new();
+        let turn = |_: &Wish, told: Option<&BTreeSet<String>>| {
+            let mut told = told.cloned().unwrap_or_default();
+            told.insert(format!("ask/{}", told.len()));
+            Turn {
+                told,
+                next_ms: Some(5),
+                ..Turn::default()
+            }
+        };
+        assert_eq!(devices.turns(turn).unwrap().1, Some(5));
+        let file = store::read_json(&home.root().join("devices.json"));
+        let store::Read::Json(file) = file else {
+            panic!("{file:?}")
+        };
+        for one in file["devices"].as_array().unwrap() {
+            held.push(one["told"].as_array().unwrap().len());
+        }
+        held
+    };
+    assert_eq!(took(), [1, 1]);
+    on("iPhone");
+    assert_eq!(took(), [2, 2], "it wants something else, and no more");
+    devices.tell_no_more("iPhone").unwrap();
+    on("iPhone");
+    assert_eq!(took(), [1, 3]);
 }

@@ -153,6 +153,84 @@ async fn a_machine_that_was_away_gets_what_was_written_meanwhile_and_its_session
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_order_for_a_session_of_a_machine_that_is_off_waits_in_the_inbox() {
+    let (a, b) = two(false).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    program(b.machine.dir.path(), &b.machine.work(), "t3");
+    b.machine.open("t2", "native").await;
+    b.machine.open("t3", "claude-code").await;
+    a.knows(&there, "t2").await;
+    a.knows(&there, "t3").await;
+    let order = |to: &str, order: Value| {
+        let path = format!("at/{there}/sessions/{to}/orders");
+        let a = &a;
+        async move { a.machine.call("POST", &path, TOKEN, &order).await }
+    };
+    let says = |id: &str, text: &str| {
+        let content = json!([{ "type": "text", "text": text }]);
+        json!({ "id": id, "at": "console", "do": "say", "content": content })
+    };
+    let taken = json!({ "taken": true });
+    let (status, told) = order("t3", says("o1", "list")).await;
+    assert_eq!((status, told), (200, taken), "as long as it is up");
+    let talk = a
+        .talk("t3", |talk| talk["head"]["open"][0].is_object())
+        .await;
+    let asked = talk["head"]["open"][0]["post"].as_str().unwrap().to_owned();
+    let ask = asked.strip_prefix("ask.").unwrap();
+
+    a.relay.cut().await;
+    a.sees(&there, |row| row["up"] == false).await;
+    let left = (200, json!({ "taken": false }));
+    for _ in 0..2 {
+        assert_eq!(order("t2", says("o2", "What is here?")).await, left);
+    }
+    let answers = |value: Value| json!({ "id": "o3", "at": "terminal", "do": "answer", "ask": ask, "value": value });
+    let (status, why) = order("t3", answers(json!("sure"))).await;
+    assert_eq!(
+        status, 400,
+        "said at once, while the person is there: {why}"
+    );
+    assert_eq!(order("t3", answers(json!({ "allow": 0 }))).await, left);
+    for (to, command) in [
+        ("t2", json!({ "id": "o4", "do": "stop" })),
+        ("nobody", says("o5", "Hello")),
+    ] {
+        let (status, why) = order(to, command).await;
+        assert_eq!(status, 502, "{to}: {why}");
+        assert!(why["error"].as_str().unwrap().contains("does not answer"));
+    }
+    a.relay.mend().await;
+    a.talk("t2", is_answered("o2")).await;
+    a.talk("t3", is_answered("o1")).await;
+    assert_eq!(b.was_told("t2"), ["What is here?"]);
+    assert_eq!(b.was_told("t3"), ["list"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_machine_knows_when_the_person_was_last_at_a_screen() {
+    let (a, b) = two(true).await;
+    a.sees(&b.id(), is_up).await;
+    b.sees(&a.id(), is_up).await;
+    assert_eq!(a.links().machines()["you"], Value::Null, "nothing is known");
+    assert_eq!(a.writes("here", json!({})).await.0, 400);
+    let (status, told) = a.writes("here", json!({ "at": "console" })).await;
+    assert_eq!((status, &told["you"]["at"]), (200, &json!("console")));
+    let until = Instant::now() + WITHIN;
+    while b.links().machines()["you"] != told["you"] {
+        assert!(Instant::now() < until, "{}", b.links().machines()["you"]);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Words to a session are a sign as well, wherever they were typed.
+    let (c, _) = two(true).await;
+    c.machine.open("t1", "native").await;
+    c.machine.say("t1", "p1", "What is here?").await;
+    c.talk("t1", is_answered("p1")).await;
+    assert_eq!(c.links().machines()["you"]["at"], "deck");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn nothing_that_is_said_in_the_inbox_goes_to_anybody_outside_the_fleet() {
     let (a, b) = two(true).await;
     let there = b.id();

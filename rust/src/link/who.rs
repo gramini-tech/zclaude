@@ -3,9 +3,11 @@
 use std::fmt::Write as _;
 
 use super::facts::Gpu;
+use super::inbox::Sign;
 use super::roster::{Machine, Note, Session};
 use crate::model::disk::Room;
 use crate::model::time::span;
+use crate::phone::notices::AT_A_SCREEN_MS;
 use crate::session::fleet::Machines;
 
 /// As many sessions of a machine are named; the ones active last come first.
@@ -127,9 +129,22 @@ fn stands(machine: &Machine, now_ms: i64) -> String {
     }
 }
 
-/// All of them. `own`: what the one that asks is called.
-pub(super) fn told(all: &[Machine], own: &str, now_ms: i64) -> String {
+/// Where the person is, by the last sign of them.
+fn person(you: &Sign, now_ms: i64) -> String {
+    let ago = now_ms.saturating_sub(you.ms);
+    if ago <= AT_A_SCREEN_MS {
+        return format!("The user is at a screen now ({}).", you.at);
+    }
+    let ago = span(ago.unsigned_abs());
+    format!("The user was last at a screen {ago} ago ({}).", you.at)
+}
+
+/// All of them. `own`: what the one that asks is called; `you`: the last sign of the person.
+pub(super) fn told(all: &[Machine], (own, you): (&str, Option<&Sign>), now_ms: i64) -> String {
     let mut out = format!("You are {own}.\n");
+    if let Some(you) = you {
+        let _ = writeln!(out, "{}", person(you, now_ms));
+    }
     for machine in all {
         let (stands, has) = (stands(machine, now_ms), has(machine));
         let _ = writeln!(out, "{}: {stands}; {has}", machine.label);
@@ -190,9 +205,13 @@ mod tests {
                 ], "teams": teams } },
             { "id": "bad", "label": 7 },
         ] });
-        let told = told(&roster::of(&all), "den/01234567", 120_000);
+        let you = Sign {
+            ms: 0,
+            at: "console".to_owned(),
+        };
+        let told = told(&roster::of(&all), ("den/01234567", Some(&you)), 120_000);
         for says in [
-            "You are den/01234567.\nden: this machine; \n",
+            "You are den/01234567.\nThe user was last at a screen 2 min ago (console).\nden: this machine; \n",
             "lab: asleep or off, last seen 2 min ago; linux x86_64; 8 cores (load 0.2); memory 30 of 64 GB free; A6000: 9 of 48 GB free; Built in: works in the machine's memory; Odd one: memory unknown; full",
             "  has git, podman\n",
             "  the user says: Others use it too. Nights only.\n",

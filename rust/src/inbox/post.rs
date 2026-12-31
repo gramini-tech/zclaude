@@ -27,6 +27,12 @@ impl RoomId {
 }
 
 impl PostId {
+    /// The post of a question.
+    #[must_use]
+    pub fn of_ask(ask: &str) -> Self {
+        Self(format!("ask.{ask}"))
+    }
+
     /// That of what event `seq` of a session says.
     #[must_use]
     pub fn of_event(session: &SessionId, seq: u64) -> Self {

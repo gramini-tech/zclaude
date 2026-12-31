@@ -60,6 +60,7 @@ pub fn notice(key: &str) -> Notice {
         body: "Drop the old table?".to_owned(),
         to: "#session/m1/s1".to_owned(),
         waits: true,
+        came_ms: None,
     }
 }
 

@@ -212,14 +212,14 @@ src/deck/mod.rs Deck: wmc = 179.0
 src/deck/mod.rs Deck::chosen: halstead.effort = 52821.0
 src/deck/mod.rs SRP_STRUCT Deck: LCOM4=1
 src/deck/mod.rs VIOLATION logic + calls  in Deck::answer
-src/deck/run.rs SRP_MODULE lines = 508.0
+src/deck/run.rs SRP_MODULE lines = 482.0
 src/deck/run.rs Screen::new: nargs = 6.0
 src/deck/run.rs VIOLATION logic + calls  in drive
-src/deck/run.rs drive: abc = 75.2
+src/deck/run.rs drive: abc = 72.1
 src/deck/run.rs drive: cognitive = 21.0
-src/deck/run.rs drive: halstead.effort = 163767.4
+src/deck/run.rs drive: halstead.effort = 162067.6
 src/deck/run.rs drive: nexits = 14.0
-src/deck/run.rs plain: halstead.effort = 51211.2
+src/deck/run.rs plain: halstead.effort = 50381.0
 src/deck/run.rs screen: halstead.effort = 53391.3
 src/deck/view.rs VIOLATION logic + calls  in View::take
 src/deck/view.rs View: nom = 31.0
@@ -811,8 +811,8 @@ src/ops/usage/lookup.rs SRP_MODULE lines = 443.0
 src/ops/usage/lookup.rs VIOLATION logic + calls  in persist
 src/ops/usage/lookup.rs for_all: halstead.effort = 82984.5
 src/ops/usage/lookup.rs usage_for: nargs = 7.0
-src/phone/devices.rs Devices: nom = 53.0
-src/phone/devices.rs Devices: wmc = 70.0
+src/phone/devices.rs Devices: nom = 42.0
+src/phone/devices.rs Devices: wmc = 56.0
 src/phone/devices.rs VIOLATION logic + calls  in Devices::at
 src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::control::Principal: layer import rule
 src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::control::cookies: layer import rule
@@ -822,10 +822,10 @@ src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::server::
 src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::server::Router: layer import rule
 src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::server::json_body: layer import rule
 src/phone/mod.rs ARCHITECTURE layer phone ↛ router via crate::router::server::said: layer import rule
-src/phone/mod.rs answer: abc = 60.2
+src/phone/mod.rs answer: abc = 58.3
 src/phone/mod.rs answer: cognitive = 16.0
 src/phone/mod.rs answer: cyclomatic = 27.0
-src/phone/mod.rs answer: halstead.effort = 158004.1
+src/phone/mod.rs answer: halstead.effort = 128021.6
 src/phone/notices.rs VIOLATION logic + calls  in read
 src/phone/push.rs send: abc = 44.7
 src/phone/push.rs send: halstead.effort = 62817.5

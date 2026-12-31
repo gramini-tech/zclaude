@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { tellSigns } from "../rust/assets/app/here.js";
 import { enter, isTabOnIos, start } from "../rust/assets/app/enter.js";
-import { keepUp, keyBytes, turnOff, turnOn, whyNot } from "../rust/assets/app/notices.js";
+import { clockOffset, keepUp, keyBytes, turnOff, turnOn, whyNot } from "../rust/assets/app/notices.js";
 import { createDevices, FINISHED } from "../rust/assets/app/pages/devices.js";
 import { buttonNamed, FakeNode, read } from "./console-dom.js";
 import { boot, daemon, installFakeDocument, NOW, settled } from "./console-world.js";
@@ -87,8 +88,8 @@ function apiWith(answer = {}) {
   return { api, calls };
 }
 
-const PUT = (finished) =>
-  `PUT /devices/notices ${JSON.stringify({ endpoint: ENDPOINT, keys: { p256dh: "p", auth: "a" }, finished })}`;
+const PUT = (finished, quiet) =>
+  `PUT /devices/notices ${JSON.stringify({ endpoint: ENDPOINT, keys: { p256dh: "p", auth: "a" }, finished, quiet })}`;
 const REGISTER = "register /__cdeck/app/worker.js for /__cdeck/app";
 
 test("a code is sent as typed, and what the daemon answers is said in its words", async () => {
@@ -299,4 +300,41 @@ test("the button tells this browser, and what stands in the way is said beside i
   await settled();
   await settled();
   assert.deepEqual(told.calls, ["DELETE /devices/notices"]);
+});
+
+test("quiet hours go with this browser's own clock, and are set right when that has moved", async () => {
+  const nightly = { from: 22 * 60, to: 7 * 60, offset: clockOffset() };
+  const me = { ...THIS, notices: true, finished: false, quiet: { ...nightly, offset: nightly.offset - 60 } };
+  const { browser } = browserWith({ held: [...keyBytes(KEY)], permission: "granted" });
+  const { api, calls } = apiWith({ key: KEY, devices: [me] });
+  await keepUp(api, () => {}, browser);
+  assert.deepEqual(calls, ["GET /devices", PUT(false, nightly)]);
+  calls.length = 0;
+  me.quiet = nightly;
+  await keepUp(api, () => {}, browser);
+  assert.deepEqual(calls, ["GET /devices"], "it is right as it is");
+
+  const part = createDevices({ api, confirm: () => true, readDevices: async () => {} }, browser);
+  const node = part.render({ devices: [me], key: KEY }, NOW);
+  assert.match(read(node), /questions, failures; quiet from 22:00 to 07:00/u);
+});
+
+test("a sign is told with the first key and not with every one", async () => {
+  const listeners = {};
+  const page = { addEventListener: (kind, listener) => (listeners[kind] = listener) };
+  const [posts, note] = noted();
+  const api = {
+    post: async (path, body) => {
+      note([path, body.at]);
+      throw new Error("the daemon is not there");
+    },
+  };
+  let now = 0;
+  tellSigns(api, page, () => now);
+  assert.deepEqual(posts, [], "an open page is nobody");
+  for (const [kind, at] of [["keydown", 0], ["pointerdown", 29_999], ["wheel", 30_000]]) {
+    now = at;
+    listeners[kind]();
+  }
+  assert.deepEqual(posts, [["/inbox/here", "console"], ["/inbox/here", "console"]]);
 });

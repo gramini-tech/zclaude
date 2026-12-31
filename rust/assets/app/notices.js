@@ -49,13 +49,16 @@ async function subscribe(key, browser) {
   return pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: wanted });
 }
 
+/** How many minutes this browser's clock is before UTC. */
+export const clockOffset = () => -new Date().getTimezoneOffset();
+
 /** Ask the person, and have the daemon tell this browser from now on. Throws with what stands in the way. */
-export async function turnOn(api, { key, finished }, browser = globalThis) {
+export async function turnOn(api, { key, finished, quiet }, browser = globalThis) {
   // Asked first: a browser lets a page ask only while the click is fresh.
   const answer = await browser.Notification.requestPermission();
   if (answer !== "granted") throw new Error("The browser was not allowed to show notices.");
   const { endpoint, keys } = (await subscribe(key, browser)).toJSON();
-  await api.put("/devices/notices", { endpoint, keys, finished });
+  await api.put("/devices/notices", { endpoint, keys, finished, quiet: quiet ?? undefined });
 }
 
 export async function turnOff(api, browser = globalThis) {
@@ -82,7 +85,12 @@ export async function keepUp(api, open, browser = globalThis) {
     const { pushManager } = await worker(browser);
     const held = await pushManager.getSubscription();
     // Turned on here once, and either side has lost it: both are made one again.
-    if (!held && me.notices) await turnOn(api, { key, finished: me.finished }, browser);
+    // Its quiet hours go by the clock here, which moves with summer time and on a journey.
+    const isElsewhere = me.quiet && me.quiet.offset !== clockOffset();
+    if (me.notices && (!held || isElsewhere)) {
+      const quiet = me.quiet && { ...me.quiet, offset: clockOffset() };
+      await turnOn(api, { key, finished: me.finished, quiet }, browser);
+    }
     if (held && !me.notices) await held.unsubscribe();
   } catch {
     // The settings say how it stands.

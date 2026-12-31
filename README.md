@@ -949,7 +949,8 @@ It shows an address and a code. Open the address on the phone, type the code, an
 width; the phone stays signed in until it has not been seen for 90 days. On an iPhone or iPad add the page to the Home
 Screen first and type the code there. Under Settings, "Phones and notices", you turn on being told, also while the page
 is closed: when a question has waited for half a minute, when a team failed and, if you want, when one has finished and
-stood still for ten minutes. A Native session can also send you a line of its own, where you asked it to say when something is
+stood still for ten minutes. It stays silent while you are at a screen of cdeck, on any machine, and until a minute after. Give it quiet hours there too: what still waits
+when they end is told then. A Native session can also send you a line of its own, where you asked it to say when something is
 so. A tap opens that team, on whichever machine it is.
 
 A browser takes notices only over `https`. `cdeck setup phone` has

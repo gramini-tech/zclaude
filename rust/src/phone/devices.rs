@@ -2,6 +2,8 @@
 //! command line showed, and holds a cookie from then on; of the cookie only a digest is kept.
 //! What each is to be told, and where, is kept beside it. One file, written by the daemon alone.
 
+pub mod telling;
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -13,6 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use super::push::Address;
+use super::turns::Wish;
 use crate::model::p256::Signer;
 use crate::model::paths::Home;
 use crate::model::store;
@@ -40,15 +43,17 @@ pub struct Device {
     /// Where its browser is told something, once it was asked to.
     #[serde(default)]
     push: Option<Address>,
-    /// Whether it also hears of teams that finished and stand still.
-    #[serde(default)]
-    finished: bool,
+    #[serde(flatten)]
+    wish: Wish,
     /// Why the last notice did not arrive.
     #[serde(default)]
     fault: Option<String>,
+    /// What it was told and is still so. `None`: it was only just turned on.
+    #[serde(default)]
+    told: Option<BTreeSet<String>>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
     /// The address with `https` that leads to this daemon, such as `https://studio.example.ts.net`.
@@ -56,22 +61,12 @@ struct Kept {
     /// The number of the key that notices are signed with.
     key: Option<String>,
     devices: Vec<Device>,
-    /// What was told and is still so.
-    told: BTreeSet<String>,
 }
 
 #[derive(Default)]
 struct Codes {
     open: Vec<(String, u64)>,
     wrong: u32,
-}
-
-/// Where one device is told, and what.
-#[derive(Debug, Clone)]
-pub struct Told {
-    pub name: String,
-    pub at: Address,
-    pub finished: bool,
 }
 
 /// What a browser holds once it is signed in.
@@ -156,12 +151,7 @@ impl Devices {
     /// Change what is kept, on disk first: what could not be written is not so.
     fn change<T>(&self, change: impl FnOnce(&mut Kept) -> T) -> std::io::Result<T> {
         let mut kept = held(&self.kept);
-        let mut next = Kept {
-            front: kept.front.clone(),
-            key: kept.key.clone(),
-            devices: kept.devices.clone(),
-            told: kept.told.clone(),
-        };
+        let mut next = kept.clone();
         let done = change(&mut next);
         if let Some(file) = &self.file {
             store::write_json_atomic(file, &next, 0o600)?;
@@ -250,8 +240,9 @@ impl Devices {
                 added_ms: now,
                 seen_ms: now,
                 push: None,
-                finished: false,
+                wish: Wish::default(),
                 fault: None,
+                told: None,
             });
             name
         })?;
@@ -293,32 +284,6 @@ impl Devices {
         )
     }
 
-    /// Tell `name` at `push` from now on, or no more.
-    pub fn tell(&self, name: &str, push: Option<Address>, finished: bool) -> std::io::Result<bool> {
-        let is_there = self.on(name, |one| {
-            one.push = push;
-            one.finished = finished;
-            one.fault = None;
-        })?;
-        self.changed.notify_one();
-        Ok(is_there)
-    }
-
-    /// How the last notice to `name` went: `Err` says why it did not arrive.
-    pub fn arrived(&self, name: &str, went: Result<(), String>) {
-        let was = held(&self.kept)
-            .devices
-            .iter()
-            .find(|one| one.name == name)
-            .and_then(|one| one.fault.clone());
-        let is = went.err();
-        if was != is
-            && let Err(error) = self.on(name, |one| one.fault = is)
-        {
-            tracing::warn!(%error, "how a notice went could not be written");
-        }
-    }
-
     /// Sign one device out, or all of them. How many there were.
     pub fn remove(&self, name: Option<&str>) -> std::io::Result<usize> {
         let gone = self.change(|kept| {
@@ -329,35 +294,6 @@ impl Devices {
         })?;
         self.changed.notify_one();
         Ok(gone)
-    }
-
-    /// Who is to be told.
-    #[must_use]
-    pub fn told_at(&self) -> Vec<Told> {
-        held(&self.kept)
-            .devices
-            .iter()
-            .filter_map(|one| {
-                Some(Told {
-                    name: one.name.clone(),
-                    at: one.push.clone()?,
-                    finished: one.finished,
-                })
-            })
-            .collect()
-    }
-
-    /// What was told and is still so.
-    #[must_use]
-    pub fn told(&self) -> BTreeSet<String> {
-        held(&self.kept).told.clone()
-    }
-
-    pub fn set_told(&self, told: BTreeSet<String>) -> std::io::Result<()> {
-        if self.told() == told {
-            return Ok(());
-        }
-        self.change(|kept| kept.told = told)
     }
 
     /// The key that notices are signed with, made when it is first needed.
@@ -386,7 +322,8 @@ impl Devices {
                 json!({
                     "name": one.name, "me": me == Some(one.name.as_str()),
                     "added_ms": one.added_ms, "seen_ms": one.seen_ms,
-                    "notices": one.push.is_some(), "finished": one.finished, "fault": one.fault,
+                    "notices": one.push.is_some(), "finished": one.wish.finished,
+                    "quiet": one.wish.quiet, "fault": one.fault,
                 })
             })
             .collect();

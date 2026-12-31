@@ -128,7 +128,7 @@ impl Voice {
         match &event.body {
             Body::Asked(ask) => {
                 let interrupt = interrupt(ask);
-                let id = PostId(format!("ask.{}", ask.id));
+                let id = PostId::of_ask(ask.id.as_str());
                 vec![self.post_as(id, event, self.agent(), What::Interrupt { interrupt })]
             }
             Body::Answered {

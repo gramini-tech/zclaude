@@ -113,7 +113,7 @@ impl Links {
         let all = roster::of(&self.machines());
         let label = all.iter().find(|one| one.me).map(|one| one.label.as_str());
         let own = name_of(label.unwrap_or(super::HERE), own.as_str());
-        who::told(&all, &own, now_ms())
+        who::told(&all, (&own, self.you().as_ref()), now_ms())
     }
 
     async fn writes(

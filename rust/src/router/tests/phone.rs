@@ -15,6 +15,7 @@ use crate::model::testkit::web_client;
 use crate::model::testkit::{Answer, http_server};
 use crate::model::time::now_ms;
 use crate::phone::push::{Address, tests::Browser};
+use crate::phone::turns::Wish;
 use crate::phone::{round, subscribe};
 
 const FRONT: &str = "deck.example.net";
@@ -235,6 +236,13 @@ async fn alone() -> Machine {
     .await
 }
 
+const fn wish(finished: bool) -> Wish {
+    Wish {
+        finished,
+        quiet: None,
+    }
+}
+
 fn at(url: &str, path: &str) -> Address {
     Browser::new().at(&format!("{url}/{path}"))
 }
@@ -247,7 +255,7 @@ async fn a_team_that_finished_and_stands_still_is_told_once_to_those_who_want_it
     let devices = &router.control.devices;
     // Neither has a cookie of its own yet: a page that was opened by a link.
     for (path, finished) in [("all", true), ("asks", false)] {
-        let entered = subscribe(router, None, "Android", (at(&url, path), finished)).await;
+        let entered = subscribe(router, None, "Android", (at(&url, path), wish(finished))).await;
         let entered = entered.unwrap().expect("it is signed in to stay with that");
         assert!(devices.known(&entered.id, 1).is_some());
     }
@@ -264,6 +272,18 @@ async fn a_team_that_finished_and_stands_still_is_told_once_to_those_who_want_it
     machine.open("t1", "native").await;
     machine.say("t1", "p1", "What is here?").await;
     machine.read("t1", 0, is("ended")).await;
+    let is_idle = || {
+        let deck = router.links.as_ref().unwrap().machines();
+        deck["machines"][0]["is"]["teams"][0]["now"]["state"] == "idle"
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !is_idle() {
+        assert!(
+            std::time::Instant::now() < until,
+            "the deck does not say so"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let next = round(router, devices, now_ms()).unwrap();
     assert!(next > Duration::from_secs(500), "{next:?}");
     let later = now_ms() + 11 * 60_000;
@@ -276,7 +296,6 @@ async fn a_team_that_finished_and_stands_still_is_told_once_to_those_who_want_it
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(took(), ["/all", "/asks", "/all"]);
-    assert_eq!(devices.told().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -284,7 +303,7 @@ async fn a_browser_that_no_notice_reaches_is_not_taken_for_told() {
     let machine = alone().await;
     let (url, _) = http_server(|_| Answer::status(403, "no"));
     let router = machine.router();
-    let refused = subscribe(router, None, "Android", (at(&url, "x"), true)).await;
+    let refused = subscribe(router, None, "Android", (at(&url, "x"), wish(true))).await;
     let error = refused.unwrap_err();
     assert!(error.message.contains("403"), "{}", error.message);
     assert_eq!(router.control.devices.list(None)["devices"], json!([]));

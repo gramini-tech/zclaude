@@ -43,6 +43,8 @@ enum Asked {
     /// One to go with what is written next.
     Keep,
     Write(Written),
+    /// The person is at a surface.
+    Here,
 }
 
 pub(super) fn now() -> u64 {
@@ -64,6 +66,7 @@ impl Asked {
     fn to_write(parts: &[&str]) -> Option<Self> {
         match parts {
             ["files"] => Some(Self::Keep),
+            ["here"] => Some(Self::Here),
             _ => Written::of(parts).map(Self::Write),
         }
     }
@@ -144,6 +147,12 @@ impl Links {
         let Some(asked) = Asked::of(request.method(), rest) else {
             return said(Err(ApiError::not_found("no such endpoint")));
         };
+        if matches!(asked, Asked::Here) {
+            return match json_body(request).await {
+                Ok(body) => said(self.is_here(&body)),
+                Err(refused) => refused,
+            };
+        }
         let chat = match self.inbox_or() {
             Ok(chat) => chat,
             Err(error) => return said(Err(error)),

@@ -28,6 +28,14 @@ impl Room {
         seen.into_iter().map(place).collect()
     }
 
+    /// When the person last looked at it, or wrote in it.
+    #[must_use]
+    pub fn seen_ms(&self) -> u64 {
+        let yours = self.lines.values().filter(|line| line.sort == Sort::Yours);
+        let wrote_ms = yours.map(|line| line.at_ms).max();
+        self.read_ms.max(wrote_ms.unwrap_or_default())
+    }
+
     /// How far each machine's posts of it are known here: what is read once all of it is.
     #[must_use]
     pub fn upto(&self) -> Vec<Upto> {

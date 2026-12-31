@@ -58,6 +58,27 @@ You write on any machine. The machine that has the session hands it on, as an or
 | a comment on a plan | nothing yet. Your review takes all of them along |
 | a review: go ahead, or send it back | one message with your words and each comment that it has not had, with the passage |
 
+Your message boxes and question cards elsewhere (the terminal, the console, a phone, VS Code) send what you say straight to the session, and a refusal is shown at once. If the machine of that
+session does not answer, your own machine puts a message or an answer into the inbox in its place, under the same id, and the session gets it when that machine is back. A command
+(`/stop`, `/model`) does not wait: it would come at a moment that you did not mean. The same holds for words to a child of an agent, which has no conversation of its own.
+
+## Whether you are there
+
+A key or a click in the terminal or on the page, and words that you type to a session anywhere, are a sign of you. Each machine tells the others of the last one (`you` in `GET machines`: when and on
+which surface), at most every 30 seconds. A main agent sees it first of all when it looks at the fleet (`fleet` with `who`): that you are at a screen now, or since when you are not.
+
+**Your phone rings only where it helps:**
+
+| What | When it rings |
+|---|---|
+| a question or a request for leave | after half a minute, and only once you have been away from every screen for a minute |
+| a turn that failed, a line that an agent sends to your phone, a team that has finished | the same; not if you have looked at that conversation or written in it since |
+| anything in a conversation kept with `loud` as `asks` | only questions and failures |
+| the same with `nothing` | never |
+| anything in the quiet hours of a device | after them, if it is still so |
+
+Each phone and browser is told by itself, so one with quiet hours does not keep another from ringing. One that you turn on is told what comes from then on.
+
 ## Pictures and files
 
 A picture that you put into a message, and a file or a plan that an agent shows you, is kept under the hash of its content in `~/.cdeck/fleet/inbox/piles` on the machine where it was
@@ -89,6 +110,7 @@ All are under `/__cdeck/api/` and need a sign-in at this machine.
 | `POST inbox/files` | a picture or a PDF, up to 3.7 MB; the answer is the block for `content` |
 | `GET inbox/files/{pile}` | a picture or a file of the chat |
 | `POST inbox/{room}/{post}/{edit,sign,later,remove}` | `text`; `sign`; `until_ms`; nothing |
+| `POST inbox/here` | `at`: you are at that surface now |
 | `POST inbox/read` | `room`: you have seen all of it |
 | `POST inbox/rooms` | `kept`: `title`, `members`, `loud`, `pinned`, `archived`; with `room` for one that is there, without it for a new group |
 

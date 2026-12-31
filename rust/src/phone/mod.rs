@@ -5,6 +5,7 @@
 //! |---|---|
 //! | [`devices`] | who is signed in to stay, and what each is told |
 //! | [`notices`] | what is worth telling, read from the deck |
+//! | [`turns`] | what each device is told of that now, and what waits |
 //! | [`push`] | how it reaches a browser that is not open |
 //!
 //! A browser installs a page and lets it notify over `https` alone. The daemon speaks none: what
@@ -13,6 +14,7 @@
 pub mod devices;
 pub mod notices;
 pub mod push;
+pub mod turns;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,13 +25,17 @@ use hyper::body::Incoming;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::inbox::post::RoomId;
+use crate::inbox::room::Room;
 use crate::model::api::{ApiError, ErrorKind};
 use crate::model::time::now_ms;
 use crate::router::control::{Principal, cookies, page_id, send};
 use crate::router::server::{Body, Router, json_body, said};
+use devices::telling::Told;
 use devices::{CODE_MS, Devices, Entered};
-use notices::Notice;
+use notices::{Notice, Talk};
 use push::{Address, Fault};
+use turns::Wish;
 
 /// Changes come in bursts; the deck is read once after each.
 const BURST: Duration = Duration::from_secs(2);
@@ -109,8 +115,21 @@ pub async fn enter(devices: &Devices, request: Request<Incoming>, origin: &str) 
 struct Wanted {
     #[serde(flatten)]
     at: Address,
-    #[serde(default)]
-    finished: bool,
+    #[serde(flatten)]
+    wish: Wish,
+}
+
+impl Wanted {
+    fn read(body: Value) -> Result<(Address, Wish), ApiError> {
+        let wanted: Self =
+            serde_json::from_value(body).map_err(|e| ApiError::invalid(e.to_string()))?;
+        let at = wanted.at.checked();
+        let at = at.map_err(|fault| ApiError::invalid(fault.to_string()))?;
+        if !wanted.wish.quiet.is_none_or(|quiet| quiet.is_right()) {
+            return Err(ApiError::invalid("Those are no hours of a day."));
+        }
+        Ok((at, wanted.wish))
+    }
 }
 
 /// One admitted call under `/__cdeck/api/devices`; `rest` is what follows it.
@@ -140,14 +159,7 @@ pub async fn answer(
                 Ok(body) => body,
                 Err(refused) => return refused,
             };
-            let wanted = serde_json::from_value::<Wanted>(wanted)
-                .map_err(|e| ApiError::invalid(e.to_string()))
-                .and_then(|wanted| {
-                    let at = wanted.at.checked();
-                    let at = at.map_err(|fault| ApiError::invalid(fault.to_string()))?;
-                    Ok((at, wanted.finished))
-                });
-            let subscribed = match wanted {
+            let subscribed = match Wanted::read(wanted) {
                 Ok(wanted) => subscribe(router, me, &agent, wanted).await,
                 Err(error) => Err(error),
             };
@@ -164,7 +176,7 @@ pub async fn answer(
         }
         (&Method::DELETE, "notices") => changed(match me {
             Some(me) => devices
-                .tell(&me, None, false)
+                .tell_no_more(&me)
                 .map(|_| json!({ "told": false }))
                 .map_err(|e| kept(&e)),
             None => Err(ApiError::not_found("this browser is told nothing")),
@@ -229,6 +241,22 @@ fn set_front(devices: &Devices, body: &Value) -> Result<Value, ApiError> {
     Ok(json!({ "front": front }))
 }
 
+/// Whether a notice reaches `at`: a first one.
+async fn greet(router: &Router, at: &Address) -> Result<(), ApiError> {
+    let signer = router.control.devices.signer().map_err(|e| kept(&e))?;
+    let hello = Notice {
+        key: "hello".to_owned(),
+        title: "cdeck".to_owned(),
+        body: "You are told here when a team needs you.".to_owned(),
+        to: "#sessions".to_owned(),
+        waits: true,
+        came_ms: None,
+    };
+    push::send(&router.client, &signer, at, &hello)
+        .await
+        .map_err(|fault| ApiError::new(ErrorKind::Upstream, fault.to_string()))
+}
+
 /// Tell the page's browser from now on, once a first notice has reached it. A page that was only
 /// opened by a link is signed in to stay with that: a notice that opens a page which asks for a
 /// code would be of no use.
@@ -236,29 +264,22 @@ pub(crate) async fn subscribe(
     router: &Router,
     me: Option<String>,
     agent: &str,
-    (at, finished): (Address, bool),
+    (at, wish): (Address, Wish),
 ) -> Result<Option<Entered>, ApiError> {
     let devices = &router.control.devices;
-    let signer = devices.signer().map_err(|e| kept(&e))?;
-    let hello = Notice {
-        key: "hello".to_owned(),
-        title: "cdeck".to_owned(),
-        body: "You are told here when a team needs you.".to_owned(),
-        to: "#sessions".to_owned(),
-        waits: true,
-    };
-    push::send(&router.client, &signer, &at, &hello)
-        .await
-        .map_err(|fault| ApiError::new(ErrorKind::Upstream, fault.to_string()))?;
+    if let Some(me) = me.as_deref().filter(|me| devices.is_reached(me, &at)) {
+        // Only what it wants to hear of is new.
+        devices.tell(me, Some(at), wish).map_err(|e| kept(&e))?;
+        return Ok(None);
+    }
+    greet(router, &at).await?;
     let (entered, name) = if let Some(me) = me {
         (None, me)
     } else {
         let (entered, name) = devices.add(agent, now()).map_err(|e| kept(&e))?;
         (Some(entered), name)
     };
-    devices
-        .tell(&name, Some(at), finished)
-        .map_err(|e| kept(&e))?;
+    devices.tell(&name, Some(at), wish).map_err(|e| kept(&e))?;
     Ok(entered)
 }
 
@@ -308,35 +329,44 @@ async fn moved(events: &mut tokio::sync::broadcast::Receiver<Value>) {
 /// Read the deck once and tell what is new in it. How long until something more is due.
 pub(crate) fn round(router: &Arc<Router>, devices: &Arc<Devices>, now: i64) -> Option<Duration> {
     let links = router.links.as_ref()?;
-    let read = notices::read(&links.machines(), now);
-    let mut told = devices.told();
-    told.retain(|key| read.so.contains(key));
-    let new: Vec<Notice> = read
-        .due
-        .into_iter()
-        .filter(|notice| told.insert(notice.key.clone()))
-        .collect();
-    // Written before it is sent: a daemon that ends in between is silent once, and never nags.
-    if let Err(error) = devices.set_told(told) {
-        tracing::warn!(%error, "what was told could not be written: nothing is told");
-        return read.next_ms.map(wait);
-    }
-    for notice in new {
-        for to in devices.told_at() {
-            if notice.waits || to.finished {
-                let (router, devices) = (Arc::clone(router), Arc::clone(devices));
-                tokio::spawn(deliver(router, devices, to, notice.clone()));
-            }
+    let deck = links.machines();
+    let chat = links.inbox();
+    let talk = |session: &str| {
+        let room = RoomId::from(session);
+        let talk = chat.as_ref().and_then(|chat| chat.room(&room, talk_of));
+        talk.unwrap_or_default()
+    };
+    let read = notices::read(&deck, &talk, now);
+    let when = (now, notices::at_a_screen(&deck, now));
+    let (new, next_ms) = match devices.turns(|wish, told| wish.turn(told, &read, when)) {
+        Ok(turns) => turns,
+        Err(error) => {
+            tracing::warn!(%error, "what was told could not be written: nothing is told");
+            (Vec::new(), None)
+        }
+    };
+    for (to, notices) in new {
+        for notice in notices {
+            let (router, devices) = (Arc::clone(router), Arc::clone(devices));
+            tokio::spawn(deliver(router, devices, to.clone(), notice));
         }
     }
-    read.next_ms.map(wait)
+    let next = [read.next_ms, next_ms].into_iter().flatten().min();
+    next.map(wait)
+}
+
+fn talk_of(room: &Room) -> Talk {
+    Talk {
+        seen_ms: i64::try_from(room.seen_ms()).unwrap_or_default(),
+        loud: room.kept().loud,
+    }
 }
 
 fn wait(ms: i64) -> Duration {
     Duration::from_millis(ms.max(0).unsigned_abs())
 }
 
-async fn deliver(router: Arc<Router>, devices: Arc<Devices>, to: devices::Told, notice: Notice) {
+async fn deliver(router: Arc<Router>, devices: Arc<Devices>, to: Told, notice: Notice) {
     let signer = match devices.signer() {
         Ok(signer) => signer,
         Err(error) => return devices.arrived(&to.name, Err(error.to_string())),
@@ -348,7 +378,7 @@ async fn deliver(router: Arc<Router>, devices: Arc<Devices>, to: devices::Told, 
             Ok(()) => return devices.arrived(&to.name, Ok(())),
             Err(Fault::Gone) => {
                 tracing::info!(device = %to.name, "its browser takes no more notices");
-                if let Err(error) = devices.tell(&to.name, None, false) {
+                if let Err(error) = devices.tell_no_more(&to.name) {
                     tracing::warn!(%error, "a device could not be written");
                 }
                 return devices.arrived(&to.name, Err(Fault::Gone.to_string()));

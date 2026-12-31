@@ -99,6 +99,7 @@ use crate::model::paths::Home;
 use crate::model::pool;
 use crate::model::router_state::hostname;
 use crate::router::server::{Body, Router, said};
+use crate::router::sessions::http::Asked;
 use crate::router::sessions::piles::Shows;
 use book::Peer;
 use join::Joining;
@@ -206,7 +207,8 @@ impl Links {
         Some((peer, line))
     }
 
-    /// `GET machines`: this machine, then the others, each with what it last said and when.
+    /// `GET machines`: this machine, then the others, each with what it last said and when; and when
+    /// the person was last at a screen.
     pub fn machines(&self) -> Value {
         let (kept, lines, fault) = {
             let state = self.state();
@@ -236,7 +238,7 @@ impl Links {
         }
         // What a surface proposes for a new team.
         let most = start::with_most_room(&all).and_then(|row| row.get("id").cloned());
-        json!({ "api": API, "machines": all, "most_room": most })
+        json!({ "api": API, "machines": all, "most_room": most, "you": self.you() })
     }
 
     /// Pass a call on to the machine called `name`, and its answer back as it comes.
@@ -261,17 +263,24 @@ impl Links {
             *request.uri_mut() = uri;
             return served::answer(router, self, None, request).await;
         };
-        match line.ask(asked_there(request, uri)).await {
-            Ok(answer) => shows.dressed(handed_on(answer)),
-            Err(why) => said(Err(ApiError::new(
-                ErrorKind::Upstream,
-                format!("{} does not answer: {why}.", peer.is.label),
-            )
-            .with_hint(
-                "Its teams go on there; `cdeck machines` shows when it was last seen.",
-            ))),
+        match Asked::of(request.method(), uri.path()) {
+            Some(Asked::Order(id)) => self.orders_there((peer, line), uri, id, request).await,
+            _ => shows.dressed(asks(&peer, &line, asked_there(request, uri)).await),
         }
     }
+}
+
+async fn asks(peer: &Peer, line: &Line, request: Request<Body>) -> Response<Body> {
+    match line.ask(request).await {
+        Ok(answer) => handed_on(answer),
+        Err(why) => said(Err(away(peer, &why))),
+    }
+}
+
+fn away(peer: &Peer, why: &str) -> ApiError {
+    let message = format!("{} does not answer: {why}.", peer.is.label);
+    ApiError::new(ErrorKind::Upstream, message)
+        .with_hint("Its teams go on there; `cdeck machines` shows when it was last seen.")
 }
 
 /// What the fleet says of the machine of `row`: whether it leads, and the person's note about it.

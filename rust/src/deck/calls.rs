@@ -3,20 +3,32 @@
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::Msg;
 use super::run::Dial;
-use crate::model::api::ErrorKind;
+use super::{AT, Msg};
+use crate::model::api::{Client, ErrorKind};
+use crate::model::paths::Home;
 use crate::session::ids::{PileId, SessionId};
 
 /// One call for the thread that talks to the daemon.
 pub(super) enum Job {
-    Order { to: SessionId, order: Value },
+    Order {
+        to: SessionId,
+        order: Value,
+    },
     Open(Value),
-    Show { of: SessionId, pile: PileId },
+    Show {
+        of: SessionId,
+        pile: PileId,
+    },
     Commands(SessionId),
-    Files { of: SessionId, like: String },
+    Files {
+        of: SessionId,
+        like: String,
+    },
+    /// Somebody is at the keyboard: told to the daemon of this machine.
+    Here(Home),
 }
 
 /// What that thread, and the others, bring back.
@@ -24,6 +36,7 @@ pub(super) enum Back {
     Msg(Msg),
     /// A session was opened: go to it.
     Opened(SessionId),
+    Nothing,
 }
 
 /// Calls in order, until the screen is gone.
@@ -38,6 +51,7 @@ fn answered(dial: &Dial, job: Job, back: &Sender<Back>) -> Back {
     Back::Msg(match job {
         Job::Order { to, order } => ordered(dial, &to, &order, back),
         Job::Open(body) => return opened(dial, &body),
+        Job::Here(home) => return is_here(&home),
         // Without these nothing is offered, which says enough.
         Job::Commands(of) => Msg::Commands(get(&format!("sessions/{of}/commands"))),
         Job::Files { of, like } => {
@@ -51,6 +65,15 @@ fn answered(dial: &Dial, job: Job, back: &Sender<Back>) -> Back {
             bytes.map_or_else(|error| Msg::Notice(error.message), |b| Msg::Output(pile, b))
         }
     })
+}
+
+fn is_here(home: &Home) -> Back {
+    let told = Client::connect(home).and_then(|c| c.post("inbox/here", &json!({ "at": AT })));
+    if let Err(error) = told {
+        // It is asked again with a later key, and nothing on the screen rests on it.
+        tracing::debug!(%error, "the daemon does not know that somebody is here");
+    }
+    Back::Nothing
 }
 
 fn opened(dial: &Dial, body: &Value) -> Back {

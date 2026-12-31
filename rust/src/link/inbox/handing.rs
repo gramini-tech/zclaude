@@ -57,8 +57,7 @@ impl Links {
                 }
                 tokio::select! {
                     post = new.recv() => left = match post {
-                        Ok(post) if handed::is_to_hand_on(&post) => vec![post.id.clone()],
-                        Ok(_) => Vec::new(),
+                        Ok(post) => self.heard_of(&post),
                         Err(RecvError::Lagged(_)) => chat.waiting(),
                         Err(RecvError::Closed) => break,
                     },
@@ -70,6 +69,18 @@ impl Links {
                 }
             }
         }
+    }
+
+    /// What of a new post is to be handed on. The person's words to a session here are also a sign
+    /// that they are at a screen.
+    fn heard_of(&self, post: &Post) -> Vec<PostId> {
+        if let By::You { at } = &post.by
+            && self.has_here(&SessionId(post.room.0.clone()))
+        {
+            self.sees_you(at, i64::try_from(post.at_ms).unwrap_or_default());
+        }
+        let is_to_hand_on = handed::is_to_hand_on(post);
+        is_to_hand_on.then(|| post.id.clone()).into_iter().collect()
     }
 
     /// Whether every session here has got its part of it.

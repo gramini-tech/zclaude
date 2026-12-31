@@ -3,6 +3,7 @@
 
 import { followEvents, createApi } from "./api.js";
 import { askToOpenAgain, handOverLinks, sure } from "./dialog.js";
+import { tellSigns } from "./here.js";
 import { keepUp } from "./notices.js";
 import { createApp } from "./shell.js";
 
@@ -11,6 +12,7 @@ const TICK_MS = 30_000;
 const api = createApi();
 const app = createApp({ api, confirm: sure });
 handOverLinks();
+tellSigns(api);
 app.mount({
   main: document.getElementById("main"),
   nav: document.getElementById("nav"),

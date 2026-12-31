@@ -1,17 +1,21 @@
 //! The terminal side of the screen: the frames, and the threads that talk to the daemon. The
 //! screen's state is `Deck`; nothing here knows what a session holds.
 
+mod following;
+mod typed;
+
+use following::following;
+
 use std::io::{BufRead as _, IsTerminal as _, Write};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::calls::{Back, Job, worker};
 use super::compose::{Decoder, Input};
 use super::{Deck, Msg, Out};
-use crate::harness::Delta;
 use crate::host::keys::{self as host_keys, Piece};
 use crate::host::live::{self, Live};
 use crate::host::menu::{Menu, Picked};
@@ -20,9 +24,8 @@ use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::block::Block;
-use crate::session::event::Event;
 use crate::session::ids::SessionId;
-use crate::session::talk::{self, Heard, Talk};
+use crate::session::talk::Talk;
 use crate::ui::ansi::{CURSOR_HIDE, CURSOR_SHOW, cursor_to, cursor_up, width};
 use crate::ui::blocks::Look;
 use crate::ui::prompt::{Io, Terminal};
@@ -110,39 +113,6 @@ impl Painter {
     }
 }
 
-/// What a `data:` line of the event stream is: an event, or words on their way.
-fn streamed(value: Value) -> Option<Msg> {
-    if value.get("seq").is_some() {
-        serde_json::from_value::<Event>(value)
-            .ok()
-            .map(|e| Msg::Event(Box::new(e)))
-    } else {
-        serde_json::from_value::<Delta>(value).ok().map(Msg::Delta)
-    }
-}
-
-/// Follow a session from its first event until nobody listens.
-fn follow(dial: &Dial, id: &SessionId, to: &std::sync::mpsc::SyncSender<Msg>) {
-    let mut after = 0;
-    let ended = talk::listen(&**dial, id, &mut after, &mut |heard| match heard {
-        Heard::Here(shown) => {
-            to.send(Msg::Shown(shown)).is_ok() && to.send(Msg::Connected(true)).is_ok()
-        }
-        Heard::Said(value) => streamed(value).is_none_or(|msg| to.send(msg).is_ok()),
-        Heard::Away => to.send(Msg::Connected(false)).is_ok(),
-    });
-    if let Err(error) = ended {
-        let _ = to.send(Msg::Notice(error.message));
-    }
-}
-
-fn following(dial: &Dial, id: &SessionId) -> Receiver<Msg> {
-    let (tx, rx) = sync_channel(1024);
-    let (dial, id) = (Arc::clone(dial), id.clone());
-    std::thread::spawn(move || follow(&dial, &id, &tx));
-    rx
-}
-
 /// The daemon's state for the bar, as the host follows it.
 fn account(home: Home, back: Sender<Back>) {
     let (tx, rx) = sync_channel(16);
@@ -169,6 +139,8 @@ struct Screen {
     jobs: Sender<Job>,
     back: Receiver<Back>,
     to_back: Sender<Back>,
+    /// When the daemon was last told that somebody is here.
+    used: Option<Instant>,
 }
 
 impl Screen {
@@ -209,6 +181,7 @@ impl Screen {
             jobs,
             back,
             to_back,
+            used: None,
         }
     }
 
@@ -237,6 +210,7 @@ impl Screen {
             match back {
                 Back::Msg(msg) => self.deck.msg(msg, now),
                 Back::Opened(id) => self.switch(id),
+                Back::Nothing => {}
             }
         }
     }
@@ -387,12 +361,10 @@ fn drive(screen: &mut Screen, io: &mut Io<'_>) -> std::io::Result<()> {
     io.out.write_all(PASTE_ON.as_bytes())?;
     let mut leave = false;
     while !leave && !going.load(std::sync::atomic::Ordering::SeqCst) {
-        let typed = (io.read)(Some(TICK));
+        let (typed, now) = screen.typed(io);
         if typed.as_deref() == Some("") {
             break;
         }
-        let now = Instant::now();
-        screen.receive(now);
         let inputs = match (&mut menu, typed) {
             (Some(open), Some(typed)) => {
                 if !open.feed(&typed, screen, io.out) {
@@ -469,7 +441,7 @@ fn plain(screen: &mut Screen) -> std::io::Result<()> {
         let now = Instant::now();
         screen.receive(now);
         if let Some(line) = line {
-            let outs = screen.deck.line(&line, now);
+            let outs = screen.line(&line, now);
             let mut raw = String::new();
             let leave = screen.act(outs, &mut raw);
             out.write_all(raw.as_bytes())?;
@@ -636,18 +608,5 @@ mod tests {
         painter.paint(&mut out, &[], live, (1, 2), 20).unwrap();
         let written = String::from_utf8(out).unwrap();
         assert!(written.contains("\u{1b}[2A\r\u{1b}[J"), "{written:?}");
-    }
-
-    #[test]
-    fn a_data_line_is_an_event_or_words_on_their_way() {
-        assert!(matches!(
-            streamed(json!({"seq":1,"at_ms":1,"event":"closed"})),
-            Some(Msg::Event(_))
-        ));
-        assert!(matches!(
-            streamed(json!({"item":"r","text":"wo"})),
-            Some(Msg::Delta(_))
-        ));
-        assert!(streamed(json!({"odd":true})).is_none());
     }
 }
