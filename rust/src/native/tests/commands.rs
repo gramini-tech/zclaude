@@ -364,3 +364,39 @@ async fn a_conversation_goes_on_in_another_folder_as_a_session_of_its_own() {
     );
     assert!(told);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_said_during_a_long_call_is_answered_beside_it_and_the_work_learns_of_that() {
+    let slow = json!({ "run": "echo 4 of 9; sleep 3" });
+    let mut rig = Rig::new(vec![
+        Says::Call("shell", slow),
+        Says::Words("It is at 4 of 9; the colour comes after it."),
+        Says::Words("It is blue."),
+    ]);
+    rig.tell("go");
+    rig.until(|rig| !rig.journal.running().is_empty()).await;
+    rig.tell("How far is it? And make it blue.");
+    let beside = |rig: &Rig| {
+        let word = rig.bodies().into_iter().find_map(|body| match body {
+            Body::Rang(word) => Some(word),
+            _ => None,
+        });
+        word.map(|word| word.text)
+    };
+    rig.until(|rig| beside(rig).is_some()).await;
+    assert!(!rig.journal.running().is_empty(), "the call still runs");
+    let asked = rig.last_words();
+    for part in [
+        "`echo 4 of 9; sleep 3`, for ",
+        "has printed:\\n4 of 9",
+        "And make it blue.",
+    ] {
+        assert!(asked.contains(part), "{part}: {asked}");
+    }
+    rig.quiet(3).await;
+    let words = rig.last_words();
+    assert!(
+        words.contains("And make it blue.") && words.contains("answered beside the work"),
+        "{words}"
+    );
+}

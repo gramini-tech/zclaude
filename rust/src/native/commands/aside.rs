@@ -1,6 +1,7 @@
 //! A question beside the work. A model answers it from the conversation as it stands, which costs
 //! little: what was said before is in the provider's cache. Nothing of it enters the conversation.
 
+use super::waits::running;
 use super::{At, Shown};
 use crate::model::pool::blocking;
 use crate::native::boot::settings::Settings;
@@ -51,7 +52,7 @@ fn worded(question: &str) -> Result<String, String> {
         return Err("Say the question: /btw <question>".to_owned());
     }
     Ok(format!(
-        "The user asks something on the side, while the work above goes on without it. Answer in words, briefly, from what is above; call no tool. Where the answer is not in it say so, and mark what you add from memory as not looked up. Neither the question nor the answer stays in this conversation.\n\nThe question: {question}"
+        "The user asks something on the side, while the work above goes on without it. Answer in words, briefly, from what is above and from what runs; call no tool. Where the answer is not in it say so, and mark what you add from memory as not looked up. Neither the question nor the answer stays in this conversation.\n\nThe question: {question}"
     ))
 }
 
@@ -74,12 +75,19 @@ fn why_not(no: NoReply) -> String {
     }
 }
 
+/// The answer to a question that a person asks on the side.
 pub async fn ask(at: &At, question: &str) -> Shown {
-    let say = worded(question)?;
+    let text = beside(at, &worded(question)?).await?;
+    Ok(vec![Block::text(text)])
+}
+
+/// What the model says to `say`, with the conversation as it stands and what runs now.
+pub(super) async fn beside(at: &At, say: &str) -> Result<String, String> {
     let on_pool = at.clone();
     let events = blocking(move || on_pool.events()).await?;
     let mut window = at.window(&settled(&events))?;
     let wish = wish(at, &events);
+    let say = format!("{}{say}", running(at, &events));
     let on_disk = at.cx.journal.settled().await;
     let on_disk = on_disk.map_err(|error| error.to_string())?;
     let request = Request {
@@ -94,6 +102,6 @@ pub async fn ask(at: &At, question: &str) -> Shown {
     let words = reply.map_err(why_not)?;
     let none = "The model gave no answer in words. Ask it in the conversation.";
     words
-        .map(|text| vec![Block::text(text.trim())])
+        .map(|text| text.trim().to_owned())
         .ok_or_else(|| none.to_owned())
 }

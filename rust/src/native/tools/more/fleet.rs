@@ -102,7 +102,7 @@ mod tests {
         let crate::session::event::Body::Rang(word) = &events.last().unwrap().body else {
             panic!("nothing was said");
         };
-        assert!(word.answers && word.plan.is_some());
+        assert!(word.answers == crate::session::word::Answers::Read && word.plan.is_some());
         let both = json!({ "to": ["owner", "den/t1"], "text": "Hello" });
         let refused = call(TELL, &both, &cx).await;
         assert_ne!(refused.how, crate::session::event::RunEnd::Ok);

@@ -483,9 +483,27 @@ impl AtWork {
         Ok(())
     }
 
-    async fn carry_out(&self, order: &Order) -> Result<(), Refused> {
+    /// Something was said, for the next request. The person does not wait for a long call to end.
+    fn hears(&mut self, order: &Order) {
+        let is_persons = matches!(order.by, Author::Owner { .. });
+        if is_persons && self.cx.journal.opened().parent.is_none() {
+            self.commands.hears(&order.id);
+        }
+        self.wake.notify_one();
+    }
+
+    /// Options were set. All but the mode are read from the log, at the next request.
+    fn sets(&self, values: &std::collections::BTreeMap<String, Value>) {
+        let mode = values.get(MODE).and_then(Value::as_str);
+        if let Some(mode) = mode.and_then(Mode::of) {
+            self.cx.gate.set_mode(mode);
+        }
+    }
+
+    async fn carry_out(&mut self, order: &Order) -> Result<(), Refused> {
         match &order.what {
-            What::Say { .. } | What::List { .. } => self.wake.notify_one(),
+            What::Say { .. } => self.hears(order),
+            What::List { .. } => self.wake.notify_one(),
             What::Answer { ask, value } => {
                 let (ask, value, by) = (ask.clone(), value.clone(), order.by.clone());
                 self.cx
@@ -500,13 +518,7 @@ impl AtWork {
             What::End => {
                 self.ends().await?;
             }
-            What::Set { values } => {
-                // The rest is read from the log, at the next request.
-                let mode = values.get(MODE).and_then(Value::as_str);
-                if let Some(mode) = mode.and_then(Mode::of) {
-                    self.cx.gate.set_mode(mode);
-                }
-            }
+            What::Set { values } => self.sets(values),
             What::Compact { keep } => {
                 self.wished.set(Wish {
                     keep: keep.clone(),

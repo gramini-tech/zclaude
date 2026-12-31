@@ -84,9 +84,8 @@ impl Room {
         let unread = unread.count();
         let open = self.open();
         let kept = self.kept_now(now, open.is_empty() && unread == 0);
-        let given = self.title.as_ref().map(|(_, title)| title.clone());
         Head {
-            title: kept.title.clone().or(given).unwrap_or_default(),
+            title: self.title(),
             agent: self.agent().cloned(),
             kept,
             unread,
@@ -94,6 +93,13 @@ impl Room {
             owed_ms,
             last: self.last(),
         }
+    }
+
+    /// The name that the person gave it, else that of the work.
+    #[must_use]
+    pub fn title(&self) -> String {
+        let given = self.title.as_ref().map(|(_, title)| title.clone());
+        self.kept().title.or(given).unwrap_or_default()
     }
 
     fn last(&self) -> Option<Last> {

@@ -20,7 +20,7 @@ use super::window::Window;
 use crate::model::env::Env;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event};
-use crate::session::ids::ItemId;
+use crate::session::ids::{ItemId, OrderId};
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
 use crate::session::order::{Order, Refused, What};
@@ -40,6 +40,7 @@ mod settings;
 mod table;
 #[cfg(test)]
 mod tests;
+mod waits;
 
 pub use self::aside::WHY as ASIDE;
 pub use self::runs::{is_told, untold};
@@ -181,6 +182,13 @@ impl Commands {
             Some(row) => self.answer(&line, row).await.map_err(unwritten),
             None => Ok(unknown(&self.at, &line)),
         }
+    }
+
+    /// The person has said `id`, which the model reads with its next request.
+    pub fn hears(&mut self, id: &OrderId) {
+        let (at, id) = (self.at.clone(), ItemId(id.0.clone()));
+        while self.asides.try_join_next().is_some() {}
+        self.asides.spawn(waits::answers(at, id));
     }
 
     async fn answer(&mut self, line: &Line, row: &Row) -> Result<Left, LogError> {

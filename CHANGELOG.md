@@ -40,7 +40,7 @@ The program, its folder, its variables, its services and its extension are calle
   one where the work fits, such as training a model on the machine with a free graphics card. Files of yours go along with the work. The deck, the Fleet page and VS Code show each card and what is free on it. It knows your machines from its first request on. A message to a machine that is asleep arrives when it is back, and
   the answer comes to whoever asked by itself.
 - **The inbox: one live chat with all your main agents.** Everything that you and a main agent say to each other, its questions and your answers are kept there, one conversation for each
-  session, on every machine of the fleet, with what is unread and what waits for you. A status that you asked for stands under your question, however much the agent has
+  session, on every machine of the fleet, with what is unread and what waits for you. Write to Native during a long build and it answers at once, beside the build, with how far that is. A status that you asked for stands under your question, however much the agent has
   done since. What you write for a session on a machine that is off arrives once that is back. Nothing of it leaves the fleet. An agent can show you pictures and
   files there, keep a card up to date, and put a plan before you: you comment on passages and send it back with all of them at once, and each comment shows what became of it. A question
   names the reason for its recommendation, and an agent takes one back that has settled itself. The screens for it come later;

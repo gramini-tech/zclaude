@@ -13,6 +13,24 @@ use crate::session::pile::{INLINE_MAX, Piles};
 /// What the person had passed on; its value is the order's id.
 pub const NOTE: &str = "noted";
 
+/// Ends the id of a note that says no more than that the person still waits for an answer.
+const STILL: char = '!';
+
+/// The id of the note that `id`, what the person has said, still waits.
+#[must_use]
+pub fn still(id: &str) -> String {
+    format!("{id}{STILL}")
+}
+
+/// What still waits, where `body` is a note that says so.
+#[must_use]
+pub fn still_of(body: &Body) -> Option<&str> {
+    match body {
+        Body::Told { key, value, .. } if key == NOTE => value.as_str()?.strip_suffix(STILL),
+        _ => None,
+    }
+}
+
 /// What there is to know beside the words of event `upto`, and was not told with any before them.
 #[must_use]
 pub fn noted(events: &[Event], upto: u64) -> Vec<Block> {
@@ -23,11 +41,14 @@ pub fn noted(events: &[Event], upto: u64) -> Vec<Block> {
     notes
 }
 
-/// The words of `body`, where the person had it passed on.
+/// The words of `body`, where the person had it passed on. That they still wait is over with the
+/// turn that was told so.
 #[must_use]
 pub fn note_of(body: &Body) -> Option<Block> {
     match body {
-        Body::Told { key, text, .. } if key == NOTE => Some(Block::text(text)),
+        Body::Told { key, text, .. } if key == NOTE && still_of(body).is_none() => {
+            Some(Block::text(text))
+        }
         _ => None,
     }
 }

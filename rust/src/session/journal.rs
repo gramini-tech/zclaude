@@ -27,7 +27,7 @@ mod refused;
 
 pub use disk::OnDisk;
 pub use list::{Proof, Unlisted};
-pub use orders::{NOTE, note_of, noted};
+pub use orders::{NOTE, note_of, noted, still, still_of};
 
 #[derive(Debug)]
 pub struct Journal {

@@ -28,14 +28,21 @@ agent asks it. Those are no part of the inbox.
 | an answer, or that the agent went on with its recommendation | the answer |
 | `/btw` | your question and its answer, beside the work |
 | any other command | one line |
-| a word to you, by `ask` with `tell` or `fleet` with `tell` to `owner` | the words, with their files and quotes. Where it `answers` a message of yours, it stands under that one, and the end of the turn adds nothing |
+| a word to you, by `ask` with `tell` or `fleet` with `tell` to `owner` | the words, with their files and quotes. Where it `answers` something that you said during the work, it stands under that, and the end of the turn is told only under what the turn began with |
 | the same with a `card` | the card of that name, in place of what it showed before. It never counts as unread |
 | the same with a `plan` | the plan as it is at that moment, with its version. The next version stands under the first |
 | what `became` of your comments on a plan | done, or not and why, under each comment |
 | a question that the agent takes back, since it has found out | that it is withdrawn, and why |
 | a rewind | which posts the session does not know any more |
 
-A reply that was not the last words of its turn makes no post, and neither does what a child says to its lead.
+You do not wait for the end of a long step. When a call has run for 10 seconds and you write something, Native answers at once beside it, from the conversation as it stands and with what runs in
+view: which command, for how long, and the last lines that it printed. The work reads your message and that answer after the step, and does what you asked. Claude Code and agents
+over ACP read it when their step ends.
+
+An agent that has passed over your message for three replies is told once that you still wait, and its next words are posted as the answer. That needs a harness that takes a word in
+the middle of its work: Native, and a window of Claude Code. With the others the end of the turn is the answer.
+
+A reply that was not the last words of its turn makes no other post, and neither does what a child says to its lead.
 
 ## From a post to a session
 
@@ -44,7 +51,7 @@ You write on any machine. The machine that has the session hands it on, as an or
 | You write | The session gets |
 |---|---|
 | a message | the words, with the first line of what they reply to and the passages that they quote |
-| in a group | the named ones get it as a message, or the first member if you name nobody. The others learn of it with their next request |
+| in a group | the ones that you name get it as a message: `@all`, `@` and the beginning of what one works on (`@read-dates`), or the first letters of its session. If you name nobody it is the first member. The others learn of it with their next request |
 | other words for a message | those in place of the first, if it has not read them yet; else a message that says what changed |
 | an answer | the answer. If the question was closed by then: a message with what you would have chosen |
 | a sign | one line with its next request. It is not woken |

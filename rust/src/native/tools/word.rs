@@ -12,7 +12,7 @@ use crate::native::gate::act::Act;
 use crate::session::block::{Block, Ref};
 use crate::session::event::Body;
 use crate::session::pile::keep_file;
-use crate::session::word::{Became, Draft, How, Quote, Source, Word};
+use crate::session::word::{Answers, Became, Draft, How, Quote, Source, Word};
 
 /// How it is said that a comment was followed.
 const DONE: &str = "done";
@@ -160,7 +160,11 @@ impl Given {
         let word = Word {
             text,
             files,
-            answers: self.answers,
+            answers: if self.answers {
+                Answers::Read
+            } else {
+                Answers::None
+            },
             quotes,
             card: self.card,
             plan: plan.transpose()?,

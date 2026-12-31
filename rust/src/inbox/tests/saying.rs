@@ -153,3 +153,78 @@ fn what_a_session_unlearned_stays_and_is_marked_as_that() {
     assert_eq!([is("p1"), is("p2"), is(&answer)], [false, true, true]);
     assert_eq!(told.seen().len(), 4);
 }
+
+fn at_work(told: &mut Told, words: &str) -> Vec<Post> {
+    let call = crate::session::event::Call {
+        id: "c1".into(),
+        name: "shell".into(),
+        input: json!({}),
+    };
+    let text = (!words.is_empty()).then(|| Part::Text { text: words.into() });
+    told.logs(Body::Replied {
+        id: ItemId::fresh(),
+        upto: told.seq,
+        parts: text.into_iter().chain([Part::Call(call)]).collect(),
+        stop: Stop::Done,
+        request: None,
+        kept: None,
+    })
+}
+
+#[test]
+fn what_the_agent_passes_over_three_times_is_told_once_and_its_next_words_are_the_answer() {
+    let mut told = Told::new();
+    let passes = |told: &mut Told| told.scribe.passes_over(&told.chat);
+    told.says("p1", "Build it");
+    for _ in 0..4 {
+        at_work(&mut told, "On it.");
+    }
+    assert_eq!(passes(&mut told), None, "its turn is about that");
+    told.says("p2", "How far is it?");
+    at_work(&mut told, "Now the tests.");
+    at_work(&mut told, "");
+    assert_eq!(passes(&mut told), None);
+    at_work(&mut told, "");
+    assert_eq!(passes(&mut told), Some("p2".into()));
+    assert_eq!(passes(&mut told), None, "once");
+    let note = told.logs(Body::Told {
+        key: crate::session::journal::NOTE.to_owned(),
+        value: json!(crate::session::journal::still("p2")),
+        text: "The user still waits".into(),
+        quoted: None,
+    });
+    assert_eq!(note, [], "the person reads nothing of it");
+    assert_eq!(at_work(&mut told, ""), []);
+    let answer = at_work(&mut told, "Half of it.").remove(0);
+    assert_eq!(
+        (answer.say().as_str(), &answer.answers),
+        ("Half of it.", &vec!["p2".into()])
+    );
+    assert_eq!(at_work(&mut told, "And on."), []);
+    told.replies("It is built.");
+    let last = told.ends(&["p1", "p2"], TurnEnd::Done).remove(0);
+    assert_eq!(
+        (last.say().as_str(), last.answers),
+        ("It is built.", vec!["p1".into()])
+    );
+}
+
+#[test]
+fn an_answer_beside_the_work_leaves_the_end_of_the_work_to_be_told() {
+    let mut told = Told::new();
+    at_work(&mut told, "");
+    told.says("p1", "Use the blue one");
+    let word = crate::session::word::Word {
+        answers: crate::session::word::Answers::These(vec!["p1".into()]),
+        ..crate::session::word::Word::new("After the build.")
+    };
+    let beside = told.logs(Body::Rang(word)).remove(0);
+    assert_eq!(beside.answers, ["p1".into()]);
+    for _ in 0..4 {
+        at_work(&mut told, "");
+    }
+    assert_eq!(told.scribe.passes_over(&told.chat), None);
+    told.replies("It is blue now.");
+    let last = told.ends(&["p1"], TurnEnd::Done).remove(0);
+    assert_eq!(told.about("p1").answer, Some(last.id));
+}

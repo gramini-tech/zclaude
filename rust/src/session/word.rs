@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::block::{Block, Unknown};
-use super::ids::{PileId, PostId};
+use super::ids::{ItemId, PileId, PostId};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,9 +13,8 @@ pub struct Word {
     /// The files that go with it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Block>,
-    /// It is the answer to what the person has said.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub answers: bool,
+    #[serde(skip_serializing_if = "Answers::is_to_none")]
+    pub answers: Answers,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quotes: Vec<Quote>,
     /// It takes the place of the last one with this name.
@@ -25,6 +24,25 @@ pub struct Word {
     pub plan: Option<Draft>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub became: Vec<Became>,
+}
+
+/// Which of the person's messages it is the answer to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answers {
+    #[default]
+    None,
+    /// All that its agent has read.
+    Read,
+    /// These, which it has not read yet: they were answered beside its work, and it goes on to do
+    /// what they want.
+    These(Vec<ItemId>),
+}
+
+impl Answers {
+    const fn is_to_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
 }
 
 /// A plan, or any other document, that the person is to look at and speak their mind on.

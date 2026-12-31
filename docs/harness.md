@@ -543,7 +543,7 @@ words and a line for each thing it did (the last 30,000 bytes), what is open, an
 
 A line that begins with `/` and the name of something in `GET sessions/{id}/commands` is for the harness. Native answers
 its own at once, also in the middle of a turn, with a `shown` that no model reads; a skill of yours with the same name
-wins. `/btw` asks a model with the conversation as it stands and leaves nothing in it. `/goal` is looked at whenever the
+wins. `/btw` asks a model with the conversation as it stands and what runs at that moment, and leaves nothing in it. `/goal` is looked at whenever the
 model has nothing left to do: `check <command>` by running the command, a goal in words by a small model that is given
 what was run and what came of it, and not what the session's model says of itself. It sends the model back at most 25
 times before a person has to say something. `/fork` makes a session of its own out of the log up to here. An unknown

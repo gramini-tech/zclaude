@@ -4,7 +4,7 @@ use super::*;
 use crate::inbox::handed::{self, Handed, short};
 use crate::inbox::post::{How, Quote, Source};
 use crate::inbox::room::asks::Settled;
-use crate::session::word::{Became, Draft, Word};
+use crate::session::word::{Answers, Became, Draft, Word};
 
 fn plan(text: &str) -> Word {
     let plan = Draft {
@@ -47,18 +47,30 @@ fn version(post: &Post) -> (u32, Option<PostId>) {
 fn a_status_told_in_the_middle_of_work_is_the_answer_and_a_milestone_is_not() {
     let mut told = Told::new();
     told.says("p1", "How far is it?");
+    told.replies("I will look.");
     let milestone = told.logs(Body::Rang(Word::new("The parser is done.")));
     assert_eq!((milestone.len(), &milestone[0].thread), (1, &None));
     assert_eq!(told.head()["owed_ms"], 2000, "that was no answer");
     let status = Word {
-        answers: true,
+        answers: Answers::Read,
         ..Word::new("Half of it.")
     };
     let posts = told.logs(Body::Rang(status));
     assert_eq!(posts[0].thread, Some("p1".into()));
     assert_eq!(told.about("p1").answer, Some(posts[0].id.clone()));
+    told.says("p2", "And the tests?");
+    told.replies("Now those.");
+    let status = Word {
+        answers: Answers::Read,
+        ..Word::new("Two are left.")
+    };
+    let posts = told.logs(Body::Rang(status));
+    assert_eq!(posts[0].answers, ["p2".into()]);
     told.replies("All done.");
-    assert_eq!(told.ends(&["p1"], TurnEnd::Done), [], "it is answered");
+    let last = told.ends(&["p1", "p2"], TurnEnd::Done).remove(0);
+    let last = (last.say(), last.answers);
+    let end = ("All done.".to_owned(), vec!["p1".into()]);
+    assert_eq!(last, end, "what it was set to work with has its end");
 }
 
 #[test]

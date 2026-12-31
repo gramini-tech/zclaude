@@ -17,6 +17,7 @@ use super::post::{By, Post, PostId, What};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event, Opened, Part};
 use crate::session::ids::ItemId;
+use crate::session::journal::still_of;
 use crate::session::reading::{TITLE, title_of};
 use crate::session::word::Word;
 use known::Known;
@@ -61,26 +62,47 @@ impl Scribe {
         match &event.body {
             Body::Said { id, by, content } => self.said(event, (id, by, content), known),
             Body::Shown { id, asked, blocks } => self.voice.shown(event, id, asked, blocks),
-            Body::Replied { parts, .. } => self.replied(parts),
+            Body::Replied { parts, upto, .. } => self.replied(event, (parts, *upto), known),
             Body::Ended { said, how } => self.turn.ends(&self.voice, event, (said, how), known),
             Body::Rewound { to, .. } => self.rewound(event, *to),
             Body::Set { values } => self.titled(event, values),
             Body::Rang(word) => self.rang(event, word, known),
-            _ => self.voice.tells_beside(event),
+            body => {
+                if let Some(post) = still_of(body) {
+                    self.turn.knows(post, event.seq);
+                }
+                self.voice.tells_beside(event)
+            }
         }
     }
 
-    /// Its last words are for the person, once the turn is over.
-    fn replied(&mut self, parts: &[Part]) -> Vec<Post> {
-        self.turn.says(parts);
-        Vec::new()
+    /// Its last words are for the person, once the turn is over; and those that it was asked for.
+    fn replied(
+        &mut self,
+        event: &Event,
+        (parts, upto): (&[Part], u64),
+        known: &Known<'_>,
+    ) -> Vec<Post> {
+        let answer = self.turn.says(parts, upto);
+        let answer = answer.map(|(owed, words)| {
+            let post = self.voice.tells(event, &[Block::text(words)]);
+            addressed(post, owed, known)
+        });
+        answer.into_iter().collect()
+    }
+
+    /// What the person has said in the middle of the work and the agent has passed over: named
+    /// once, for the agent to be told.
+    pub fn passes_over(&mut self, chat: &Chat) -> Option<PostId> {
+        let known = Known::of(chat, &self.voice.opened);
+        self.turn.passes_over(&known)
     }
 
     fn rang(&mut self, event: &Event, word: &Word, known: &Known<'_>) -> Vec<Post> {
         let post = self.voice.word(event, word, known);
         let post = post.map(|post| {
-            let owed = word.answers.then(|| self.turn.answered(known));
-            addressed(post, owed.unwrap_or_default(), known)
+            let owed = self.turn.answered(&word.answers, known);
+            addressed(post, owed, known)
         });
         let version = post.as_ref().and_then(Post::version);
         let became = self.voice.became(event, (&word.became, version), known);
@@ -133,7 +155,7 @@ impl Scribe {
         if let Some(post) = told_by(id.as_str()) {
             let taken = What::Taken { of: post.clone() };
             posts.push(self.voice.post(event, By::Harness, taken));
-            self.turn.hears(post);
+            self.turn.hears(post, event.seq);
             return posts;
         }
         // The answer to a question stands there as one.
@@ -144,7 +166,7 @@ impl Scribe {
                 self.voice
                     .yours(event, &id, self.voice.by(by, false), content),
             );
-            self.turn.hears(id);
+            self.turn.hears(id, event.seq);
         }
         posts
     }

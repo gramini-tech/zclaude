@@ -27,7 +27,7 @@ pub enum Look {
 pub struct About {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub is: BTreeSet<Look>,
-    /// The post with the answer.
+    /// The post with the last answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<PostId>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -56,7 +56,7 @@ impl Room {
         let signs = signs.filter(|(_, (_, sign))| !sign.is_empty());
         About {
             is: self.look(id, &marks, now),
-            answer: marks.answered.first().map(|(_, post)| post.clone()),
+            answer: marks.answered.last().map(|(_, post)| post.clone()),
             signs: signs
                 .map(|(by, (_, sign))| (by.clone(), sign.clone()))
                 .collect(),

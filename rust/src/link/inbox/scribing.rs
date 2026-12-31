@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::harness::seen::Seen;
 use crate::house;
 use crate::inbox::chat::Chat;
-use crate::inbox::post::Post;
+use crate::inbox::post::{Post, PostId};
 use crate::inbox::scribe::Scribe;
 use crate::link::Links;
 use crate::link::inbox::files::shares;
@@ -18,9 +18,12 @@ use crate::model::paths::Home;
 use crate::model::pool;
 use crate::router::server::Router;
 use crate::router::sessions::shelf::whole;
-use crate::session::event::{Body, Event, Opened};
-use crate::session::ids::{PileId, SessionId};
+use crate::router::sessions::{Given, Sessions};
+use crate::session::event::{Author, Body, Event, Opened};
+use crate::session::ids::{OrderId, PileId, SessionId};
+use crate::session::journal::still;
 use crate::session::log::{self, LogError, Tail};
+use crate::session::order::What;
 use crate::session::pile::Piles;
 use crate::session::posted::{At, Posted};
 
@@ -123,6 +126,8 @@ struct Desk {
     env: Env,
     chat: Arc<Chat>,
     open: HashMap<SessionId, Reading>,
+    /// What the person has said to a session that passes over it.
+    passed: Vec<(SessionId, PostId)>,
 }
 
 impl Desk {
@@ -153,9 +158,40 @@ impl Desk {
         let left = left
             .map(|reading| reading.reads_on(&self.chat))
             .transpose()?;
-        self.open
-            .extend(left.flatten().map(|left| (id.clone(), left)));
+        if let Some(mut left) = left.flatten() {
+            let passed = left.scribe.passes_over(&self.chat);
+            self.passed.extend(passed.map(|post| (id.clone(), post)));
+            self.open.insert(id.clone(), left);
+        }
         Ok(())
+    }
+}
+
+/// What an agent is told of the person's words `said`, which it has passed over.
+fn waits_still(said: &str) -> String {
+    let line = said.lines().map(str::trim).find(|line| !line.is_empty());
+    let line: String = line.unwrap_or_default().chars().take(160).collect();
+    format!(
+        "The user still waits for an answer to what they wrote while you were at work: \"{line}\" Say it in a few words beside your next call, and go on."
+    )
+}
+
+impl Desk {
+    /// Tell the agents, once for each, what they have passed over.
+    async fn reminds(&mut self, sessions: &Arc<Sessions>) {
+        for (session, post) in std::mem::take(&mut self.passed) {
+            let (chat, of) = (Arc::clone(&self.chat), post.clone());
+            let said = pool::blocking(move || chat.one(&of)).await;
+            let Ok(Some(said)) = said else { continue };
+            let note = Given {
+                id: OrderId(still(&post.0)),
+                at: String::new(),
+                what: What::Note {
+                    text: waits_still(&said.say()),
+                },
+            };
+            sessions.lets_know(&session, Author::Harness, note).await;
+        }
     }
 }
 
@@ -191,6 +227,9 @@ impl Links {
                     desk = reads(desk, ids).await;
                 }
             }
+            if let Some(desk) = &mut desk {
+                desk.reminds(&sessions).await;
+            }
         }
     }
 
@@ -200,6 +239,7 @@ impl Links {
             env: self.env.clone(),
             chat: self.inbox()?,
             open: HashMap::new(),
+            passed: Vec::new(),
         };
         Some(desk.reads(None).await)
     }

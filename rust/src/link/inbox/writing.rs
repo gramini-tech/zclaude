@@ -2,6 +2,7 @@
 //! surface may choose, so that a call sent twice has one effect.
 
 mod answer;
+mod names;
 mod review;
 
 use std::sync::Arc;
@@ -155,12 +156,13 @@ impl Given {
             }
         });
         let message = message(&id, Role::User, &content);
-        Ok(Post {
+        let post = Post {
             thread: thread.transpose()?,
             quotes: std::mem::take(&mut self.quotes),
             to: std::mem::take(&mut self.to),
             ..self.post(id, room, What::Message { message })
-        })
+        };
+        names::addressed(post, chat)
     }
 
     fn edit(mut self, chat: &Chat, of: PostId) -> Result<Post, ApiError> {
