@@ -986,13 +986,28 @@ Xcode stays on the machine itself.
 each session, of Claude Code as of Native. A session opens with its whole history and its live turn, and takes what you
 type. The first answer to a question counts, wherever it was given.
 
-**The deck is over all your machines.** Machines that share one [sync](#sync-the-same-profiles-on-every-machine) vault
-find each other over any network that connects them (a LAN, Tailscale, another VPN), with nothing to set up, and each
-shows the teams of all. You read, answer, steer and start a session of another machine as if you sat there; it works,
-and keeps its history, where it was started. One that cannot be reached is shown as it was, with its age. Machines speak
-TLS 1.3 with each other, each side holding the other's key from the vault, and one may ask another for its teams and
-nothing else: no account, setting or login. A machine that nobody can dial, behind NAT or with
-`CDECK_LISTEN=local`, dials out and is led over its own line. `cdeck machines remove <name>` cuts a lost one off.
+**The deck is over all your machines.** The machines of one fleet find each other over any network that connects them (a
+LAN, Tailscale, another VPN), and each shows the teams of all. You read, answer, steer and start a session of another
+machine as if you sat there; it works, and keeps its history, where it was started. One that cannot be reached is shown as
+it was, with its age. Machines speak TLS 1.3 with each other, each side holding the other's key, and one may ask another
+for its teams and nothing else: no account, setting or login. A machine that nobody can dial, behind NAT or with
+`CDECK_LISTEN=local`, dials out and is led over its own line.
+
+**Machines join a fleet by its name.**
+
+```sh
+cdeck fleet home                         # on each machine; the first one makes it, the next ones ask to join
+cdeck fleet accept                       # on any machine that is in it already, once both show the same six digits
+cdeck fleet add lab                      # or from here, for a machine that you reach over ssh: nothing to compare
+cdeck fleet                              # which machine leads, and who asks
+cdeck fleet note lab "ask before you use the graphics card" --shared
+cdeck fleet remove lab                   # cuts a lost machine off; cdeck fleet leave takes this one out
+```
+
+The name is called out on the local network, then the neighbours on Tailscale are asked; `--at <host>` names a machine
+where neither gets through. Which machines there are is written in one file, `~/.cdeck/fleet/store.age`, which every
+member has and only members can open: an [age](https://age-encryption.org) file, sealed to the key of each. A machine's own key is
+`~/.cdeck/keys/private`; keep it as you would an ssh key. A machine that was removed is never taken back with its old key.
 
 **A new team goes where there is room.** Choose a machine, or leave the choice to cdeck. The project is cloned there from
 its remote when it is missing, to the same place under the home folder, with that machine's own git sign-in; you are

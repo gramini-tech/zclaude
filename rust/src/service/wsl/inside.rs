@@ -6,7 +6,7 @@ use super::ini;
 use super::look::{self, Facts, said};
 use super::windows::Windows;
 use crate::model::cli::CliError;
-use crate::service::manager::Ran;
+use crate::model::runner::Ran;
 
 /// What helps where the installer ran and left no cdeck: it takes the published release.
 const NOT_PUT: &str = "Is this version published? Else copy its Linux binary to ~/.cdeck/bin/cdeck in there, make it executable and run this again.";

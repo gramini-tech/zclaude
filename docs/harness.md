@@ -388,9 +388,16 @@ or 502.
 
 | Call                               | Body                                                                                                                                                                                                          | Answers                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET machines`                     |                                                                                                                                                                                                               | `api` (the version of the link), `machines`: `id`, `label`, `me`, `up`, `leads`, `seen_ms`, `why`, `is` (`api`, `version`, `os`, `arch`, `cores`, `load`, `memory`, `disk`, `gpus`, `always_on`, `programs`, `harnesses`, `teams`, `room`: how many more teams it takes), and `most_room`, the id of the machine with the most of it. What a machine cannot tell is null; `is` of one that is away is what it last said, and each of its `teams` has `at` (`id`, `label`, `up`, `seen_ms`) |
+| `GET machines`                     |                                                                                                                                                                                                               | `api` (the version of the link), `machines`: `id`, `label`, `me`, `up`, `leads`, `seen_ms`, `why`, `is` (`api`, `version`, `os`, `arch`, `cores`, `load`, `memory`, `disk`, `gpus`, `always_on`, `programs`, `harnesses`, `teams`, `room`: how many more teams it takes), and `most_room`, the id of the machine with the most of it. What a machine cannot tell is null; `is` of one that is away is what it last said, and each of its `teams` has `at` (`id`, `label`, `up`, `seen_ms`). `note` (`text`, `shared`): what the person says of that machine |
 | `… at/{machine}/{path}`            | as there                                                                                                                                                                                                      | a call to another machine, by its id or label: everything under `sessions`, `harnesses`, `projects` and `stats`. 502 when it is not reached                                                                                                                                                                                                                                                                                 |
-| `POST sync/remove`                 | `name`                                                                                                                                                                                                        | `removed`: the label of the machine that no other one talks to any more                                                                                                                                                                                                                                                                                                                                                     |
+| `GET fleet` |  | `id`, `name`, `me`, `leader`, `machines`: how many, `version`, `waiting`: changes that the leader does not have yet, `knocks`: the machines that ask to join (`id`, `at`, `label`, `digits`, `at_ms`, `until_ms`), `joining` where this one asks (`fleet`, `host`, `digits`, `confirm`, `stage`: `asks`, `in` or `failed`, `why`), `fault`, `taken_out_of` |
+| `POST fleet/join` | `name`, `at?`: a machine of that fleet | `host`: the machine that is asked; or `new`: nobody answered, and this machine's own fleet has the name; or `in`. 409 where this machine is with others already, or two fleets have the name |
+| `POST fleet/confirm` | `yes`: the digits are the same there | `{}` |
+| `POST fleet/knocks/{id}` | `accept` | `{}`; on any machine of the fleet |
+| `POST fleet/add` | `member`, as `cdeck fleet key` prints it on that machine | the store for it, which `cdeck fleet take` reads there. The caller has to know whose key it is |
+| `POST fleet/remove` | `name` | `removed`: that machine's label. Its key is never taken again |
+| `POST fleet/leave` |  | `left`: the name, `told`: whether another machine wrote it down |
+| `POST fleet/note` | `machine`, `text`, `shared?` | `machine`, `note`; nothing given takes it away |
 | `GET stats?days=N&session=id`      |                                                                                                                                                                                                               | `since_ms` and `blocks`: what was used, by whom, what for, who waited, and how the checks of children ended. `days` is 1 to 90 (7, and with `session` all that is kept), `session` one session with its children                                                                                                                                                                                                            |
 | `GET harnesses`                    |                                                                                                                                                                                                               | `harnesses`: `id`, `state` (`ready` or `fault`), `can`, `options`                                                                                                                                                                                                                                                                                                                                                           |
 | `PUT profiles/{name}/harness`      | `harness`: a name, or null for the usual one                                                                                                                                                                  | `name`, `harness`. `GET profiles/{name}` has `runs`: `on`, and what it `can` run on                                                                                                                                                                                                                                                                                                                                         |
@@ -414,8 +421,8 @@ calls. With it the worker may also ask `GET stats?session=<its own id>`, and not
 
 ### Between machines
 
-Machines of one sync vault hold a line to each other: TLS 1.3 with raw public keys (RFC 7250), each end pinned to the key
-that the other's sealed record in the vault names, and HTTP/2 inside, on the daemon's own port. Whoever dials says which
+Machines of one fleet hold a line to each other: TLS 1.3 with raw public keys (RFC 7250), each end pinned to the key
+that the fleet's store names for the other, and HTTP/2 inside, on the daemon's own port. Whoever dials says which
 of the two will ask on that line, so a machine that nobody can dial is asked on a line of its own. A line that is silent
 for 25 seconds is dead and is dialled again, after 1 s and up to a minute apart. A machine that slept hangs up all of its
 lines when it wakes and dials anew. The one that is asked answers what is listed above for `at/{machine}/`, and 404 to
@@ -430,6 +437,21 @@ no change.
 One of the machines leads. Each works out which from the same rows, so there is no vote: whoever leads goes on; when it
 says goodbye, or was not reached for 30 seconds, the next is a machine without a battery before one with it, then the
 one that joined first. A network in two halves has two leaders until the halves meet.
+
+A machine that says goodbye while it leads is not waited for, though its lines may stand for a moment longer.
+
+**The store** (`~/.cdeck/fleet/store.age`) holds what the machines share: which they are, and the notes about them. Every
+member has the whole of it, as an age v1 file sealed to all of them, with a head beside it that the leader signed. Only the
+leader makes a new version. What is changed elsewhere counts there at once, lies in `waiting.age`, is brought to the leader
+and dropped once the leader has written it. Entries are merged by the time of their change, and what was deleted stays as
+an entry that says so. A version is taken from whichever machine has it, if one that was in the fleet signed it. Two halves
+that led themselves lose nothing when they meet.
+
+**Joining.** A machine without a key in the store may ask two things on a line, `Gate.Find` and `Gate.Knock`. The one that
+knocks sends its keys and the hash of a random number; the one that is asked answers with a random number of its own, and
+only then does the first name the number behind the hash. Both make six digits out of both keys and both numbers, so
+somebody in between would have to find numbers that fit in one try. A person says yes on the one side and that the digits
+are the same on the other. A question that nobody answers ends after 15 minutes, and eight machines at most may ask at once.
 
 ### A new team on a machine
 

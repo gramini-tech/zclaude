@@ -27,11 +27,11 @@ use crate::model::jsonc;
 use crate::model::keychain::{self, Keychain};
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
+use crate::model::runner::Run;
 use crate::model::spelling::real;
 use crate::model::store;
 use crate::providers::ProviderId;
 use crate::service::defs::{self, Def, Schedule};
-use crate::service::manager::Run;
 use crate::service::names::Place;
 use crate::service::system::Parts;
 

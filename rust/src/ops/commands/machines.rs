@@ -3,12 +3,11 @@
 
 use serde_json::{Value, json};
 
-use super::{connect, text};
+use super::{connect, is_wanted, text};
 use crate::model::cli::{self, CliError, Outcome, Parsed, Style, exit};
 use crate::model::env::Env;
 use crate::model::view::{self, style};
 use crate::ops::when::elapsed;
-use crate::ui::wizard;
 
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     match (parsed.arg(0), parsed.arg(1), parsed.arg(2)) {
@@ -122,34 +121,25 @@ fn list(parsed: &Parsed, env: &Env) -> Outcome {
         cli::out(&line(machine, api, width, now, &marks));
     }
     if all.len() < 2 {
-        cli::info("Another machine joins with `cdeck sync on` here and there.");
+        cli::info(
+            "Another machine joins with `cdeck fleet add <ssh host>` here, or `cdeck fleet <name>` there.",
+        );
     }
     Ok(exit::OK)
 }
 
-fn remove(parsed: &Parsed, env: &Env, name: &str) -> Outcome {
+pub(super) fn remove(parsed: &Parsed, env: &Env, name: &str) -> Outcome {
     let client = connect(env)?;
-    if !parsed.flag("yes") {
-        if !cli::interactive() {
-            return Err(CliError::usage(
-                "Removing a machine without a terminal needs --yes.",
-            ));
-        }
-        let question = format!(
-            "Remove {name} from the deck? No other machine talks to it from then on, and it stops syncing. Its teams and files stay on it."
-        );
-        let choices = [("No, keep it", "keep"), ("Yes, remove it", "remove")];
-        if wizard::choose(&question, &choices, "keep")? != "remove" {
-            return Err(CliError::new(exit::INTERRUPTED, "Nothing was removed."));
-        }
-    }
-    let done = client.post("sync/remove", &json!({ "name": name }))?;
+    let question = format!(
+        "Remove {name} from the deck? No other machine talks to it from then on, and it leaves the fleet. Its teams and files stay on it."
+    );
+    is_wanted(parsed, &question, ["Yes, remove it", "No, keep it"])?;
+    let done = client.post("fleet/remove", &json!({ "name": name }))?;
     cli::success(&format!("Removed {}.", text(&done, "removed")));
     // The link is cut; what the machine already holds is beyond this one's reach.
     cli::info(
-        "Was it lost or stolen? It still holds a Google sign-in and a copy of the vault's key. \
-         End cdeck's access at myaccount.google.com/connections, then make a new vault: `cdeck sync \
-         on` on each machine that you keep, after `cdeck sync off --erase` on one.",
+        "Was it lost or stolen? What it has read it still knows: sign in anew to the accounts that it \
+         used, and replace their keys.",
     );
     Ok(exit::OK)
 }

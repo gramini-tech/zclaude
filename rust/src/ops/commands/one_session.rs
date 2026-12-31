@@ -4,14 +4,13 @@ use std::io::{BufWriter, Write as _};
 
 use serde_json::{Value, json};
 
-use super::{connect, home, session_at, session_of, text};
+use super::{connect, home, is_wanted, session_at, session_of, text};
 use crate::harness::seen::Seen;
 use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::session::ids::{OrderId, SessionId};
 use crate::session::log;
-use crate::ui::wizard;
 
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     let usage = |why: &str| {
@@ -90,20 +89,10 @@ fn remove(parsed: &Parsed, client: &Client, id: &SessionId) -> Outcome {
     let title = title
         .filter(|t| !t.is_empty())
         .unwrap_or("nothing said yet");
-    if !parsed.flag("yes") {
-        if !cli::interactive() {
-            return Err(CliError::usage(
-                "Removing a session without a terminal needs --yes.",
-            ));
-        }
-        let question = format!(
-            "Remove \"{title}\" ({id})? Its history goes, with what rewinding needs. Files of the project stay as they are."
-        );
-        let choices = [("No, keep it", "keep"), ("Yes, remove it", "remove")];
-        if wizard::choose(&question, &choices, "keep")? != "remove" {
-            return Err(CliError::new(exit::INTERRUPTED, "Nothing was removed."));
-        }
-    }
+    let question = format!(
+        "Remove \"{title}\" ({id})? Its history goes, with what rewinding needs. Files of the project stay as they are."
+    );
+    is_wanted(parsed, &question, ["Yes, remove it", "No, keep it"])?;
     let gone = client.delete(&format!("sessions/{id}"))?;
     let children = gone
         .get("removed")

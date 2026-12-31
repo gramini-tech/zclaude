@@ -9,6 +9,7 @@ pub mod control;
 pub mod harness;
 pub mod headers;
 pub mod ledger;
+pub mod listen;
 pub mod locks;
 pub mod machine;
 pub mod pace;
@@ -27,4 +28,4 @@ pub mod translated;
 mod workers;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

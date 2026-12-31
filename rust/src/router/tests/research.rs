@@ -32,6 +32,7 @@ use crate::providers::{Access, Billing, Credential, ProviderId};
 use crate::router::attempt::Logins;
 use crate::router::attribution::AgentCall;
 use crate::router::harness::Host;
+use crate::router::listen;
 use crate::router::select::{Account, ModelAccount, RoleView, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::sessions::testkit::on_threads;
@@ -234,7 +235,7 @@ async fn rig_at(
 ) -> Rig {
     let home = tempfile::tempdir().unwrap();
     let agy = Agy::install(home.path());
-    let listener = server::bind(0, server::Listen::Local).await.unwrap();
+    let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let mut router = Router::new(TOKEN.into(), anthropic);
     router.home = Some(home.path().to_owned());
@@ -948,7 +949,7 @@ async fn a_google_profile_is_served_through_the_machine_and_its_counted_windows_
     router.logins = Arc::clone(&machine) as Arc<dyn Logins>;
     router.routing.lock().unwrap().snapshot = snapshot;
     expect_subagent(&router);
-    let listener = server::bind(0, server::Listen::Local).await.unwrap();
+    let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::new(router)));
 

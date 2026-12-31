@@ -9,8 +9,8 @@ use super::ini;
 use super::inside::Inside;
 use super::look::{self, Distribution, Facts};
 use crate::model::cli::CliError;
+use crate::model::runner::{Ran, Run};
 use crate::model::store;
-use crate::service::manager::{Ran, Run};
 
 /// What is in place at the end.
 #[derive(Debug, Default)]

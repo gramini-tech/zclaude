@@ -7,16 +7,15 @@ use super::{Links, own};
 impl Links {
     /// This machine's id, once it has one.
     pub(super) fn me(&self) -> Option<String> {
-        let state = self.state();
-        state.book.as_ref().map(|book| book.me.machine.clone())
+        self.kept().map(|kept| kept.store.keys.id.clone())
     }
 
     /// Every machine that there is, with when it joined.
     pub(super) fn known(&self) -> Vec<(String, i64)> {
-        let state = self.state();
-        let all = state.book.iter();
-        let all = all.flat_map(|book| std::iter::once(&book.me).chain(&book.peers));
-        all.map(|peer| (peer.machine.clone(), peer.joined_ms))
+        let kept = self.kept();
+        let book = kept.iter().map(|kept| &kept.book);
+        let all = book.flat_map(|book| std::iter::once(&book.me).chain(&book.peers));
+        all.map(|peer| (peer.machine.clone(), peer.is.joined_ms))
             .collect()
     }
 

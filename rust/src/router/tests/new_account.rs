@@ -12,6 +12,7 @@ use crate::model::testkit::{Answer, http_server};
 use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
 use crate::router::attempt::Logins;
+use crate::router::listen;
 use crate::router::machine::Machine;
 use crate::router::select::{Account, LocalServer};
 use crate::router::server::{self, Router};
@@ -69,7 +70,7 @@ impl Rig {
             ("CDECK_BASE_URL", zai),
             ("CDECK_ZAI_DOCS_URL", &windows),
         ]);
-        let listener = server::bind(0, server::Listen::Local).await.unwrap();
+        let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let machine = Arc::new(Machine::new(
             scratch.home.clone(),

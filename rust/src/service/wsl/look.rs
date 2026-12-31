@@ -1,6 +1,7 @@
 //! What `wsl` and the distribution say about themselves, and the scripts that run in there.
 
-use crate::service::manager::{self, Ran};
+use crate::model::runner::Ran;
+use crate::service::manager;
 
 /// Distributions that a container program keeps for itself.
 const NOT_FOR_PEOPLE: [&str; 3] = ["docker-desktop", "podman-", "rancher-desktop"];

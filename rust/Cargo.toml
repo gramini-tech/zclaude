@@ -90,6 +90,7 @@ miniz_oxide = { version = "0.8.9" }
 serde_json = { version = "1.0.157" }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tempfile = { version = "3.27.0" }
 
 [lints.rust]

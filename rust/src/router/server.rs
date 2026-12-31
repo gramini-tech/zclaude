@@ -39,7 +39,6 @@ use crate::router::sse::Tap;
 mod choosing;
 use choosing::Choosing;
 
-pub const ANTHROPIC_BASE: &str = "https://api.anthropic.com";
 const DEFAULT_BODY_CAP: usize = 67_108_864;
 
 pub(crate) type Body = UnsyncBoxBody<Bytes, std::io::Error>;
@@ -135,7 +134,7 @@ impl Router {
         self.client = client(silence);
     }
 
-    fn port(&self) -> u16 {
+    pub(crate) fn port(&self) -> u16 {
         u16::try_from(self.port.load(Ordering::Relaxed)).unwrap_or(0)
     }
 }
@@ -219,44 +218,6 @@ pub async fn serve_workers(socket: &std::path::Path, router: Arc<Router>) -> std
     }
 }
 
-/// Where the daemon listens (`CDECK_LISTEN` in ~/.cdeck/settings).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Listen {
-    /// Every IPv4 interface, so the LAN and a VPN (Tailscale) reach it: the default.
-    All,
-    /// 127.0.0.1 only.
-    Local,
-}
-
-impl Listen {
-    /// `local` (or `loopback`) keeps the daemon on this machine; anything else is every interface.
-    #[must_use]
-    pub fn from_setting(value: Option<&str>) -> Self {
-        match value.map(str::trim) {
-            Some("local" | "loopback") => Self::Local,
-            _ => Self::All,
-        }
-    }
-}
-
-/// How long whoever has a port already may take to answer on it.
-const TAKEN: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// Bind as `listen` says (port 0 for an ephemeral one). macOS gives out a port on this machine's
-/// own address while another program has it on every address, and the first gets no call from here
-/// any more; so a port that somebody answers on is in use.
-pub async fn bind(port: u16, listen: Listen) -> std::io::Result<TcpListener> {
-    let here = tokio::net::TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], port)));
-    if port != 0 && matches!(tokio::time::timeout(TAKEN, here).await, Ok(Ok(_))) {
-        return Err(std::io::ErrorKind::AddrInUse.into());
-    }
-    let ip = match listen {
-        Listen::All => [0, 0, 0, 0],
-        Listen::Local => [127, 0, 0, 1],
-    };
-    TcpListener::bind(SocketAddr::from((ip, port))).await
-}
-
 fn full(body: impl Into<Bytes>) -> Body {
     Full::new(body.into())
         .map_err(|never| match never {})
@@ -319,23 +280,10 @@ pub(crate) async fn json_body(
 
 /// An admitted call that may be for another machine.
 async fn beyond(router: &Arc<Router>, request: Request<Incoming>, path: &str) -> Response<Body> {
-    if let Some(links) = &router.links {
-        let rest = path.strip_prefix("/__cdeck/api/").unwrap_or_default();
-        if rest == "machines" && request.method() == http::Method::GET {
-            return said(Ok(links.machines()));
-        }
-        if rest == "start" && request.method() == http::Method::POST {
-            return match json_body(request).await {
-                Ok(open) => said(links.start(router, open).await),
-                Err(refused) => refused,
-            };
-        }
-        if let Some((machine, rest)) = rest.strip_prefix("at/").and_then(|r| r.split_once('/')) {
-            let machine = crate::model::js::decode_uri_component(machine);
-            return links.pass(router, &machine, rest, request).await;
-        }
+    match &router.links {
+        Some(links) => links.called(router, request, path).await,
+        None => api(router, request, path).await,
     }
-    api(router, request, path).await
 }
 
 /// One admitted call of the API: `events` is the change feed as server-sent
@@ -1706,16 +1654,6 @@ mod tests {
         assert!(!loopback_host(None, 34317));
     }
 
-    #[tokio::test]
-    async fn a_port_that_somebody_answers_on_is_not_taken_from_them() {
-        let first = bind(0, Listen::Local).await.unwrap();
-        let port = first.local_addr().unwrap().port();
-        let second = bind(port, Listen::All).await;
-        assert_eq!(second.unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
-        drop(first);
-        assert!(bind(port, Listen::Local).await.is_ok(), "it is free again");
-    }
-
     #[test]
     fn answers_the_network_by_ip_or_its_own_names_only() {
         let host = |h: &str| http::HeaderValue::from_str(h).unwrap();
@@ -1725,8 +1663,6 @@ mod tests {
         assert!(ok("studio.local:34317") && ok("STUDIO:34317"));
         assert!(!ok("evil.example:34317"), "a rebinding name");
         assert!(!ok("192.168.1.20:9999"), "another port");
-        assert_eq!(Listen::from_setting(None), Listen::All);
-        assert_eq!(Listen::from_setting(Some("local")), Listen::Local);
     }
 }
 

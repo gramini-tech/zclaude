@@ -362,7 +362,6 @@ pub fn leave_vault(
     if journal {
         names.push(crate::sync::journal::journal_name(machine));
     }
-    names.extend(crate::link::book::names_of(machine));
     let mine: Vec<_> = files.iter().filter(|f| names.contains(&f.name)).collect();
     for file in &mine {
         let _ = drive.remove(&file.id);

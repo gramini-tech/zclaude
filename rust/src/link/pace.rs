@@ -27,6 +27,8 @@ pub struct Pace {
     pub gap_ms: u64,
     /// How long a leader may be silent.
     pub silent_ms: u64,
+    /// How long it is asked whether a machine may join.
+    pub knock_ms: u64,
 }
 
 impl Pace {
@@ -37,10 +39,15 @@ impl Pace {
         look_ms: 5_000,
         gap_ms: 1_000,
         silent_ms: 1_000 * leader::SILENT_S,
+        knock_ms: 15 * 60 * 1_000,
     };
 
     pub(super) const fn gap(self) -> Duration {
         Duration::from_millis(self.gap_ms)
+    }
+
+    pub(super) const fn knock(self) -> Duration {
+        Duration::from_millis(self.knock_ms)
     }
 
     pub(super) const fn silent(self) -> Duration {

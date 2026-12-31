@@ -28,6 +28,14 @@ service Fleet {
   rpc Chat(stream Posts) returns (stream Posts);
 }
 
+// Open to any machine that has a key of its own on its line: what one that is not in this fleet may ask.
+service Gate {
+  // Whether this machine is in the fleet of that name, and whether the one that asks was taken out of it.
+  rpc Find(Named) returns (Found);
+  // Ask to be let in. The first message says who asks, the second shows the number that the first one fixed.
+  rpc Knock(stream Knocking) returns (stream Heard);
+}
+
 message Up {
   oneof is {
     Hello hello = 1;
@@ -137,7 +145,10 @@ message Head {
   uint64 version = 3;
   string signer = 4;
   bytes sha256 = 5;
+  // Of all the others.
   bytes signature = 6;
+  // What the fleet is called.
+  string name = 7;
 }
 
 message Entries {
@@ -160,4 +171,46 @@ message Posts {
   repeated Seen have = 2;
   // A post while it is being written; it is not kept.
   repeated bytes writing = 3;
+}
+
+message Named {
+  string fleet = 1;
+}
+
+message Found {
+  optional Host host = 1;
+  // The one that asks was in this fleet and was taken out.
+  bool is_out = 2;
+}
+
+// A machine that lets others in.
+message Host {
+  string fleet = 1;
+  string name = 2;
+  string label = 3;
+  // Of its own, for the digits that both sides show.
+  bytes random = 4;
+}
+
+message Knocking {
+  oneof is {
+    Newcomer who = 1;
+    bytes random = 2;
+  }
+}
+
+message Newcomer {
+  // As the store has a machine, as JSON.
+  bytes member = 1;
+  // The hash of the number that it shows after it has the other's.
+  bytes fixed = 2;
+}
+
+message Heard {
+  oneof is {
+    Host host = 1;
+    // It is in: the store.
+    Chunk store = 2;
+    string refused = 3;
+  }
 }

@@ -311,13 +311,6 @@ pub fn peek(home: &Home, default_label: &str) -> Option<SyncState> {
     }
 }
 
-/// What a machine is called in the vault: its label where it has one, else its host name.
-#[must_use]
-pub fn this_machine(home: &Home) -> String {
-    let host = crate::model::router_state::hostname();
-    peek(home, &host).map_or(host, |s| s.label)
-}
-
 /// Read, change, write: every writer of the record goes through here.
 pub fn update(
     home: &Home,

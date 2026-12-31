@@ -21,6 +21,7 @@ use crate::model::testkit::web_client;
 use crate::model::testkit::{Answer, http_server};
 use crate::native::tools::testkit::program;
 use crate::router::control::{App, Control};
+use crate::router::listen;
 use crate::router::select::{LocalServer, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::sessions::Sessions;
@@ -124,7 +125,7 @@ impl Machine {
         std::fs::create_dir(dir.path().join("work")).unwrap();
         std::fs::write(dir.path().join("work/a.txt"), "x").unwrap();
         let home = Home::at(dir.path().join("cdeck"));
-        let listener = server::bind(0, server::Listen::Local).await.unwrap();
+        let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let env = Env::from_pairs([
             ("HOME", dir.path().to_str().unwrap()),

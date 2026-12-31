@@ -5,9 +5,9 @@
 //! outside an explicit `setup services`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
+use crate::model::runner::{Ran, Run};
 use crate::service::defs::{self, Def};
 use crate::service::names::Place;
 use crate::service::text;
@@ -32,47 +32,6 @@ impl Platform {
             Self::Windows
         } else {
             Self::Linux
-        }
-    }
-}
-
-/// What one command said; a service manager's answer is data, never an error.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Ran {
-    pub ok: bool,
-    pub code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-/// Runs a command; injectable so tests never reach launchd or systemd.
-pub trait Run {
-    fn run(&self, program: &str, args: &[&str], input: Option<&str>) -> Ran;
-}
-
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// The real one: the command from `PATH`, a 15 s limit.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemRun;
-
-impl Run for SystemRun {
-    fn run(&self, program: &str, args: &[&str], input: Option<&str>) -> Ran {
-        match crate::model::proc::run(Command::new(program).args(args), input, COMMAND_TIMEOUT) {
-            Err(_) => Ran {
-                stderr: format!("{program} could not be started"),
-                ..Ran::default()
-            },
-            Ok(ran) if ran.timed_out => Ran {
-                stderr: format!("{program} timed out"),
-                ..Ran::default()
-            },
-            Ok(ran) => Ran {
-                ok: ran.ok,
-                code: ran.code,
-                stdout: ran.stdout,
-                stderr: ran.stderr,
-            },
         }
     }
 }

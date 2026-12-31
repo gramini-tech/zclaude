@@ -21,7 +21,7 @@ use crate::admin::{doctor, editor, help, install, layout, logger_view, ops};
 use crate::former::adopt;
 use crate::launch::envs::vars_of;
 use crate::model::keychain::SystemKeychain;
-use crate::service::manager::{Run, SystemRun};
+use crate::model::runner::{Run, SystemRun};
 use crate::service::system::Restart;
 
 /// `self renew` is the renewal schedule's own entry (the binary routes it before this area).

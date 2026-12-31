@@ -13,6 +13,7 @@ use tokio::time::Instant;
 use tonic::{Status, Streaming};
 
 use super::Links;
+use super::gate::{KNOCK, tell_decks};
 use super::line::Line;
 use super::own::{IS, LINES, SESSION};
 use crate::fleet::rows::{News, Upto};
@@ -144,6 +145,9 @@ impl Links {
             .iter()
             .filter(|row| row.what == IS || row.what == LINES || row.what.starts_with(SESSION));
         let is_shown = shown.count() > 0;
+        if told.rows.iter().any(|row| row.what.starts_with(KNOCK)) {
+            tell_decks(router);
+        }
         for machine in self.news.take(told.rows) {
             if is_shown {
                 let event = json!({ "kind": "machine", "machine": machine });

@@ -1,5 +1,5 @@
-//! Several machines and one deck: each with its own home, daemon and key, made known to each
-//! other by rounds of sync on one vault, and dialled through relays that a test can cut.
+//! Several machines and one deck: each with its own home, daemon and key, in one fleet, and dialled
+//! through relays that a test can cut.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -7,23 +7,18 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::deck_contract::{Machine, TOKEN, is, kinds, model};
-use crate::link::book::{Book, Here, exchange, names_of, path, was_removed};
-use crate::link::{Links, Pace};
+use crate::fleet::entries::{Entries, Key, Kind};
+use crate::fleet::keys::Keys;
+use crate::fleet::members::Member;
+use crate::fleet::store::Store;
+use crate::link::{API, Links, Pace, share};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::router_state::{RouterState, hostname};
+use crate::router::tests::deck_contract::{Machine, TOKEN, is, kinds, model};
 use crate::session::block::Block;
 use crate::session::talk::Talk;
-use crate::sync::crypto::{create_device_key, encode_key, seal};
-use crate::sync::drive::Drive as _;
-use crate::sync::drive::memory::MemoryDrive;
-use crate::sync::error::SyncError;
-use crate::sync::ops;
-use crate::sync::secrets::{Secret, Secrets};
-use crate::sync::state;
 
-const KEY: [u8; 32] = [7; 32];
 const QUICK: Pace = Pace {
     first_ms: 50,
     most_ms: 200,
@@ -31,6 +26,7 @@ const QUICK: Pace = Pace {
     look_ms: 30,
     gap_ms: 50,
     silent_ms: 600,
+    knock_ms: 60_000,
 };
 
 /// A way to a daemon that can be cut and mended.
@@ -90,12 +86,15 @@ struct Joined {
     machine: Machine,
     relay: Relay,
     home: Home,
-    env: Env,
 }
 
 impl Joined {
-    /// A machine that is in the vault; `is_reachable`: whether others can dial it.
-    async fn new(label: &str, is_reachable: bool) -> Self {
+    /// A machine alone in a fleet of its own; `is_reachable`: whether others can dial it.
+    async fn new(is_reachable: bool) -> Self {
+        Self::at(is_reachable, QUICK).await
+    }
+
+    async fn at(is_reachable: bool, pace: Pace) -> Self {
         let mut made = None;
         let machine = Machine::linked(model(), |home, port| {
             let env = Env::from_pairs([
@@ -113,25 +112,52 @@ impl Joined {
             };
             std::fs::write(home.root().join("settings"), settings).unwrap();
             write_state(home, relay.port);
-            let secrets = Secrets { home, env: &env };
-            secrets.write(Secret::Vault, &encode_key(&KEY)).unwrap();
-            state::update(home, label, |s| s.fsm.state = state::FsmState::Idle).unwrap();
-            let links = Links::new(home.clone(), env.clone(), QUICK);
-            made = Some((relay, home.clone(), env));
-            Some(Arc::new(links))
+            made = Some((relay, home.clone()));
+            Some(Arc::new(Links::new(home.clone(), env, pace)))
         })
         .await;
-        let (relay, home, env) = made.unwrap();
+        let (relay, home) = made.unwrap();
         Self {
             machine,
             relay,
             home,
-            env,
         }
     }
 
-    fn round(&self, drive: &MemoryDrive) -> Result<(), SyncError> {
-        ops::round_on(drive, &self.home, &self.env).map(|_| ())
+    fn store(&self) -> Store {
+        Store::of(&self.home).unwrap()
+    }
+
+    /// What `fleet key` says of it.
+    fn member(&self) -> Member {
+        self.store()
+            .held()
+            .unwrap()
+            .entries
+            .member(&self.id())
+            .unwrap()
+    }
+
+    fn write(&self, key: Key, value: Value) {
+        self.store().change(|_| vec![(key, Some(value))]).unwrap();
+    }
+
+    async fn order(&self, what: &str, body: Value) -> (u16, Value) {
+        let path = format!("fleet/{what}");
+        self.machine.call("POST", &path, TOKEN, &body).await
+    }
+
+    /// What it says of its fleet, once that is as `wanted`.
+    async fn fleet(&self, wanted: impl Fn(&Value) -> bool) -> Value {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let (_, is) = self.machine.call("GET", "fleet", TOKEN, &Value::Null).await;
+            if wanted(&is) {
+                return is;
+            }
+            assert!(Instant::now() < until, "not so in {is:#}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     fn links(&self) -> &Links {
@@ -147,7 +173,7 @@ impl Joined {
     }
 
     fn id(&self) -> String {
-        state::read(&self.home, "").unwrap().machine
+        Keys::of(&self.home).unwrap().id
     }
 
     /// The other machine's row in this one's list, once it is as `wanted`.
@@ -192,22 +218,23 @@ fn is_up(row: &Value) -> bool {
     row["up"] == true && !row["seen_ms"].is_null()
 }
 
-/// Two machines that know each other.
-async fn two(second_is_reachable: bool) -> (MemoryDrive, Joined, Joined) {
-    let drive = MemoryDrive::new();
-    let (a, b) = tokio::join!(
-        Joined::new("studio", true),
-        Joined::new("lab", second_is_reachable)
-    );
-    a.round(&drive).unwrap();
-    b.round(&drive).unwrap();
-    a.round(&drive).unwrap();
-    (drive, a, b)
+/// Two machines in one fleet, the second brought in as `cdeck fleet add` does it.
+async fn two(second_is_reachable: bool) -> (Joined, Joined) {
+    let (a, b) = tokio::join!(Joined::new(true), Joined::new(second_is_reachable));
+    a.fleet(|is| is["leader"] == json!(a.id())).await;
+    b.fleet(|is| is["name"].is_string()).await;
+    let (status, given) = a.order("add", json!({ "member": b.member() })).await;
+    assert_eq!(status, 200, "{given}");
+    let by = serde_json::from_value(given["by"].clone()).unwrap();
+    let sealed = share::from_text(&given).unwrap();
+    let joined = b.store().join(&sealed, &by, Entries::brought_to);
+    joined.unwrap();
+    (a, b)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_team_on_another_machine_is_led_from_here() {
-    let (_drive, a, b) = two(true).await;
+    let (a, b) = two(true).await;
     let there = b.id();
     a.sees(&there, is_up).await;
     b.sees(&a.id(), is_up).await;
@@ -237,7 +264,7 @@ async fn a_team_on_another_machine_is_led_from_here() {
             row["is"]["teams"][0]["now"]["state"] == "idle" && row["is"]["cores"].is_u64()
         })
         .await;
-    assert_eq!(row["label"], "lab");
+    assert_eq!(row["label"], json!(hostname()));
     assert_eq!(row["is"]["teams"][0]["opened"]["id"], "t1");
     let where_it_is = &row["is"]["teams"][0]["at"];
     assert_eq!(
@@ -246,21 +273,15 @@ async fn a_team_on_another_machine_is_led_from_here() {
             &where_it_is["label"],
             &where_it_is["up"]
         ),
-        (&json!(there), &json!("lab"), &json!(true))
+        (&json!(there), &json!(hostname()), &json!(true))
     );
-    assert_eq!(row["is"]["api"], crate::link::API);
+    assert_eq!(row["is"]["api"], API);
     let (_, here) = a.machine.call("GET", "sessions", TOKEN, &Value::Null).await;
     assert_eq!(here["teams"], json!([]), "it lives there alone");
     // This machine under its own name is the same as without one.
     let own = format!("at/{}/sessions", a.id());
     let (status, _) = a.machine.call("GET", &own, TOKEN, &Value::Null).await;
     assert_eq!(status, 200);
-    let (status, _) = a
-        .machine
-        .call("GET", "at/lab/sessions/t1", TOKEN, &Value::Null)
-        .await;
-    assert_eq!(status, 200, "by its label too");
-
     for (method, path) in [
         ("GET", "profiles"),
         ("GET", "overview"),
@@ -268,6 +289,9 @@ async fn a_team_on_another_machine_is_led_from_here() {
         ("POST", "sessions/t1/work"),
         ("GET", "at/studio/sessions"),
         ("GET", "machines"),
+        ("GET", "fleet"),
+        ("POST", "fleet/remove"),
+        ("POST", "fleet/knocks/nobody"),
     ] {
         let (status, body) = a.machine.call(method, &at(path), TOKEN, &json!({})).await;
         assert_eq!(status, 404, "{method} {path}: {body}");
@@ -286,7 +310,7 @@ async fn a_team_on_another_machine_is_led_from_here() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_machine_leads_and_another_takes_over_when_it_is_cut_off_or_says_goodbye() {
-    let (_drive, a, b) = two(true).await;
+    let (a, b) = two(true).await;
     let (id_a, id_b) = (a.id(), b.id());
     a.sees(&id_b, is_up).await;
     b.sees(&id_a, is_up).await;
@@ -309,10 +333,10 @@ async fn one_machine_leads_and_another_takes_over_when_it_is_cut_off_or_says_goo
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_machine_that_nobody_can_dial_is_led_over_a_line_that_it_dialled() {
-    let (_drive, a, b) = two(false).await;
+    let (a, b) = two(false).await;
     let there = b.id();
-    let book = Book::read(&a.home).unwrap();
-    assert_eq!(book.peers[0].addresses, Vec::<String>::new());
+    b.sees(&there, |row| row["up"] == true).await;
+    assert_eq!(b.member().addresses, Vec::<String>::new());
     a.sees(&there, is_up).await;
     let open = json!({"id": "t1", "cwd": b.machine.work(), "harness": "native"});
     let path = format!("at/{there}/sessions");
@@ -323,7 +347,7 @@ async fn a_machine_that_nobody_can_dial_is_led_over_a_line_that_it_dialled() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_machine_that_is_cut_off_is_shown_with_its_age_and_comes_back() {
-    let (_drive, a, b) = two(true).await;
+    let (a, b) = two(true).await;
     let there = b.id();
     b.machine.open("t1", "native").await;
     let has_team = |row: &Value| is_up(row) && row["is"]["teams"][0]["opened"]["id"] == "t1";
@@ -338,7 +362,10 @@ async fn a_machine_that_is_cut_off_is_shown_with_its_age_and_comes_back() {
     let path = format!("at/{there}/sessions/t1");
     let (status, why) = a.machine.call("GET", &path, TOKEN, &Value::Null).await;
     assert!(status >= 500, "one reads on when it is back: {status}");
-    assert!(why["error"].as_str().unwrap().starts_with("lab"), "{why}");
+    assert!(
+        why["error"].as_str().unwrap().contains("does not answer"),
+        "{why}"
+    );
     tokio::join!(a.relay.mend(), b.relay.mend());
     a.sees(&there, |row| {
         is_up(row) && row["seen_ms"].as_i64() > Some(seen)
@@ -350,127 +377,191 @@ async fn a_machine_that_is_cut_off_is_shown_with_its_age_and_comes_back() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_removed_machine_is_cut_off_and_leaves_and_is_not_taken_back() {
-    let (drive, a, b) = two(true).await;
-    let there = b.id();
+    let (a, b) = two(true).await;
+    let (there, its_key) = (b.id(), b.member());
     a.sees(&there, is_up).await;
     b.sees(&a.id(), is_up).await;
-    let its_record = drive.text(&names_of(&there)[0]).unwrap();
-    let none = ops::remove_machine_with(&a.home, &drive, &KEY, "nobody").unwrap();
-    assert_eq!(none, None);
-    assert!(ops::remove_machine_with(&a.home, &drive, &KEY, "studio").is_err());
-    let removed = ops::remove_machine_with(&a.home, &drive, &KEY, "LAB").unwrap();
-    assert_eq!(removed.as_deref(), Some("lab"));
-    // It goes on asking with its key and gets no answer from here.
-    b.sees(&a.id(), |row| row["up"] == false).await;
+    let (status, _) = a.order("remove", json!({ "name": "nobody" })).await;
+    assert_eq!(status, 404);
+    let (status, _) = a.order("remove", json!({ "name": a.id() })).await;
+    assert_eq!(status, 400, "it leaves");
+    let (status, removed) = a.order("remove", json!({ "name": there })).await;
+    assert_eq!((status, &removed["removed"]), (200, &json!(hostname())));
     let (_, all) = a.machine.call("GET", "machines", TOKEN, &Value::Null).await;
     assert_eq!(all["machines"].as_array().unwrap().len(), 1, "{all}");
-    let (status, _) = a
-        .machine
-        .call("GET", "at/lab/sessions", TOKEN, &Value::Null)
-        .await;
+    let path = format!("at/{there}/sessions");
+    let (status, _) = a.machine.call("GET", &path, TOKEN, &Value::Null).await;
     assert_eq!(status, 404);
 
-    let round = b.round(&drive);
-    assert!(matches!(round, Err(SyncError::Removed)), "{round:?}");
-    let record = state::read(&b.home, "").unwrap();
-    assert!(!record.is_on() && record.machine != there);
-    assert!(!path(&b.home).exists());
-    let left: Vec<String> = drive.names();
-    assert!(
-        !left
-            .iter()
-            .any(|n| n.contains(&there) && !n.starts_with("journal")),
-        "{left:?}"
-    );
-
-    // Whoever kept its record and can write to the folder puts it back: its key stays out.
-    drive.plant(&names_of(&there)[0], &its_record);
-    a.round(&drive).unwrap();
-    assert_eq!(Book::read(&a.home).unwrap().peers, []);
+    // It goes on asking with its key, hears that it is out, and starts anew with another.
+    let alone = b.fleet(|is| is["taken_out_of"].is_string()).await;
+    assert_eq!(alone["machines"], 1, "{alone}");
+    assert_ne!(b.id(), there);
+    let (status, why) = a.order("add", json!({ "member": its_key })).await;
+    assert_eq!(status, 409, "{why}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_key_that_the_vault_does_not_name_gets_no_line_either_way() {
-    let (_drive, a, b) = two(true).await;
-    let there = b.id();
-    a.sees(&there, is_up).await;
-    // Another machine sits at the address of the one that is meant.
-    let stranger = Joined::new("stranger", true).await;
-    let mut book = Book::read(&a.home).unwrap();
-    book.peers[0].machine = "other".into();
-    book.peers[0].port = stranger.relay.port;
-    let write = |home: &Home, book: &Book| {
-        crate::model::store::write_json_atomic(&path(home), book, 0o600).unwrap();
+async fn a_machine_that_leaves_tells_the_others_also_while_it_leads() {
+    let (a, b) = two(true).await;
+    a.sees(&b.id(), is_up).await;
+    b.sees(&a.id(), is_up).await;
+    let leader = leader_of(&a, &b, |_| true).await;
+    let (goes, stays) = if leader == a.id() { (&a, &b) } else { (&b, &a) };
+    let (status, left) = goes.order("leave", json!({})).await;
+    assert_eq!((status, &left["told"]), (200, &json!(true)), "{left}");
+    stays.fleet(|is| is["machines"] == 1).await;
+    let alone = goes.fleet(|is| is["machines"] == 1).await;
+    assert_ne!(alone["me"], json!(leader));
+    goes.fleet(|is| is["leader"] == alone["me"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_made_on_any_machine_is_on_all_and_waits_for_the_line() {
+    let (a, b) = two(true).await;
+    a.sees(&b.id(), is_up).await;
+    b.sees(&a.id(), is_up).await;
+    leader_of(&a, &b, |_| true).await;
+    for (from, to, says) in [(&a, &b, "from a"), (&b, &a, "from b")] {
+        let note = json!({ "machine": to.id(), "text": says });
+        let (status, done) = from.order("note", note).await;
+        assert_eq!(status, 200, "{done}");
+        to.sees(&to.id(), |row| row["note"]["text"] == says).await;
+    }
+    let version = a.fleet(|is| is["waiting"] == 0).await["version"].clone();
+    b.fleet(|is| is["version"] == version && is["waiting"] == 0)
+        .await;
+
+    tokio::join!(a.relay.cut(), b.relay.cut());
+    a.sees(&b.id(), |row| row["up"] == false).await;
+    for one in [&a, &b] {
+        let note = json!({ "machine": one.id(), "text": "cut off" });
+        assert_eq!(one.order("note", note).await.0, 200);
+    }
+    tokio::join!(a.relay.mend(), b.relay.mend());
+    for (one, other) in [(&a, &b), (&b, &a)] {
+        let says = |row: &Value| row["note"]["text"] == "cut off";
+        one.sees(&one.id(), says).await;
+        one.sees(&other.id(), says).await;
+    }
+}
+
+/// A machine that asks to join, and the one that it asks, which has the fleet `home`.
+async fn asks(pace: Pace) -> (Joined, Joined, String) {
+    let (asked, asks) = tokio::join!(Joined::at(true, pace), Joined::new(true));
+    asked.write(Kind::Name.alone(), json!("home"));
+    asked.fleet(|is| is["name"] == "home").await;
+    asks.fleet(|is| is["name"].is_string()).await;
+    let at = format!("127.0.0.1:{}", asked.relay.port);
+    let (status, why) = asks
+        .order("join", json!({ "name": "work", "at": at }))
+        .await;
+    assert_eq!(status, 502, "a fleet of another name: {why}");
+    let (status, done) = asks
+        .order("join", json!({ "name": "Home", "at": at }))
+        .await;
+    assert_eq!((status, &done["host"]), (200, &json!(hostname())), "{done}");
+    let shown = asks.fleet(|is| is["joining"]["digits"].is_string()).await;
+    assert_eq!(shown["joining"]["confirm"], true, "{shown}");
+    let knock = asked
+        .fleet(|is| is["knocks"][0]["digits"].is_string())
+        .await;
+    assert_eq!(knock["knocks"][0]["digits"], shown["joining"]["digits"]);
+    assert_eq!(knock["knocks"][0]["id"], json!(asks.id()));
+    let knock = format!("knocks/{}", asks.id());
+    (asked, asks, knock)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_joins_when_it_is_accepted_there_and_confirmed_here() {
+    let (asked, asks, knock) = asks(QUICK).await;
+    asks.write(Kind::Var.of("MINE"), json!("1"));
+    let (status, _) = asked.order(&knock, json!({ "accept": true })).await;
+    assert_eq!(status, 200);
+    // Whoever is accepted has not confirmed yet, and takes nothing.
+    asked.fleet(|is| is["machines"] == 2).await;
+    assert_eq!(asks.fleet(|_| true).await["machines"], 1);
+    let (status, _) = asks.order("confirm", json!({ "yes": true })).await;
+    assert_eq!(status, 200);
+    let is_in = asks.fleet(|is| is["joining"]["stage"] == "in").await;
+    assert_eq!(
+        (&is_in["name"], &is_in["machines"]),
+        (&json!("home"), &json!(2))
+    );
+    asked.sees(&asks.id(), is_up).await;
+    asks.sees(&asked.id(), is_up).await;
+    asked.fleet(|is| is["knocks"] == json!([])).await;
+    // What it had itself came along.
+    let has = |one: &Joined| {
+        one.store()
+            .held()
+            .unwrap()
+            .entries
+            .get::<String>(&Kind::Var.of("MINE"))
     };
-    write(&a.home, &book);
+    let version = asks.fleet(|is| is["waiting"] == 0).await["version"].clone();
+    asked.fleet(|is| is["version"] == version).await;
+    assert_eq!(has(&asked).as_deref(), Some("1"));
+    let (status, why) = asks.order("join", json!({ "name": "work" })).await;
+    assert_eq!(status, 409, "{why}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_that_is_refused_or_finds_other_digits_takes_nothing() {
+    let failed = |is: &Value| is["joining"]["stage"] == "failed";
+    let (asked, asking, knock) = asks(QUICK).await;
+    assert_eq!(asked.order(&knock, json!({ "accept": false })).await.0, 200);
+    let is = asking.fleet(failed).await;
+    assert!(
+        is["joining"]["why"].as_str().unwrap().contains("refused"),
+        "{is}"
+    );
+    assert_eq!(is["machines"], 1);
+    assert_eq!(asked.order(&knock, json!({ "accept": true })).await.0, 404);
+
+    let (asked, asking, knock) = asks(QUICK).await;
+    assert_eq!(
+        asking.order("confirm", json!({ "yes": false })).await.0,
+        200
+    );
+    let is = asking.fleet(failed).await;
+    assert_eq!(is["machines"], 1, "{is}");
+    asked.fleet(|is| is["knocks"] == json!([])).await;
+    assert_eq!(asked.order(&knock, json!({ "accept": true })).await.0, 404);
+
+    let soon = Pace {
+        knock_ms: 700,
+        ..QUICK
+    };
+    let (asked, asking, _) = asks(soon).await;
+    asking.fleet(failed).await;
+    assert_eq!(
+        asked.fleet(|is| is["knocks"] == json!([])).await["machines"],
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_that_the_store_does_not_name_gets_no_line_either_way() {
+    let (a, stranger) = tokio::join!(Joined::new(true), Joined::new(true));
+    // Another machine sits at the address of the one that is meant.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let keys = Keys::of(&Home::at(elsewhere.path())).unwrap();
+    let mut meant = Member::first(&keys, "meant".to_owned(), 1);
+    (meant.addresses, meant.port) = (vec!["127.0.0.1".to_owned()], stranger.relay.port);
+    a.write(Kind::Member.of(&*keys.id), json!(meant));
     // And knows this one, which does not know it.
-    let drive = MemoryDrive::new();
-    stranger.round(&drive).unwrap();
-    let mut its = Book::read(&stranger.home).unwrap();
-    its.peers = vec![book.me.clone()];
-    write(&stranger.home, &its);
+    a.sees(&a.id(), |_| true).await;
+    stranger.write(Kind::Member.of(a.id()), json!(a.member()));
     let not = |row: &Value| row["up"] == false && row["why"].is_string();
-    let row = a.sees("other", not).await;
+    let row = a.sees(&keys.id, not).await;
     assert_eq!(row["seen_ms"], Value::Null, "{row}");
     let row = stranger.sees(&a.id(), not).await;
     assert_eq!(row["seen_ms"], Value::Null, "{row}");
 }
-
-#[test]
-fn a_record_counts_only_when_this_vault_sealed_it_under_its_own_name() {
-    let drive = MemoryDrive::new();
-    let dir = tempfile::tempdir().unwrap();
-    let home = Home::at(dir.path());
-    let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
-    let device = create_device_key().unwrap();
-    let round = |machine: &str, key: &[u8; 32], home: &Home, device| {
-        let here = Here {
-            home,
-            env: &env,
-            machine,
-            label: machine,
-            device,
-            vault_key: key,
-        };
-        exchange(&drive, &drive.list().unwrap(), &here, &[]).unwrap();
-        Book::read(home).unwrap()
-    };
-    let (others, forger) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let two = create_device_key().unwrap();
-    round("two", &KEY, &Home::at(others.path()), &two);
-    round("forged", &[8; 32], &Home::at(forger.path()), &two);
-    let real = drive.text("link-two.json").unwrap();
-    drive.plant("link-three.json", &real);
-    drive.plant("link-four.json", "{}");
-    let book = round("one", &KEY, &home, &device);
-    let named: Vec<&str> = book.peers.iter().map(|p| p.machine.as_str()).collect();
-    assert_eq!(named, ["two"]);
-    // Each seal is another text, so one that is the same was not written again.
-    let written = drive.text("link-one.json");
-    assert_eq!(round("one", &KEY, &home, &device), book);
-    assert_eq!(drive.text("link-one.json"), written, "nothing changed");
-
-    // So does a removal: a plain file of that name removes nobody.
-    let gone = json!({"machine": "one", "key": null}).to_string();
-    let sealed = |name: &str, key: &[u8]| {
-        json!({"v": 1, "sealed": seal(key, gone.as_bytes(), name).unwrap().to_value()}).to_string()
-    };
-    for (text, counts) in [
-        (gone.clone(), false),
-        (sealed("gone-one.json", &[8; 32]), false),
-        (sealed("gone-two.json", &KEY), false),
-        (sealed("gone-one.json", &KEY), true),
-    ] {
-        let drive = MemoryDrive::new();
-        drive.plant("gone-one.json", &text);
-        let files = drive.list().unwrap();
-        assert_eq!(was_removed(&drive, &files, "one", &KEY), counts, "{text}");
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_a_team_does_on_another_machine_is_told_here_within_seconds() {
-    let (_drive, a, b) = two(true).await;
+    let (a, b) = two(true).await;
     let there = b.id();
     a.sees(&there, is_up).await;
     // A page is open here, and nobody asks for the list of machines meanwhile.
@@ -511,7 +602,7 @@ async fn what_a_team_does_on_another_machine_is_told_here_within_seconds() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
     use crate::router::sessions::projects::tests::{git_in, repository};
-    let (_drive, a, b) = two(true).await;
+    let (a, b) = two(true).await;
     let there = b.id();
     a.sees(&there, is_up).await;
     let person = |one: &Joined| one.home.root().parent().unwrap().to_owned();
@@ -523,18 +614,18 @@ async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
         on.machine.call("POST", "start", TOKEN, &open).await
     };
 
-    let (status, shown) = start(&a, "t1", json!(shop), "lab").await;
+    let (status, shown) = start(&a, "t1", json!(shop), &there).await;
     assert_eq!(status, 200, "{shown}");
-    assert_eq!(shown["at"], json!({"id": there, "label": "lab"}));
+    assert_eq!(shown["at"], json!({"id": there, "label": hostname()}));
     let note = shown["note"].as_str().unwrap();
     assert!(
-        note.starts_with("lab") && note.contains("1 commit"),
+        note.starts_with(&hostname()) && note.contains("1 commit"),
         "{note}"
     );
     let cloned = person(&b).join("work/shop");
     assert_eq!(shown["opened"]["cwd"], json!(cloned));
     assert!(cloned.join("web/a.txt").is_file());
-    let (status, shown) = start(&a, "t2", json!(shop.join("web")), "lab").await;
+    let (status, shown) = start(&a, "t2", json!(shop.join("web")), &there).await;
     assert_eq!(status, 200, "{shown}");
     let web = shown["opened"]["cwd"].as_str().unwrap();
     assert!(web.ends_with("work/shop/web"), "{web}");
@@ -542,9 +633,9 @@ async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
     // A terminal opens it there and goes on with it there. It dials the daemon itself, not the
     // relay that other machines come through.
     write_state(&a.home, a.relay.to);
-    let (home, folder) = (a.home.clone(), shop.clone());
+    let (home, folder, at) = (a.home.clone(), shop.clone(), there.clone());
     let told = crate::model::pool::begin(move || {
-        let open = json!({"cwd": folder, "at": "lab", "harness": "native"});
+        let open = json!({"cwd": folder, "at": at, "harness": "native"});
         let first = Talk::open(&home, "terminal", open).unwrap();
         assert!(first.note.as_deref().unwrap().contains("1 commit"));
         let (machine, _) = first
@@ -584,7 +675,7 @@ async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
     std::fs::create_dir(&notes).unwrap();
     let (status, shown) = start(&a, "t4", json!(notes), "any").await;
     assert_eq!((status, &shown["at"]), (200, &Value::Null), "{shown}");
-    let (status, why) = start(&a, "t5", json!(notes), "lab").await;
+    let (status, why) = start(&a, "t5", json!(notes), &there).await;
     assert_eq!(status, 400, "{why}");
     assert!(why["hint"].as_str().unwrap().contains("no remote"), "{why}");
     let (status, _) = start(&a, "t6", json!(notes), "nobody").await;

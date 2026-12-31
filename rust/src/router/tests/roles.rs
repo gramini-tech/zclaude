@@ -9,6 +9,7 @@ use crate::model::roles::{Role, Settings};
 use crate::model::testkit::web_client;
 use crate::model::tiers::Tier;
 use crate::providers::ProviderId;
+use crate::router::listen;
 use crate::router::select::{Account, RoleView, Snapshot};
 use crate::router::server::{self, Router};
 use crate::router::tests::attempts::{Fixed, OK_STREAM, fake};
@@ -127,7 +128,7 @@ async fn a_subagents_requests_go_to_the_profile_holding_its_role() {
     router.home = Some(home.path().to_owned());
     router.logins = Arc::new(Fixed);
     router.routing.lock().unwrap().snapshot = snapshot();
-    let listener = server::bind(0, server::Listen::Local).await.unwrap();
+    let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::new(router)));
 

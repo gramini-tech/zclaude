@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use crate::model::testkit::web_client;
 use crate::model::tiers::Tier;
 use crate::router::attempt::Logins;
+use crate::router::listen;
 use crate::router::select::{Account, LocalServer, Snapshot};
 use crate::router::server::{self, Router};
 use bytes::Bytes;
@@ -100,7 +101,7 @@ async fn router_with(base: &str, home: &std::path::Path) -> String {
         ],
         ..Snapshot::default()
     };
-    let listener = server::bind(0, server::Listen::Local).await.unwrap();
+    let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::new(router)));
     url
@@ -276,7 +277,7 @@ async fn only_roomy_at(
         ..Snapshot::default()
     };
     let router = Arc::new(router);
-    let listener = server::bind(0, server::Listen::Local).await.unwrap();
+    let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::clone(&router)));
     (url, router)
@@ -503,7 +504,7 @@ async fn a_session_under_another_profiles_name_files_no_quota() {
         });
         let mut router = Router::new("zcr_test-token-0123456789abcdef".into(), &base);
         router.logins = Arc::clone(&logins) as Arc<dyn Logins>;
-        let listener = server::bind(0, server::Listen::Local).await.unwrap();
+        let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(server::serve(listener, Arc::new(router)));
         assert_eq!(send(&url).await.status(), 200);

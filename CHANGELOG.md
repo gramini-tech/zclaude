@@ -4,6 +4,9 @@
 
 The program, its folder, its variables, its services and its extension are called cdeck. The repository's address stays.
 
+- **Fleets.** Your machines form a fleet with a name: `cdeck fleet home` on each, one yes on a machine that is in it, and six digits that both show. `cdeck fleet add <host>`
+  does it over ssh. The deck over all machines rests on that now and needs no sync vault: machines that shared one have to join a fleet once. `cdeck fleet note` tells
+  every main agent what it has to know about a machine. `cdeck machines remove` takes a machine out of the fleet.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.
 - Your machines tell each other what is new as it happens, where each had asked every other one again and again. `GET machines` also names the
   graphics cards with their free memory, the free disk, the programs that are there, and which machine leads. All machines need this version to see each other.

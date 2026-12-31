@@ -397,7 +397,6 @@ impl Ctx<'_> {
             let own = [
                 journal_name(&self.machine),
                 format!("device-{}.json", self.machine),
-                crate::link::book::names_of(&self.machine)[0].clone(),
             ];
             foreign = changes.names.iter().any(|n| !own.contains(n));
             self.persist(&[Field::PageToken(changes.page_token)])?;
@@ -483,15 +482,13 @@ pub fn local_fingerprint(home: &Home, env: &Env) -> String {
     // Then a digest of the synced configuration and memory's modification times: a change the
     // watcher missed still starts a round at the next tick.
     format!(
-        "{},c{},a{}",
+        "{},c{}",
         paths
             .iter()
             .map(|p| mtime_ms(p))
             .collect::<Vec<_>>()
             .join(","),
-        crate::sync::config::files::fingerprint(env),
-        // Where the others can dial this machine.
-        crate::link::book::addresses(home).join("+")
+        crate::sync::config::files::fingerprint(env)
     )
 }
 

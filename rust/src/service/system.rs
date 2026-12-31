@@ -10,8 +10,9 @@ use crate::model::api::Client;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 
+use crate::model::runner::{Run, SystemRun};
 use crate::service::defs::{self, Def};
-use crate::service::manager::{Installed, Manager, Platform, Run, SystemRun};
+use crate::service::manager::{Installed, Manager, Platform};
 use crate::service::names::Place;
 
 /// Owns what a [`Manager`] borrows.

@@ -22,6 +22,10 @@ struct Followed {
     missed: Option<Instant>,
 }
 
+fn is_so(row: Option<Value>, what: &str) -> bool {
+    row.is_some_and(|row| row.get(what) == Some(&Value::Bool(true)))
+}
+
 impl Links {
     /// The machine that leads, as far as this one knows. Itself while it knows of no other.
     #[must_use]
@@ -34,7 +38,8 @@ impl Links {
     pub async fn goodbye(&self) {
         self.state().is_ending = true;
         if self.leader() == self.me() && !self.up().is_empty() {
-            self.news.say(LEADS, None);
+            // Its lines are still up, and it may be the best of all: nobody is to wait for it.
+            self.news.say(LEADS, Some(&json!({ "goes": true })));
             tokio::time::sleep(self.pace.gap()).await;
         }
     }
@@ -90,22 +95,29 @@ impl Links {
     fn say_that(&self, it_leads: bool) {
         let me = self.me().unwrap_or_default();
         let term = self.term_of(&me).unwrap_or_else(|| self.last_term() + 1);
-        let row = it_leads.then(|| json!({ "term": term }));
+        let row = it_leads.then_some(json!({ "term": term }));
         self.news.say(LEADS, row.as_ref());
     }
 
     /// Whether `whom` took back that it leads, instead of falling silent.
     fn said_goodbye(&self, whom: Option<&str>) -> bool {
-        whom.is_some_and(|whom| self.news.one(whom, LEADS).is_none())
+        whom.is_some_and(|whom| self.news.one(whom, LEADS).is_none() || self.goes(whom))
+    }
+
+    /// Whether `machine` is about to end or to leave.
+    fn goes(&self, machine: &str) -> bool {
+        is_so(self.news.one(machine, LEADS), "goes")
     }
 
     fn last_term(&self) -> u64 {
         let known = self.known().into_iter();
         let terms = known.filter_map(|(machine, _)| self.term_of(&machine));
-        terms.max().unwrap_or_default()
+        // The store remembers it when every daemon was started anew.
+        let of_store = self.kept().map(|kept| kept.held.head.term);
+        terms.chain(of_store).max().unwrap_or_default()
     }
 
-    fn term_of(&self, machine: &str) -> Option<u64> {
+    pub(super) fn term_of(&self, machine: &str) -> Option<u64> {
         self.news.one(machine, LEADS)?.get("term")?.as_u64()
     }
 
@@ -122,14 +134,13 @@ impl Links {
             }
         }
         let one = |id: String| Reached {
-            is_always_on: self
-                .news
-                .one(&id, IS)
-                .is_some_and(|is| is.get("always_on") == Some(&json!(true))),
+            is_always_on: is_so(self.news.one(&id, IS), "always_on"),
             joined_ms: known.get(&id).copied().unwrap_or_default(),
             term: self.term_of(&id),
             id,
         };
-        reached.into_iter().map(one).collect()
+        // What this one said when it left its last fleet does not count in the new one.
+        let stays = reached.into_iter().filter(|id| id == me || !self.goes(id));
+        stays.map(one).collect()
     }
 }

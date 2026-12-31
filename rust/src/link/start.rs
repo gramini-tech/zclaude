@@ -47,8 +47,8 @@ pub(super) fn with_most_room(all: &[Value]) -> Option<&Value> {
 
 impl Line {
     /// One call to the machine, with its answer whole.
-    async fn call(&self, method: &str, path: &str, body: &Value) -> Reply {
-        let label = self.peer().label;
+    pub(super) async fn call(&self, method: &str, path: &str, body: &Value) -> Reply {
+        let label = self.peer().is.label;
         let lost = |why: String| {
             ApiError::new(
                 ErrorKind::Upstream,
@@ -212,7 +212,7 @@ impl Links {
         })?;
         Ok(Target {
             id: peer.machine,
-            label: peer.label,
+            label: peer.is.label,
             line,
         })
     }

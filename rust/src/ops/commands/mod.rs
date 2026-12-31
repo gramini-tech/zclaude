@@ -2,6 +2,8 @@
 
 mod accounts;
 mod boxes;
+mod fleet;
+mod fleet_add;
 mod house;
 mod machines;
 mod moving;
@@ -14,10 +16,11 @@ mod stats;
 mod usage;
 
 use crate::model::api::Client;
-use crate::model::cli::{CliError, Outcome, Parsed};
+use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::ids::SessionId;
+use crate::ui::wizard;
 use serde_json::Value;
 
 /// Run the command `parsed` names (the binary sends only this area's).
@@ -25,11 +28,10 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.command.as_str() {
         "use" => accounts::use_command(parsed, env),
         "pin" => accounts::pin_command(parsed, env),
-        "mode" => state::mode(parsed, env),
-        "off" => state::off(parsed, env),
-        "on" => state::on(parsed, env),
+        "mode" | "off" | "on" => state::run(parsed, env),
         "sessions" => of_sessions(parsed, env),
         "machines" => machines::run(parsed, env),
+        "fleet" => fleet::run(parsed, env),
         "usage" => usage::usage(parsed, env),
         "stats" => stats::run(parsed, env),
         "run" => run::run(parsed, env),
@@ -60,6 +62,21 @@ fn connect(env: &Env) -> Result<Client, CliError> {
 
 fn home(env: &Env) -> Result<Home, CliError> {
     Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))
+}
+
+/// Whether to do what `question` asks: with `--yes`, or when the person here says so. `choices`: the
+/// word that does it, and the one that leaves everything as it is.
+fn is_wanted(parsed: &Parsed, question: &str, [yes, no]: [&str; 2]) -> Result<(), CliError> {
+    if parsed.flag("yes") {
+        return Ok(());
+    }
+    if !cli::interactive() {
+        return Err(CliError::usage("Without a terminal that needs --yes."));
+    }
+    match wizard::choose(question, &[(no, "no"), (yes, "yes")], "no")?.as_str() {
+        "yes" => Ok(()),
+        _ => Err(CliError::new(exit::INTERRUPTED, "Nothing changed.")),
+    }
 }
 
 /// The text field of a reply, or empty.

@@ -1,7 +1,7 @@
 //! What Windows keeps for itself, so that work in the distribution may use the whole machine and
 //! never starve what runs around it.
 
-use crate::service::manager::Run;
+use crate::model::runner::Run;
 
 const GB: u64 = 1 << 30;
 

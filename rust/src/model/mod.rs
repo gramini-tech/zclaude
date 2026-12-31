@@ -36,6 +36,7 @@ pub mod rhythm;
 pub mod roles;
 pub mod route_table;
 pub mod router_state;
+pub mod runner;
 pub mod sessions;
 pub mod settings;
 pub mod spelling;

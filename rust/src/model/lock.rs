@@ -33,6 +33,11 @@ impl Policy {
         stale: Duration::from_secs(5),
         timeout: Duration::from_secs(2),
     };
+    /// `fleet/lock`: around each change of this machine's copy of the store.
+    pub const STORE: Self = Self {
+        stale: Duration::from_secs(20),
+        timeout: Duration::from_secs(10),
+    };
     /// `sync/lock`: one sync round.
     pub const SYNC: Self = Self {
         stale: Duration::from_secs(120),

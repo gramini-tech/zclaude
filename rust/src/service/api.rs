@@ -9,8 +9,8 @@ use crate::model::paths::Home;
 use crate::model::route_table::RouteTable;
 use serde_json::{Value, json};
 
+use crate::model::runner::SystemRun;
 use crate::service::defs::{self, Def};
-use crate::service::manager::SystemRun;
 use crate::service::system::Parts;
 use crate::service::{renew, routing, setup};
 
@@ -283,9 +283,9 @@ fn renewal(ctx: &Ctx<'_>, call: &Call) -> Reply {
 fn listen(ctx: &Ctx<'_>, call: &Call) -> Reply {
     let current = |home: &Home| {
         let settings = crate::model::settings::read(home);
-        match crate::router::server::Listen::from_setting(settings.get("CDECK_LISTEN")) {
-            crate::router::server::Listen::All => "all",
-            crate::router::server::Listen::Local => "local",
+        match crate::router::listen::Listen::from_setting(settings.get("CDECK_LISTEN")) {
+            crate::router::listen::Listen::All => "all",
+            crate::router::listen::Listen::Local => "local",
         }
     };
     match call.method.as_str() {

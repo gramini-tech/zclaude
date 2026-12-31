@@ -8,7 +8,7 @@ use super::windows::Windows;
 use super::{Kept, failed};
 use crate::model::cli::{self, CliError, Outcome};
 use crate::model::paths::Home;
-use crate::service::manager::Run;
+use crate::model::runner::Run;
 
 /// As root: what is plugged in belongs to the person, as on a desktop, so a session opens it
 /// without a group or a password.

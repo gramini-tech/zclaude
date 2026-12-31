@@ -1,5 +1,6 @@
 //! TLS 1.3 between two machines that know each other's key and nothing else: the raw public keys
-//! of RFC 7250 on both sides, compared with what the vault says. Nothing is resumed, since a
+//! of RFC 7250 on both sides, compared with what the fleet's store says. Only
+//! a machine that asks to be let in ([`Way::Knock`]) may have any key. Nothing is resumed, since a
 //! resumed line would not be asked for its key again after a machine was removed.
 
 use std::sync::Arc;
@@ -16,7 +17,9 @@ use rustls::{
     SignatureScheme,
 };
 
-use super::key::{Own, Public, provider};
+use rustls::sign::CertifiedKey;
+
+use super::key::{Public, provider};
 
 /// Who asks on a line: the machine that dialled it, or the one that was dialled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,22 +28,30 @@ pub enum Way {
     Ask,
     /// The dialler answers: for a machine that nobody can dial.
     Serve,
+    /// The dialler is in no fleet with the other, and asks what any machine may ask.
+    Knock,
 }
 
+/// What each is called in the handshake.
+const WAYS: [(Way, &[u8]); 3] = [
+    (Way::Ask, b"cdeck-ask/2"),
+    (Way::Serve, b"cdeck-serve/2"),
+    (Way::Knock, b"cdeck-knock/2"),
+];
+
 impl Way {
-    const fn protocol(self) -> &'static [u8] {
-        match self {
-            Self::Ask => b"cdeck-ask/2",
-            Self::Serve => b"cdeck-serve/2",
-        }
+    fn protocol(self) -> &'static [u8] {
+        let mut all = WAYS.iter();
+        let one = all.find(|(way, _)| *way == self);
+        one.map_or(&[], |(_, name)| *name)
     }
 
     /// The way that both sides settled on.
     #[must_use]
     pub fn of(protocol: Option<&[u8]>) -> Option<Self> {
-        [Self::Ask, Self::Serve]
-            .into_iter()
-            .find(|way| Some(way.protocol()) == protocol)
+        let mut all = WAYS.iter();
+        let one = all.find(|(_, name)| Some(*name) == protocol);
+        one.map(|(way, _)| *way)
     }
 }
 
@@ -182,11 +193,15 @@ impl ClientCertVerifier for Pinned {
     }
 }
 
-/// How to dial the machine whose key is `theirs`.
-pub fn dialling(own: &Own, theirs: Public, way: Way) -> Result<Arc<ClientConfig>, Error> {
+/// How to dial the machine whose key is `theirs`; `None`: whoever answers.
+pub fn dialling(
+    own: &Arc<CertifiedKey>,
+    theirs: Option<Public>,
+    way: Way,
+) -> Result<Arc<ClientConfig>, Error> {
     let provider = provider();
     let pinned = Pinned {
-        known: Box::new(move |key: &Public| *key == theirs),
+        known: Box::new(move |key: &Public| theirs.as_ref().is_none_or(|theirs| theirs == key)),
         provider: Arc::clone(&provider),
     };
     let mut config = ClientConfig::builder_with_provider(provider)
@@ -194,7 +209,7 @@ pub fn dialling(own: &Own, theirs: Public, way: Way) -> Result<Arc<ClientConfig>
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(pinned))
         .with_client_cert_resolver(Arc::new(AlwaysResolvesClientRawPublicKeys::new(
-            Arc::clone(&own.certified),
+            Arc::clone(own),
         )));
     config.alpn_protocols = vec![way.protocol().to_vec()];
     config.resumption = Resumption::disabled();
@@ -202,9 +217,10 @@ pub fn dialling(own: &Own, theirs: Public, way: Way) -> Result<Arc<ClientConfig>
     Ok(Arc::new(config))
 }
 
-/// How to be dialled by a machine whose key `knows` accepts at that moment.
+/// How to be dialled in one of `ways`, by a machine whose key `knows` accepts at that moment.
 pub fn dialled(
-    own: &Own,
+    own: &Arc<CertifiedKey>,
+    ways: &[Way],
     knows: impl Fn(&Public) -> bool + Send + Sync + 'static,
 ) -> Result<Arc<ServerConfig>, Error> {
     let provider = provider();
@@ -216,11 +232,9 @@ pub fn dialled(
         .with_protocol_versions(&[&TLS13])?
         .with_client_cert_verifier(Arc::new(pinned))
         .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
-            Arc::clone(&own.certified),
+            Arc::clone(own),
         )));
-    config.alpn_protocols = [Way::Ask, Way::Serve]
-        .map(|way| way.protocol().to_vec())
-        .to_vec();
+    config.alpn_protocols = ways.iter().map(|way| way.protocol().to_vec()).collect();
     config.session_storage = Arc::new(NoServerSessionStorage {});
     config.send_tls13_tickets = 0;
     Ok(Arc::new(config))

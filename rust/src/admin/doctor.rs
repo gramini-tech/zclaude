@@ -26,7 +26,7 @@ use crate::admin::layout::{self, Kind};
 use crate::admin::release::this_asset;
 use crate::launch::envs::vars_of;
 use crate::launch::profiles::state_flag;
-use crate::service::manager::Run;
+use crate::model::runner::Run;
 use crate::service::setup;
 use crate::service::system::Parts;
 
@@ -554,7 +554,7 @@ pub fn run(home: &Home, env: &Env, exe: &Path, version: &str) -> Value {
         exe,
         version,
         &Probe {
-            run: &crate::service::manager::SystemRun,
+            run: &crate::model::runner::SystemRun,
             editors: &crate::admin::editor::Installed { env },
             daemon: client.as_ref().map(|c| c as &dyn Api),
         },

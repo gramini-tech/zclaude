@@ -2,12 +2,10 @@
 
 mod attempts;
 mod command_check;
-mod deck_contract;
+pub(crate) mod deck_contract;
 mod editor;
 mod goldens_node;
 mod helpers_route;
-#[cfg(unix)]
-mod machines;
 mod new_account;
 mod phone;
 mod relay;

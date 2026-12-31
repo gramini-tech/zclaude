@@ -24,7 +24,6 @@ mod schedule;
 pub(crate) mod setup;
 mod setup_cmd;
 pub mod system;
-pub(crate) mod tailscale;
 mod text;
 mod wsl;
 

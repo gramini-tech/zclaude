@@ -1,12 +1,24 @@
 //! Encryption that is not TLS's own (the vault, a notice for a browser, a signed request, a key made
 //! from another), done by the library that TLS brings: the program carries one of each cipher.
 
-pub use aws_lc_rs::aead::{AES_128_GCM, AES_256_GCM};
+pub use aws_lc_rs::aead::{AES_128_GCM, AES_256_GCM, CHACHA20_POLY1305};
 use aws_lc_rs::aead::{Aad, Algorithm, LessSafeKey, Nonce, UnboundKey};
 use aws_lc_rs::agreement::{PrivateKey, UnparsedPublicKey, X25519, agree};
 use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
+use aws_lc_rs::signature::{self, Ed25519KeyPair, KeyPair as _};
 
 pub const NONCE: usize = 12;
+/// An Ed25519 public key as DER, up to its 32 bytes.
+const ED25519: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+
+/// `N` bytes that nobody can guess.
+pub fn random<const N: usize>() -> Result<[u8; N], getrandom::Error> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes)?;
+    Ok(bytes)
+}
 
 fn key_of(algorithm: &'static Algorithm, key: &[u8]) -> Option<LessSafeKey> {
     Some(LessSafeKey::new(UnboundKey::new(algorithm, key).ok()?))
@@ -82,6 +94,12 @@ pub fn mac(key: &[u8], text: &[u8]) -> Vec<u8> {
     hmac::sign(&key, text).as_ref().to_vec()
 }
 
+/// Whether two texts are the same, in a time that tells nothing of where they differ.
+#[must_use]
+pub fn is_same(one: &[u8], other: &[u8]) -> bool {
+    aws_lc_rs::constant_time::verify_slices_are_equal(one, other).is_ok()
+}
+
 /// The public half of an X25519 key.
 #[must_use]
 pub fn x25519_public(private: &[u8; 32]) -> Option<[u8; 32]> {
@@ -101,9 +119,51 @@ pub fn x25519_shared(private: &[u8; 32], public: &[u8; 32]) -> Option<[u8; 32]> 
     .ok()
 }
 
+fn ed25519(seed: &[u8; 32]) -> Option<Ed25519KeyPair> {
+    Ed25519KeyPair::from_seed_unchecked(seed).ok()
+}
+
+/// The public half of the Ed25519 key that `seed` makes, as DER.
+#[must_use]
+pub fn ed25519_public(seed: &[u8; 32]) -> Option<Vec<u8>> {
+    let pair = ed25519(seed)?;
+    Some([&ED25519, pair.public_key().as_ref()].concat())
+}
+
+/// `text`, signed with the Ed25519 key that `seed` makes.
+#[must_use]
+pub fn ed25519_sign(seed: &[u8; 32], text: &[u8]) -> Option<Vec<u8>> {
+    Some(ed25519(seed)?.sign(text).as_ref().to_vec())
+}
+
+/// Whether the key whose public half is `public` (DER) signed `text`.
+#[must_use]
+pub fn ed25519_signed(public: &[u8], text: &[u8], signature: &[u8]) -> bool {
+    let key = public.strip_prefix(&ED25519);
+    key.is_some_and(|key| {
+        let key = signature::UnparsedPublicKey::new(&signature::ED25519, key);
+        key.verify(text, signature).is_ok()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_key_that_signed_a_text_is_said_to_have() {
+        let (one, other) = ([1; 32], [2; 32]);
+        let public = ed25519_public(&one).unwrap();
+        let signature = ed25519_sign(&one, b"text").unwrap();
+        assert!(ed25519_signed(&public, b"text", &signature));
+        assert!(!ed25519_signed(&public, b"next", &signature));
+        assert!(!ed25519_signed(
+            &public,
+            b"text",
+            &ed25519_sign(&other, b"text").unwrap()
+        ));
+        assert!(!ed25519_signed(&public[1..], b"text", &signature));
+    }
 
     fn hex<const N: usize>(text: &str) -> [u8; N] {
         std::array::from_fn(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())

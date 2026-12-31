@@ -11,6 +11,7 @@ use tokio::sync::{Notify, watch};
 
 use super::book::Peer;
 use crate::router::server::Body;
+use crate::wire::over::Over;
 
 pub struct Line {
     peer: Mutex<Peer>,
@@ -81,9 +82,7 @@ impl Line {
     /// Whether it can be asked.
     #[must_use]
     pub fn is_up(&self) -> bool {
-        held(&self.ask)
-            .as_ref()
-            .is_some_and(|(_, send)| !send.is_closed())
+        self.over().is_some()
     }
 
     #[must_use]
@@ -145,19 +144,24 @@ impl Line {
         let teams = is.get_mut("teams").and_then(Value::as_array_mut);
         for team in teams.into_iter().flatten().filter_map(Value::as_object_mut) {
             let at = json!({
-                "id": peer.machine, "label": peer.label, "up": up, "seen_ms": said.seen_ms,
+                "id": peer.machine, "label": peer.is.label, "up": up, "seen_ms": said.seen_ms,
             });
             team.insert("at".to_owned(), at);
         }
         json!({
-            "id": peer.machine, "label": peer.label, "me": false, "up": up,
+            "id": peer.machine, "label": peer.is.label, "me": false, "up": up,
             "seen_ms": said.seen_ms, "why": said.why.as_ref().filter(|_| !up), "is": is,
         })
     }
 
-    pub(super) async fn ask(&self, request: Request<Body>) -> Result<Response<Incoming>, String> {
+    /// The line for calls of the fleet, while there is one.
+    pub(super) fn over(&self) -> Option<Over> {
         let send = held(&self.ask).as_ref().map(|(_, send)| send.clone());
-        let Some(mut send) = send.filter(|send| !send.is_closed()) else {
+        send.filter(|send| !send.is_closed()).map(Over)
+    }
+
+    pub(super) async fn ask(&self, request: Request<Body>) -> Result<Response<Incoming>, String> {
+        let Some(Over(mut send)) = self.over() else {
             let why = held(&self.said).why.clone();
             return Err(why.unwrap_or_else(|| "there is no line to it".to_owned()));
         };

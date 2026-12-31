@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use crate::model::testkit::web_client;
 use crate::providers::{Access, Credential, ProviderId};
 use crate::router::attempt::Logins;
+use crate::router::listen;
 use crate::router::select::{LocalServer, Snapshot};
 use crate::router::server::{self, Router};
 use bytes::Bytes;
@@ -146,7 +147,7 @@ async fn router(claude: &str, glm: &str, local: &str) -> String {
         }],
         ..Snapshot::default()
     };
-    let listener = server::bind(0, server::Listen::Local).await.unwrap();
+    let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::new(router)));
     url

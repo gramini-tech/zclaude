@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::model::testkit::web_client;
+use crate::router::listen;
 use crate::router::server::{self, Router};
 use bytes::Bytes;
 use http::{Request, Response};
@@ -121,7 +122,7 @@ async fn router_with_home(
     if let Some(cap) = body_cap {
         router.body_cap = cap;
     }
-    let listener = server::bind(0, server::Listen::Local).await.unwrap();
+    let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(server::serve(listener, Arc::new(router)));
     url

@@ -564,7 +564,6 @@ src/launch/shims/windows.rs ARCHITECTURE layer launch ↛ admin via crate::admin
 src/launch/shims/windows.rs VIOLATION logic + calls  in plain_command
 src/launch/shims/windows.rs VIOLATION logic + calls  in refresh
 src/launch/signals_unix.rs SignalGuard::new: halstead.effort = 53368.5
-src/launch/signals_unix.rs VIOLATION logic + calls  in pass
 src/launch/start.rs <file>: loc.ploc = 690.0
 src/launch/start.rs SRP_MODULE lines = 690.0
 src/launch/start.rs VIOLATION logic + calls  in cmd_launch
@@ -578,26 +577,8 @@ src/launch/start.rs select_profile: halstead.effort = 54603.1
 src/launch/table.rs shell_table: halstead.effort = 94652.5
 src/launch/table_build.rs rebuild: abc = 41.3
 src/launch/table_build.rs rebuild: halstead.effort = 93201.0
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::DeviceKey: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::Key: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::Sealed: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::open: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::seal: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::drive::Drive: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::drive::DriveFile: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::drive::body_of: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::drive::put: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::error::Result: layer import rule
-src/link/book.rs ARCHITECTURE layer link ↛ sync via crate::sync::error::SyncError: layer import rule
-src/link/book.rs SRP_STRUCT Book: LCOM4=2
-src/link/book.rs exchange: halstead.effort = 116741.9
-src/link/book.rs remove: nexits = 6.0
-src/link/keeper.rs ARCHITECTURE layer link ↛ sync via crate::sync::secrets::Secrets: layer import rule
-src/link/keeper.rs Links: nom = 24.0
-src/link/keeper.rs Links: wmc = 50.0
-src/link/key.rs ARCHITECTURE layer link ↛ sync via crate::sync::crypto::DeviceKey: layer import rule
+src/link/keeper.rs Links: wmc = 44.0
 src/link/line.rs Line: nom = 25.0
-src/link/mod.rs VIOLATION logic + calls  in Links::pass
 src/link/mod.rs VIOLATION logic + calls  in handed_on
 src/link/start.rs Links: nom = 21.0
 src/link/start.rs Links: wmc = 46.0
@@ -609,7 +590,7 @@ src/link/start.rs SRP_STRUCTURAL SLM  in Links::projects_here
 src/link/start.rs VIOLATION logic + calls  in Line::call
 src/link/tls.rs COUPLING_STRUCTURAL SIT
 src/link/tls.rs SRP_STRUCT Pinned: LCOM4=2
-src/main.rs SRP_MODULE lines = 356.0
+src/main.rs SRP_MODULE lines = 349.0
 src/main.rs TQ_UNTESTED process_of_ours  in process_of_ours
 src/main.rs TQ_UNTESTED run_command  in run_command
 src/main.rs VIOLATION logic + calls  in serve
@@ -618,8 +599,8 @@ src/main.rs main: cognitive = 20.0
 src/main.rs main: cyclomatic = 21.0
 src/main.rs main: halstead.effort = 183471.5
 src/main.rs main: nexits = 10.0
-src/main.rs run: abc = 79.8
-src/main.rs run: halstead.effort = 180684.8
+src/main.rs run: abc = 78.8
+src/main.rs run: halstead.effort = 142357.7
 src/main.rs run: nexits = 7.0
 src/main.rs run_command: cyclomatic = 22.0
 src/mcp/mod.rs TQ_UNTESTED serve_stdio  in serve_stdio
@@ -888,14 +869,13 @@ src/ops/commands/accounts.rs show_overview: abc = 60.7
 src/ops/commands/accounts.rs show_overview: cognitive = 19.0
 src/ops/commands/accounts.rs show_overview: halstead.effort = 90648.5
 src/ops/commands/accounts.rs use_command: nexits = 10.0
-src/ops/commands/machines.rs SRP_MODULE lines = 141.0
+src/ops/commands/machines.rs SRP_MODULE lines = 131.0
 src/ops/commands/machines.rs line: abc = 40.8
 src/ops/commands/machines.rs line: halstead.effort = 75754.0
 src/ops/commands/mod.rs VIOLATION logic + calls  in session_of
-src/ops/commands/mod.rs run: cyclomatic = 16.0
 src/ops/commands/moving.rs VIOLATION logic + calls  in run
 src/ops/commands/moving.rs run: nexits = 6.0
-src/ops/commands/one_session.rs SRP_MODULE lines = 127.0
+src/ops/commands/one_session.rs SRP_MODULE lines = 116.0
 src/ops/commands/one_session.rs run: nexits = 9.0
 src/ops/commands/run.rs run: abc = 43.1
 src/ops/commands/run.rs run: nexits = 7.0
@@ -1209,9 +1189,9 @@ src/router/select.rs Picker<'_>::model_targets: halstead.effort = 75575.7
 src/router/select.rs Picker<'_>::place_by_role: halstead.effort = 86117.1
 src/router/select.rs SRP_STRUCT ModelAccount: LCOM4=2
 src/router/select.rs SRP_STRUCT Penalties: LCOM4=2
-src/router/server.rs <file>: loc.ploc = 1356.0
-src/router/server.rs <file>: loc.sloc = 1581.0
-src/router/server.rs SRP_MODULE lines = 1356.0
+src/router/server.rs <file>: loc.ploc = 1316.0
+src/router/server.rs <file>: loc.sloc = 1529.0
+src/router/server.rs SRP_MODULE lines = 1316.0
 src/router/server.rs VIOLATION logic + calls  in commit
 src/router/server.rs api: halstead.effort = 55262.7
 src/router/server.rs commit: abc = 57.4
@@ -1277,27 +1257,9 @@ src/router/tests/command_check.rs fake_claude::<anon@L45>: halstead.effort = 868
 src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
 src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::keeper: layer import rule
 src/router/tests/deck_contract.rs Machine::linked: abc = 63.6
-src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 93946.5
+src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 93120.3
 src/router/tests/goldens_node.rs row_from: abc = 44.2
 src/router/tests/helpers_route.rs REPEATED_MATCH (unknown)
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::Pace: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::Book: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::Here: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::exchange: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::names_of: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::path: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ link via crate::link::book::was_removed: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::crypto::create_device_key: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::crypto::encode_key: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::crypto::seal: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::drive::Drive: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::drive::memory::MemoryDrive: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::error::SyncError: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::ops: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::secrets::Secret: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::secrets::Secrets: layer import rule
-src/router/tests/machines.rs ARCHITECTURE layer router ↛ sync via crate::sync::state: layer import rule
 src/router/tests/phone.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
 src/router/tests/phone.rs ARCHITECTURE layer router ↛ link via crate::link::Pace: layer import rule
 src/router/tests/relay.rs fake_anthropic: halstead.effort = 70978.6
@@ -1322,7 +1284,7 @@ src/router/tests/research.rs FRAGMENT stmts  in a_tool_call_comes_back_whole_and
 src/router/tests/research.rs FRAGMENT stmts  in an_agent_that_is_not_there_falls_through_and_one_that_dies_after_output_is_not_handed_off = 3.0
 src/router/tests/research.rs FRAGMENT stmts  in nothing_but_a_research_subagent_ever_reaches_google_or_a_harness = 3.0
 src/router/tests/research.rs rig_at: abc = 45.3
-src/router/tests/research.rs rig_at: halstead.effort = 51813.6
+src/router/tests/research.rs rig_at: halstead.effort = 51150.8
 src/router/tests/routing_golden.rs machine: halstead.effort = 103108.7
 src/router/tests/routing_research.rs lines: halstead.effort = 54939.0
 src/router/translated.rs into_anthropic: halstead.effort = 54107.7
@@ -1341,7 +1303,6 @@ src/service/manager.rs Manager<'_>: wmc = 120.0
 src/service/manager.rs Manager<'_>::status: halstead.effort = 53845.4
 src/service/manager.rs VIOLATION logic + calls  in Manager<'_>::running
 src/service/manager.rs VIOLATION logic + calls  in Manager<'_>::status
-src/service/manager.rs VIOLATION logic + calls  in SystemRun::run
 src/service/models.rs Lister<'_>: nom = 21.0
 src/service/models.rs Lister<'_>: wmc = 41.0
 src/service/models.rs REPEATED_MATCH Self
@@ -1475,7 +1436,6 @@ src/sync/apply.rs Local<'_>::apply_profile: abc = 41.9
 src/sync/apply.rs Local<'_>::apply_profile: halstead.effort = 50457.7
 src/sync/apply.rs Local<'_>::apply_profile: nexits = 8.0
 src/sync/apply.rs Local<'_>::apply_secret: nexits = 6.0
-src/sync/ask.rs VIOLATION logic + calls  in unlock_with
 src/sync/commands.rs SRP_MODULE lines = 417.0
 src/sync/commands.rs approve: halstead.effort = 77148.2
 src/sync/commands.rs approve: nexits = 7.0
@@ -1520,7 +1480,6 @@ src/sync/config/mod.rs run_locked_at: abc = 76.2
 src/sync/config/mod.rs run_locked_at: halstead.effort = 206769.1
 src/sync/config/mod.rs run_locked_at: nexits = 8.0
 src/sync/crypto.rs FRAGMENT stmts  in random_uuid = 3.0
-src/sync/crypto.rs VIOLATION logic + calls  in unlock_keyring
 src/sync/crypto.rs seal_to_device: nexits = 6.0
 src/sync/crypto.rs unlock_keyring: nexits = 8.0
 src/sync/devices.rs approve: halstead.effort = 62911.2
@@ -1542,14 +1501,14 @@ src/sync/engine.rs VIOLATION logic + calls  in sync_round
 src/sync/engine.rs Work<'_>::settle: abc = 41.7
 src/sync/engine.rs Work<'_>::settle: halstead.effort = 119830.1
 src/sync/engine.rs decide: nexits = 6.0
-src/sync/engine.rs finish_round: abc = 49.0
-src/sync/engine.rs finish_round: halstead.effort = 208210.9
+src/sync/engine.rs finish_round: abc = 47.7
+src/sync/engine.rs finish_round: halstead.effort = 174120.9
 src/sync/engine.rs finish_round: nargs = 7.0
 src/sync/engine.rs finish_round: nexits = 7.0
 src/sync/engine.rs push_journal: nargs = 6.0
-src/sync/engine.rs sync_round: abc = 45.1
-src/sync/engine.rs sync_round: halstead.effort = 87303.4
-src/sync/engine.rs sync_round: nexits = 9.0
+src/sync/engine.rs sync_round: abc = 43.1
+src/sync/engine.rs sync_round: halstead.effort = 77798.2
+src/sync/engine.rs sync_round: nexits = 8.0
 src/sync/google.rs <file>: loc.ploc = 663.0
 src/sync/google.rs load_client: halstead.effort = 52052.4
 src/sync/google.rs sign_in: abc = 65.4
@@ -1597,14 +1556,11 @@ src/sync/on.rs command: abc = 58.7
 src/sync/on.rs command: halstead.effort = 100110.9
 src/sync/on.rs command: nexits = 13.0
 src/sync/on.rs finish: nargs = 6.0
-src/sync/ops.rs VIOLATION logic + calls  in now_with
 src/sync/ops.rs VIOLATION logic + calls  in off_with
-src/sync/ops.rs VIOLATION logic + calls  in round_on
 src/sync/ops.rs connect: nexits = 6.0
 src/sync/ops.rs now_with: nexits = 6.0
-src/sync/ops.rs off_with: halstead.effort = 61190.0
+src/sync/ops.rs off_with: halstead.effort = 59093.0
 src/sync/ops.rs off_with: nexits = 8.0
-src/sync/ops.rs remove_machine_with: nexits = 8.0
 src/sync/remote_login.rs Local<'_>::write_profile_login: nexits = 7.0
 src/sync/remote_login.rs VIOLATION logic + calls  in check_owner
 src/sync/remote_login.rs VIOLATION logic + calls  in receive_logins

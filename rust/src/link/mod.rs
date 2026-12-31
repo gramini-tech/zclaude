@@ -3,7 +3,12 @@
 //!
 //! | file | what is in it |
 //! |---|---|
-//! | [`book`] | which machines there are, from the vault |
+//! | [`book`] | which machines there are, from the fleet's store |
+//! | [`share`] | what this machine holds of the fleet, and the store as it travels |
+//! | [`in_step`], [`fetch`] | the leader's new versions, and everybody's changes |
+//! | [`gate`], [`join`], [`find`] | a machine that asks to be let in, on both sides, and how it finds a fleet |
+//! | [`leave`] | a machine that goes, or was taken out |
+//! | [`calls`] | the daemon's calls about the fleet |
 //! | [`key`], [`tls`] | who is at the other end |
 //! | [`line`] | one other machine: the line on which it is asked, and what it last said |
 //! | [`keeper`] | dialling, being dialled, and dialling again |
@@ -20,48 +25,67 @@
 //! NAT, or listening to itself alone) is given its orders on lines that it dialled itself.
 
 pub mod book;
+mod calls;
 pub mod dial;
 mod door;
 pub mod facts;
+mod fetch;
+mod find;
+mod gate;
+mod in_step;
+mod join;
 pub mod keeper;
 pub mod key;
 mod known;
 mod lead;
+mod leave;
 pub mod line;
 mod murmur;
 pub mod own;
 mod pace;
 pub mod served;
+pub mod share;
 pub mod start;
+pub mod tailscale;
 pub mod tls;
+
+#[cfg(test)]
+mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use http::{Request, Response, Uri};
+use http::{HeaderName, Request, Response, Uri};
 use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
-use rustls::ServerConfig;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, oneshot, watch};
 
+use crate::fleet::entries::Kind;
 use crate::fleet::rows::News;
 use crate::model::api::{ApiError, ErrorKind};
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::router_state::hostname;
 use crate::router::server::{Body, Router, said};
 use crate::router::sessions::piles::Shows;
-use book::{Book, Peer};
-use key::{Own, Public};
+use book::Peer;
+use join::Joining;
+use key::Public;
 use line::Line;
 pub use pace::Pace;
+use share::Kept;
 
 /// The version of what machines ask of each other. A deck shows a machine with a lower one and
 /// says that it needs an update.
 pub const API: u32 = 1;
 
-/// What this machine is called while it is in no fleet.
+/// What this machine is called before it has a key.
 const HERE: &str = "here";
+
+fn locked(known: &RwLock<HashSet<Public>>) -> std::sync::RwLockReadGuard<'_, HashSet<Public>> {
+    known.read().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The daemon's side of the links.
 pub struct Links {
@@ -76,16 +100,27 @@ pub struct Links {
     moved: watch::Sender<()>,
     /// The machine that leads.
     leads: watch::Sender<Option<String>>,
+    /// The store was read anew.
+    renewed: watch::Sender<()>,
+    /// One reads the store at a time.
+    reading: tokio::sync::Mutex<()>,
+    /// Places for machines that are not known.
+    gate: Semaphore,
 }
 
 #[derive(Default)]
 struct State {
-    book: Option<Book>,
-    own: Option<(Own, Arc<ServerConfig>)>,
+    kept: Option<Arc<Kept>>,
     /// By the machine's id.
     lines: HashMap<String, Arc<Line>>,
-    /// Why there is no key.
+    /// Why there is no store.
     fault: Option<String>,
+    /// Machines that ask to be let in here, by id: each waits for a yes or no.
+    knocks: HashMap<String, oneshot::Sender<bool>>,
+    /// This machine asks to be let in elsewhere, or did.
+    joining: Option<Joining>,
+    /// The fleet that this machine was in until another one took it out.
+    taken_out_of: Option<String>,
     /// The daemon is about to end, so this machine leads no more.
     is_ending: bool,
 }
@@ -102,6 +137,9 @@ impl Links {
             news: Arc::new(News::new(HERE, crate::model::time::now_ms().unsigned_abs())),
             moved: watch::channel(()).0,
             leads: watch::channel(None).0,
+            renewed: watch::channel(()).0,
+            reading: tokio::sync::Mutex::default(),
+            gate: Semaphore::new(gate::MOST_AT_THE_GATE),
         }
     }
 
@@ -112,34 +150,25 @@ impl Links {
     /// The machine called `name`, and its line where it is another one.
     fn find(&self, name: &str) -> Option<(Peer, Option<Arc<Line>>)> {
         let state = self.state();
-        let peer = state.book.as_ref()?.named(name)?.clone();
+        let peer = state.kept.as_ref()?.book.named(name)?.clone();
         let line = state.lines.get(&peer.machine).map(Arc::clone);
         Some((peer, line))
     }
 
     /// `GET machines`: this machine, then the others, each with what it last said and when.
     pub fn machines(&self) -> Value {
-        let (me, lines, fault) = {
+        let (kept, lines, fault) = {
             let state = self.state();
             let mut lines: Vec<Arc<Line>> = state.lines.values().map(Arc::clone).collect();
             lines.sort_by_key(|line| {
                 let peer = line.peer();
-                (peer.label, peer.machine)
+                (peer.is.label, peer.machine)
             });
-            (
-                state.book.as_ref().map(|book| book.me.clone()),
-                lines,
-                state.fault.clone(),
-            )
+            (state.kept.clone(), lines, state.fault.clone())
         };
-        let (id, label) = me.map_or_else(
-            || {
-                (
-                    HERE.to_owned(),
-                    crate::sync::state::this_machine(&self.home),
-                )
-            },
-            |me| (me.machine, me.label),
+        let (id, label) = kept.as_ref().map_or_else(
+            || (HERE.to_owned(), hostname()),
+            |kept| (kept.book.me.machine.clone(), kept.book.me.is.label.clone()),
         );
         let leader = self.leader();
         let mut all = vec![json!({
@@ -152,7 +181,7 @@ impl Links {
                 .map(|line| line.row(self.is(&line.peer().machine))),
         );
         for row in &mut all {
-            row["leads"] = json!(leader.is_some() && row["id"].as_str() == leader.as_deref());
+            mark(row, leader.as_deref(), kept.as_deref());
         }
         // What a surface proposes for a new team.
         let most = start::with_most_room(&all).and_then(|row| row.get("id").cloned());
@@ -179,24 +208,13 @@ impl Links {
         };
         let Some(line) = line else {
             *request.uri_mut() = uri;
-            return served::answer(router, None, request).await;
+            return served::answer(router, self, None, request).await;
         };
-        let mut asked = Request::builder().method(request.method()).uri(uri);
-        for name in ["content-type", "range", "last-event-id"] {
-            if let Some(value) = request.headers().get(name) {
-                asked = asked.header(name, value);
-            }
-        }
-        let body = request.into_body().map_err(std::io::Error::other);
-        let answer = match asked.body(body.boxed_unsync()) {
-            Ok(asked) => line.ask(asked).await,
-            Err(error) => Err(error.to_string()),
-        };
-        match answer {
+        match line.ask(asked_there(request, uri)).await {
             Ok(answer) => shows.dressed(handed_on(answer)),
             Err(why) => said(Err(ApiError::new(
                 ErrorKind::Upstream,
-                format!("{} does not answer: {why}.", peer.label),
+                format!("{} does not answer: {why}.", peer.is.label),
             )
             .with_hint(
                 "Its teams go on there; `cdeck machines` shows when it was last seen.",
@@ -205,11 +223,32 @@ impl Links {
     }
 }
 
+/// What the fleet says of the machine of `row`: whether it leads, and the person's note about it.
+fn mark(row: &mut Value, leader: Option<&str>, kept: Option<&Kept>) {
+    let id = row["id"].as_str().unwrap_or_default().to_owned();
+    row["leads"] = json!(leader == Some(&*id));
+    let note = kept.and_then(|kept| kept.held.entries.get(&Kind::Note.of(id)));
+    row["note"] = note.unwrap_or_default();
+}
+
 /// The same call as the other machine reads it.
 fn there(rest: &str, here: &Uri) -> Result<Uri, http::uri::InvalidUri> {
     let query = here.query().map(|query| format!("?{query}"));
     let query = query.unwrap_or_default();
     format!("http://cdeck/__cdeck/api/{rest}{query}").parse()
+}
+
+fn asked_there(request: Request<Incoming>, uri: Uri) -> Request<Body> {
+    let (head, body) = request.into_parts();
+    let mut asked = Request::new(body.map_err(std::io::Error::other).boxed_unsync());
+    *asked.method_mut() = head.method;
+    *asked.uri_mut() = uri;
+    let names = ["content-type", "range", "last-event-id"].map(HeaderName::from_static);
+    let given = |name: HeaderName| head.headers.get(&name).map(|value| (name, value.clone()));
+    asked
+        .headers_mut()
+        .extend(names.into_iter().filter_map(given));
+    asked
 }
 
 /// Another machine's answer for a page of this one: its body as it comes, and nothing that a

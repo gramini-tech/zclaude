@@ -1,0 +1,179 @@
+use serde_json::json;
+use tempfile::TempDir;
+
+use super::*;
+
+struct Machine {
+    dir: TempDir,
+    store: Store,
+}
+
+fn machine() -> Machine {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::of(&Home::at(dir.path())).unwrap();
+    Machine { dir, store }
+}
+
+impl Machine {
+    fn member(&self) -> Member {
+        Member::first(&self.store.keys, "desk".to_owned(), 1)
+    }
+
+    fn says(&self, name: &str) -> Option<String> {
+        self.store.held().unwrap().entries.get(&Kind::Var.of(name))
+    }
+
+    fn set(&self, name: &str, value: Option<&str>) {
+        let change = (Kind::Var.of(name), value.map(|value| json!(value)));
+        assert!(self.store.change(|_| vec![change]).unwrap());
+    }
+
+    /// Let `new` in, as the leader.
+    fn lets_in(&self, new: &Self, term: u64) {
+        let fleet = self.store.held().unwrap().head.fleet;
+        let member = new.member().let_in_by(&self.store.keys, &fleet).unwrap();
+        let key = Kind::Member.of(member.id().unwrap());
+        let change = (key, serde_json::to_value(member).ok());
+        self.store.change(|_| vec![change]).unwrap();
+        self.store.lead(term, Entries::default()).unwrap();
+        let sealed = self.store.sealed().unwrap();
+        let bring = |old: &Entries, _: &Entries| {
+            let vars = old.0.iter().filter(|(key, _)| key.kind == Kind::Var);
+            Entries(vars.map(|(k, e)| (k.clone(), e.clone())).collect())
+        };
+        new.store
+            .join(&sealed, &self.store.keys.line, bring)
+            .unwrap();
+    }
+
+    /// What this machine changed goes to the leader, which sends the new version back.
+    fn tells(&self, leader: &Self, term: u64) {
+        let sent = self.store.held().unwrap().waiting;
+        let sealed = Store::sealed_for(&sent, &leader.member()).unwrap();
+        let changed = leader.store.received(&sealed).unwrap();
+        leader.store.lead(term, changed).unwrap();
+        self.store.is_with_the_leader(&sent).unwrap();
+        self.store.take(&leader.store.sealed().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_machine_alone_has_a_store_and_what_it_changes_counts_at_once() {
+    let one = machine();
+    one.set("TOKEN", Some("a"));
+    assert_eq!(one.says("TOKEN").as_deref(), Some("a"));
+    let head = one.store.lead(1, Entries::default()).unwrap();
+    assert!(one.store.held().unwrap().waiting.0.is_empty());
+    assert_eq!(
+        one.store.lead(1, Entries::default()).unwrap(),
+        head,
+        "nothing changed"
+    );
+    one.set("TOKEN", None);
+    assert_eq!(one.says("TOKEN"), None);
+}
+
+#[test]
+fn a_change_reaches_the_leader_and_from_it_the_others() {
+    let (lead, one, two) = (machine(), machine(), machine());
+    one.set("BROUGHT", Some("along"));
+    lead.lets_in(&one, 1);
+    one.tells(&lead, 1);
+    assert_eq!(lead.says("BROUGHT").as_deref(), Some("along"));
+    lead.lets_in(&two, 1);
+    one.store.take(&lead.store.sealed().unwrap()).unwrap();
+    two.set("TOKEN", Some("b"));
+    two.tells(&lead, 1);
+    assert!(one.store.take(&lead.store.sealed().unwrap()).unwrap());
+    assert!(
+        !one.store.take(&lead.store.sealed().unwrap()).unwrap(),
+        "no newer"
+    );
+    for machine in [&lead, &one, &two] {
+        assert_eq!(machine.says("TOKEN").as_deref(), Some("b"));
+        assert!(machine.store.held().unwrap().waiting.0.is_empty());
+    }
+}
+
+#[test]
+fn two_halves_that_led_themselves_lose_nothing_when_they_meet() {
+    let (one, two) = (machine(), machine());
+    one.lets_in(&two, 1);
+    one.set("ONE", Some("1"));
+    one.store.lead(1, Entries::default()).unwrap();
+    two.set("TWO", Some("2"));
+    two.store.lead(2, Entries::default()).unwrap();
+    // The second one steps down, though its version is the higher one.
+    two.store.take(&one.store.sealed().unwrap()).unwrap();
+    assert_eq!(two.says("TWO").as_deref(), Some("2"));
+    two.tells(&one, 1);
+    for machine in [&one, &two] {
+        assert_eq!(machine.says("ONE").as_deref(), Some("1"));
+        assert_eq!(machine.says("TWO").as_deref(), Some("2"));
+    }
+}
+
+#[test]
+fn a_store_is_taken_only_from_a_machine_that_somebody_let_in() {
+    let (lead, one, two) = (machine(), machine(), machine());
+    lead.lets_in(&one, 1);
+    lead.lets_in(&two, 1);
+    // The first one has not heard of the second, which leads now.
+    two.set("NEW", Some("leader"));
+    two.store.lead(2, Entries::default()).unwrap();
+    let good = two.store.sealed().unwrap();
+    let refused = |bent: &Sealed| one.store.take(bent).is_err();
+
+    let mut bent = good.clone();
+    bent.head.version += 1;
+    assert!(refused(&bent), "the signature is of another head");
+    let mut bent = good.clone();
+    bent.file[300] ^= 1;
+    assert!(refused(&bent), "another file");
+    let stranger = machine();
+    let held = two.store.held().unwrap();
+    let forged = seal(&stranger.store.keys, held.head.clone(), &held.entries).unwrap();
+    assert!(refused(&forged), "nobody let it in");
+    let mut with_itself = held.entries.clone();
+    let id = stranger.store.keys.id.clone();
+    let member = serde_json::to_value(stranger.member()).ok();
+    with_itself.put(Kind::Member.of(id), member, "", 1);
+    let forged = seal(&stranger.store.keys, held.head, &with_itself).unwrap();
+    assert!(refused(&forged), "it only says so itself");
+    assert!(one.store.take(&good).unwrap());
+
+    // Taken out: neither what it signs nor whom it lets in counts any more.
+    let out = (Kind::Gone.of(&*two.store.keys.id), Some(json!({})));
+    lead.store.change(|_| vec![out]).unwrap();
+    lead.store.lead(3, Entries::default()).unwrap();
+    one.store.take(&lead.store.sealed().unwrap()).unwrap();
+    two.set("STILL", Some("here"));
+    two.store.lead(9, Entries::default()).unwrap();
+    assert!(refused(&two.store.sealed().unwrap()));
+    assert!(
+        two.store.take(&lead.store.sealed().unwrap()).is_err(),
+        "nor can it read on"
+    );
+}
+
+#[test]
+fn a_program_that_ends_while_it_writes_leaves_a_whole_store() {
+    let one = machine();
+    let at = one.dir.path().join("fleet");
+    let names = [STORE, SIGNED, NEXT].map(|name| at.join(name));
+    let read = || names.clone().map(|name| fs::read(name).unwrap());
+    let before = read();
+    one.set("TOKEN", Some("a"));
+    one.store.lead(1, Entries::default()).unwrap();
+    let after = read();
+    // The order of writing: the next head, the store, the head.
+    for written in 0..=3 {
+        let order = [2, 0, 1];
+        for (at, name) in order.into_iter().enumerate() {
+            let from = if at < written { &after } else { &before };
+            fs::write(&names[name], &from[name]).unwrap();
+        }
+        let version = one.store.sealed().unwrap().head.version;
+        assert_eq!(version, u64::from(written >= 2), "{written} of 3 written");
+    }
+}

@@ -3,10 +3,13 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
-use futures_util::Stream;
+use futures_util::stream::{self, Stream};
 use tonic::{Request, Response, Status, Streaming};
 
 use super::Links;
+use super::share::pieces;
+use crate::model::pool;
+use crate::router::server::Router;
 use crate::wire::made::fleet_server::Fleet;
 use crate::wire::made::{
     Chunk, Entries, Hash, Head, NewTeam, Order, Outcome, Posts, Rows, Started,
@@ -14,6 +17,7 @@ use crate::wire::made::{
 
 pub struct Door {
     pub links: Arc<Links>,
+    pub router: Arc<Router>,
 }
 
 type Told<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -38,12 +42,15 @@ impl Fleet for Door {
         Err(Status::unimplemented(""))
     }
 
-    async fn change(&self, _: Request<Entries>) -> Answer<Head> {
-        Err(Status::unimplemented(""))
+    async fn change(&self, changed: Request<Entries>) -> Answer<Head> {
+        let sealed = changed.into_inner().sealed.to_vec();
+        let head = self.links.takes_changes(&self.router, sealed).await?;
+        Ok(Response::new(head))
     }
 
-    async fn store(&self, _: Request<Head>) -> Answer<Told<Chunk>> {
-        Err(Status::unimplemented(""))
+    async fn store(&self, theirs: Request<Head>) -> Answer<Told<Chunk>> {
+        let pieces = self.links.store_after(theirs.into_inner()).await?;
+        Ok(Response::new(pieces))
     }
 
     async fn file(&self, _: Request<Hash>) -> Answer<Told<Chunk>> {
@@ -52,5 +59,40 @@ impl Fleet for Door {
 
     async fn chat(&self, _: Request<Streaming<Posts>>) -> Answer<Told<Posts>> {
         Err(Status::unimplemented(""))
+    }
+}
+
+impl Links {
+    /// What another machine gets that has the version `theirs`.
+    pub(super) async fn store_after(
+        &self,
+        theirs: Head,
+    ) -> Result<Pin<Box<dyn Stream<Item = Result<Chunk, Status>> + Send>>, Status> {
+        let kept = self.kept().ok_or_else(|| Status::unavailable("no store"))?;
+        let sealed = pool::blocking(move || kept.store.sealed()).await;
+        let sealed = sealed.map_err(|trouble| Status::internal(trouble.to_string()))?;
+        let is_same = sealed.head.sha256 == theirs.sha256;
+        let told = if is_same { Vec::new() } else { pieces(sealed) };
+        Ok(Box::pin(stream::iter(told.into_iter().map(Ok))))
+    }
+
+    /// Another machine brought its changes.
+    pub(super) async fn takes_changes(
+        self: &Arc<Self>,
+        router: &Arc<Router>,
+        sealed: Vec<u8>,
+    ) -> Result<Head, Status> {
+        let term = self.leads_at()?;
+        let opened = self.with_store(router, move |store| store.received(&sealed));
+        let changed = opened.await.map_err(Status::invalid_argument)?;
+        let made = self.with_store(router, move |store| store.lead(term, changed));
+        made.await.map_err(Status::internal)
+    }
+
+    /// The term in which this machine leads.
+    fn leads_at(&self) -> Result<u64, Status> {
+        let me = self.me().filter(|me| self.leader().as_ref() == Some(me));
+        let term = me.and_then(|me| self.term_of(&me));
+        term.ok_or_else(|| Status::failed_precondition("this machine does not lead"))
     }
 }

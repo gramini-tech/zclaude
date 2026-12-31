@@ -40,7 +40,7 @@ fn doctor_report(ctx: &Ctx<'_>) -> Reply {
     let exe = ops::current_exe()?;
     // The daemon cannot ask itself which version it is, so it answers without that probe.
     let probe = doctor::Probe {
-        run: &crate::service::manager::SystemRun,
+        run: &crate::model::runner::SystemRun,
         editors: &editors(ctx),
         daemon: None,
     };

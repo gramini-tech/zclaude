@@ -1,10 +1,12 @@
 //! Tailscale, where a machine has it: what the machine is called on that network, and having it
 //! pass the console on under a name with a certificate.
 
+use std::net::IpAddr;
+
 use serde_json::Value;
 
-use super::manager::{Ran, Run};
 use crate::model::cli::CliError;
+use crate::model::runner::{Ran, Run};
 
 /// The only part of the daemon that is passed on.
 pub(crate) const PART: &str = "/__cdeck";
@@ -49,6 +51,18 @@ impl<'a> Tailscale<'a> {
     pub fn name(&self) -> Option<String> {
         let name = self.status.pointer("/Self/DNSName")?.as_str()?;
         Some(name.trim_end_matches('.').to_owned()).filter(|name| !name.is_empty())
+    }
+
+    /// The addresses of each other machine on it that is awake, the usual one first.
+    pub fn neighbours(&self) -> Vec<Vec<IpAddr>> {
+        let peers = self.status.get("Peer").and_then(Value::as_object);
+        let awake = peers.into_iter().flatten().map(|(_, peer)| peer);
+        let awake = awake.filter(|peer| peer.get("Online") == Some(&Value::Bool(true)));
+        let ips = |peer: &Value| {
+            let ips = peer.get("TailscaleIPs")?.as_array()?.iter();
+            Some(ips.filter_map(|ip| ip.as_str()?.parse().ok()).collect())
+        };
+        awake.filter_map(ips).collect()
     }
 
     fn call(&self, args: &[&str]) -> Ran {

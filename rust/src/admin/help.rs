@@ -297,10 +297,22 @@ const USAGE: &str = r"See usage and what is running
 
   cdeck machines [--json]       your machines: whether each is reached, or since when it is not,
                                   its load and free memory, its teams and the questions that wait
-                                  there. The machines of one `cdeck sync` vault find each other
-                                  over any network that connects them, encrypted
-  cdeck machines remove <name>  no machine talks to it again and it stops syncing; its teams and
-                                  files stay on it (--yes)
+                                  there. The machines of one fleet find each other over any
+                                  network that connects them, encrypted
+  cdeck machines remove <name>  no machine talks to it again and it leaves the fleet; its teams
+                                  and files stay on it (--yes)
+
+  cdeck fleet                   this machine's fleet: who leads, and which machine asks to join
+  cdeck fleet <name>            join the fleet of that name on the local network or on Tailscale;
+                                  if none answers, this machine's own takes the name. --at <host>
+                                  asks that machine. Both sides show the same six digits: say yes
+                                  there, and that they are the same here
+  cdeck fleet add <ssh host>    bring in a machine that you reach over ssh; nothing to compare
+  cdeck fleet accept|refuse     answer the machine that asks, or name one of several
+  cdeck fleet note <machine> <words>
+                                  what every main agent has to know before it uses the machine;
+                                  --shared: other people use it too. No words: the note goes
+  cdeck fleet leave             out of the fleet, with a new key (--yes)
 
   A session is kept for 90 days after its last event, and the whole of what its commands printed
   for 7. The files of your project are never part of it.

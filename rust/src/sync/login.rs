@@ -6,11 +6,11 @@
 
 use std::time::Duration;
 
+use crate::link::tailscale::Tailscale;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::runner::SystemRun;
 use crate::providers::SignIn;
-use crate::service::manager::SystemRun;
-use crate::service::tailscale::Tailscale;
 
 use crate::model::time::now_ms;
 use crate::sync::devices::Device;

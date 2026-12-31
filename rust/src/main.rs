@@ -16,8 +16,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 use cdeck::model::paths::Home;
 use cdeck::model::route_table::RouteTable;
 use cdeck::model::router_state::{self, RouterState};
+use cdeck::router::listen::{self, Listen};
 use cdeck::router::machine::Machine;
-use cdeck::router::server::{self, ANTHROPIC_BASE, Router};
+use cdeck::router::server::{self, Router};
 use cdeck::router::sessions::{self, Sessions};
 
 fn main() -> std::process::ExitCode {
@@ -148,7 +149,7 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         "launch" | "exec" => cdeck::launch::command(parsed, env),
         "account" => cdeck::accounts::command(parsed, env),
         "use" | "pin" | "mode" | "off" | "on" | "usage" | "stats" | "sessions" | "machines"
-        | "run" | "box" | "move" | "house" | "remember" | "rules" | "slop" => {
+        | "fleet" | "run" | "box" | "move" | "house" | "remember" | "rules" | "slop" => {
             cdeck::ops::command(parsed, env)
         }
         "attach" => cdeck::deck::run::attach(parsed, env),
@@ -205,6 +206,12 @@ fn serve(rest: &[&str]) -> Result<()> {
     for warning in &loaded.warnings {
         tracing::warn!("{warning}");
     }
+    let (rest, fleet) = match rest {
+        ["--fleet", name, rest @ ..] | [rest @ .., "--fleet", name] => {
+            (rest, Some((*name).to_owned()))
+        }
+        _ => (rest, None),
+    };
     let port = match rest {
         ["--port", port] => port.parse::<u16>().context("--port takes a number")?,
         [] => {
@@ -212,7 +219,7 @@ fn serve(rest: &[&str]) -> Result<()> {
             let port = loaded.table.port as u16;
             port
         }
-        _ => bail!("usage: cdeck router serve [--port N]"),
+        _ => bail!("usage: cdeck router serve [--port N] [--fleet NAME]"),
     };
     cdeck::former::adopt::finish_secrets(
         &home,
@@ -223,15 +230,11 @@ fn serve(rest: &[&str]) -> Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(run(home, &loaded.table, port))
+        .block_on(run(home, &loaded.table, port, fleet))
 }
 
-async fn listen_on(
-    home: &Home,
-    port: u16,
-    listen: server::Listen,
-) -> Result<tokio::net::TcpListener> {
-    match server::bind(port, listen).await {
+async fn listen_on(home: &Home, port: u16, listen: Listen) -> Result<tokio::net::TcpListener> {
+    match listen::bind(port, listen).await {
         Ok(listener) => Ok(listener),
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
             let held = RouterState::read(home).map_or_else(
@@ -278,17 +281,12 @@ fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>>
     Ok(sessions)
 }
 
-/// Where Anthropic requests go. `CDECK_UPSTREAM_ANTHROPIC` names another endpoint (gate 10's fake
-/// upstream, a recording proxy); unset, the real API.
-fn upstream() -> String {
-    let named = Env::process()
-        .pick("CDECK_UPSTREAM_ANTHROPIC")
-        .unwrap_or(ANTHROPIC_BASE)
-        .to_owned();
-    if named != ANTHROPIC_BASE {
-        tracing::warn!(upstream = %named, "Anthropic requests go to an override, not the real API");
+/// For workers in containers, where a container can reach a socket of this machine.
+#[cfg(target_os = "linux")]
+async fn serve_containers(socket: std::path::PathBuf, router: Arc<Router>) {
+    if let Err(error) = server::serve_workers(&socket, router).await {
+        tracing::error!(socket = %socket.display(), %error, "sessions in containers cannot work");
     }
-    named
 }
 
 /// What is left to do when no more requests are taken.
@@ -305,28 +303,31 @@ async fn end(router: &Router, home: &Home) -> Result<()> {
     RouterState::remove(home).context("could not remove the router state")
 }
 
-async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
+/// How much a request may hold, and how long an answer may take.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn keep_within(router: &mut Router, table: &RouteTable) {
+    router.body_cap = table.body_bytes as usize;
+    let silence = std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
+    router.allow_silence(silence);
+}
+
+async fn run(home: Home, table: &RouteTable, port: u16, fleet: Option<String>) -> Result<()> {
     let settings = cdeck::model::settings::read(&home);
-    let listen = server::Listen::from_setting(settings.get("CDECK_LISTEN"));
+    let listen = Listen::from_setting(settings.get("CDECK_LISTEN"));
     let listener = listen_on(&home, port, listen).await?;
     let bound = listener.local_addr()?.port();
     let token =
         router_state::router_token(&home).context("could not read or make the router token")?;
-    let upstream = upstream();
+    let upstream = listen::upstream(&Env::process());
     if let Err(error) = cdeck::former::ledger::take_in(home.root()) {
         tracing::warn!(%error, "the old ledger was not taken over");
     }
     let mut router = Router::new(token.clone(), &upstream);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    {
-        router.body_cap = table.body_bytes as usize;
-        let silence = std::time::Duration::from_millis(table.upstream_timeout_ms as u64);
-        router.allow_silence(silence);
-    }
+    keep_within(&mut router, table);
     router.home = Some(home.root().to_owned());
     router.tiers = cdeck::model::tiers::Tiers::load(&home);
     router.names = cdeck::link::book::own_names(settings.get("CDECK_LISTEN_NAMES"));
-    if listen == server::Listen::All {
+    if listen == Listen::All {
         tracing::info!(names = ?router.names, "listening on every interface; other machines need the router token");
     }
     let machine = Arc::new(Machine::new(
@@ -363,21 +364,13 @@ async fn run(home: Home, table: &RouteTable, port: u16) -> Result<()> {
             &home.router_dir().join("affinity.json"),
             state.started_at_ms,
         );
-    let router = cdeck::link::keeper::begin(router, &home);
+    let router = cdeck::link::keeper::begin(router, &home, fleet);
     let keep_router = Arc::clone(&router);
     tokio::spawn(cdeck::phone::watch(Arc::clone(&router)));
     let _following = cdeck::router::ranker::start(&router, machine, &home);
     let sessions = router.sessions.clone();
-    // For workers in containers, where a container can reach a socket of this machine.
     #[cfg(target_os = "linux")]
-    tokio::spawn({
-        let (socket, router) = (home.socket(), Arc::clone(&router));
-        async move {
-            if let Err(error) = server::serve_workers(&socket, router).await {
-                tracing::error!(socket = %socket.display(), %error, "sessions in containers cannot work");
-            }
-        }
-    });
+    tokio::spawn(serve_containers(home.socket(), Arc::clone(&router)));
     let served = tokio::spawn(server::serve(listener, router));
     std::thread::spawn({
         let home = home.clone();

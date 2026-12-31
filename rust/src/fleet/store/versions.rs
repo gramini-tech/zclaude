@@ -1,0 +1,137 @@
+//! The versions of the store, between the leader and the others.
+
+use sha2::{Digest as _, Sha256};
+
+use super::{Done, STORE, Sealed, Store, Trouble, WAITING, is_signed, seal, version};
+use crate::fleet::age;
+use crate::fleet::entries::{Entries, Kind};
+use crate::fleet::keys::Public;
+use crate::fleet::members::Member;
+use crate::wire::made::Head;
+
+impl Store {
+    /// Entries that another machine changed, sealed to this one as they travel.
+    pub fn received(&self, sealed: &[u8]) -> Done<Entries> {
+        self.open(WAITING, sealed)
+    }
+
+    /// As the leader: what `changed` elsewhere and what waits here become the next version, if
+    /// there is any of it, or if this machine did not lead before.
+    pub fn lead(&self, term: u64, mut changed: Entries) -> Done<Head> {
+        let _held = self.lock()?;
+        let held = self.held()?;
+        let mut entries = self.open(STORE, &self.sealed()?.file)?;
+        changed.merge(held.waiting.clone());
+        changed.tame(&entries, crate::model::time::now_ms());
+        let is_news = entries.merge(changed);
+        let is_other = held.head.signer != self.keys.id || held.head.term != term;
+        if !is_news && !is_other {
+            return Ok(held.head);
+        }
+        let name = entries.get(&Kind::Name.alone());
+        let next = Head {
+            term,
+            version: held.head.version + 1,
+            name: name.unwrap_or_else(|| held.head.name.clone()),
+            ..held.head
+        };
+        self.next(next, &entries, &held.waiting)
+    }
+
+    /// Write the version `head` of the store, in which is what waited here.
+    fn next(&self, head: Head, entries: &Entries, waited: &Entries) -> Done<Head> {
+        let sealed = seal(&self.keys, head, entries)?;
+        self.write(&sealed)?;
+        self.arrived(waited)?;
+        Ok(sealed.head)
+    }
+
+    /// What was `sent` is with the leader and waits no more, unless it changed again meanwhile.
+    fn arrived(&self, sent: &Entries) -> Done<()> {
+        let mut waiting = self.waiting()?;
+        let before = waiting.0.len();
+        waiting
+            .0
+            .retain(|key, entry| sent.0.get(key) != Some(entry));
+        if waiting.0.len() == before {
+            return Ok(());
+        }
+        self.wait(&waiting)
+    }
+
+    /// The same, for a machine that is not the leader.
+    pub fn is_with_the_leader(&self, sent: &Entries) -> Done<()> {
+        let _held = self.lock()?;
+        self.arrived(sent)
+    }
+
+    /// Take a newer version from another machine, if one that belongs to the fleet signed it. What
+    /// only this copy had, from a leader that was cut off, waits for the new one. `false`: it is
+    /// no newer.
+    pub fn take(&self, theirs: &Sealed) -> Done<bool> {
+        let _held = self.lock()?;
+        let mine = self.sealed()?;
+        if version(&theirs.head) <= version(&mine.head) && theirs.head.signer == mine.head.signer {
+            return Ok(false);
+        }
+        self.wait_too(self.alone(&mine, theirs)?)?;
+        self.write(theirs).map(|()| true)
+    }
+
+    /// What `mine` has and `theirs`, which one of the fleet has to have signed, has not.
+    fn alone(&self, mine: &Sealed, theirs: &Sealed) -> Done<Entries> {
+        let entries = self.open(STORE, &mine.file)?;
+        let new = self.checked(theirs, &mine.head.fleet, &entries)?;
+        Ok(entries.beyond(&new))
+    }
+
+    /// What this copy had `alone` waits for the leader, with what waits already.
+    fn wait_too(&self, mut alone: Entries) -> Done<()> {
+        alone.0.extend(self.waiting()?.0);
+        if alone.0.is_empty() {
+            return Ok(());
+        }
+        self.wait(&alone)
+    }
+
+    fn checked(&self, theirs: &Sealed, fleet: &str, known: &Entries) -> Done<Entries> {
+        let new = self.opened(theirs)?;
+        let line = known.line_of(&theirs.head.signer, &new, fleet);
+        let is_ours = theirs.head.fleet == fleet && is_signed(&theirs.head, line);
+        is_ours.then_some(new).ok_or(Trouble::Stranger)
+    }
+
+    fn opened(&self, theirs: &Sealed) -> Done<Entries> {
+        let is_whole = theirs.head.sha256 == Sha256::digest(&theirs.file).as_slice();
+        let file = is_whole.then_some(&theirs.file);
+        self.open(STORE, file.ok_or(Trouble::Damaged(STORE))?)
+    }
+
+    /// Become a machine of the fleet of `theirs`, as the machine `by` gave it on a line of its own
+    /// key. What this machine has alone, and `bring` makes of it, comes along.
+    pub fn join(
+        &self,
+        theirs: &Sealed,
+        by: &Public,
+        bring: impl FnOnce(&Entries, &Entries) -> Entries,
+    ) -> Done<()> {
+        let _held = self.lock()?;
+        let new = self.opened(theirs)?;
+        let members = new.members();
+        let is_in = members.iter().any(|(_, member)| member.line == *by);
+        let signer = members
+            .into_iter()
+            .find(|(id, _)| *id == theirs.head.signer);
+        if !is_in || !is_signed(&theirs.head, signer.map(|(_, member)| member.line)) {
+            return Err(Trouble::Stranger);
+        }
+        self.wait(&bring(&self.held()?.entries, &new))?;
+        self.write(theirs)
+    }
+
+    /// Changes, sealed to the machine that leads.
+    #[must_use]
+    pub fn sealed_for(changes: &Entries, leader: &Member) -> Option<Vec<u8>> {
+        age::seal(&serde_json::to_vec(changes).ok()?, &[leader.recipient()?])
+    }
+}

@@ -3,75 +3,94 @@
 //! line on which it may ask. Dead lines are found by the pings of HTTP/2.
 
 use std::sync::{Arc, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use rustls::ServerConfig;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use super::book::{Book, Peer};
+use super::book::Peer;
 use super::door::Door;
-use super::key::{Own, Public};
 use super::line::Line;
 use super::pace::Wait;
-use super::tls::{self, Way};
+use super::share::Kept;
+use super::tls::Way;
 use super::{Links, Pace, served};
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::pool;
 use crate::router::server::{Body, Router};
-use crate::sync::secrets::Secrets;
 use crate::wire::made::fleet_server::FleetServer;
 use crate::wire::over::{MOST, Over};
 
 pub(super) const PING: Duration = Duration::from_secs(15);
+/// Whoever hangs up within this did not take the key.
+const AT_ONCE: Duration = Duration::from_secs(5);
 const PING_ANSWER: Duration = Duration::from_secs(10);
-/// How often a key that could not be read is tried again.
+/// How often a store that could not be read is tried again.
 const AGAIN: Duration = Duration::from_secs(30);
 /// What may be on its way: a busy team's log must not wait for another's.
 const STREAM_WINDOW: u32 = 1 << 20;
 const LINE_WINDOW: u32 = 8 << 20;
 
 /// `router` with its lines to the other machines, which are kept from here on.
-pub fn begin(mut router: Router, home: &Home) -> Arc<Router> {
+/// `fleet`: the one that the daemon was started for.
+pub fn begin(mut router: Router, home: &Home, fleet: Option<String>) -> Arc<Router> {
     let links = Arc::new(Links::new(home.clone(), Env::process(), Pace::USUAL));
     router.links = Some(Arc::clone(&links));
     let router = Arc::new(router);
+    if let Some(name) = fleet {
+        tokio::spawn(Arc::clone(&links).is_started_for(Arc::clone(&router), name));
+    }
     tokio::spawn(keep(links, Arc::clone(&router)));
     router
 }
 
 /// Keep the lines of `router` until the task is dropped.
 pub async fn keep(links: Arc<Links>, router: Arc<Router>) {
-    let told = tokio::spawn(Arc::clone(&links).tell_of_itself(Arc::clone(&router)));
-    let chosen = tokio::spawn(Arc::clone(&links).choose());
-    let roused = tokio::spawn(Arc::clone(&links).dial_after_sleep());
-    let _all = [told, chosen, roused].map(Task);
+    let of = || (Arc::clone(&links), Arc::clone(&router));
+    let (told, shared, called) = (of(), of(), of());
+    let _all = [
+        tokio::spawn(told.0.tell_of_itself(told.1)),
+        tokio::spawn(shared.0.share(shared.1)),
+        tokio::spawn(Arc::clone(&links).choose()),
+        tokio::spawn(Arc::clone(&links).dial_after_sleep()),
+        tokio::spawn(called.0.answer_calls(called.1)),
+    ]
+    .map(Task);
     let mut stamp = None;
     let mut asked = Instant::now();
     loop {
-        let now = std::fs::metadata(super::book::path(&links.home))
-            .ok()
-            .and_then(|m| Some((m.modified().ok()?, m.len())));
-        // The key may be shut in until the person has signed in.
+        let home = links.home.clone();
+        let now = pool::blocking(move || stamp_of(&home)).await;
         let again = links.state().fault.is_some() && asked.elapsed() > AGAIN;
-        if now != stamp || again {
-            stamp = now;
+        if stamp.as_ref() != Some(&now) || again {
+            stamp = Some(now);
             asked = Instant::now();
-            let of = Arc::clone(&links);
-            let read = crate::model::pool::begin(move || of.read()).await;
-            match read {
-                Ok(read) => links.set(read, &router),
-                Err(error) => tracing::error!(%error, "the list of machines was not read"),
-            }
+            links.read_again(&router).await;
         }
         tokio::time::sleep(Duration::from_millis(links.pace.look_ms)).await;
     }
 }
 
+/// Tells whether the store, or where this machine can be dialled, is another than before.
+fn stamp_of(home: &Home) -> (Vec<Option<(SystemTime, u64)>>, Vec<String>) {
+    let written = |name: &str| {
+        let is = std::fs::metadata(home.fleet().join(name)).ok()?;
+        Some((is.modified().ok()?, is.len()))
+    };
+    let files = ["store.age", "waiting.age"].map(written).to_vec();
+    (files, super::book::addresses(home))
+}
+
+async fn ended_after(gap: Duration, line: Arc<Line>) {
+    tokio::time::sleep(gap).await;
+    line.end();
+}
+
 /// Ends with whoever holds it.
-struct Task(tokio::task::JoinHandle<()>);
+pub(super) struct Task(pub tokio::task::JoinHandle<()>);
 
 impl Drop for Task {
     fn drop(&mut self) {
@@ -79,65 +98,45 @@ impl Drop for Task {
     }
 }
 
-/// The list of machines and this one's key, or why there is none.
-type Read = Option<(Book, Result<Own, String>)>;
-
 impl Links {
-    fn read(&self) -> Read {
-        let book = Book::read(&self.home)?;
-        let secrets = Secrets {
-            home: &self.home,
-            env: &self.env,
-        };
-        let own = crate::sync::devices::stored_key(&secrets)
-            .map_err(|error| error.to_string())
-            .and_then(|key| key.ok_or_else(|| "this machine has no key".to_owned()))
-            .and_then(|key| Own::of(&key))
-            .and_then(|own| {
-                if own.public.to_text() == book.me.key {
-                    Ok(own)
-                } else {
-                    Err("the vault holds another key of this machine".to_owned())
-                }
-            });
-        Some((book, own))
+    /// Take in the store as it is on the disk now.
+    pub(super) async fn read_again(self: &Arc<Self>, router: &Arc<Router>) {
+        let _one = self.reading.lock().await;
+        let of = Arc::clone(self);
+        let read = pool::blocking(move || of.read()).await;
+        self.set(read.map(Arc::new), router);
     }
 
-    fn set(self: &Arc<Self>, read: Read, router: &Arc<Router>) {
-        let (book, own) = match read {
-            Some((book, own)) => (Some(book), own),
-            None => (None, Err(String::new())),
-        };
-        let own = own.and_then(|own| Ok((self.answers_with(&own)?, own)));
-        let (own, fault) = match own {
-            Ok((config, own)) => (Some((own, config)), None),
-            Err(why) => (None, book.is_some().then_some(why)),
+    fn set(self: &Arc<Self>, read: Result<Arc<Kept>, String>, router: &Arc<Router>) {
+        let (kept, fault) = match read {
+            Ok(kept) => (Some(kept), None),
+            Err(why) => (None, Some(why)),
         };
         if let Some(why) = &fault {
             tracing::warn!(%why, "no line to another machine");
         }
-        let with_key = book.as_ref().filter(|_| own.is_some());
-        let peers = with_key.map_or_else(Vec::new, |book| book.peers.clone());
-        let keys = peers.iter().filter_map(|peer| Public::from_text(&peer.key));
+        let peers = kept
+            .as_ref()
+            .map_or_else(Vec::new, |kept| kept.book.peers.clone());
+        let keys = peers.iter().map(|peer| peer.key().clone());
         *self.known.write().unwrap_or_else(PoisonError::into_inner) = keys.collect();
-        let me = book.as_ref().map_or(super::HERE, |book| &book.me.machine);
-        self.news.call_me(me);
+        let me = kept.as_ref().map(|kept| &*kept.store.keys.id);
+        self.news.call_me(me.unwrap_or(super::HERE));
         self.keep_lines(peers, router);
+        if let Some(kept) = &kept {
+            self.say_version(&kept.held.head);
+        }
         let mut state = self.state();
-        (state.book, state.own, state.fault) = (book, own, fault);
+        let before = std::mem::replace(&mut state.kept, kept.clone());
+        let is_other = state.fault != fault
+            || before.map(|before| before.held.clone()) != kept.map(|kept| kept.held.clone());
+        state.fault = fault;
         drop(state);
         self.line_moved();
-        router.control.events.emit(json!({ "kind": "machine" }));
-    }
-
-    /// How this machine is dialled: by whoever has a key that is known then.
-    fn answers_with(&self, own: &Own) -> Result<Arc<ServerConfig>, String> {
-        let known = Arc::clone(&self.known);
-        let is_taken = move |key: &Public| {
-            let known = known.read().unwrap_or_else(PoisonError::into_inner);
-            known.contains(key)
-        };
-        tls::dialled(own, is_taken).map_err(|error| error.to_string())
+        self.renewed.send_replace(());
+        if is_other {
+            router.control.events.emit(json!({ "kind": "machine" }));
+        }
     }
 
     /// A line to each of `peers`, and none to anybody else.
@@ -147,10 +146,11 @@ impl Links {
         let mut state = self.state();
         let lines = &mut state.lines;
         lines.retain(|id, line| {
-            let key = line.peer().key;
-            let stays = peers.iter().any(|p| p.machine == *id && p.key == key);
+            let key = line.peer().is.line;
+            let stays = peers.iter().any(|p| p.machine == *id && *p.key() == key);
             if !stays {
-                line.end();
+                // The answer to its own goodbye still goes out on it.
+                tokio::spawn(ended_after(self.pace.gap(), Arc::clone(line)));
             }
             stays
         });
@@ -241,7 +241,7 @@ impl Links {
             Ok(both) => both,
             Err(error) => return line.failed(error.to_string()),
         };
-        let n = line.take(send.clone());
+        let (n, since) = (line.take(send.clone()), Instant::now());
         self.line_moved();
         let (links, line, router) = (Arc::clone(self), Arc::clone(line), Arc::clone(router));
         tokio::spawn(async move {
@@ -263,6 +263,9 @@ impl Links {
                     .control
                     .events
                     .emit(json!({ "kind": "machine", "machine": id }));
+                if since.elapsed() < AT_ONCE {
+                    links.ask_if_out(&line, &router).await;
+                }
             }
         });
     }
@@ -275,17 +278,20 @@ impl Links {
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let (line, router) = (Arc::clone(line), Arc::clone(router));
+        let links = Arc::clone(self);
         let fleet = FleetServer::new(Door {
             links: Arc::clone(self),
+            router: Arc::clone(&router),
         })
         .max_decoding_message_size(MOST);
         tokio::spawn(async move {
             let _serving = line.serving();
             let answers = service_fn(move |request| {
-                let (router, fleet) = (Arc::clone(&router), fleet.clone());
+                let (router, links, fleet) =
+                    (Arc::clone(&router), Arc::clone(&links), fleet.clone());
                 async move {
                     Ok::<_, std::convert::Infallible>(
-                        served::answer(&router, Some(fleet), request).await,
+                        served::answer(&router, &links, Some(fleet), request).await,
                     )
                 }
             });

@@ -1,21 +1,50 @@
-//! What another machine may ask of this one: the calls of the fleet, and for a page there everything
-//! about the teams here. Accounts, settings and the workers' calls are not among it.
+//! Who answers a call: this machine, another one, or this one for another: the calls of the fleet, and
+//! for a page there everything about the teams here. Accounts, settings and the workers' calls are not
+//! among it.
 
 use std::sync::Arc;
 
 use http::{Method, Request, Response};
 use hyper::body::Incoming;
 
+use super::Links;
 use super::door::Door;
 use crate::model::api::ApiError;
-use crate::router::server::{Body, Router, api, said};
+use crate::router::server::{Body, Router, api, json_body, said};
 use crate::router::sessions::http::{Asked, answer as about_sessions};
 use crate::wire::made::fleet_server::FleetServer;
 use crate::wire::over::{answered, is_call};
 
-/// `fleet`: what answers its calls; `None` where a page of this machine named it itself.
+impl Links {
+    /// A call of a surface of this machine. What is about more than this one is answered here.
+    pub async fn called(
+        self: &Arc<Self>,
+        router: &Arc<Router>,
+        request: Request<Incoming>,
+        path: &str,
+    ) -> Response<Body> {
+        let rest = path.strip_prefix("/__cdeck/api/").unwrap_or_default();
+        let (area, rest) = rest.split_once('/').unwrap_or((rest, ""));
+        match (request.method(), area, rest.split_once('/')) {
+            (&Method::GET, "machines", None) => said(Ok(self.machines())),
+            (&Method::POST, "start", None) => match json_body(request).await {
+                Ok(open) => said(self.start(router, open).await),
+                Err(refused) => refused,
+            },
+            (_, "fleet", _) => self.about_the_fleet(router, rest, request).await,
+            (_, "at", Some((machine, rest))) => {
+                let machine = crate::model::js::decode_uri_component(machine);
+                self.pass(router, &machine, rest, request).await
+            }
+            _ => api(router, request, path).await,
+        }
+    }
+}
+
+/// What another machine may ask of this one. `fleet`: what answers its calls; `None` where a page of this machine named it itself.
 pub async fn answer(
     router: &Arc<Router>,
+    links: &Links,
     fleet: Option<FleetServer<Door>>,
     request: Request<Incoming>,
 ) -> Response<Body> {
@@ -28,6 +57,14 @@ pub async fn answer(
         && asked.worker_of().is_none()
     {
         return about_sessions(sessions, asked, request).await;
+    }
+    if let Some(rest) = path.strip_prefix("/__cdeck/api/fleet/")
+        && request.method() == Method::POST
+    {
+        return match json_body(request).await {
+            Ok(body) => said(links.answered_from_afar(rest, &body)),
+            Err(refused) => refused,
+        };
     }
     match (request.method(), path.as_str()) {
         // What its teams did, and what they used: both are read where they work.

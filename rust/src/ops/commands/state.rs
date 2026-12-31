@@ -16,9 +16,17 @@ fn modes_hint() -> String {
     format!("One of: {}, next.", PERMISSION_MODES.join(", "))
 }
 
+pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
+    match parsed.command.as_str() {
+        "off" => off(parsed, env),
+        "on" => on(parsed, env),
+        _ => mode(parsed, env),
+    }
+}
+
 /// `cdeck mode [claude|auto|edits|bypass|next]`: show the mode, set it, or
 /// move to the next one (what the editor's button does).
-pub fn mode(parsed: &Parsed, env: &Env) -> Outcome {
+fn mode(parsed: &Parsed, env: &Env) -> Outcome {
     if parsed.args.len() > 1 {
         return Err(CliError::usage("`cdeck mode` takes one mode.").with_hint(modes_hint()));
     }
@@ -109,7 +117,7 @@ fn accept_bypass(parsed: &Parsed, interactive: bool) -> Result<(), CliError> {
 }
 
 /// `cdeck off`: every claude on the machine back on Claude Code's own default login.
-pub fn off(parsed: &Parsed, env: &Env) -> Outcome {
+fn off(parsed: &Parsed, env: &Env) -> Outcome {
     let done = connect(env)?.post("off?detail=1", &Value::Null)?;
     if parsed.flag("json") {
         let mut shown = done.clone();
@@ -147,7 +155,7 @@ pub fn off(parsed: &Parsed, env: &Env) -> Outcome {
 }
 
 /// `cdeck on`: put back what `cdeck off` turned off.
-pub fn on(parsed: &Parsed, env: &Env) -> Outcome {
+fn on(parsed: &Parsed, env: &Env) -> Outcome {
     let done = connect(env)?.post("on", &Value::Null)?;
     if parsed.flag("json") {
         cli::print_json(&done);

@@ -16,6 +16,7 @@ use crate::link::{Links, Pace};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::router_state::{RouterState, hostname};
+use crate::router::listen;
 use crate::router::server::{self, Router};
 use crate::router::sessions::testkit::on_threads;
 
@@ -39,7 +40,7 @@ fn daemon(dir: &std::path::Path) {
             .build()
             .unwrap();
         run.block_on(async move {
-            let listener = server::bind(0, server::Listen::Local).await.unwrap();
+            let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
             let port = listener.local_addr().unwrap().port();
             let env = Env::from_pairs([
                 ("HOME", person.to_str().unwrap()),
