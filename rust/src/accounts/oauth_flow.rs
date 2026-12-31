@@ -1,8 +1,7 @@
-//! A sign-in to a subscription that cdeck itself runs (`accounts::oauth`): ChatGPT, Copilot,
-//! `SuperGrok`, GitLab, Google AI Ultra. The daemon runs it, whoever asked, because the daemon is the one that
-//! keeps the login and refreshes it. The steps, the states and the words of a page are those of
-//! Claude Code's own sign-in (`accounts::login_flow`); what differs is that the person may be shown
-//! a short code to type instead of an address.
+//! A sign-in to a subscription (`accounts::oauth`): Claude, `ChatGPT`, Copilot, `SuperGrok`, GitLab,
+//! Google AI Ultra. The daemon runs it, whoever asked, because the daemon is the one that keeps the
+//! login for the fleet and renews it. A client follows it through `accounts::login_flow`: the person
+//! is shown an address to open, or a short code to type there.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,16 +9,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Value, json};
 
 use crate::accounts::api::io_error;
+use crate::accounts::binding::Landed;
 use crate::accounts::create::save_registry;
-use crate::accounts::login_flow::{self, Running, ended};
-use crate::accounts::oauth::login::{Login, Step, sign_in};
-use crate::accounts::oauth::{App, ClientId, Fault, Options, Row, row, store as logins};
+use crate::accounts::login_flow::{self, ended};
+use crate::accounts::oauth::login::Login;
+use crate::accounts::oauth::sign_in::{At, Step, sign_in};
+use crate::accounts::oauth::{App, ClientId, Fault, Options, Row, Urls, row, store as logins};
 use crate::accounts::store::{patch_state, read_state};
 use crate::accounts::support;
 use crate::model::api::{ApiError, Call, Ctx, ErrorKind, Reply};
 use crate::model::paths::Home;
 use crate::model::registry::Profile;
-use crate::providers::keyed;
+use crate::providers::{AuthKind, keyed};
 
 /// What an account answers at sign-in for a host of its own (a GitLab instance, a GitHub
 /// Enterprise domain).
@@ -27,15 +28,12 @@ const INSTANCE: &str = "instance";
 
 /// The sign-in of the profile's provider.
 fn flow_of(profile: &Profile) -> Result<&'static Row, ApiError> {
-    keyed::row(profile.provider.as_str())
-        .and_then(keyed::Row::flow)
-        .and_then(row)
-        .ok_or_else(|| {
-            ApiError::invalid(format!(
-                "{} has no sign-in of cdeck's own.",
-                profile.provider
-            ))
-        })
+    let scheme = profile.scheme();
+    let is_ours = scheme.is_some_and(|scheme| scheme.kind == AuthKind::SubscriptionOAuth);
+    let provider = profile.provider.as_str();
+    let named = keyed::row(provider).and_then(keyed::Row::flow);
+    let found = row(named.unwrap_or(provider)).filter(|_| is_ours);
+    found.ok_or_else(|| ApiError::invalid(format!("{provider} is not signed in to in a browser.")))
 }
 
 fn fault(why: &Fault) -> ApiError {
@@ -100,28 +98,59 @@ fn site(profile: &Profile) -> Option<String> {
     })
 }
 
+/// What a sign-in on a thread of its own needs.
+struct Begun {
+    home: Home,
+    name: String,
+    row: &'static Row,
+    urls: Urls,
+    client: String,
+    secret: Option<String>,
+    host: Option<String>,
+    who: Option<String>,
+    had_login: bool,
+}
+
 /// `POST profiles/{name}/login {step: "start", clientId?, clientSecret?, agreed?}`.
 pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
     let row = flow_of(profile)?;
     let held = held(ctx, profile);
-    if let Some(notice) = row.notice.filter(|_| held.is_none())
-        && !call.flag("agreed")
-    {
-        return Err(ApiError::new(ErrorKind::Conflict, notice)
-            .with_hint("Nothing is sent there until you agree to this."));
-    }
+    may_start(row, held.as_ref(), call)?;
     let (client, secret) = client(ctx, call, row, held.as_ref())?;
-    let host = matches!(row.client, ClientId::IssuedAtSignIn { .. })
-        .then(|| logins::host_id(ctx.home))
-        .transpose()
-        .map_err(|e| fault(&e))?;
-    let urls = row.urls(site(profile).as_deref());
+    let is_issued = matches!(row.client, ClientId::IssuedAtSignIn { .. });
+    let host = is_issued.then(|| logins::host_id(ctx.home)).transpose();
+    let bound = profile.account();
+    let begun = Begun {
+        home: ctx.home.clone(),
+        name: profile.name.clone(),
+        row,
+        urls: row.urls(site(profile).as_deref()),
+        client,
+        secret,
+        host: host.map_err(|e| fault(&e))?,
+        who: bound.and_then(|bound| bound.email.clone()),
+        had_login: held.is_some(),
+    };
     let stop = Arc::new(AtomicBool::new(false));
-    let (id, started_at_ms) = login_flow::open(&profile.name, Running::Ours(Arc::clone(&stop)));
-    let (home, name) = (ctx.home.clone(), profile.name.clone());
-    let had_login = held.is_some();
-    std::thread::spawn(move || {
-        let cancelled = || stop.load(Ordering::Relaxed);
+    let (id, started_at_ms) = login_flow::open(&profile.name, Arc::clone(&stop));
+    std::thread::spawn(move || begun.run(id, &stop));
+    Ok(json!({ "state": "waiting", "startedAtMs": started_at_ms }))
+}
+
+/// Whether the person knows what they agree to with a first sign-in.
+fn may_start(row: &Row, held: Option<&Login>, call: &Call) -> Result<(), ApiError> {
+    let notice = row
+        .notice
+        .filter(|_| held.is_none() && !call.flag("agreed"));
+    notice.map_or(Ok(()), |notice| {
+        let refused = ApiError::new(ErrorKind::Conflict, notice);
+        Err(refused.with_hint("Nothing is sent there until you agree to this."))
+    })
+}
+
+impl Begun {
+    /// The whole sign-in, to what a page is told of it.
+    fn run(&self, id: u64, stop: &AtomicBool) {
         let show = |step: Step<'_>| {
             let (url, code) = match step {
                 Step::Url(url) => (url, None),
@@ -131,37 +160,39 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
                     complete,
                 } => (complete.unwrap_or(uri), Some(user_code)),
             };
-            login_flow::shown(&name, id, url, code);
+            login_flow::shown(&self.name, id, url, code);
         };
-        let options = Options::default();
-        let signed = sign_in(
-            row,
-            &urls,
-            &App {
-                id: &client,
-                secret: secret.as_deref(),
-                host: host.as_deref(),
-            },
-            &options,
-            &cancelled,
-            &show,
-        );
-        if !login_flow::judging(&name, id) {
-            return;
+        let app = App {
+            id: &self.client,
+            secret: self.secret.as_deref(),
+            host: self.host.as_deref(),
+            who: self.who.as_deref(),
+        };
+        let at = At {
+            row: self.row,
+            urls: &self.urls,
+            app: &app,
+        };
+        let cancelled = || stop.load(Ordering::Relaxed);
+        let signed = sign_in(at, &Options::default(), &cancelled, &show);
+        if login_flow::judging(&self.name, id) {
+            login_flow::done(&self.name, id, self.kept(signed));
         }
-        let mut result = match signed {
-            Ok(login) => keep_alone(&home, &name, &login).unwrap_or_else(|why| ended(&why)),
-            Err(why) => ended(&why.to_string()),
-        };
+    }
+
+    fn kept(&self, signed: Result<Login, Fault>) -> Value {
+        let kept = signed
+            .map_err(|why| why.to_string())
+            .and_then(|login| keep_alone(&self.home, &self.name, &login));
+        let mut result = kept.unwrap_or_else(|why| ended(&why));
         if let Some(fields) = result.as_object_mut() {
-            fields.insert("hadLogin".to_owned(), had_login.into());
+            fields.insert("hadLogin".to_owned(), self.had_login.into());
         }
-        login_flow::done(&name, id, result);
-    });
-    Ok(json!({ "state": "waiting", "startedAtMs": started_at_ms }))
+        result
+    }
 }
 
-fn keep_alone(home: &Home, name: &str, login: &Login) -> Result<Value, String> {
+pub(super) fn keep_alone(home: &Home, name: &str, login: &Login) -> Result<Value, String> {
     let _alone = super::change::alone();
     keep(home, name, login)
 }
@@ -170,61 +201,26 @@ fn keep_alone(home: &Home, name: &str, login: &Login) -> Result<Value, String> {
 /// was signed in to. Another account's is not kept, and what the profile held stays.
 pub(crate) fn keep(home: &Home, name: &str, login: &Login) -> Result<Value, String> {
     let mut registry = support::registry(home);
-    let profile = registry
-        .get(name)
-        .cloned()
-        .ok_or_else(|| format!("\"{name}\" was removed meanwhile."))?;
-    let refused = |why: String, fix: String| {
-        Ok(json!({ "ok": false, "why": why, "fix": fix, "restored": true }))
-    };
-    let found = login
-        .account
-        .as_ref()
-        .map(|who| format!("{}:{}", profile.provider, who.to_lowercase()));
-    let who = login.account.clone().unwrap_or_default();
-    if let Some(found) = &found {
-        let mut others = registry.profiles.iter().filter(|p| p.name != name);
-        if let Some(other) = others.find(|p| p.identity.as_ref() == Some(found)) {
-            return refused(
-                format!("{who} is already \"{}\"", other.name),
-                format!(
-                    "Two profiles on one account share one quota. Sign in as the other account, or remove \"{}\" first.",
-                    other.name
-                ),
-            );
-        }
-        if let Some(bound) = profile.identity.as_ref().filter(|bound| *bound != found) {
-            return refused(
-                format!(
-                    "\"{name}\" is for {}, and that sign-in landed on {who}",
-                    account_of(bound)
-                ),
-                format!("For {who}, add a profile of its own: `cdeck account add <name>`."),
-            );
-        }
+    let profile = registry.get(name).cloned();
+    let profile = profile.ok_or_else(|| format!("\"{name}\" was removed meanwhile."))?;
+    let landed = Landed::of(&profile, login);
+    if let Err(elsewhere) = landed.may_be(&profile, &registry) {
+        return Ok(json!({ "ok": false, "why": elsewhere.why, "fix": elsewhere.fix }));
     }
     logins::signed_in(home, name, login)?;
-    let binds = profile.identity.is_none() && found.is_some();
-    if binds {
-        registry
-            .patch(name, &json!({ "identity": found }))
-            .map_err(|e| e.to_string())?;
+    let binds = landed.binds(&profile);
+    if let Some(change) = &binds {
+        registry.patch(name, change).map_err(|e| e.to_string())?;
         save_registry(home, &registry).map_err(|e| e.to_string())?;
     }
-    Ok(json!({ "ok": true, "as": who, "bound": binds }))
-}
-
-/// The account an identity names, without its provider.
-#[must_use]
-pub fn account_of(identity: &str) -> &str {
-    identity.split_once(':').map_or(identity, |(_, who)| who)
+    Ok(json!({ "ok": true, "as": landed.words(), "bound": binds.is_some() }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::accounts::access::Keeper;
-    use crate::accounts::test_support::{Scratch, call};
+    use crate::accounts::test_support::{Scratch, call, claude_login};
 
     fn login(who: &str) -> Login {
         serde_json::from_value(json!({
@@ -275,6 +271,62 @@ mod tests {
         assert_eq!(of("grok")["signedIn"], true);
         assert_eq!(of("other")["signedIn"], false);
         assert_eq!(of("other")["signIn"]["why"], "signedOut");
+    }
+
+    /// One address and one `accountUuid`, two organisations: two accounts.
+    #[test]
+    fn a_claude_account_is_its_organisation_too() {
+        let scratch = Scratch::new();
+        for name in ["work", "home"] {
+            crate::accounts::test_support::add(&scratch, name, "anthropic", &json!({}));
+        }
+        let keep = |name: &str, token: &str, organization: &str| {
+            keep(&scratch.home, name, &claude_login(token, "a", organization)).unwrap()
+        };
+        let first = keep("work", "t-1", "o");
+        assert_eq!(
+            (&first["ok"], &first["bound"], &first["as"]),
+            (
+                &json!(true),
+                &json!(true),
+                &json!("me@example.com · Example Inc")
+            )
+        );
+        let registry = support::registry(&scratch.home);
+        assert_eq!(
+            registry
+                .get("work")
+                .unwrap()
+                .account()
+                .unwrap()
+                .account_key(),
+            "a/o"
+        );
+        let other = keep("work", "t-2", "o2");
+        assert_eq!(other["ok"], false);
+        assert!(
+            other["fix"]
+                .as_str()
+                .unwrap()
+                .contains("One address can hold two accounts")
+        );
+        let taken = keep("home", "t-3", "o");
+        assert!(
+            taken["why"]
+                .as_str()
+                .unwrap()
+                .ends_with("is already \"work\""),
+            "{taken}"
+        );
+        assert!(taken["fix"].as_str().unwrap().contains("share one quota"));
+        assert_eq!(keep("home", "t-4", "o2")["bound"], true);
+        let again = keep("work", "t-5", "o");
+        assert_eq!(
+            (&again["ok"], &again["bound"]),
+            (&json!(true), &json!(false))
+        );
+        let (_, kept) = logins::load(&scratch.home, "work").unwrap().unwrap();
+        assert_eq!(kept.access_token, "t-5");
     }
 
     #[test]

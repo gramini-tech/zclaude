@@ -1,14 +1,11 @@
-//! `cdeck account login <name>` and `logout <name>`. An Anthropic profile goes
-//! through Claude Code's own login with `CLAUDE_CONFIG_DIR` pointed at the
-//! profile, which is what keeps the credential out of the default Keychain item;
-//! the daemon judges the result and undoes a sign-in that landed on the wrong
-//! account. A Z.ai profile takes the key flow (zai/), an account that only serves models what its
-//! provider declares (`cmd_model`).
+//! `cdeck account login <name>` and `logout <name>`: a sign-in to a subscription runs in the daemon
+//! and is followed here, a Z.ai profile takes the key flow (zai/), any other account what its
+//! provider declares (`cmd_model`). Each is done once for the whole fleet.
 
 use crate::model::api::Client;
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::accounts::{client, cmd_model};
 use crate::providers::AuthKind;
@@ -16,79 +13,25 @@ use crate::providers::AuthKind;
 /// Sign a profile in, given its record as the daemon keeps it.
 pub fn sign_in(record: &Value, parsed: &Parsed, env: &Env, client: &Client) -> Outcome {
     let name = client::text(record, "name");
-    if let Some((provider, scheme)) = cmd_model::scheme_of(record) {
-        match scheme.kind {
-            AuthKind::MintedKey => {
-                return crate::accounts::zai::sign_in(&name, parsed, env, client);
+    let Some((provider, scheme)) = cmd_model::scheme_of(record) else {
+        return Ok(exit::OK);
+    };
+    match scheme.kind {
+        AuthKind::MintedKey => crate::accounts::zai::sign_in(&name, parsed, env, client),
+        AuthKind::ApiKey => cmd_model::sign_in_key(&name, provider, scheme, parsed, env, client),
+        AuthKind::SubscriptionOAuth => {
+            if let Some(bound) = record.get("boundTo").and_then(Value::as_str) {
+                cli::info(&format!("\"{name}\" is for {bound}."));
             }
-            AuthKind::ApiKey => {
-                return cmd_model::sign_in_key(&name, provider, scheme, parsed, env, client);
-            }
-            AuthKind::SubscriptionOAuth => {
-                return cmd_model::sign_in_subscription(&name, parsed, client);
-            }
-            AuthKind::VendorProgram => {
-                cli::info(&format!(
-                    "\"{name}\" uses {}: sign that command in.",
-                    scheme.label()
-                ));
-                return Ok(exit::OK);
-            }
-            AuthKind::OAuthLineage | AuthKind::NoAuth => {}
+            cmd_model::sign_in_subscription(&name, parsed, client)
         }
+        AuthKind::VendorProgram => {
+            let program = scheme.label();
+            cli::info(&format!("\"{name}\" uses {program}: sign that command in."));
+            Ok(exit::OK)
+        }
+        AuthKind::NoAuth => Ok(exit::OK),
     }
-    let bin = crate::accounts::claude_bin::require(env)?;
-    let dir = client::text(record, "dir");
-    let inherited = crate::launch::envs::overriding_auth_vars(env);
-    if !inherited.is_empty() {
-        cli::warn(&format!(
-            "{} is set in this shell and overrides an account login. Unset it before signing in.",
-            inherited.join(", ")
-        ));
-    }
-    if let Some(bound) = record.pointer("/binding/boundTo").and_then(Value::as_str) {
-        cli::info(&format!("\"{name}\" is for {bound}."));
-    }
-    cli::info(&format!(
-        "Signing in to \"{name}\". Claude Code will open your browser."
-    ));
-    // The snapshot comes first: a rollback can only be offered when the login it
-    // would restore has actually been read.
-    let begun = client.post(
-        &format!("profiles/{name}/login"),
-        &json!({ "step": "begin" }),
-    )?;
-    let handle = client::text(&begun, "handle");
-    let mut args: Vec<String> = vec!["auth".into(), "login".into()];
-    if parsed.flag("sso") {
-        args.push("--sso".into());
-    }
-    if parsed.flag("console") {
-        args.push("--console".into());
-    }
-    if let Some(email) = parsed.value("email") {
-        args.push("--email".into());
-        args.push(email.to_owned());
-    }
-    let mut command = crate::accounts::claude_bin::profile_command(&bin, &dir, &[]);
-    command.args(&args);
-    let code = crate::accounts::claude_bin::run(&mut command)?;
-    if code != 0 {
-        cli::warn(&format!(
-            "`claude auth login` exited with {code}. Run `cdeck account login {name}` to try again."
-        ));
-        // The sign-in did not finish: the snapshot is simply dropped.
-        let _ = client.post(
-            &format!("profiles/{name}/login"),
-            &json!({ "step": "abandon", "handle": handle }),
-        );
-        return Ok(code);
-    }
-    let finished = client.post(
-        &format!("profiles/{name}/login"),
-        &json!({ "step": "finish", "handle": handle }),
-    )?;
-    Ok(ended(&name, &finished))
 }
 
 /// What the daemon made of a sign-in, said; a refused one is the exit code of a failed login.
@@ -100,24 +43,17 @@ pub(crate) fn ended(name: &str, finished: &Value) -> i32 {
         ));
         return exit::OK;
     }
-    // Undo a sign-in that landed on the wrong account, and say so. Exit code
-    // rather than a thrown error: the browser flow succeeded and the message is the story.
+    // Exit code rather than a thrown error: the browser flow succeeded and the message is the story.
     cli::warn(&format!("Refused: {}.", client::text(finished, "why")));
     if let Some(fix) = finished.get("fix").and_then(Value::as_str) {
         cli::info(&format!("  {fix}"));
     }
-    if finished.get("restored") == Some(&Value::Bool(true)) {
-        let state = if finished.get("hadLogin") == Some(&Value::Bool(true)) {
-            format!("\"{name}\" still holds the login it had.")
-        } else {
-            format!("\"{name}\" is signed out, as it was.")
-        };
-        cli::info(&format!("  Nothing was changed; {state}"));
+    let state = if finished.get("hadLogin") == Some(&Value::Bool(true)) {
+        format!("\"{name}\" still holds the login it had.")
     } else {
-        cli::warn(&format!(
-            "  The previous login could not be put back, so \"{name}\" is signed out rather than left on the wrong account. Run `cdeck account login {name}` to sign it in again."
-        ));
-    }
+        format!("\"{name}\" is signed out, as it was.")
+    };
+    cli::info(&format!("  Nothing was changed; {state}"));
     exit::AUTH
 }
 
@@ -132,26 +68,10 @@ pub fn login(parsed: &Parsed, env: &Env) -> Outcome {
     sign_in(&record, parsed, env, &client)
 }
 
-/// `cdeck account logout <name>`. Signed out on purpose: nothing is to be put back.
+/// `cdeck account logout <name>`.
 pub fn logout(parsed: &Parsed, env: &Env) -> Outcome {
     let client = client::connect(env)?;
     let name = parsed.arg(1).unwrap_or_default();
     let record = client::profile(&client, name, Some("be signed out; it has no login"))?;
-    let claude = cmd_model::scheme_of(&record)
-        .is_some_and(|(_, scheme)| scheme.kind == AuthKind::OAuthLineage);
-    if !claude {
-        return cmd_model::sign_out(name, &record, &client);
-    }
-    let bin = crate::accounts::claude_bin::require(env)?;
-    let mut command =
-        crate::accounts::claude_bin::profile_command(&bin, &client::text(&record, "dir"), &[]);
-    command.args(["auth", "logout"]);
-    let code = crate::accounts::claude_bin::run(&mut command)?;
-    if code == 0 {
-        let _ = client.delete(&format!("profiles/{name}/login"));
-        cli::success(&format!(
-            "\"{name}\" is signed out. Your other profiles and your default login are untouched."
-        ));
-    }
-    Ok(code)
+    cmd_model::sign_out(name, &record, &client)
 }

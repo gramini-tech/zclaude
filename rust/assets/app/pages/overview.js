@@ -52,9 +52,7 @@ export function accountCard(account, now = rightNow(), lock = null) {
   const flags = [
     account.locked && `${PADLOCK} locked`,
     account.signedOut && "signed out",
-    account.refreshExpired && "login expired",
-    account.quarantined && "quarantined",
-    account.drifted && "signed in to another account",
+    account.signIn?.why === "expired" && "login expired",
   ].filter(Boolean);
   const title = el("div", { class: "card-head" }, el("span", { class: "name", text: account.name }));
   title.append(el("span", { class: "plan", text: account.plan ?? "" }));

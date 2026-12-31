@@ -154,7 +154,6 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         }
         "attach" => cdeck::deck::run::attach(parsed, env),
         "acp" => cdeck::acp::command(parsed, env),
-        "sync" => cdeck::sync::command(parsed, env),
         "setup" if parsed.arg(0) == Some("shims") => cdeck::launch::command(parsed, env),
         "setup" if cdeck::mcp::is_asked(parsed) => cdeck::mcp::command(parsed, env),
         "setup" if parsed.arg(0) == Some("editor") && parsed.flag("acp") => {
@@ -162,8 +161,6 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         }
         "setup" if parsed.arg(0) == Some("editor") => cdeck::admin::command(parsed, env),
         "router" | "setup" => cdeck::service::command(parsed, env),
-        // The renewal schedule runs this with the daemon possibly down: in process, under the lock.
-        "self" if parsed.arg(0) == Some("renew") => cdeck::service::renew_now(parsed, env),
         "self" | "help" | "version" => cdeck::admin::command(parsed, env),
         "open" => cdeck::host::open_app(parsed.flag("print"), parsed.flag("lan"))
             .map(|()| cli::exit::OK)
@@ -374,7 +371,7 @@ async fn run(home: Home, table: &RouteTable, port: u16, fleet: Option<String>) -
     let served = tokio::spawn(server::serve(listener, router));
     std::thread::spawn({
         let home = home.clone();
-        move || cdeck::service::keep_renewed(&home, &Env::process())
+        move || cdeck::service::retire(&home, &Env::process())
     });
     // They dial this daemon, so it answers first.
     if let Some(sessions) = sessions {

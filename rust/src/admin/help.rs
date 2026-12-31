@@ -32,11 +32,11 @@ Route requests across accounts and models                          cdeck help ro
   cdeck router on|off|status|log ...
   cdeck open [--print|--lan]    the management console in a browser
 
-Sync your profiles to your other machines                          cdeck help sync
-  cdeck sync on|status|now|approve|deny|add|login|off ...
+Share one set of accounts among your machines                      cdeck help fleet
+  cdeck fleet [<name>] | add|accept|refuse|remove|leave|note|drive|pick ...
 
 Connect cdeck to this machine                                    cdeck help setup
-  cdeck setup [shims|editor|services|renewal|mcp|wsl] [--remove]
+  cdeck setup [shims|editor|services|mcp|wsl] [--remove]
 
 cdeck itself                                                     cdeck help self
   cdeck self info|log|doctor|update|uninstall|install
@@ -217,7 +217,6 @@ const ACCOUNT: &str = r#"Manage accounts
                                   no name is given). --provider <name> (anthropic when you do
                                   not say; `cdeck account providers` lists them), --share
                                   all|config|history|none, --no-login to sign in later,
-                                  --sso, --console, --email <address> for Claude's sign-in,
                                   --api-key, --no-browser, --paste for a Z.ai key.
                                   --provider local --url <base> [--model id] [--stand-in T]: a model
                                   server of your own (vLLM, a DGX Spark) that answers tier T
@@ -302,27 +301,6 @@ const USAGE: &str = r"See usage and what is running
   cdeck machines remove <name>  no machine talks to it again and it leaves the fleet; its teams
                                   and files stay on it (--yes)
 
-  cdeck fleet                   this machine's fleet: who leads, and which machine asks to join
-  cdeck fleet <name>            join the fleet of that name on the local network or on Tailscale;
-                                  if none answers, this machine's own takes the name. --at <host>
-                                  asks that machine. Both sides show the same six digits: say yes
-                                  there, and that they are the same here
-  cdeck fleet add <ssh host>    bring in a machine that you reach over ssh; nothing to compare
-  cdeck fleet accept|refuse     answer the machine that asks, or name one of several
-  cdeck fleet note <machine> <words>
-                                  what every main agent has to know before it uses the machine;
-                                  --shared: other people use it too. No words: the note goes
-  cdeck fleet drive             keep the fleet in your Google Drive, sealed: the machine that leads
-                                  does it, and any machine can then renew a login. You sign in to
-                                  Google and choose a passphrase
-  cdeck fleet drive anew        end that sign-in everywhere and make another, with a new passphrase:
-                                  after a machine was taken out that others could now use
-  cdeck fleet drive out         sign the fleet out of it; --erase removes it from there too
-  cdeck fleet pick [<name>]     take a fleet up from Google Drive, with its passphrase, when none of
-                                  its machines is on
-  cdeck fleet leave             out of the fleet, with a new key (--yes); the accounts that came
-                                  from it go from this machine
-
   A session is kept for 90 days after its last event, and the whole of what its commands printed
   for 7. The files of your project are never part of it.
 
@@ -361,51 +339,42 @@ const ROUTER: &str = r#"Route requests across accounts and models
   prompts and no responses. See the README's "Before you turn it on" for the account risk.
 "#;
 
-const SYNC: &str = r"Sync your profiles to your other machines
+const FLEET: &str = r"Share one set of accounts among your machines
 
-  cdeck sync on [--no-browser]  sign in with Google; the first machine sets a recovery passphrase,
-                                  and every other one is approved by a machine already syncing
-                                  (or takes that passphrase). --no-browser over SSH: paste back the
-                                  address the browser lands on; --callback-port <p> listens on p,
-                                  for an SSH tunnel; --editor says each step as a JSON line and
-                                  reads the passphrase on stdin (what `sync add` and VS Code use)
-  cdeck sync approve [machine]  let a machine that asked to join have your profiles; compare the
-                                  code it shows with the one here
-  cdeck sync deny <machine>     refuse a machine's request
-  cdeck sync status [--json]    on or off, as which Google account, and the last round
-  cdeck sync now                one round now; a background service runs one every 30 seconds
-  cdeck sync add <host> [--no-login]
-                                  join a machine you reach over SSH and sign its Claude accounts
-                                  in, all from here: its Google sign-in opens in this browser
-                                  through an SSH tunnel, its join is approved when its code matches,
-                                  then its accounts are signed in here as with `sync login`
-  cdeck sync login <machine> [account...] [--replace]
-                                  sign another machine's Claude accounts in from here: one page
-                                  lists each account with its own link to paste into the browser
-                                  profile where that account is signed in to claude.ai; each login
-                                  reaches that machine sealed to it; <machine> may be any part of
-                                  its name only it has; --replace replaces a login it already has.
-                                  The page is on your network too (its VPN name first): opened on
-                                  another device, Claude shows a code to paste into the row
-  cdeck sync off                stop syncing on this machine; profiles stay as they are
-  cdeck sync off --forget       also delete this machine's journal from the vault
-  cdeck sync off --erase [--yes] delete the whole vault from Drive, for every machine
+  cdeck fleet                   this machine's fleet: who leads, and which machine asks to join
+  cdeck fleet <name>            join the fleet of that name on the local network or on Tailscale;
+                                  if none answers, this machine's own takes the name. --at <host>
+                                  asks that machine. Both sides show the same six digits: say yes
+                                  there, and that they are the same here
+  cdeck fleet add <ssh host>    bring in a machine that you reach over ssh; nothing to compare
+  cdeck fleet accept|refuse     answer the machine that asks, or name one of several
+  cdeck fleet note <machine> <words>
+                                  what every main agent has to know before it uses the machine;
+                                  --shared: other people use it too. No words: the note goes
+  cdeck fleet sign-in           sign in to each account that needs it, one page after the other, for
+                                  all machines at once; name accounts, or --all. Over ssh, add
+                                  --no-browser and open the links yourself
+  cdeck fleet drive             keep the fleet in your Google Drive, sealed: the machine that leads
+                                  does it, and any machine can then renew a login. You sign in to
+                                  Google and choose a passphrase
+  cdeck fleet drive anew        end that sign-in everywhere and make another, with a new passphrase:
+                                  after a machine was taken out that others could now use
+  cdeck fleet drive out         sign the fleet out of it; --erase removes it from there too
+  cdeck fleet pick [<name>]     take a fleet up from Google Drive, with its passphrase, when none of
+                                  its machines is on
+  cdeck fleet leave             out of the fleet, with a new key (--yes); the accounts that came
+                                  from it go from this machine
 
-  What syncs: profiles, Z.ai keys, local model servers, the router table, the active account and
-  folder pins (a pin applies where its folder exists); and Claude Code's own setup: settings.json
-  key by key (credentials and endpoints stay on each machine), CLAUDE.md, agents, commands, rules,
-  output styles, workflows, themes, hooks, skills and each project's auto-memory. A file changed
-  on two machines keeps the newer one and a `.conflict-<machine>-<time>` copy of the other
-  (MEMORY.md merges line by line); `sync status` lists the copies.
-  Never: your default login, transcripts and history, usage, sessions, logs, the Google sign-in
-  and the vault key.
+  What the machines share: accounts and their sign-ins, API keys, MCP servers and their sign-ins,
+  the router table, the active account and folder pins (a pin applies where its folder exists);
+  and Claude Code's own setup: settings.json key by key, CLAUDE.md, agents, commands, rules, output
+  styles, workflows, themes, hooks, skills and each project's auto-memory. A file changed on two
+  machines at once keeps the newer one and a copy of the other beside it.
+  Never: your default login, transcripts and history, usage and logs.
 
-  Everything is encrypted on this machine (AES-256-GCM under a vault key that only your machines
-  hold: a joining machine receives it sealed to its own device key, and the recovery passphrase
-  opens a copy wrapped with scrypt) and kept in a private cdeck folder in your own Google Drive. Gramini runs no server
-  for it and never receives it: https://gramini.com/privacy/zclaude
-  Environment: CDECK_GOOGLE_CLIENT_ID and CDECK_GOOGLE_CLIENT_SECRET use an OAuth client of
-  your own.
+  A sign-in is made once, on any machine, and one of them renews it. All of it lies on each machine
+  sealed to the keys of the fleet's machines, and in Google Drive only if you say so:
+  https://gramini.com/privacy/zclaude
 ";
 
 const SETUP: &str = r"Connect cdeck to this machine
@@ -422,11 +391,10 @@ const SETUP: &str = r"Connect cdeck to this machine
   cdeck setup editor --acp      `cdeck acp` in the agent panel of Zed and the JetBrains IDEs, so
                                   that a session can be led from there; --remove takes it out
   cdeck setup services [name|all]
-                                  the daemon (and sync, keys) kept running by launchd or systemd;
+                                  the daemon, kept running by launchd or systemd;
                                   installing again rewrites a unit that is out of date;
                                   --restart also restarts a running service onto the binary
                                   installed now (after `self install` from a new binary)
-  cdeck setup renewal           a job that renews logins while the daemon is down
   cdeck setup mcp list          the MCP servers that Native has in this folder: Claude Code's, the
                                   project's (.mcp.json) and those on its own list
   cdeck setup mcp add           lists the servers that cdeck knows by name: a browser, the desktop,
@@ -496,16 +464,14 @@ const SELF: &str = r"cdeck itself
                                   starts on your default login as if cdeck were not installed.
                                   Routing goes off (the router finishes its open sessions first),
                                   and the shims, their PATH line and the editor setting go. Open
-                                  editor sessions move at their next turn boundary. Profiles, the
-                                  renewal and sync stay. If cdeck itself cannot run, creating
+                                  editor sessions move at their next turn boundary. Profiles and
+                                  the fleet stay. If cdeck itself cannot run, creating
                                   the file ~/.cdeck/off has the same effect on every shim
   cdeck on                      put back what `cdeck off` turned off: the shims, and routing
                                   in the mode it was in
 
   The `claude` shim starts claude itself. `cdeck exec` is what an editor's wrapper runs (with
-  --wrapper), and what a terminal falls back to when the shim's table is missing or stale;
-  `cdeck sync watch` and `sync keys` are what the sync and keys services run, and `cdeck
-  self renew` is the renewal job. None of them is for people.
+  --wrapper), and what a terminal falls back to when the shim's table is missing or stale.
 
   Run-log options on any command: --log-level <level>, --log-file <path>, --no-log.
   Environment: CDECK_HOME (default ~/.cdeck), CDECK_CLAUDE_BIN, CDECK_PROFILE (the
@@ -538,7 +504,7 @@ pub fn help_text(topic: Option<&str>, version: &str) -> String {
         Some("account") => ACCOUNT,
         Some("usage") => USAGE,
         Some("router") => ROUTER,
-        Some("sync") => SYNC,
+        Some("fleet") => FLEET,
         Some("setup") => SETUP,
         Some("self") => SELF,
         _ => return OVERVIEW.replace("{version}", version),
@@ -567,7 +533,7 @@ mod tests {
     #[test]
     fn every_command_the_parser_owns_is_named_in_the_help() {
         let all = [
-            OVERVIEW, START, RUN, SWITCH, ACCOUNT, USAGE, ROUTER, SYNC, SETUP, SELF,
+            OVERVIEW, START, RUN, SWITCH, ACCOUNT, USAGE, ROUTER, FLEET, SETUP, SELF,
         ]
         .join("\n");
         for word in crate::model::paths::OWN_COMMANDS {

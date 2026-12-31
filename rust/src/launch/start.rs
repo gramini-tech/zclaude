@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::accounts::busy;
+use crate::accounts::copies::{self, Folders, Look};
 use crate::accounts::settings_sync::without_injected_settings;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -346,10 +348,9 @@ pub fn usage_key(choice: &Choice, vars: &Vars) -> Option<String> {
             .unwrap_or_else(|| "slot:claude".to_owned()),
         ),
         ChoiceKind::Login(record) if choice.is_zai() => Some(format!("zai:{}", record.name)),
-        ChoiceKind::Login(record) => Some(crate::accounts::identity::filed_under_file(
-            &crate::accounts::paths::config_file_in(&record.dir),
-            record.bound.as_ref(),
-            &record.name,
+        ChoiceKind::Login(record) => Some(record.bound.as_ref().map_or_else(
+            || format!("slot:{}", record.name),
+            crate::model::registry::Binding::account_key,
         )),
     }
 }
@@ -372,7 +373,7 @@ pub fn launch_profile(
     };
     let prepared = match profile.login() {
         Some(record) => {
-            settle_account(ctx.home, ctx.vars, &record.name)?;
+            lay_login(ctx.home, ctx.vars, &record.name)?;
             let prepared = prepare_launch(
                 record,
                 ctx.vars,
@@ -417,43 +418,39 @@ struct Plan {
     prepared: Option<Prepared>,
 }
 
-/// Tell the user what a launch had to work around.
-/// Make sure a profile runs as the account it is for (the accounts area's
-/// `report_account`, as Node's launcher does): an unbound profile is bound to the
-/// login it holds, a drifted one gets its own login back from its shadow while that
-/// works (else it runs on the login it has, and says so), a matching one has its shadow
-/// refreshed.
-fn settle_account(home: &Home, vars: &Vars, name: &str) -> Result<(), CliError> {
+/// Put the account's login where Claude Code finds it, and say what the person would not expect.
+fn lay_login(home: &Home, vars: &Vars, name: &str) -> Result<(), CliError> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new("/").to_owned());
-    let (mut registry, _) = crate::model::registry::Registry::read(&home.registry(), &cwd);
-    let Some(profile) = registry.get(name).cloned() else {
-        return Err(CliError::usage(format!(
-            "There is no account called \"{name}\"."
-        )));
-    };
-    let report = crate::accounts::settle::report_account(
-        &mut registry,
+    let (registry, _) = crate::model::registry::Registry::read(&home.registry(), &cwd);
+    let profile = registry
+        .get(name)
+        .ok_or_else(|| CliError::usage(format!("There is no account called \"{name}\".")))?;
+    if profile.provider != ProviderId::Anthropic {
+        return Ok(());
+    }
+    let folders = Folders {
         home,
-        &profile,
-        &crate::launch::envs::env_of(vars),
-        &crate::model::credentials::SystemSecurity,
-        &crate::model::keychain::SystemKeychain,
-        crate::accounts::clock::Now::real(),
-    )?;
-    for (level, text) in &report.lines {
-        if *level == "warn" {
-            cli::warn(text);
-        } else {
-            cli::info(text);
-        }
+        env: &crate::launch::envs::env_of(vars),
+        kc: &crate::model::keychain::SystemKeychain,
+    };
+    let is_in_use = busy::asked(home, &registry);
+    match folders.lay(profile, Look::Close, &is_in_use) {
+        Ok(laid) => copies::words(laid, name)
+            .iter()
+            .for_each(|text| cli::warn(text)),
+        // It starts on what the folder holds.
+        Err(why) => cli::warn(&format!(
+            "{name}: its login was not brought up to date ({why})."
+        )),
     }
     Ok(())
 }
 
+/// Tell the user what a launch had to work around.
 fn report_preparation(prepared: &Prepared, name: &str) {
     if prepared.recreated {
         cli::warn(&format!(
-            "{name}: its directory was missing and has been recreated. Claude Code keys credentials by that path, so an earlier login for it may still apply; run `cdeck account login {name}` if it is signed out."
+            "{name}: its directory was missing and has been recreated."
         ));
     }
     if !prepared.occupied.is_empty() {

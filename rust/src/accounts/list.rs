@@ -7,17 +7,15 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::model::cli::{self, Stream, Style};
-use crate::model::credentials::OAuth;
 use crate::model::credentials::Security;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
-use crate::model::renew_state::RenewState;
 use crate::providers::{AuthKind, ProviderId};
-use crate::router::locks::{self, Facts, Hold, sign_in_here};
+use crate::router::locks::{self, Facts, Hold};
 use serde_json::{Value, json};
 
-use crate::accounts::binding::{AccountState as BindingState, account_state, describe_binding};
+use crate::accounts::binding::is_for;
 use crate::accounts::clock::Now;
 use crate::accounts::create::server_fields;
 use crate::accounts::identity::{Identity, binding_of, describe_identity};
@@ -26,24 +24,23 @@ use crate::accounts::paths::{config_file_path, default_login_dir};
 use crate::accounts::probe::{Probe, SignedIn, account_label, probe, read_login, signed_in};
 use crate::accounts::seed::canonical;
 use crate::accounts::support;
-use crate::model::proc::side_by_side;
 
 /// One registered profile with one read of its login.
 #[derive(Debug, Clone)]
 pub struct Row {
     pub profile: Profile,
     pub probe: Probe,
-    /// The home the row was read on: what a signed-out row says to do depends on the machine.
-    pub home: Home,
 }
 
 /// Every registered profile, in `listRegistered` order, each read once.
-pub fn rows(registry: &Registry, home: &Home, env: &Env, security: &impl Security) -> Vec<Row> {
-    side_by_side(registry.sorted(), |profile| Row {
-        probe: probe(profile, home, env, security),
+#[must_use]
+pub fn rows(registry: &Registry, home: &Home) -> Vec<Row> {
+    let profiles = registry.sorted().into_iter();
+    let read = profiles.map(|profile| Row {
+        probe: probe(profile, home),
         profile: profile.clone(),
-        home: home.clone(),
-    })
+    });
+    read.collect()
 }
 
 /// The default login's Keychain item: the bare `Claude Code-credentials`, never one derived from `~/.claude`.
@@ -128,17 +125,18 @@ pub fn shared_accounts(rows: &[Row], fallback: Option<&Identity>) -> Shared {
 /// Names to the other names on the same account.
 pub type Shared = std::collections::BTreeMap<String, Vec<String>>;
 
-/// Where a profile's numbers are filed: the account it is signed in to now. A
-/// Z.ai key is its own pool, named by profile; a server of your own has no
+/// Where a profile's usage, pace and sessions are filed, for every writer and reader: the account
+/// it is for. A Z.ai key is its own pool, named by profile; a server of your own has no
 /// account; a slot with no account is filed under its own name, so it shares nothing.
 #[must_use]
-pub fn usage_key(profile: &Profile, identity: Option<&Identity>) -> String {
+pub fn usage_key(profile: &Profile) -> String {
     match profile.provider {
         ProviderId::Zai => format!("zai:{}", profile.name),
         ProviderId::Local => format!("local:{}", profile.name),
-        ProviderId::Anthropic => {
-            crate::accounts::identity::filed_under(identity, profile.account(), &profile.name)
-        }
+        ProviderId::Anthropic => profile.account().map_or_else(
+            || format!("slot:{}", profile.name),
+            crate::model::registry::Binding::account_key,
+        ),
         // The account it is (a project, a subscription's account), else the name it was added
         // under: a rename does not start its numbers again.
         ProviderId::Google | ProviderId::Keyed(_) => profile
@@ -148,24 +146,9 @@ pub fn usage_key(profile: &Profile, identity: Option<&Identity>) -> String {
     }
 }
 
-/// [`usage_key`] with the identity read from the profile's own config file.
+/// How a profile's signed-in state reads at the end of a row. One with no login says how to sign in.
 #[must_use]
-pub fn usage_key_of(profile: &Profile) -> String {
-    if profile.provider == ProviderId::Anthropic {
-        crate::accounts::identity::filed_under_file(
-            &crate::accounts::paths::config_file_in(profile.dir().unwrap_or_default()),
-            profile.account(),
-            &profile.name,
-        )
-    } else {
-        usage_key(profile, None)
-    }
-}
-
-/// How a profile's signed-in state reads at the end of a row. A Claude profile with no login
-/// here says where to sign in, since its login never arrives by sync ([`sign_in_here`]).
-#[must_use]
-pub fn signed_in_text(probe: &Probe, profile: &Profile, home: &Home) -> String {
+pub fn signed_in_text(probe: &Probe, profile: &Profile) -> String {
     if let Some(fields) = server_fields(profile) {
         let network = fields
             .get("network")
@@ -186,11 +169,10 @@ pub fn signed_in_text(probe: &Probe, profile: &Profile, home: &Home) -> String {
         _ => {}
     }
     match probe.signed_in {
-        Some(SignedIn::Unknown(_)) if probe.service.is_none() => {
-            "unknown (the fleet's store does not open)".to_owned()
+        Some(SignedIn::Unknown(_)) => "unknown (the fleet's store does not open)".to_owned(),
+        Some(SignedIn::Yes(false)) | None => {
+            crate::accounts::support::how_to_sign_in(&profile.name)
         }
-        Some(SignedIn::Unknown(_)) => "unknown (keychain locked?)".to_owned(),
-        Some(SignedIn::Yes(false)) | None => sign_in_here(home, &profile.name),
         Some(SignedIn::Yes(true)) => account_label(probe.identity.as_ref())
             .unwrap_or_else(|| format!("signed in ({})", probe.credential.as_str())),
     }
@@ -213,20 +195,6 @@ fn key_text(probe: &Probe, profile: &Profile) -> String {
     format!("{label} API key{project}{missing}")
 }
 
-/// Which account this profile is for, and whether it is holding it. On every
-/// row, because the answer is invisible otherwise: a drifted profile is signed
-/// in, reports numbers and looks entirely healthy, and the numbers belong to
-/// somebody else's plan.
-#[must_use]
-pub fn binding_summary(profile: &Profile, identity: Option<&Identity>) -> Value {
-    let (state, bound, found) = account_state(profile, identity);
-    json!({
-        "state": state.as_str(),
-        "boundTo": bound.map(|b| describe_binding(Some(b))),
-        "signedInAs": found.as_ref().map(|f| describe_binding(Some(f))),
-    })
-}
-
 /// `config + history`, `config`, `history` or `nothing`.
 #[must_use]
 pub fn describe_share(share: (bool, bool)) -> String {
@@ -242,64 +210,27 @@ pub fn describe_share(share: (bool, bool)) -> String {
 }
 
 /// What one read of a profile says keeps its login from being used.
-fn facts_of<'a>(
-    profile: &'a Profile,
-    probe: &Probe,
-    renew: &RenewState,
-    home: &'a Home,
-    now: f64,
-) -> Facts<'a> {
-    let login = probe
-        .secret
-        .as_deref()
-        .and_then(crate::model::credentials::parse_login);
+fn facts_of<'a>(profile: &'a Profile, probe: &Probe) -> Facts<'a> {
     Facts {
-        signed_out: probe.signed_in == Some(SignedIn::Yes(false)),
-        refresh_expired: login
-            .as_ref()
-            .and_then(|l| l.refresh_expires_at_ms)
-            .is_some_and(|at| at <= now),
-        access_expired: login
-            .as_ref()
-            .and_then(|l| l.expires_at_ms)
-            .is_some_and(|at| at <= now),
-        drifted: account_state(profile, probe.identity.as_ref()).0 == BindingState::Drifted,
-        quarantined: renew.is_quarantined(
-            &profile.name,
-            login.as_ref().and_then(OAuth::lineage).as_deref(),
-        ),
-        here: Some((home, profile.name.as_str())),
+        name: &profile.name,
+        is_signed_out: probe.signed_in == Some(SignedIn::Yes(false)),
+        is_ended: probe.is_ended,
     }
 }
 
 /// The row's `locked` field: why the router sends this profile no work, or `null`. A hand
-/// lock, a signed-out or expired login and a renewal quarantine are read here; a refusal's
-/// sit-out lives in the router and shows on `api/state` only.
+/// lock and a login that is missing or has ended are read here; a refusal's sit-out lives in the
+/// router and shows on `api/state` only.
 #[must_use]
-pub fn lock_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Home) -> Value {
+pub fn lock_view(profile: &Profile, probe: &Probe) -> Value {
     let now = crate::model::time::now_js();
-    let facts = facts_of(profile, probe, renew, home, now);
-    locks::view(Hold::of(profile, now).as_ref(), facts, None, now)
-}
-
-/// The row's `signIn` field (`locks::Facts::sign_in`): whether the login needs the person.
-fn sign_in_view(profile: &Profile, probe: &Probe, renew: &RenewState, home: &Home) -> Value {
-    let account = match profile.scheme().map(|scheme| scheme.kind) {
-        Some(AuthKind::OAuthLineage) => {
-            profile.account().map(|bound| describe_binding(Some(bound)))
-        }
-        Some(AuthKind::SubscriptionOAuth) => profile
-            .identity
-            .as_deref()
-            .map(|identity| crate::accounts::oauth_flow::account_of(identity).to_owned()),
-        _ => return Value::Null,
-    };
-    facts_of(profile, probe, renew, home, crate::model::time::now_js()).sign_in(account.as_deref())
+    let hold = Hold::of(profile, now);
+    locks::view(hold.as_ref(), facts_of(profile, probe), None, now)
 }
 
 /// A profile's summary: one object per row, for `account list --json` and the API.
 #[must_use]
-pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
+pub fn summary(row: &Row, shared: &Shared) -> Value {
     let profile = &row.profile;
     let probe = &row.probe;
     let mut out = json!({
@@ -309,14 +240,15 @@ pub fn summary(row: &Row, shared: &Shared, renew: &RenewState) -> Value {
         "share": profile.share().map(|(config, history)| json!({ "config": config, "history": history })),
         "signedIn": probe.signed_in,
         "identity": probe.identity,
-        "accountKey": usage_key(profile, probe.identity.as_ref()),
+        "accountKey": usage_key(profile),
         "credential": probe.credential.as_str(),
-        "account": signed_in_text(probe, profile, &row.home),
+        "account": signed_in_text(probe, profile),
         "sameAccountAs": shared.get(&profile.name).cloned().unwrap_or_default(),
-        "binding": binding_summary(profile, probe.identity.as_ref()),
+        "boundTo": is_for(profile),
+        "loginEndsAt": probe.ends_at_ms,
         "roles": crate::model::roles::to_value(&profile.roles),
-        "locked": lock_view(profile, probe, renew, &row.home),
-        "signIn": sign_in_view(profile, probe, renew, &row.home),
+        "locked": lock_view(profile, probe),
+        "signIn": facts_of(profile, probe).sign_in(is_for(profile).as_deref()),
     });
     // The way in, where its provider has more than one.
     if let (Some(way), Some(out)) = (profile.auth, out.as_object_mut()) {
@@ -348,8 +280,6 @@ pub struct Listing {
     pub builtin: Value,
     pub rows: Vec<Row>,
     pub shared: Shared,
-    /// The renewal job's quarantines, read once for every row.
-    pub renew: RenewState,
 }
 
 impl Listing {
@@ -364,11 +294,7 @@ impl Listing {
             );
         }
         let mut all = vec![first];
-        all.extend(
-            self.rows
-                .iter()
-                .map(|row| summary(row, &self.shared, &self.renew)),
-        );
+        all.extend(self.rows.iter().map(|row| summary(row, &self.shared)));
         all
     }
 
@@ -480,7 +406,7 @@ fn plain_why(lock: &Value) -> &str {
 }
 
 /// The grey lines under a row: the default login changed outside cdeck, two
-/// names for one account (so both rows report one quota), a profile on the wrong account.
+/// names for one account (so both rows report one quota), what keeps it out.
 fn notes(row: &Value) -> Vec<String> {
     let mut notes = Vec::new();
     if row.get("builtin") == Some(&Value::Bool(true))
@@ -508,16 +434,6 @@ fn notes(row: &Value) -> Vec<String> {
     }
     if let Some(lock) = row.get("locked").filter(|l| l.is_object()) {
         notes.push(describe_lock(lock, crate::model::time::now_js()));
-    }
-    let binding = row.get("binding");
-    if binding.and_then(|b| b.get("state")).and_then(Value::as_str) == Some("drifted")
-        && let Some(bound) = binding
-            .and_then(|b| b.get("boundTo"))
-            .and_then(Value::as_str)
-    {
-        notes.push(format!(
-            "signed in to the wrong account: this profile is for {bound}"
-        ));
     }
     notes
 }
@@ -655,7 +571,7 @@ fn notice_default_login(
 /// Read every profile once and lay the listing out.
 pub fn listing(home: &Home, env: &Env, security: &impl Security, now: Now) -> Listing {
     let registry = support::registry(home);
-    let rows = rows(&registry, home, env, security);
+    let rows = rows(&registry, home);
     let builtin = default_login_row(home, env, security, now);
     let fallback = builtin
         .get("identity")
@@ -665,7 +581,6 @@ pub fn listing(home: &Home, env: &Env, security: &impl Security, now: Now) -> Li
         builtin,
         rows,
         shared,
-        renew: RenewState::read(home),
     }
 }
 
@@ -682,11 +597,8 @@ mod lock_tests {
             "locked until you unlock it (desktop); `cdeck account unlock` lifts it"
         );
         // A login problem carries its own fix and no lock hint.
-        let auth = json!({ "until": null, "why": "sign in on this machine: x", "source": "auth" });
-        assert_eq!(
-            describe_lock(&auth, now),
-            "out of the ranking (sign in on this machine: x)"
-        );
+        let auth = json!({ "until": null, "why": "sign in: x", "source": "auth" });
+        assert_eq!(describe_lock(&auth, now), "out of the ranking (sign in: x)");
         let penalty =
             json!({ "until": 1_766_301_000_000_u64, "why": "rate limited", "source": "penalty" });
         let said = describe_lock(&penalty, now);

@@ -173,6 +173,19 @@ async fn run_with(checker: Arc<Checker>, tokens: &[&str]) -> String {
     String::from_utf8(parts.concat()).unwrap()
 }
 
+/// Logins of which another machine has just renewed each.
+struct Renewed;
+
+impl crate::router::attempt::Logins for Renewed {
+    fn token(&self, profile: &str) -> Result<String, String> {
+        Ok(format!("oat-{profile}"))
+    }
+
+    fn again(&self, _: crate::providers::ProviderId, _: Option<&str>, _: &str) -> bool {
+        true
+    }
+}
+
 #[tokio::test]
 async fn a_login_renewed_while_the_reply_streamed_checks_on_its_new_token() {
     let (base, asked) = fake_claude().await;
@@ -184,7 +197,7 @@ async fn a_login_renewed_while_the_reply_streamed_checks_on_its_new_token() {
         futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(all))]),
         checker,
         CheckLogins {
-            source: Arc::new(super::attempts::Fixed),
+            source: Arc::new(Renewed),
             each: vec![(Some("work".into()), login("revoked"))],
         },
         request.into(),

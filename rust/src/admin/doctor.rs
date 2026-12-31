@@ -2,7 +2,7 @@
 //! with a status of `ok`, `warn` or `fail`; the answer is `{ok, checks}`.
 //!
 //! It reads what the installer puts on a machine: the binary and PATH, the
-//! daemon and its version, the services and the renewal schedule (a unit that names a missing
+//! daemon and its version, the services (a unit that names a missing
 //! binary makes launchd restart it in a loop), the claude shims and the editors' wrapper
 //! setting, the editor extension, and the kill switch (everything else reads green while no
 //! claude goes through cdeck).
@@ -325,15 +325,11 @@ fn extension(probe: &Probe<'_>) -> Value {
     }
 }
 
-/// The services and the renewal schedule against what this installation would write. A unit
+/// The services against what this installation would write. A unit
 /// that names a binary which is not there makes launchd or systemd restart it in a loop.
 fn services(home: &Home, env: &Env, probe: &Probe<'_>) -> Value {
     let parts = Parts::new(home, env);
-    let status = setup::status_value(
-        &parts.manager(probe.run),
-        home,
-        crate::model::time::now_js(),
-    );
+    let status = setup::status_value(&parts.manager(probe.run));
     let missing = !parts.binary().is_file();
     let mut worst = "ok";
     let mut notes: Vec<String> = Vec::new();
@@ -379,32 +375,16 @@ fn services(home: &Home, env: &Env, probe: &Probe<'_>) -> Value {
             ));
         }
     }
-    let schedule = status.pointer("/renewal/schedule");
-    let on = |k: &str| schedule.and_then(|s| s.get(k)) == Some(&Value::Bool(true));
-    if on("installed") {
-        if missing {
-            worst = "fail";
-            notes.push(format!(
-                "renewal is scheduled but {} is missing",
-                parts.binary().display()
-            ));
-        } else if !on("current") {
-            worst = worst_of(worst, "warn");
-            notes.push("renewal runs another command than this installation's".to_owned());
-        } else {
-            notes.push("renewal scheduled".to_owned());
-        }
-    }
     check(
         "services",
         worst,
         if notes.is_empty() { "none installed".to_owned() } else { notes.join(", ") },
-        (worst != "ok").then_some("`cdeck setup services all` and `cdeck setup renewal` rewrite them; `cdeck self install` first if the binary is missing."),
+        (worst != "ok").then_some("`cdeck setup services all` rewrites them; `cdeck self install` first if the binary is missing."),
     )
 }
 
-/// Where cdeck's own secrets are kept (Z.ai keys, sync's vault and device keys) and whether
-/// that store can be used from here (`model::keychain`).
+/// Whether the Keychain can be read from here, which Claude Code's own logins are in
+/// (`model::keychain`).
 fn secrets(env: &Env, home: &Home) -> Value {
     match keychain::health(env) {
         Health::Ready(store) => check(

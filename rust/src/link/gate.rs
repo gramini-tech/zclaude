@@ -252,6 +252,7 @@ impl Asked {
         });
         self.links.news.say(&format!("{KNOCK}{id}"), Some(&row));
         tell_decks(&self.router);
+        self.links.tell_of(&row);
         let shown = Shown {
             links: Arc::clone(&self.links),
             router: Arc::clone(&self.router),
@@ -371,28 +372,6 @@ impl Links {
         let sealed = sealed.map_err(unreached)?;
         let line = self.kept().map(|kept| kept.store.keys.line.clone());
         Ok(share::as_text(&sealed, line.as_ref()))
-    }
-
-    /// Answer the machine `id` that knocks here. `false`: none does.
-    pub(super) fn decide(&self, id: &str, yes: bool) -> bool {
-        let asked = self.state().knocks.remove(id);
-        asked.is_some_and(|asked| asked.send(yes).is_ok())
-    }
-
-    /// The machines that knock anywhere, each with the machine that it knocks at.
-    pub(super) fn knocking(&self) -> Vec<Value> {
-        let at = self.known().into_iter().map(|(machine, _)| machine);
-        let rows = at.flat_map(|at| {
-            let rows = self.news.all(&at, KNOCK).into_iter();
-            rows.map(move |(id, row)| {
-                let of = |name| row.get(name).cloned().unwrap_or_default();
-                json!({
-                    "id": id, "at": at, "label": of("label"), "digits": of("digits"),
-                    "at_ms": of("at_ms"), "until_ms": of("until_ms"),
-                })
-            })
-        });
-        rows.collect()
     }
 }
 

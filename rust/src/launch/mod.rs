@@ -12,7 +12,7 @@ use crate::model::api::{Call, Ctx, Reply};
 use crate::model::cli::{CliError, Outcome, Parsed};
 use crate::model::env::Env;
 
-mod auto;
+pub(crate) mod auto;
 pub mod claude_bin;
 mod conflicts;
 pub(crate) mod editors;

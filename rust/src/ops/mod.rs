@@ -3,6 +3,7 @@
 //! The daemon answers the calls ([`api`]); the commands parse, call and print
 //! ([`command`]).
 
+mod best;
 mod choice;
 mod commands;
 mod live;
@@ -27,6 +28,7 @@ pub(crate) use commands::session_at;
 #[must_use]
 pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
     let reply = match (call.method.as_str(), call.segments().as_slice()) {
+        ("GET", ["best"]) => best::get(ctx, call),
         ("GET", ["use"]) => Ok(choice::state(ctx)),
         ("POST", ["use"]) => choice::set_active(ctx, call),
         ("POST", ["pin"]) => choice::pin(ctx, call),

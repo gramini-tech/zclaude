@@ -247,7 +247,6 @@ test("settings lists the devices, and signing one out asks first and names it", 
   const world = daemon();
   Object.assign(world.answers, {
     "devices": { devices: [PHONE, THIS], key: KEY, front: null },
-    "setup": { services: [], renewal: { schedule: {}, results: {}, quarantined: {}, problems: [] } },
     "setup/shims": { installed: false },
     "setup/editor": { editors: [] },
     "setup/listen": { listen: "local" },

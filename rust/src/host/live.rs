@@ -27,7 +27,7 @@ pub struct Account {
     pub reading: Reading,
     /// The sessions running on it.
     pub sessions: u64,
-    /// Locked out of contention (by hand, for an auth failure, a penalty or quarantine).
+    /// Locked out of contention (by hand, for an auth failure or a penalty).
     pub locked: Option<Lock>,
     /// The harness its sessions run on, and the others they could.
     pub runs_on: Option<String>,

@@ -57,7 +57,8 @@ export function daemon() {
       },
       devices: { devices: [], key: "BEtFWQ", front: null },
       profiles: [WORK],
-      "profiles/work": { ...WORK, binding: { state: "unbound" } },
+      "profiles/work": { ...WORK, boundTo: null },
+      fleet: { id: "f-1", name: "", me: "m-1", machines: 1, knocks: [] },
       // `GET providers`: seven of what `cdeck account providers --json` prints.
       providers: {
         providers: [
@@ -75,7 +76,6 @@ export function daemon() {
               {
                 "way": null,
                 "label": "your browser",
-                "syncs": false,
                 "asksPlan": false,
                 "signIn": [
                   {
@@ -101,7 +101,6 @@ export function daemon() {
               {
                 "way": "key",
                 "label": "your browser",
-                "syncs": true,
                 "asksPlan": false,
                 "signIn": [
                   { "kind": "browserPkce", "label": "Sign in with your browser", "environment": null },
@@ -122,7 +121,7 @@ export function daemon() {
             "asks": [],
             "keysPage": null,
             "ways": [
-              { "way": null, "label": "nothing to sign in to", "syncs": false, "asksPlan": false, "signIn": [] },
+              { "way": null, "label": "nothing to sign in to", "asksPlan": false, "signIn": [] },
             ],
           },
           {
@@ -140,7 +139,6 @@ export function daemon() {
               {
                 "way": "key",
                 "label": "an API key",
-                "syncs": true,
                 "asksPlan": false,
                 "signIn": [
                   { "kind": "pasteKey", "label": "Paste an API key", "environment": null },
@@ -164,7 +162,6 @@ export function daemon() {
               {
                 "way": "key",
                 "label": "an API key",
-                "syncs": true,
                 "asksPlan": true,
                 "signIn": [
                   { "kind": "pasteKey", "label": "Paste an API key", "environment": null },
@@ -174,7 +171,6 @@ export function daemon() {
               {
                 "way": "subscription",
                 "label": "your subscription, in your browser",
-                "syncs": false,
                 "asksPlan": false,
                 "signIn": [{ "kind": "browserPkce", "label": "Sign in with your browser", "environment": null }],
               },
@@ -194,7 +190,6 @@ export function daemon() {
               {
                 "way": "key",
                 "label": "an API key",
-                "syncs": true,
                 "asksPlan": true,
                 "signIn": [
                   { "kind": "pasteKey", "label": "Paste an API key", "environment": null },
@@ -221,7 +216,6 @@ export function daemon() {
               {
                 "way": "key",
                 "label": "an API key",
-                "syncs": true,
                 "asksPlan": true,
                 "signIn": [{ "kind": "pasteKey", "label": "Paste an API key", "environment": null }],
               },

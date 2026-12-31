@@ -34,7 +34,6 @@ const STATES = {
 const SIGN_IN_WHY = Object.freeze({
   expired: "Login expired",
   signedOut: "Signed out",
-  wrongAccount: "Signed in to another account",
 });
 
 /**

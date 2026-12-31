@@ -68,7 +68,7 @@ fn a_google_profile_is_added_with_its_key_project_and_declared_limits() {
         }
     );
     assert_eq!(
-        crate::accounts::list::usage_key(reg.get("research").unwrap(), None),
+        crate::accounts::list::usage_key(reg.get("research").unwrap()),
         "google:research-aaa-111",
         "the project is the account"
     );

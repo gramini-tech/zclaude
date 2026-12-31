@@ -805,7 +805,6 @@ fn schemes_of(how: &[How], env: &[String]) -> Vec<AuthScheme> {
         sign_in: Box::leak(sign_in.into_boxed_slice()),
         isolation: Isolation::PerProcessEnv,
         refresher,
-        syncs: kind == AuthKind::ApiKey,
         enabled: true,
     };
     let mut schemes: Vec<AuthScheme> = Vec::new();
@@ -1410,7 +1409,6 @@ mod tests {
             [vec!["pasteKey", "envKey"], vec!["browserPkce"]],
             "a token given or from the environment, or a device sign-in"
         );
-        assert!(!copilot.auth[1].syncs, "a sign-in never syncs");
         assert_eq!(
             copilot.token(),
             None,
@@ -1440,7 +1438,6 @@ mod tests {
             ["pasteKey", "envKey"],
             "a command is no sign-in of its own"
         );
-        assert!(groq_like.auth[0].syncs);
         assert_eq!(
             groq_like.models_url("https://eu.cloudy.test/v1/"),
             "https://eu.cloudy.test/v1/models"

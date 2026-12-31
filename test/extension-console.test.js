@@ -126,10 +126,6 @@ describe("what each lock says", () => {
       lockText({ source: "penalty", until: NOW + HOUR, why: "rate limited by Anthropic" }, NOW),
       `Sitting out after errors until ${at}: rate limited by Anthropic.`,
     );
-    assert.equal(
-      lockText({ source: "quarantine", until: null, why: null }, NOW),
-      "Quarantined: the renewal found this login unusable. It comes back when it is signed in again.",
-    );
   });
 
   it("lets the person lift only the lock the person set", () => {

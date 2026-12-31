@@ -346,7 +346,7 @@ async fn a_team_on_another_machine_is_led_from_here() {
     for (method, path) in [
         ("GET", "profiles"),
         ("GET", "overview"),
-        ("POST", "sync/off"),
+        ("POST", "setup/restart"),
         ("POST", "sessions/t1/work"),
         ("GET", "at/studio/sessions"),
         ("GET", "machines"),
@@ -790,6 +790,8 @@ async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
     assert!(why["hint"].as_str().unwrap().contains("no remote"), "{why}");
     let (status, _) = start(&a, "t6", json!(notes), "nobody").await;
     assert_eq!(status, 404);
+    // Once it has looked at itself, which its probes make a matter of seconds.
+    a.sees(&a.id(), |row| row["is"]["api"].is_u64()).await;
     let (_, all) = a.machine.call("GET", "machines", TOKEN, &Value::Null).await;
     assert!(all["most_room"].is_string(), "{all}");
 }

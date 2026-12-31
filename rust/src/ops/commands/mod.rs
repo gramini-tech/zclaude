@@ -9,6 +9,7 @@ mod fleet_join;
 mod fleet_kept;
 mod fleet_out;
 mod fleet_show;
+mod fleet_sign_in;
 mod fleet_there;
 mod house;
 mod machines;

@@ -1,208 +1,160 @@
-//! A profile is an account, and an address is not an account. One email can
-//! hold two: a company seat and a personal subscription share an address and an
-//! `accountUuid`, sit in different organisations, and are metered apart. So a
-//! profile records which account it is for, by both uuids, the first time it is
-//! signed in; after that the binding is the profile's identity and a sign-in
-//! that lands somewhere else is undone rather than accepted.
-//!
-//! Rolling back is honest only when the old login can actually be put back, so
-//! the snapshot is taken first and its success is checked before the rollback
-//! is promised.
+//! A profile is an account, and an address is not an account. One email can hold two: a company
+//! seat and a personal subscription share an address and an `accountUuid`, sit in different
+//! organisations, and are metered apart. So a profile records which account it is for the first
+//! time it is signed in, a Claude account by both ids and any other by its name at its provider.
+//! A sign-in that lands somewhere else is not kept.
 
-use std::io;
-use std::path::PathBuf;
+use serde_json::{Value, json};
 
-use crate::model::credentials::Security;
-use crate::model::env::Env;
-use crate::model::paths::claude_credential_service;
-use crate::model::registry::{Binding, Profile};
-use serde_json::Value;
+use crate::accounts::clock::Now;
+use crate::accounts::identity::{Identity, binding_of, describe_identity};
+use crate::accounts::oauth::login::Login;
+use crate::accounts::probe::account_label;
+use crate::model::registry::{Binding, Profile, Registry};
 
-use crate::accounts::identity::{Identity, read_identity_block};
-use crate::accounts::paths::credential_file_path;
-use crate::accounts::probe::{Where, account_label, read_login};
-use crate::model::keychain::{self, Keychain};
+/// How much of an id names an account that has no address.
+const SHORT_ID: usize = 8;
 
-/// How a profile's stored login stands against its binding. "Unknown" is never
-/// read as "drifted": a signed-out profile has nothing to compare.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccountState {
-    Unbound,
-    Matches,
-    Drifted,
-    Unknown,
+/// The account that a sign-in landed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Landed {
+    /// A Claude account, by its two ids.
+    Bound(Binding),
+    /// Any other, by its name at its provider.
+    Named { identity: String, who: String },
+    /// Its company does not say.
+    Unsaid,
 }
 
-impl AccountState {
+/// Why a sign-in is not kept, and what to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Elsewhere {
+    pub why: String,
+    pub fix: String,
+}
+
+impl Landed {
+    /// The account that `login` of `profile` is on.
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub fn of(profile: &Profile, login: &Login) -> Self {
+        let claude = login.claude.as_ref();
+        let bound = claude.and_then(|claude| {
+            let identity = describe_identity(Some(&claude.identity));
+            binding_of(identity.as_ref())
+        });
+        let named = || {
+            let who = login.account.clone()?;
+            let identity = format!("{}:{}", profile.provider, who.to_lowercase());
+            Some(Self::Named { identity, who })
+        };
+        let bound = bound.map(Self::Bound);
+        bound.or_else(named).unwrap_or(Self::Unsaid)
+    }
+
+    /// Whether `profile` is for this account; `None` where it is for nobody yet.
+    fn is_of(&self, profile: &Profile) -> Option<bool> {
         match self {
-            Self::Unbound => "unbound",
-            Self::Matches => "matches",
-            Self::Drifted => "drifted",
-            Self::Unknown => "unknown",
+            Self::Bound(found) => profile.account().map(|bound| bound.same_account(found)),
+            Self::Named { identity, .. } => {
+                profile.identity.as_ref().map(|bound| bound == identity)
+            }
+            Self::Unsaid => None,
+        }
+    }
+
+    /// As a person reads it.
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self {
+            Self::Bound(found) => describe_binding(found),
+            Self::Named { who, .. } => who.clone(),
+            Self::Unsaid => String::new(),
+        }
+    }
+
+    /// Whether `profile` may keep the sign-in: the account is its own, or nobody's yet.
+    ///
+    /// # Errors
+    ///
+    /// It is another profile's account, or not the one that `profile` is for.
+    pub fn may_be(&self, profile: &Profile, registry: &Registry) -> Result<(), Elsewhere> {
+        let mut others = registry.profiles.iter().filter(|p| p.name != profile.name);
+        let taken = others.find(|other| self.is_of(other) == Some(true));
+        let is_another = self.is_of(profile) == Some(false);
+        let refused = taken.map(|other| self.taken_by(&other.name));
+        let refused = refused.or_else(|| is_another.then(|| self.not_of(profile)));
+        refused.map_or(Ok(()), Err)
+    }
+
+    fn taken_by(&self, name: &str) -> Elsewhere {
+        Elsewhere {
+            why: format!("{} is already \"{name}\"", self.words()),
+            fix: format!(
+                "Two profiles on one account share one quota. Sign in as the other account, or remove \"{name}\" first."
+            ),
+        }
+    }
+
+    fn not_of(&self, profile: &Profile) -> Elsewhere {
+        let (name, landed) = (&profile.name, self.words());
+        let own = is_for(profile).unwrap_or_default();
+        let hint = match self {
+            Self::Bound(_) => {
+                "One address can hold two accounts: pick the other organisation on the consent screen. "
+            }
+            Self::Named { .. } | Self::Unsaid => "",
+        };
+        Elsewhere {
+            why: format!("\"{name}\" is for {own}, and that sign-in landed on {landed}"),
+            fix: format!(
+                "{hint}For {landed}, add a profile of its own: `cdeck account add <name>`."
+            ),
+        }
+    }
+
+    /// What is written of `profile` to make it this account's; `None` where it is already
+    /// somebody's.
+    #[must_use]
+    pub fn binds(&self, profile: &Profile) -> Option<Value> {
+        let is_free = self.is_of(profile).is_none();
+        match self {
+            Self::Bound(found) => {
+                let account = json!({
+                    "accountUuid": found.account_uuid,
+                    "organizationUuid": found.organization_uuid,
+                    "email": found.email,
+                    "organization": found.organization,
+                    "boundAt": Now::real().iso(),
+                });
+                is_free.then(|| json!({ "account": account }))
+            }
+            Self::Named { identity, .. } => is_free.then(|| json!({ "identity": identity })),
+            Self::Unsaid => None,
         }
     }
 }
 
-/// `(state, bound, found)`.
+/// The account that a profile is for, as a person reads it; `None` until it is first signed in.
 #[must_use]
-pub fn account_state<'a>(
-    profile: &'a Profile,
-    identity: Option<&Identity>,
-) -> (AccountState, Option<&'a Binding>, Option<Binding>) {
-    let bound = profile.account();
-    let found = crate::accounts::identity::binding_of(identity);
-    let Some(bound) = bound else {
-        return (AccountState::Unbound, None, found);
+pub fn is_for(profile: &Profile) -> Option<String> {
+    let named = || {
+        let identity = profile.identity.as_deref()?;
+        let who = identity.split_once(':').map_or(identity, |(_, who)| who);
+        Some(who.to_owned())
     };
-    match &found {
-        None => (AccountState::Unknown, Some(bound), None),
-        Some(found) if bound.same_account(found) => {
-            (AccountState::Matches, Some(bound), Some(found.clone()))
-        }
-        Some(_) => (AccountState::Drifted, Some(bound), found),
-    }
+    profile.account().map(describe_binding).or_else(named)
 }
 
-/// Another profile that already means this account, by its binding or by the
-/// login it is holding right now. Both count: a profile signed in but never
-/// bound is still that account's.
+/// A Claude account as a person reads it, by its id where it has no address.
 #[must_use]
-pub fn bound_elsewhere(
-    others: &[(String, Option<Binding>, Option<Identity>)],
-    binding: Option<&Binding>,
-) -> Option<String> {
-    let binding = binding?;
-    others
-        .iter()
-        .find(|(_, account, identity)| {
-            account.as_ref().is_some_and(|a| a.same_account(binding))
-                || crate::accounts::identity::binding_of(identity.as_ref())
-                    .is_some_and(|f| f.same_account(binding))
-        })
-        .map(|(name, _, _)| name.clone())
-}
-
-/// A binding as a person reads it, falling back to the uuid when it has no labels.
-#[must_use]
-pub fn describe_binding(binding: Option<&Binding>) -> String {
-    let Some(binding) = binding else {
-        return "an account it has not been signed in to yet".to_owned();
-    };
-    account_label(Some(&Identity {
+pub fn describe_binding(binding: &Binding) -> String {
+    let label = account_label(Some(&Identity {
         email: binding.email.clone(),
         organization: binding.organization.clone(),
-        organization_uuid: Some(binding.organization_uuid.clone()),
-        account_uuid: Some(binding.account_uuid.clone()),
-        seat: None,
-        tier: None,
-        organization_tier: None,
-    }))
-    .unwrap_or_else(|| format!("account {}", first_n(&binding.account_uuid, 8)))
-}
-
-fn first_n(text: &str, n: usize) -> String {
-    text.chars().take(n).collect()
-}
-
-/// Everything needed to put a profile's login back exactly as it was. `restorable`
-/// is the whole point of the shape: claimed only when the login it would restore
-/// has actually been read.
-#[derive(Debug, Clone)]
-pub struct Snapshot {
-    pub service: String,
-    pub file: PathBuf,
-    pub where_: Where,
-    pub has_keychain: bool,
-    pub credential: Option<String>,
-    pub file_text: Option<String>,
-    pub identity: Option<Value>,
-    pub restorable: bool,
-}
-
-/// Take the snapshot, before a sign-in that may have to be undone.
-pub fn snapshot_login(
-    canonical_dir: &str,
-    env: &Env,
-    security: &impl Security,
-) -> Result<Snapshot, io::Error> {
-    let file = credential_file_path(canonical_dir);
-    let login = read_login(
-        security,
-        &crate::model::credentials::Login::Profile {
-            canonical_dir: canonical_dir.to_owned(),
-        },
-        env,
-    );
-    let identity = read_identity_block(canonical_dir).ok().flatten();
-    let file_text = match std::fs::read_to_string(&file) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    Ok(Snapshot {
-        service: claude_credential_service(Some(canonical_dir)),
-        file,
-        where_: login.where_,
-        has_keychain: keychain::claude_uses_keychain(env),
-        credential: if login.where_ == Where::Keychain {
-            login.secret
-        } else {
-            None
-        },
-        file_text,
-        identity,
-        restorable: login.where_ != Where::Unknown,
+        ..Identity::default()
+    }));
+    label.unwrap_or_else(|| {
+        let id: String = binding.account_uuid.chars().take(SHORT_ID).collect();
+        format!("account {id}")
     })
-}
-
-/// Put back what the snapshot holds. Returns whether every part of it landed; a
-/// partial restore is reported rather than counted as success. Only where there
-/// is a Keychain to write to.
-pub fn restore_login(
-    canonical_dir: &str,
-    snapshot: &Snapshot,
-    env: &Env,
-    kc: &impl Keychain,
-) -> bool {
-    if !snapshot.restorable {
-        return false;
-    }
-    let account = crate::model::credentials::credential_account(env);
-    let mut ok = true;
-    if snapshot.has_keychain {
-        let written = match &snapshot.credential {
-            Some(secret) => keychain::OwnItem::new(&snapshot.service)
-                .and_then(|item| keychain::write(kc, &item, &account, secret))
-                .map_err(|e| e.to_string()),
-            None => keychain::OwnItem::new(&snapshot.service)
-                .and_then(|item| keychain::remove(kc, &item, &account))
-                .map_err(|e| e.to_string())
-                .map(|_| ()),
-        };
-        if let Err(error) = written {
-            tracing::error!(target: "profile", "the previous credential could not be put back: {error}");
-            ok = false;
-        }
-    }
-    let file = match &snapshot.file_text {
-        None => match std::fs::remove_file(&snapshot.file) {
-            // There was none and there is none: as it was.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            done => done,
-        },
-        Some(text) => crate::model::store::write_text_atomic(&snapshot.file, text, 0o600),
-    };
-    if let Err(error) = file {
-        tracing::error!(target: "profile", "the previous credential file could not be put back: {error}");
-        ok = false;
-    }
-    if let Err(error) =
-        crate::accounts::identity::write_identity_block(canonical_dir, snapshot.identity.as_ref())
-    {
-        tracing::error!(target: "profile", "the previous identity could not be put back: {error}");
-        ok = false;
-    }
-    ok
 }

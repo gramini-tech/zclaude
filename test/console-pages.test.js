@@ -73,9 +73,8 @@ const PROFILE = {
   dir: "/home/.cdeck/profiles/work/home",
   createdAt: "2026-12-20T16:51:15.806Z",
   share: { config: true, history: true },
-  credentialService: "Claude Code-credentials-001b",
   credential: "none",
-  binding: { state: "unbound", boundTo: null, signedInAs: null },
+  boundTo: null,
   detachedShares: [],
   key: null,
   authStatus: null,
@@ -258,7 +257,7 @@ test("profile detail: facts, a removal that names the profile, a rename that kee
   assert.match(text, /Account me@example\.com/u);
   assert.match(text, /Folder \/home\/\.cdeck\/profiles\/work\/home/u);
   assert.match(text, /Shares config \+ history/u);
-  assert.match(text, /Credential none, keychain item Claude Code-credentials-001b/u);
+  assert.match(text, /Credential none/u);
   assert.doesNotMatch(text, /null|undefined/u, "a fact the daemon left out is left out");
 
   buttonNamed(rendered(page, data), "Remove").click();

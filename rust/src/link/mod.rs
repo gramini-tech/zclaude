@@ -8,6 +8,7 @@
 //! | [`in_step`], [`fetch`] | the leader's new versions, and everybody's changes |
 //! | [`files`] | the files that the machines share, fetched from each other |
 //! | [`gate`], [`join`], [`find`] | a machine that asks to be let in, on both sides, and how it finds a fleet |
+//! | [`knocks`] | who asks at any of them, and the answer |
 //! | [`renew`], [`renewal`] | the logins, renewed for everybody by one machine |
 //! | [`drive`], [`offsite`], [`pick`] | the sign-in to Google Drive, the store there, and a fleet picked up from it |
 //! | [`leave`] | a machine that goes, or was taken out |
@@ -42,6 +43,7 @@ mod in_step;
 mod join;
 pub mod keeper;
 pub mod key;
+mod knocks;
 mod known;
 mod lead;
 mod leave;
@@ -121,6 +123,8 @@ pub struct Links {
     gate: Semaphore,
     folder: Mutex<offsite::Folder>,
     turns: renew::Turns,
+    /// Tells the person beside the decks.
+    notify: fn(&str),
 }
 
 #[derive(Default)]
@@ -161,6 +165,7 @@ impl Links {
             gate: Semaphore::new(gate::MOST_AT_THE_GATE),
             folder: Mutex::default(),
             turns: renew::Turns::default(),
+            notify: |_| {},
         }
     }
 

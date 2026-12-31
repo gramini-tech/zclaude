@@ -141,10 +141,10 @@ describe("the extension activated against a scratch Rust daemon", { skip: skipRe
       CDECK_NO_KEYCHAIN: "1",
     };
     world.saved = Object.fromEntries(Object.keys(world.env).map((key) => [key, process.env[key]]));
+    await seed(world);
     world.daemon = startDaemon(world);
     await world.daemon.start();
     assert.notEqual(world.daemon.record().port, REAL_DAEMON_PORT, "the scratch daemon never takes the real one's port");
-    await seed(world);
     world.unfollow = await followFeed(world);
     // Written as the usage lookup would: an atomic replace, which the daemon's watcher reports.
     writeUsage(world, usageCache(Date.now()));
@@ -441,18 +441,26 @@ async function call(world, method, path, body) {
 }
 
 /**
- * Three profiles, each added through the API and signed in the way a sign-in is judged:
- * `begin` takes a snapshot, Claude Code's own two files are written, `finish` binds the account.
+ * Three profiles as an earlier cdeck left them: the registry and the folders, each with Claude
+ * Code's own login in it, and nothing of a fleet. The daemon that is started on them takes those
+ * logins over into the fleet's store.
  */
 async function seed(world) {
+  const first = startDaemon(world);
+  await first.start();
+  const dirs = new Map();
   for (const one of ACCOUNTS) {
     const added = await call(world, "POST", "profiles", { name: one.name });
     assert.equal(added.status, 200, JSON.stringify(added.value));
-    const login = `profiles/${one.name}/login`;
-    const begun = await call(world, "POST", login, { step: "begin" });
-    assert.equal(begun.status, 200, JSON.stringify(begun.value));
     // The add reply is the registry's version 2 record: a login's facts sit under `login`.
-    const { dir } = added.value.profile.login;
+    dirs.set(one, added.value.profile.login.dir);
+  }
+  await first.stop();
+  const home = world.env.CDECK_HOME;
+  renameSync(home, `${home}-first`);
+  mkdirSync(home);
+  for (const kept of ["profiles.json", "profiles"]) renameSync(join(`${home}-first`, kept), join(home, kept));
+  for (const [one, dir] of dirs) {
     const account = {
       accountUuid: one.uuid,
       organizationUuid: `org-${one.uuid}`,
@@ -473,8 +481,6 @@ async function seed(world) {
         },
       }),
     );
-    const finished = await call(world, "POST", login, { step: "finish", handle: begun.value.handle });
-    assert.equal(finished.value?.bound, true, JSON.stringify(finished.value));
   }
 }
 

@@ -3,9 +3,8 @@
 //! the one move of a machine's folder, services and secrets ([`adopt`]). The release after
 //! the renaming one deletes this module.
 //!
-//! Three kinds of old name are not here, because they are stored data and stay: the labels of
-//! the sync vault's cryptography (`sync::crypto`), the salts of two hashes in the router, and
-//! the repository's address.
+//! Two kinds of old name are not here, because they are stored data and stay: the salts of two
+//! hashes in the router, and the repository's address.
 
 pub mod adopt;
 pub mod ledger;

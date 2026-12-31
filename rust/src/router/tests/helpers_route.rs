@@ -106,8 +106,7 @@ impl Logins for Keys {
         Err(format!("{profile}: none"))
     }
 
-    fn refuse(&self, _: &str) {}
-    fn renewing(&self) -> bool {
+    fn again(&self, _: ProviderId, _: Option<&str>, _: &str) -> bool {
         false
     }
     fn access(&self, provider: ProviderId, _: Option<&str>) -> Result<Access, String> {

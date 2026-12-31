@@ -1,15 +1,14 @@
-//! `cdeck account show <name>`: one profile in detail. Where an Anthropic
-//! profile's login lives and whose it is, what Claude Code itself says about it,
+//! `cdeck account show <name>`: one profile in detail. Whose login an Anthropic
+//! profile has, what Claude Code itself says about it,
 //! and for a local server where it is and what tiers it answers.
 
 use crate::model::cli::{self, Stream, Style};
-use crate::model::credentials::Security;
-use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Profile;
 
+use crate::accounts::binding::is_for;
 use crate::accounts::create::server_fields;
-use crate::accounts::list::{binding_summary, describe_share, usage_key};
+use crate::accounts::list::{describe_share, usage_key};
 use crate::accounts::local::{describe_model, describe_network};
 use crate::accounts::probe::probe;
 use crate::accounts::share::detached_shares;
@@ -19,8 +18,6 @@ use crate::accounts::share::detached_shares;
 pub fn payload(
     profile: &Profile,
     home: &Home,
-    env: &Env,
-    security: &impl Security,
     auth: Option<&serde_json::Value>,
 ) -> serde_json::Value {
     use serde_json::json;
@@ -36,16 +33,11 @@ pub fn payload(
             "standIn": fields.get("standIn"),
             "createdAt": profile.created_at,
             "roles": crate::model::roles::to_value(&profile.roles),
-            "locked": crate::accounts::list::lock_view(
-                profile,
-                &probe(profile, home, env, security),
-                &crate::model::renew_state::RenewState::read(home),
-                home,
-            ),
+            "locked": crate::accounts::list::lock_view(profile, &probe(profile, home)),
         });
         return crate::accounts::list::with_harness(out, profile);
     }
-    let probed = probe(profile, home, env, security);
+    let probed = probe(profile, home);
     let dir = profile.dir().unwrap_or_default();
     let zai = probed.key.as_ref().map(|key| {
         json!({
@@ -61,22 +53,17 @@ pub fn payload(
         "dir": profile.dir(),
         "share": profile.share().map(|(config, history)| json!({ "config": config, "history": history })),
         "createdAt": created_at,
-        "credentialService": probed.service,
         "credential": probed.credential.as_str(),
         "identity": probed.identity,
-        "binding": binding_summary(profile, probed.identity.as_ref()),
+        "boundTo": is_for(profile),
+        "loginEndsAt": probed.ends_at_ms,
         "detachedShares": detached_shares(dir, profile.share().unwrap_or((true, true))),
         "key": zai,
         "authStatus": auth.cloned().unwrap_or(serde_json::Value::Null),
-        "accountKey": usage_key(profile, probed.identity.as_ref()),
+        "accountKey": usage_key(profile),
         "roles": crate::model::roles::to_value(&profile.roles),
-        "locked": crate::accounts::list::lock_view(
-            profile,
-            &probed,
-            &crate::model::renew_state::RenewState::read(home),
-            home,
-        ),
-        "account": crate::accounts::list::signed_in_text(&probed, profile, home),
+        "locked": crate::accounts::list::lock_view(profile, &probed),
+        "account": crate::accounts::list::signed_in_text(&probed, profile),
     });
     // What only an account that serves models says of itself.
     if profile.is_model_account()
@@ -201,7 +188,7 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
     lines.push(roles_line(payload, &text(payload, "provider")));
     lines.extend(harness_line(payload));
     if id == "anthropic" {
-        lines.extend(anthropic_login_lines(payload, identity));
+        lines.push(anthropic_login_line(payload));
     }
     if let Some(organization) = identity
         .and_then(|i| i.get("organization"))
@@ -209,21 +196,8 @@ fn login_lines(payload: &serde_json::Value) -> Vec<String> {
     {
         lines.push(format!("{}{organization}", label("organization")));
     }
-    let binding = payload.get("binding");
-    if let Some(bound) = binding
-        .and_then(|b| b.get("boundTo"))
-        .and_then(Value::as_str)
-    {
+    if let Some(bound) = payload.get("boundTo").and_then(Value::as_str) {
         lines.push(format!("{}{bound}", label("is for")));
-    }
-    if binding.and_then(|b| b.get("state")).and_then(Value::as_str) == Some("drifted") {
-        lines.push(format!(
-            "{}{}",
-            label(""),
-            grey(&format!(
-                "signed in to the wrong account, so it is not used; `cdeck account login {name}`"
-            ))
-        ));
     }
     if let Some(key) = payload.get("key").filter(|k| k.is_object()) {
         let source = key
@@ -300,37 +274,13 @@ fn roles_line(payload: &serde_json::Value, kind: &str) -> String {
     )
 }
 
-/// Where an Anthropic profile's login lives, and whose it is.
-fn anthropic_login_lines(
-    payload: &serde_json::Value,
-    identity: Option<&serde_json::Value>,
-) -> Vec<String> {
-    use serde_json::Value;
-    let credential = text(payload, "credential");
-    let mut lines = vec![format!(
-        "{}{} {}",
-        label("credential"),
-        credential,
-        grey(&format!("(service {})", text(payload, "credentialService")))
-    )];
-    let signed = match identity
-        .and_then(|i| i.get("email"))
-        .and_then(Value::as_str)
-    {
+/// Whose login an Anthropic profile has, or how to sign it in.
+fn anthropic_login_line(payload: &serde_json::Value) -> String {
+    let email = payload.pointer("/identity/email");
+    match email.and_then(serde_json::Value::as_str) {
         Some(email) => format!("{}{email}", label("signed in as")),
-        None => format!(
-            "{}{}",
-            label("signed in"),
-            match credential.as_str() {
-                "keychain" | "file" => format!("signed in ({credential})"),
-                "unknown" => "unknown (keychain locked?)".to_owned(),
-                // No login here: the row's own text, which says where to sign in.
-                _ => text(payload, "account"),
-            }
-        ),
-    };
-    lines.push(signed);
-    lines
+        None => format!("{}{}", label("signed in"), text(payload, "account")),
+    }
 }
 
 /// What `claude auth status` says, on one line.

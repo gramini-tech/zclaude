@@ -136,14 +136,8 @@ const fn billing_rank(billing: Billing) -> u8 {
 /// not billing extra usage (`AccountState::overage`).
 #[must_use]
 pub fn usable(account: &AccountState, now_ms: f64) -> bool {
-    // An expired access token is refused by the router itself until the renewal replaces it
-    // (the credential change re-ranks); ranking it would cost every request a wasted attempt.
     !account.signed_out
         && !account.overage
-        && !account.access_expired
-        && !account.refresh_expired
-        && !account.quarantined
-        && !account.drifted
         && !account.locked.as_ref().is_some_and(|l| l.holds(now_ms))
 }
 
@@ -371,8 +365,8 @@ fn order(
 }
 
 /// The next moment the ranking can change with nothing else happening: a window
-/// resetting on any account (it frees room or ends a deadline), a refresh token
-/// expiring, a hand lock ending, or an account's room coming within `URGENT_WITHIN_MS` of
+/// resetting on any account (it frees room or ends a deadline), a hand lock ending, or
+/// an account's room coming within `URGENT_WITHIN_MS` of
 /// its latest start. Everything else that reorders accounts is an event the daemon is told
 /// about (owner, 20 Dec: reset timers, not polling).
 #[must_use]
@@ -384,7 +378,6 @@ pub fn next_event_ms(accounts: &[AccountState], demand: Demand, now_ms: f64) -> 
         .iter()
         .flat_map(|a| a.windows.iter().filter_map(|w| w.resets_at_ms))
         .chain(turning_ends)
-        .chain(accounts.iter().filter_map(|a| a.refresh_expires_at_ms))
         .chain(
             accounts
                 .iter()

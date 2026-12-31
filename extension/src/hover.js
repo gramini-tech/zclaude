@@ -25,7 +25,7 @@ const {
   signInNeed,
 } = require("./accounts.js");
 const { alarm, button, escapeHtml, icon, link, quiet, tip, unbroken } = require("./html.js");
-const { ago, countdown, creditsText, localTime, modelWindows } = require("./usage.js");
+const { countdown, creditsText, localTime, modelWindows } = require("./usage.js");
 const { isManual, lockText } = require("./lock.js");
 const { rolesText } = require("./roles.js");
 
@@ -71,7 +71,7 @@ function problemPanel(problem, detail) {
  * @property {{account: string, pinned: boolean, followed: boolean} | null} [chosen]
  * @property {Record<string, {working: number, total: number}>} [busy]
  * @property {any} [router]
- * @property {any} [sync]
+ * @property {any} [fleet]
  * @property {any} [roles]
  * @property {boolean} [editorClaude] whether Claude Code's extension is installed here
  */
@@ -88,7 +88,7 @@ function hoverPanel({
   detail = null,
   now = rightNow(),
   router = null,
-  sync = null,
+  fleet = null,
   roles = null,
   editorClaude = true,
 }) {
@@ -101,25 +101,25 @@ function hoverPanel({
   const body = rows.map((row) =>
     accountRow(row, { windows, now, busy, answering, current, pinned: Boolean(chosen?.pinned) }),
   );
-  const notes = notesFor({ entries, chosen, router, sync, editorClaude, now });
+  const notes = notesFor({ entries, chosen, router, fleet, editorClaude, now });
   return [
     "<table>",
-    heading({ chosen, router, sync, roles, now, windows }),
+    heading({ chosen, router, fleet, roles, windows }),
     ...body,
     "</table>",
     ...notes.map((note) => `<div>${note}</div>`),
   ].join("");
 }
 
-/** The first line: the router, roles and sync over the names, the titles over the windows, the actions at the right. */
-function heading({ chosen, router, sync, roles, now, windows }) {
+/** The first line: the router, roles and fleet over the names, the titles over the windows, the actions at the right. */
+function heading({ chosen, router, fleet, roles, windows }) {
   const left = [
     chosen?.account === AUTO ? quiet(icon("sparkle", "Auto: each session starts on the account ranked first")) : "",
     routerControl(router),
     roles?.inUse
       ? button("organization", `Roles are in use, ${roles.mode}. Click to change the mode.`, "cdeck.rolesMode")
       : "",
-    syncControl(sync, now),
+    fleetControl(fleet),
   ].filter(Boolean);
   const right = [
     button("refresh", "Look up every account's usage again", "cdeck.refresh"),
@@ -142,17 +142,12 @@ function routerControl(router) {
   return button("arrow-swap", `The router is on, ${mode}. Click to turn it off.`, "cdeck.routerOff");
 }
 
-/** Sync: a click syncs now, or sets it up while it is off. */
-function syncControl(sync, now) {
-  if (!sync) return "";
-  if (!sync.enabled)
-    return button(
-      "cloud-upload",
-      "Sync is off. Click to keep the same profiles on your other machines.",
-      "cdeck.syncOn",
-    );
-  const when = ago(sync.lastSync, now);
-  return button("cloud", `Sync is on${when ? `, last run ${when}` : ""}. Click to sync now.`, "cdeck.syncNow");
+/** The fleet: a click opens its page. */
+function fleetControl(fleet) {
+  if (!fleet) return "";
+  const isAlone = (fleet.machines ?? 1) < 2;
+  const what = isAlone ? "This machine is alone in its fleet" : `${escapeHtml(fleet.name)}: ${fleet.machines} machines`;
+  return button("server", `${what}. Click for its machines and accounts.`, "cdeck.fleet");
 }
 
 /**
@@ -326,7 +321,7 @@ function padlock(entry, now) {
 }
 
 /** The sentences: only what is wrong or has changed, each with the way out where there is one. */
-function notesFor({ entries, chosen, router, sync, editorClaude, now }) {
+function notesFor({ entries, chosen, router, fleet, editorClaude, now }) {
   const unreachable = (router?.enabled ? (router.alternates ?? []) : [])
     .filter((one) => one.up === false)
     .map((one) => `${escapeHtml(one.name)} is not answering.`);
@@ -338,7 +333,8 @@ function notesFor({ entries, chosen, router, sync, editorClaude, now }) {
       ? `Only <code>cdeck</code> launches follow this choice. ${link("Install the shims", "So plain claude and this editor follow it too", "cdeck.install")}`
       : "",
     ...unreachable,
-    sync?.enabled && sync.lastError ? `The last sync failed: ${escapeHtml(sync.lastError)}` : "",
+    fleet?.fault ? escapeHtml(fleet.fault) : "",
+    fleet?.drive?.fault ? `The fleet is not kept in Google Drive: ${escapeHtml(fleet.drive.fault)}.` : "",
   ];
   const changed = defaultLoginChange(entries, now);
   return [

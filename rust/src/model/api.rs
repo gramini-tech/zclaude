@@ -274,8 +274,8 @@ pub fn announce(event: Value) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    if let Some(announce) = announcer {
-        announce(event);
+    if let Some(tell) = announcer {
+        tell(event);
     }
 }
 
@@ -686,7 +686,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let slow =
             Client::at(listener.local_addr().unwrap(), "t").with_timeout(Duration::from_millis(20));
-        let error = slow.post("sync/now", &Value::Null).unwrap_err();
+        let error = slow.post("fleet/note", &Value::Null).unwrap_err();
         assert!(error.message.contains("not answered yet"), "{error}");
         drop(listener);
         let error = slow.get("state").unwrap_err();

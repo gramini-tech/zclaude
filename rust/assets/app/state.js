@@ -10,18 +10,18 @@ import { enc, sessionNamed } from "./api.js";
  * so a change the page cannot show costs nothing and one it can is never missed.
  */
 const PAGE_READS = {
-  overview: ["overview", "state"],
+  overview: ["overview", "state", "fleet"],
   profiles: ["profiles"],
   profile: ["profile", "profiles", "login"],
   add: ["profiles", "login", "providers"],
-  sessions: ["use", "sessions", "profiles", "machines"],
+  sessions: ["use", "sessions", "profiles", "machines", "fleet"],
   // A session page reads its own log; this is what says whether its worker and its members are there.
   session: ["machines"],
   stats: ["stats"],
   router: ["router", "overview", "mode", "state", "log"],
   roles: ["roles"],
-  sync: ["sync"],
-  settings: ["overview", "mode", "devices", "setup", "shims", "listen"],
+  fleet: ["fleet", "machines", "profiles"],
+  settings: ["overview", "mode", "devices", "shims", "listen"],
   updates: ["self"],
 };
 
@@ -65,12 +65,11 @@ export const EVERYTHING = [
   "models",
   "login",
   "roles",
-  "setup",
   "shims",
   "editor",
   "listen",
   "devices",
-  "sync",
+  "fleet",
   "self",
   "doctor",
 ];
@@ -114,15 +113,13 @@ export function createStore(api) {
     login: null,
     /** `GET roles`: the routing mode, every profile's roles, the subagent map and the master order. */
     roles: null,
-    /** `GET setup`: the services and the renewal schedule. */
-    setup: null,
     shims: null,
     editor: null,
     listen: null,
     /** `GET devices`: which are signed in to stay, which of them is this one, and the key that notices come from. */
     devices: null,
-    /** `GET sync`, with the join requests under `requests` when sync is on (`requestsError` when they could not be read). */
-    sync: null,
+    /** `GET fleet`: what this machine is in with the others, who asks to join, and what is not as it should be. */
+    fleet: null,
     /** `GET self`: the version, the latest release and how this daemon was installed. */
     self: null,
     doctor: null,
@@ -188,9 +185,6 @@ export function createStore(api) {
     roles: async () => {
       data.roles = await api.get("/roles");
     },
-    setup: async () => {
-      data.setup = await api.get("/setup");
-    },
     shims: async () => {
       data.shims = await api.get("/setup/shims");
     },
@@ -203,16 +197,8 @@ export function createStore(api) {
     devices: async () => {
       data.devices = await api.get("/devices");
     },
-    sync: async () => {
-      const record = await api.get("/sync");
-      data.sync = { ...record, requests: [], requestsError: "" };
-      if (!record?.enabled) return;
-      try {
-        data.sync.requests = (await api.get("/sync/requests")) ?? [];
-      } catch (error) {
-        if (error.status === 401) throw error;
-        data.sync.requestsError = error.message;
-      }
+    fleet: async () => {
+      data.fleet = await api.get("/fleet");
     },
     self: async () => {
       data.self = await api.get("/self");

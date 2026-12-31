@@ -62,7 +62,7 @@ pub const CATEGORIES: [&str; 28] = [
     "launch",
     "ops",
     "service",
-    "sync",
+    "link",
     "host",
     "core",
     "update",

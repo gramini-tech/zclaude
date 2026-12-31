@@ -245,7 +245,7 @@ mod tests {
     fn actions_line_up_after_the_widest_value() {
         let rows = [
             Row::new("router", "on · balanced", Some("cdeck router off")),
-            Row::new("sync", "off", Some("cdeck sync on")),
+            Row::new("fleet", "home", Some("cdeck fleet")),
             Row::new("pinned", "/x → work", None),
         ];
         let text = render_with(
@@ -257,7 +257,7 @@ mod tests {
         );
         assert_eq!(
             text,
-            "Title\n  router   on · balanced   → cdeck router off\n  sync     off             → cdeck sync on\n  pinned   /x → work\n  ! careful\n\nnext: x"
+            "Title\n  router   on · balanced   → cdeck router off\n  fleet    home            → cdeck fleet\n  pinned   /x → work\n  ! careful\n\nnext: x"
         );
     }
 

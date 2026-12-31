@@ -76,8 +76,7 @@ impl Logins for Fixed {
         Ok(format!("oat-{profile}"))
     }
 
-    fn refuse(&self, _: &str) {}
-    fn renewing(&self) -> bool {
+    fn again(&self, _: crate::providers::ProviderId, _: Option<&str>, _: &str) -> bool {
         false
     }
 }
@@ -214,37 +213,26 @@ async fn hands_a_refused_session_login_back_to_the_client_untouched() {
     );
 }
 
-/// A profile's stored login as the renewal leaves it: `stored` is what a read finds,
-/// `cached` what the daemon's last pass kept, and `renewing` whether the lock is held.
+/// An account whose token is refused: `next` is what the fleet has for it by then.
 struct Renewable {
-    stored: Mutex<&'static str>,
-    refused: Mutex<Vec<String>>,
-    renewing: std::sync::atomic::AtomicBool,
+    now: Mutex<&'static str>,
+    next: &'static str,
 }
 
 impl Renewable {
-    fn new(stored: &'static str, renewing: bool) -> Arc<Self> {
-        Arc::new(Self {
-            stored: Mutex::new(stored),
-            refused: Mutex::default(),
-            renewing: renewing.into(),
-        })
+    fn new(next: &'static str) -> Arc<Self> {
+        let now = Mutex::new("old");
+        Arc::new(Self { now, next })
     }
 }
 
 impl Logins for Renewable {
     fn token(&self, _: &str) -> Result<String, String> {
-        let cached = "old".to_owned();
-        if self.refused.lock().unwrap().contains(&cached) {
-            return Ok((*self.stored.lock().unwrap()).to_owned());
-        }
-        Ok(cached)
+        Ok((*self.now.lock().unwrap()).to_owned())
     }
-    fn refuse(&self, token: &str) {
-        self.refused.lock().unwrap().push(token.to_owned());
-    }
-    fn renewing(&self) -> bool {
-        self.renewing.load(std::sync::atomic::Ordering::Relaxed)
+    fn again(&self, _: crate::providers::ProviderId, _: Option<&str>, refused: &str) -> bool {
+        *self.now.lock().unwrap() = self.next;
+        self.next != refused
     }
 }
 
@@ -297,34 +285,11 @@ fn revoked(auth: &str, _: usize) -> (u16, Vec<(&'static str, &'static str)>, &'s
 }
 
 #[tokio::test]
-async fn a_token_renewed_behind_the_cache_is_read_again_and_the_account_keeps_working() {
+async fn a_refused_token_gives_way_to_the_newer_one_and_the_account_keeps_working() {
     let (base, seen) = fake(revoked).await;
-    let (url, router) = only_roomy(&base, Renewable::new("new", false)).await;
+    let (url, router) = only_roomy(&base, Renewable::new("new")).await;
     let reply = send(&url).await;
     assert_eq!(reply.status(), 200);
-    assert_eq!(*seen.lock().unwrap(), ["Bearer old", "Bearer new"]);
-    let sitting = router.routing.lock().unwrap().penalties.sitting_out(0);
-    assert!(sitting.is_empty(), "nobody sits out: {sitting:?}");
-}
-
-#[tokio::test]
-async fn a_401_in_the_middle_of_a_renewal_waits_for_the_new_token() {
-    let (base, seen) = fake(revoked).await;
-    let logins = Renewable::new("old", true);
-    let (url, router) = only_roomy(&base, Arc::<Renewable>::clone(&logins)).await;
-    tokio::spawn(async move {
-        // Longer than a store nobody announced is waited for, as a slow renewal is.
-        tokio::time::sleep(std::time::Duration::from_millis(1_600)).await;
-        *logins.stored.lock().unwrap() = "new";
-        logins
-            .renewing
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-    });
-    let started = std::time::Instant::now();
-    let reply = send(&url).await;
-    assert_eq!(reply.status(), 200);
-    let waited = started.elapsed().as_secs();
-    assert!(waited < 10, "for the token, not a sit-out: {waited} s");
     assert_eq!(*seen.lock().unwrap(), ["Bearer old", "Bearer new"]);
     let sitting = router.routing.lock().unwrap().penalties.sitting_out(0);
     assert!(sitting.is_empty(), "nobody sits out: {sitting:?}");
@@ -333,7 +298,7 @@ async fn a_401_in_the_middle_of_a_renewal_waits_for_the_new_token() {
 #[tokio::test]
 async fn a_login_with_no_newer_token_sits_out_briefly_and_the_client_is_told_who_and_why() {
     let (base, seen) = fake(revoked).await;
-    let (url, router) = only_roomy(&base, Renewable::new("old", false)).await;
+    let (url, router) = only_roomy(&base, Renewable::new("old")).await;
     router.routing.lock().unwrap().table.hold_enabled = false;
     let reply = send(&url).await;
     assert_eq!(reply.status(), 503);
@@ -371,7 +336,7 @@ fn sit_out(router: &Router, name: &str, for_ms: u64) {
 #[tokio::test]
 async fn a_request_waits_out_a_sit_out_that_ends_soon() {
     let (base, _) = fake(revoked).await;
-    let (url, router) = only_roomy(&base, Renewable::new("new", false)).await;
+    let (url, router) = only_roomy(&base, Renewable::new("new")).await;
     sit_out(&router, "roomy", 700);
     let started = std::time::Instant::now();
     let reply = send(&url).await;
@@ -383,7 +348,7 @@ async fn a_request_waits_out_a_sit_out_that_ends_soon() {
 #[tokio::test]
 async fn the_check_at_a_turns_end_waits_for_no_account() {
     let (base, _) = fake(revoked).await;
-    let (url, router) = only_roomy(&base, Renewable::new("new", false)).await;
+    let (url, router) = only_roomy(&base, Renewable::new("new")).await;
     sit_out(&router, "roomy", 2_000);
     let started = std::time::Instant::now();
     let reply = to(&url).header("x-cdeck-why", "claim check").send().await;
@@ -395,7 +360,7 @@ async fn the_check_at_a_turns_end_waits_for_no_account() {
 async fn a_check_that_a_turn_waits_for_does_not_pace_a_throttled_account() {
     let throttled: Script = |_, _| (429, vec![("retry-after", "1")], "{}");
     let (base, seen) = fake(throttled).await;
-    let (url, router) = only_roomy(&base, Renewable::new("new", false)).await;
+    let (url, router) = only_roomy(&base, Renewable::new("new")).await;
     let reply = to(&url).header("x-cdeck-why", "claim check").send().await;
     assert_eq!(reply.unwrap().status(), 503);
     assert_eq!(seen.lock().unwrap().len(), 1, "it is asked once");
@@ -442,7 +407,7 @@ async fn a_check_that_a_turn_waits_for_goes_to_the_owners_server_last() {
 async fn a_request_nothing_can_take_in_time_fails_at_once() {
     let (base, seen) = fake(revoked).await;
     let home = tempfile::tempdir().unwrap();
-    let logins = Renewable::new("new", false);
+    let logins = Renewable::new("new");
     let (url, router) = only_roomy_at(Some(home.path()), &base, logins).await;
     sit_out(&router, "roomy", 600_000);
     // Ends soon, but it is no target of an opus request: no reason to wait.
@@ -475,8 +440,7 @@ impl Logins for Filing {
     fn token(&self, profile: &str) -> Result<String, String> {
         Ok(format!("oat-{profile}"))
     }
-    fn refuse(&self, _: &str) {}
-    fn renewing(&self) -> bool {
+    fn again(&self, _: crate::providers::ProviderId, _: Option<&str>, _: &str) -> bool {
         false
     }
     fn observe(

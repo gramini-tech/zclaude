@@ -9,7 +9,7 @@ use crate::accounts::api::{change_share, io_error, share_of};
 use crate::accounts::clock::Now;
 use crate::accounts::create::{NewProfile, create_profile, save_registry};
 use crate::accounts::support;
-use crate::model::api::{ApiError, Call, Ctx, Reply};
+use crate::model::api::{ApiError, Ctx};
 use crate::model::paths::validate_profile_name;
 use crate::model::registry::{Profile, PutError, Registry, has_login};
 use crate::providers::ProviderId;
@@ -37,13 +37,6 @@ pub fn portable(profile: &Profile) -> Value {
         login.shift_remove("dir");
     }
     record
-}
-
-/// `PUT profiles/{name}/record`.
-pub fn put(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
-    let given = call.body.as_object();
-    let given = given.ok_or_else(|| ApiError::invalid("A profile's record is an object."))?;
-    hold(ctx, name, given).map(|()| json!({ "name": name }))
 }
 
 /// Make the account `name` what the record `given` says, and add it where it is not here.

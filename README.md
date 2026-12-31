@@ -11,7 +11,7 @@ what every session does, answer what it asks and give it work, from a terminal, 
 <p align="center"><a href="https://gramini-tech.github.io/zclaude/">gramini-tech.github.io/zclaude</a></p>
 
 Every command, with the options each takes, is in `cdeck help` and `cdeck help <topic>` (start, run,
-switch, account, usage, router, sync, setup, self). This page explains how it all works.
+switch, account, usage, router, fleet, setup, self). This page explains how it all works.
 
 cdeck is one binary, written in Rust. A daemon of its own routes the requests, keeps the sessions and serves one API to
 the command line, the VS Code item and the web console. Version 0.7.0 and older
@@ -52,7 +52,7 @@ Same session, same terminal, nothing restarted.
 ## It never touches your default login
 
 cdeck does not write the login plain `claude` uses: not the Keychain item `Claude Code-credentials`,
-not `~/.claude.json`. It never copies a credential from one store into another. Each profile is its own
+not `~/.claude.json`. Each profile is its own
 `CLAUDE_CONFIG_DIR` with its own login, and cdeck's whole job is to start `claude` inside one.
 
 The reason is that an Anthropic refresh token is single-use, so one login in two stores signs itself
@@ -115,7 +115,7 @@ in the launch menu and in the VS Code status bar item.
   ([Security and privacy](#security-and-privacy)).
 - **macOS and Linux are the tested platforms.** The installer and the services (launchd, systemd)
   are for them. Each release also carries `cdeck-x86_64-pc-windows-msvc.exe`: put it on your PATH
-  as `cdeck.exe`; the scheduled token renewal is something you set up yourself there.
+  as `cdeck.exe`.
 - **It is nobody's official product.** Independent and MIT licensed, using the environment variables
   Claude Code documents and the browser sign-in Z.ai's own desktop app uses.
 
@@ -152,8 +152,7 @@ links the command into `~/.local/bin` or `~/bin` when one of those is on your PA
 adds `~/.cdeck/bin` to your shell profile. It puts the `claude` shims in (see
 [Switching every claude at once](#switching-every-claude-at-once)) unless the kill switch is off or
 you removed them yourself. It runs Anthropic's Claude Code installer if `claude` is missing. When
-it finds VS Code it offers the status bar item, and with an Anthropic profile already there it
-offers the token renewal; both install silently when there is no terminal to ask on. Last,
+it finds VS Code it offers the status bar item, and installs it silently when there is no terminal to ask on. Last,
 `cdeck setup services` installs the daemon as a user service (a LaunchAgent on macOS, a systemd
 user unit on Linux). Most commands read or change the machine's state through that daemon (the
 account order, usage, sessions, profiles), so keep it running: without it they refuse, naming
@@ -166,7 +165,7 @@ Knobs: `CDECK_INSTALL_REF` (the release tag, default the latest), `CDECK_INSTALL
 local directory holding the binary and `SHA256SUMS`, for offline installs),
 `CDECK_INSTALL_BASE_URL` (a mirror), `CDECK_INSTALL_NO_CLAUDE=1`, `CDECK_INSTALL_NO_RC=1` (do
 not touch rc files), `CDECK_INSTALL_NO_VSIX=1` (skip the VS Code item),
-`CDECK_INSTALL_NO_RENEW=1` (skip the token renewal), `CDECK_INSTALL_NO_SERVICES=1` (skip the
+`CDECK_INSTALL_NO_SERVICES=1` (skip the
 daemon's service). A private repository needs `gh` signed in, or `GH_TOKEN`.
 
 ### Updating
@@ -176,23 +175,20 @@ cdeck self update [--force]            # the latest release's binary for this pl
 cdeck self uninstall [--keep-config]   # remove cdeck, its profiles and their logins; or keep ~/.cdeck
 cdeck setup services all               # rewrite every service for the binary installed now
 cdeck setup services router --restart  # restart a running service onto the binary installed now
-cdeck setup renewal                    # rewrite the renewal schedule the same way
 ```
 
 `cdeck self update` looks up the latest release on GitHub, downloads this platform's binary,
 checks it against the release's `SHA256SUMS`, runs it once to see that it answers `--version`, and
-only then replaces the installed binary, in one rename. The daemon and the other services that run
-as services (sync, keys) are restarted onto the new version, which cuts any reply the daemon is
+only then replaces the installed binary, in one rename. A daemon that runs as a service is restarted onto the new version, which cuts any reply it is
 streaming at that moment, so update while nothing is streaming. A daemon started by hand
 (`cdeck router serve`) keeps the old version until you restart it, and `self update` says so. A
 source checkout is told to `git pull` and `cargo build --release` instead. A private repository needs
 `gh` signed in or `GH_TOKEN`, which is sent to the GitHub API alone, and `CDECK_RELEASES_URL`
 points at a mirror. After `cdeck self install` from a new binary, `cdeck setup services
 [router|all] --restart` puts running services onto it (the installer does this for you).
-`cdeck setup services all` and `cdeck setup renewal` rewrite the router, sync and keys services
-and the renewal schedule where they no longer match this installation. `cdeck self uninstall` signs
+`cdeck setup services all` rewrites the services that no longer match this installation. `cdeck self uninstall` signs
 every profile out through the running daemon (without one it refuses; `--force` leaves the profiles
-signed in), then removes the shims, the editors' wrapper setting, the services, the renewal schedule,
+signed in), then removes the shims, the editors' wrapper setting, the services,
 the editor item, the PATH line and the binary itself, in that order, so nothing is left that names
 a binary that is gone. It asks first (`--yes` skips the question and is needed without a terminal),
 and it deletes `~/.cdeck` only when `CDECK_HOME` is a folder cdeck made.
@@ -209,8 +205,8 @@ cdeck on       # put back what `cdeck off` turned off
 
 `cdeck off` writes `~/.cdeck/off`, turns routing off, and removes the `claude` shims, their PATH
 line and the editors' process wrapper setting. The daemon goes on serving the sessions still pointed at it, so nothing open is cut; open editor sessions move to the default login at their next
-turn boundary, and an open terminal session runs on as it started. Profiles, their logins, the
-renewal job and sync stay, since none of them decides which login a claude starts on. `cdeck on`
+turn boundary, and an open terminal session runs on as it started. Profiles, their logins
+and the fleet stay, since none of them decides which login a claude starts on. `cdeck on`
 writes the shims back and turns routing on again in the mode it was in.
 
 If cdeck itself is broken, `touch ~/.cdeck/off` does the same for every shim on the machine: the
@@ -287,9 +283,8 @@ cdeck account add spare --no-login       # make the directory now, sign in later
 
 The wizard asks for the name, the provider and what to share, and about your MCP servers only when
 you have some (naming the ones whose definitions carry secrets). Then it signs the new profile in:
-for an Anthropic profile, Claude Code's own browser login with the profile's directory in place,
-which keeps the credential out of your default account's Keychain item (`--sso`, `--console` and
-`--email you@example.com` go straight through to `claude auth login`). If the sign-in does not
+for an Anthropic account, Claude's own sign-in page in your browser, whose login goes into the store of your [fleet](#sessions-that-stay-native-and-the-deck)
+and from there to all your machines. If the sign-in does not
 finish, the half-made profile is removed, so `account add` leaves either a working profile or
 nothing. `--no-login` skips the sign-in and keeps the profile; `cdeck account login <name>` does it
 later. Without a terminal, `add` needs a name and `--provider` and skips the sign-in, except for a
@@ -300,21 +295,16 @@ Z.ai profile when `ZAI_API_KEY` holds a key.
 A company seat and a personal subscription can share an address and an `accountUuid`, sit in
 different organisations, and be metered entirely apart; Claude Code's consent screen offers both,
 one click apart. So the first sign-in records which account the profile is for, by both uuids, and
-every later sign-in is checked against it. One that lands somewhere else is **undone**: the previous
-credential and identity go back, and nothing is left changed. A sign-in onto an account another
+every later sign-in is checked against it. One that lands somewhere else is **refused**: the login there was
+stays, and nothing is changed. A sign-in onto an account another
 profile already means is refused the same way, because two profiles on one account share one quota.
 The account can still change from outside cdeck (`/logout`
 inside a session, or a plain `claude` run with that config directory); that is caught rather than
 prevented. `cdeck account list`, `cdeck account show`, `cdeck account check` and the editor's
 hover all say which account the profile is for and which one it is holding.
 
-A `/login` inside a session cannot be stopped, so it is undone instead: cdeck keeps a shadow copy of
-each profile's last login of its own account (a `cdeck-shadow-*` Keychain item on macOS, a 0600 file
-in `~/.cdeck/shadow` elsewhere), written only while the login matches and again whenever a refresh
-rotates it. The other account lasts only in that session; the next time the profile starts, its own
-login is put back, with a line on the console and in the run log. Until then the router skips the
-profile, and `sync login` never signs a profile in for another machine unless it is bound, nor does
-the receiving machine install a login that is not its profile's account. A profile is one account for its whole life. When an account
+A `/login` inside a session cannot be stopped, so it is undone instead. That login lasts as long as the window. It never goes to
+the fleet, and at the next start the profile gets the fleet's login back, with a line that says so. A profile is one account for its whole life. When an account
 is deleted or changed, add a new profile for the new one (`cdeck account add`) and remove the old;
 nothing moves a profile from one account to another.
 
@@ -346,17 +336,12 @@ account env …)"` warns, because everything you start from that shell inherits 
 from a pinned shell would move the VS Code extension onto that profile. On Windows the lines come
 out in PowerShell syntax unless `SHELL` names a POSIX shell.
 
-`cdeck account list` reads identity from each profile's own config file and asks the Keychain
-whether an item exists, without ever reading the secret; a locked Keychain reports `unknown` rather
-than pretending you are signed out. The organization after the address tells two accounts on one
+`cdeck account list` shows who each profile is and whether it is signed in, from the fleet's store and without a call to anybody. The organization after the address tells two accounts on one
 email apart at a glance (a personal organization is shown as `personal`).
 
-`cdeck account rename` keeps the profile's directory where it was, because Claude Code names the
-Keychain item after the directory path and a moved directory would sign the profile out.
+`cdeck account rename` keeps the profile's directory where it was, so sessions that are open in it go on.
 `cdeck account remove` with no name offers a picker. It refuses a profile that has a session
-running unless you pass `--force`, and without a terminal it needs `--yes`. For an Anthropic profile
-it deletes the login's Keychain item along with the directory; a key, or a sign-in of
-cdeck's own, goes from every machine of the fleet; a Z.ai key still exists on your Z.ai account until you revoke it there.
+running unless you pass `--force`, and without a terminal it needs `--yes`. The login or the key goes from every machine of the fleet; a Z.ai key still exists on your Z.ai account until you revoke it there.
 
 ## Switching every claude at once
 
@@ -403,7 +388,7 @@ the router's variables, and runs claude directly. No cdeck process starts on tha
 `claude` through the shim starts about as fast as the plain one. The cdeck binary runs for a
 session an editor starts (the wrapper, which can hand the session over to another account), the
 menu, cdeck's own commands, and the few cases the table cannot answer: a Z.ai profile, whose key
-stays in the Keychain; `auto` when its last pick is stale; routing on with the daemon not running;
+is in the sealed store; `auto` when its last pick is stale; routing on with the daemon not running;
 a table that is missing, which the next `cdeck exec` rewrites. Every write that would
 change an answer removes the table, so a stale answer cannot outlive the change that made it stale.
 
@@ -582,9 +567,9 @@ tables, is in [docs/ranking.md](docs/ranking.md).
 does not see (claude.ai, Claude Desktop), so the router does not spend it under you.
 `--for 2h` (or `30m`, `1d`) ends the lock by itself and `--why <text>` says why;
 `cdeck account unlock <name>` lifts it. The lock lives in `profiles.json`, so it holds on every
-machine that syncs, and its end re-ranks the accounts like a reset does. The status row, the web
+machine of the fleet, and its end re-ranks the accounts like a reset does. The status row, the web
 console and the VS Code item lock and unlock too. An account the router cannot use (signed out, a
-login that expired, a quarantine, a sit-out after errors) is shown the same way, with its reason.
+login that expired, a sit-out after errors) is shown the same way, with its reason.
 
 ### Roles: which profile takes which work
 
@@ -715,7 +700,7 @@ cache at 0.05, so there the figure for reading is too high.
 
 `cdeck open` opens the console, a management page the daemon serves itself (it is embedded in the
 binary): accounts with their windows, the teams on this machine with their questions and whole
-history, usage, the route table, the live log, the modes, sync, settings and updates. Every action on it is the same API call the CLI command makes, so the page and
+history, usage, the route table, the live log, the modes, the fleet, settings and updates. Every action on it is the same API call the CLI command makes, so the page and
 the CLI cannot disagree. The command mints a single-use link valid for sixty seconds (`--print`
 prints it instead of opening the browser), and the browser's session is a cookie the proxy path never
 accepts, so a hostile page cannot make your browser spend your quota. The daemon listens on every
@@ -750,131 +735,9 @@ terminal running the command, because the flow needs a browser. The console says
 overview and its profiles. A login nobody ever signed in to is only an alarm when new sessions start
 on it.
 
-A session never has its sign-in replaced under it. If you sign a profile in to another account than
-its own, cdeck puts its own login back only while that copy still works and no session is using the
-new one. Otherwise the profile starts on the login you gave it, takes no routed work, and is shown
-as signed in to another account until you sign it in as its own.
-
-Usage costs a network call per profile; the launch menu makes none. Answers are cached for a
+Usage costs a network call per account; the launch menu makes none. Answers are cached for a
 minute and a `Retry-After` is obeyed across every surface, so the CLI and the extension cannot
 saturate the endpoint between them. Numbers served from that cache are marked `(cached)`.
-
-## Sync: the same profiles on every machine
-
-Optional. Sign in with Google on each machine and every profile you have, with its credential, the
-router's table, your active account and your folder pins, is the same on each of them, and stays the
-same as you change any of it on any of them.
-
-```sh
-cdeck sync on [--no-browser]   # sign in with Google; the first machine sets a recovery passphrase
-                                 # (--callback-port <p> listens on p, for an SSH tunnel, and --editor speaks
-                                 #  JSON steps: what `sync add` and VS Code use)
-cdeck sync approve [machine]   # on a machine already syncing: let one that asked to join in
-cdeck sync deny <machine>      # refuse a request
-cdeck sync status [--json]
-cdeck sync now                 # one round now
-cdeck sync add mini            # join a machine you reach over SSH, and sign its accounts in, from here
-cdeck sync login mini          # one page of links to sign the mini's Claude accounts in here (any part of
-                                 # its name only it has: `mini` finds vrmacmini.local)
-cdeck sync off                 # stop on this machine; --forget also removes its journal, --erase the whole vault
-```
-
-**How a machine joins.** The first machine sets a recovery passphrase once (typed twice); keep it in
-your password manager, since nobody can reset it. Every other machine joins when a machine already
-syncing approves it. It publishes a request carrying a label and its public key, and shows a
-six-digit code. On a machine already syncing, `cdeck sync approve` (or the VS Code item's
-notification) shows the same label and code: compare the two screens and allow it, and the vault key
-reaches the joining machine sealed to its own device key, used once and then deleted. A request
-expires after fifteen minutes, and `sync deny` refuses one sooner. The recovery passphrase joins a
-machine too, for when no machine that syncs is at hand. `--no-browser` signs in over SSH: paste back
-the address the browser lands on.
-
-**Where it is kept.** A private cdeck folder in your own Google Drive (Drive's app data folder,
-`drive.appdata`: only cdeck can see it, and cdeck sees nothing else in your Drive). Gramini
-runs no server for sync and never receives your data, your Google sign-in or your credentials. The
-sign-in screen is Gramini's, the storage is yours: [the cdeck privacy
-policy](https://gramini.com/privacy/zclaude).
-
-**How it is encrypted.** On your machine, before anything is uploaded. A random 256-bit vault key
-encrypts every journal with AES-256-GCM. Each machine has its own device key (private half in its
-credential store, public half in the vault), receives the vault key sealed to that key, and keeps it
-in its own Keychain (or a 0600 file). A copy of the vault key is kept in Drive wrapped with scrypt
-(N = 2^17, r = 8, p = 1) under the recovery passphrase, which is never stored or sent. Machine
-labels, public keys and join requests sit in the folder in the clear; they name a machine and hold
-nothing that opens anything.
-
-**How machines stay in step without a server.** Each machine writes only its own journal file in the
-vault: its latest change to each item, stamped with a hybrid logical clock. Every machine keeps, per
-item, the change with the newest stamp, so all of them arrive at the same state in any order, and a
-deletion spreads the same way. A background service (`dev.cdeck.sync` on macOS,
-`cdeck-sync.service` on Linux) checks Drive's change feed every 30 seconds, and a change you make
-here goes out on the next check. `sync on` installs it even when its first round fails, since that
-service is what retries, and `sync now` puts it back if it is missing or stopped.
-
-**A machine you reach over SSH.** `cdeck sync add mini` does all of it from here: it runs
-`cdeck sync on` on the mini over SSH with a tunnel for the sign-in's callback, so Google's page
-opens in the browser here and its return reaches the mini (nothing to paste); it reads the mini's
-join code over that SSH session and approves the request only if the vault holds the same code;
-then it signs the mini's Claude accounts in as `sync login` does.
-
-On a Mac, sync's secrets (the Google sign-in, the vault key, the device key) stay in the Keychain,
-which a process in an SSH session cannot reach. A command run over SSH asks the keys agent instead:
-`dev.cdeck.keys`, a LaunchAgent in the logged-in desktop session, started on demand through
-launchd and gone after a minute idle, that answers over a socket only your user can open
-(`~/.cdeck/sync/keys.sock`). The secrets never leave the Keychain for it, the way ssh-agent keeps
-keys. Over SSH this needs someone logged in at the Mac's desktop, where the Keychain is open. On
-Linux the secrets are in a 0600 file and SSH needs nothing.
-
-**Claude accounts.** A normal Claude login's refresh token is single-use and rotates, so a login
-copied to a second machine signs both out; logins themselves never sync. Instead, sign a machine's
-accounts in from this one: `cdeck sync login mini` (or **Sign in another machine…** in the VS Code
-menu) opens one page listing every Claude profile with its address, organisation and its own link,
-with a Copy button. The page is served on your network too, its VPN name first
-(`http://<computer>.local:<port>/…`), so a phone or another computer can open it; the terminal
-prints every address. Claude keeps one account per browser profile and signs in whoever is signed in
-to claude.ai there, so open each link in the browser profile where that account lives and allow it.
-Opened on another device, Claude shows a code instead, which you paste into that account's row.
-Claude also signs in whichever organisation claude.ai is set to in that profile, with no choice on
-its page, so a row whose address has more than one organisation says which to switch claude.ai to
-first. Each consent mints a new login for the mini alone,
-checked with Anthropic to be the profile's own account and organisation before anything is kept: a
-consent made as another account answers with who it was, who it should be and the same link to try
-again, and the rest of the batch goes on. The page shows each account's status as you go and says
-Done when all are in; **Finish now** ends a batch early, and the terminal lists what is left with
-the command that retries each. A login that passes is sealed to the mini's device key and left in
-the vault at once; the mini's sync service installs it as that profile's login within 30 seconds,
-and from then on only the mini refreshes it. A working login the mini already has is kept unless you
-pass `--replace`, and one the mini has not picked up in 24 hours is deleted.
-
-A Claude login itself never syncs, and cdeck never sets `CLAUDE_CODE_OAUTH_TOKEN` for a profile
-(anthropics/claude-code#37512). Z.ai keys sync as they are.
-
-**Claude Code's own configuration travels too.** The global `settings.json` (top-level key by key;
-keys that hold a credential never), `CLAUDE.md`, `agents/`, `commands/`, `rules/`, `output-styles/`,
-`workflows/`, `themes/`, `hooks/`, `skills/` and each project's auto-memory
-(`projects/<project>/memory/`: `MEMORY.md` and its files) reach every machine the same way, in the
-same encrypted vault. A change here reaches the vault about two seconds after your last edit, lands
-in the other machines' global files, and their daemons push it to every sharing profile. `MEMORY.md`
-merges three ways by line; any other text file changed on two machines keeps the newer and puts the
-other beside it as `<name>.conflict-<machine>-<UTC>.md`, which `cdeck sync status` lists.
-A deletion travels like an edit: delete a skill or a project's memory here and it goes from every
-machine whose copy has not changed since, while a machine that edited it in the meantime keeps its
-version. Nothing is lost for good, since the vault keeps every version it was sent.
-
-A network that is briefly away (a laptop just awake) is retried quietly; the status, the hover and
-the console say sync cannot reach Google Drive once three tries in a row have failed.
-
-**What never syncs:** what hooks remember about their sessions (`hooks/state/`), transcripts, your default login (it belongs to Claude Code), usage, sessions,
-logs, the Google sign-in and the device keys. A profile's private settings stay on their machine.
-
-**Stopping.** `cdeck sync off` stops syncing on this machine, signs it out of Google and removes
-the vault key and device key from it; profiles stay as they are. `--forget` also deletes this
-machine's journal from the vault, so the other machines keep what they have. `--erase` (it asks, or
-takes `--yes`) deletes the whole vault from Drive, for every machine.
-
-`CDECK_GOOGLE_CLIENT_ID` and `CDECK_GOOGLE_CLIENT_SECRET` use an OAuth client of your own; by
-default cdeck reads Gramini's published installed-app client from `gramini.com/zclaude/google-oauth.json`
-(Google documents such a client's secret as not confidential).
 
 ## Sessions that stay: Native and the deck
 
@@ -1011,8 +874,8 @@ where neither gets through. Which machines there are is written in one file, `~/
 member has and only members can open: an [age](https://age-encryption.org) file, sealed to the key of each. A machine's own key is
 `~/.cdeck/keys/private`; keep it as you would an ssh key. A machine that was removed is never taken back with its old key.
 
-**An API key or a sign-in is given once, for all of them.** The keys of your accounts, and the sign-ins that cdeck makes itself, are in that
-file too. Claude logins are not yet. A sign-in is good for a few hours and is then renewed with a
+**An API key or a sign-in is given once, for all of them.** The keys of your accounts and every sign-in, those to Claude too, are in that
+file. `cdeck fleet sign-in` goes through the accounts that need one; the Fleet page of the console shows them all, with the day on which each login ends. A sign-in is good for a few hours and is then renewed with a
 token that works once, so your machines agree on which of them does it, by a file in the fleet's folder in Google Drive that only one of them can
 make. The machine that leads renews at half the life of a sign-in, any other one that cannot reach it at a quarter: none of them is
 needed for the others to go on. Without `cdeck fleet drive` only the machine that leads renews.
@@ -1037,6 +900,9 @@ passphrase that you chose with `cdeck fleet drive`; nobody can reset that. One G
 
 What a removed machine has read it still knows. The fleet renews every sign-in that it had, which ends its copies; `cdeck fleet` names the
 API keys that you have to replace; and `cdeck fleet remove` leads you through a new sign-in to Google with another passphrase.
+
+**What Claude Code finds in a profile** is the token of the moment, without the one that renews it. So it works on, also with the router off, and can neither renew
+nor end the login of the others. An open window takes a renewed token with its next message.
 
 **A new team goes where there is room.** Choose a machine, or leave the choice to cdeck. The project is cloned there from
 its remote when it is missing, to the same place under the home folder, with that machine's own git sign-in; you are
@@ -1094,7 +960,7 @@ on your deck the machine is one like the others:
 ```powershell
 cdeck setup wsl                  # the default distribution, or: cdeck setup wsl Debian
 cdeck setup wsl usb              # what is plugged in; "usb 4-4" gives that port to Linux for good
-wsl -d Debian                    # then `cdeck sync login`, and the machine is on your deck
+wsl -d Debian                    # then `cdeck fleet home`, and the machine is on your deck
 ```
 
 It takes the distribution that is there, or installs Debian, and makes your account in it, after your folder in Windows
@@ -1139,21 +1005,20 @@ default login shares a row with the profile that is the same account (`gramini`,
 where new sessions start and a pulse the account answering now. Icons do the rest, each saying what it
 does in its tooltip: on a row, the play button starts new sessions there (`cdeck use`) and the
 padlock locks or unlocks the account; a row whose login has expired offers its sign-in. The line of
-column titles also holds the router and sync (a click turns the router off, or syncs now) and refresh,
+column titles also holds the router (a click turns it off), the fleet (a click opens its page) and refresh,
 add, console and menu. A sentence appears only when something needs you. The popup is a hover because that is the only
 anchored surface an extension has; there is no API to open one on command.
 
 Clicking the item opens a menu in sections: where new sessions start (Auto, the default login, each
 profile, with their usage and resets), **This folder** (pin or unpin, `cdeck pin`), **Router**
-(sticky, balanced, off) and **More** (sync, add or remove an account, refresh, turn cdeck off). A
+(sticky, balanced, off) and **More** (the fleet, add or remove an account, refresh, turn cdeck off). A
 second item beside it shows the permission mode (`cdeck mode`) and cycles to the next one on a click,
-asking first before bypass. Anything that needs a browser, such as signing in or setting up sync, opens
+asking first before bypass. Anything that needs a browser, such as signing in, opens
 a terminal in the editor running that cdeck command. Choosing an account makes every new Claude Code
 session, in every window and terminal, start on it; sessions already open move at their next turn
-boundary, with no reload, as [above](#switching-every-claude-at-once). When sync is on and another
-machine asks to join, a notification shows the machine's label and code with **Allow** and **Deny**
-(`cdeck sync approve` and `cdeck sync deny`). Commands also turn the router on and off and start,
-run and stop sync.
+boundary, with no reload, as [above](#switching-every-claude-at-once). When another machine
+asks to join your fleet, the window in front shows its name and six digits, with **Accept** and **Refuse**; the machine that joins asks there
+whether the digits are the same.
 
 A third item counts the teams that wait for an answer or work, and one click opens the one that has
 waited longest in the console. Each question a team asks is said once, in one line, in the window in
@@ -1168,9 +1033,7 @@ The extension holds no credential logic and reads none of cdeck's files except t
 and token. It calls the same `/__cdeck/api` the CLI calls, with the router token as a bearer, and
 follows `api/events`, the server-sent stream on which the daemon announces every change, so the
 status bar and the hover redraw when something changes, reading only what that change can have moved,
-and poll nothing. Every Keychain read happens
-in the daemon, with one set of tests. The two flows that need a terminal (`cdeck sync on`,
-`cdeck sync login`) run the binary in a VS Code terminal. If VS Code was started from the dock on
+and poll nothing. If VS Code was started from the dock on
 macOS its PATH is not your shell's, so the extension also looks in `~/.local/bin`, `~/bin` and
 Homebrew; the `cdeck.path` setting covers anywhere else, and `cdeck.showUsage` (default on) turns
 the usage lookup off. With a cdeck that has no daemon API (a version from before the rewrite)
@@ -1208,47 +1071,21 @@ runs, it just does not appear. `CDECK_NO_SESSIONS=1` turns the whole thing off.
 
 ## Keeping tokens alive
 
-A profile you launch often looks after itself: Claude Code refreshes its token as it works. A
-profile you have not opened for weeks does not: its access token lapses in hours, and the refresh
-token behind it carries an expiry about a month out, so a personal account you use twice a term can
-quietly go dead between uses. The daemon therefore renews your logins every hour, on every system and with nothing
-to set up. A run refreshes **only** what is inside two hours of expiring (each token once, as it nears its end). A run
-missed while the machine slept is made up for within five minutes of waking, and so is one that could not reach the
-server. `cdeck setup` shows the last run and anything quarantined, and warns after two hours without one.
+An access token of Claude lapses after some hours. The daemon renews it, as it does every other sign-in of the fleet: the machine that
+leads at half its life, any other machine that sees it at a quarter. Nothing has to be set up, on no system, and an account that you use
+twice a term stays signed in like the others. What no renewal moves is the day on which Claude ends a login; the Fleet page names it.
 
-`cdeck setup renewal` adds a job of the system's own, for when the daemon is down; `cdeck setup renewal --remove` takes
-it away. The two count each other's runs and never spend a token twice. The job is a LaunchAgent at
-`~/Library/LaunchAgents/dev.cdeck.renew.plist` on macOS, a systemd user timer under `~/.config/systemd/user/` on
-Linux (a marked `crontab` line where systemd is not in charge), and a scheduled task on Windows, which skips it on
-battery. It names the cdeck binary in full, since a scheduler starts its job with a bare PATH; `cdeck setup` warns when
-it runs some other command, and `cdeck setup renewal` rewrites it. `cdeck self doctor` checks the same, with the
-services, the shims and the editors' wrapper setting.
-
-On macOS the services start when you sign in at the screen. A system daemon would start before that, but macOS does not
-let one read the Keychain, where the logins are. After a restart a Mac is back on the deck once you have signed in.
+On macOS the services start when you sign in at the screen. After a restart a Mac is back on the deck once you have signed in.
 
 ### One refresher per login
 
-Anthropic rotates the refresh token every time one is spent and retires the old one immediately, so
-a login has room for exactly one refresher. Two Keychain items holding one login means two
-refreshers, and the one that spends second gets `invalid_grant`, which Claude Code answers by signing
-out ([claude-code#61923](https://github.com/anthropics/claude-code/issues/61923)). That is how a
-session that had worked all morning ends up asking for a login, and it is why cdeck never copies a
-credential and mints a token only for a login nothing else can be holding. The default login is
-Claude Code's (read-only to cdeck, however close to expiry); a profile with a session running
-belongs to that session, whether cdeck started it or not (`cdeck sessions` finds both); and when
-cdeck cannot tell what is running, it declines. `cdeck setup` reports these as `left alone`, with
-the reason.
+A refresh token works once: whoever spends it gets the next one, and a second one who spends the same token is answered with `invalid_grant`, which signs out
+both ([claude-code#61923](https://github.com/anthropics/claude-code/issues/61923)). So the token that renews is in the fleet's store alone, and no Claude Code gets it. Before a machine
+uses it, it makes the file in Google Drive that this renewal is named after, which only one can; without Drive only the machine that leads renews.
+The default login is Claude Code's own: cdeck reads it and never renews it, however close to its end.
 
-Because it runs unattended, the job is timid by design: it works one profile at a time, the first
-refresh token the server rejects ends the run and quarantines that profile until you sign it in
-again, and a Keychain that will not answer stops the run with a message. When cdeck does refresh,
-the result is written into every copy that held the old token in one pass: the Keychain item and,
-where one already exists, the plaintext `.credentials.json` fallback (Claude Code reads both and
-prefers whichever is unexpired); cdeck never creates that file. Removing the last Anthropic
-profile removes the schedule with it, and every uninstall path (`cdeck self uninstall`,
-the installer's `--uninstall`) takes the plist, timer or crontab line away; `--keep-config` keeps the
-profiles, so it keeps the schedule.
+An account that an earlier cdeck signed in brings its login along at the first start of the daemon. Where a window is open on it, it keeps that login until the
+window is closed. The old login is set aside, sealed, in `~/.cdeck/before-fleet/`.
 
 ## Auto: the account the router ranks first
 
@@ -1320,8 +1157,8 @@ The profile's `CLAUDE_CONFIG_DIR` is set last so nothing in your config files ca
 credentials or raise Claude Code's auth-conflict prompt. Models with a context of 1M or more get
 the `[1m]` suffix Claude Code expects. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
 `CLAUDE_CODE_OAUTH_TOKEN` inherited from your shell override an account login: cdeck reports them
-and carries on, but never sets `CLAUDE_CODE_OAUTH_TOKEN` itself, for the reason under
-[Sync](#sync-the-same-profiles-on-every-machine).
+and carries on, but never sets `CLAUDE_CODE_OAUTH_TOKEN` itself: it has made Claude Code
+delete a login ([claude-code#37512](https://github.com/anthropics/claude-code/issues/37512)).
 
 ## Passing arguments to Claude Code
 
@@ -1355,10 +1192,10 @@ These matter only when they come **before** a profile name or without one:
 | `-V`, `--version`                                            | cdeck's and claude's versions                      | `cdeck -- --version`            |
 
 The rest belong to a command, and `cdeck help <topic>` lists them beside it: adding and signing in
-(`--provider`, `--share`, `--url`, `--sso`, `--console`, `--email`, `--api-key`, `--no-browser`,
+(`--provider`, `--share`, `--url`, `--api-key`, `--no-browser`,
 `--paste`, `--no-login`); `--force`, `--fix`, `--yes`, `--keep-config`; `--remove` for
-`setup`; `--balanced`, `--summary`, `-n <count>`, `--init`, `--print` for the router; `--forget` and
-`--erase` and `--replace` for sync; `--dir` for `pin`; `--path` for `self log`; `--wrapper`, which marks a session an
+`setup`; `--balanced`, `--summary`, `-n <count>`, `--init`, `--print` for the router; `--at`,
+`--shared`, `--all` and `--erase` for `fleet`; `--dir` for `pin`; `--path` for `self log`; `--wrapper`, which marks a session an
 editor started, on `cdeck exec`; and `--log-level`, `--log-file`, `--no-log` for every command.
 `--settings` is claude's alone: a profile that shares config already passes one, pointing at the
 filtered copy, and claude reads the last `--settings` on the command line, so a file of your own
@@ -1459,8 +1296,7 @@ and the shims `~/.cdeck/bin`.
 | `CDECK_HOME`                                                                                                                                       | config directory (default `~/.cdeck`)                                                                                                                   |
 | `CDECK_CLAUDE_BIN`                                                                                                                                 | path to `claude`                                                                                                                                        |
 | `CDECK_EXEC_DEPTH`                                                                                                                                 | set on a claude cdeck starts; a chain deeper than eight is refused as a shim calling itself                                                             |
-| `CDECK_KEYS_AGENT`                                                                                                                                 | set by cdeck in the keys agent's own process, so it reads the Keychain itself and never asks itself                                                     |
-| `CDECK_NO_KEYCHAIN=1`                                                                                                                              | use the file store even on macOS                                                                                                                        |
+| `CDECK_NO_KEYCHAIN=1`                                                                                                                              | leave the Keychain alone on macOS                                                                                                                      |
 | `CDECK_NO_NATIVE_CALLBACK=1`                                                                                                                       | always paste the redirect URL                                                                                                                           |
 | `CDECK_NO_BANNER=1`                                                                                                                                | skip the splash                                                                                                                                         |
 | `CDECK_NO_SESSIONS=1`                                                                                                                              | do not track running sessions, and do not report them                                                                                                   |
@@ -1472,8 +1308,8 @@ and the shims `~/.cdeck/bin`.
 | `CDECK_RELEASES_URL`                                                                                                                               | where `self update` looks for releases (a mirror or a test server; default the GitHub API)                                                              |
 | `CDECK_ROUTER`                                                                                                                                     | set on a routed session's child process, to the router's port; you never set this yourself                                                              |
 | `CDECK_GOOGLE_AI_CLIENT_ID`, `CDECK_GOOGLE_AI_CLIENT_SECRET`                                                                                       | the desktop client that a Google AI Ultra account signs in under                                                                                        |
-| `CDECK_GOOGLE_CLIENT_ID`, `CDECK_GOOGLE_CLIENT_SECRET`                                                                                             | sync: an OAuth client of your own instead of Gramini's published one                                                                                    |
-| `CDECK_GOOGLE_CLIENT_URL`                                                                                                                          | sync: where the OAuth client is read from (default `https://gramini.com/zclaude/google-oauth.json`)                                                     |
+| `CDECK_GOOGLE_CLIENT_ID`, `CDECK_GOOGLE_CLIENT_SECRET`                                                                                             | `fleet drive`: an OAuth client of your own instead of the published one                                                                                    |
+| `CDECK_GOOGLE_CLIENT_URL`                                                                                                                          | `fleet drive`: where the OAuth client is read from (default `https://gramini.com/zclaude/google-oauth.json`)                                                     |
 | `CDECK_LOGIN_TIMEOUT`                                                                                                                              | seconds to wait for the browser (default 300)                                                                                                           |
 | `CDECK_KEY_NAME`                                                                                                                                   | name of the key minted on your Z.ai account (default `cdeck`)                                                                                           |
 | `CDECK_BASE_URL`                                                                                                                                   | API base (default `https://api.z.ai`)                                                                                                                   |
@@ -1527,18 +1363,17 @@ When a run fails, the error line on the terminal is followed by the path of that
 | Symptom                                                                       | What is going on                                                                                                                                                                                                                                                                                                        |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cdeck` exits 3 before doing anything                                         | Claude Code is not installed, or not on the PATH this shell has. The line names the install command; `CDECK_CLAUDE_BIN` points at a `claude` kept somewhere else.                                                                                                                                                       |
-| A profile says "signed out" right after you signed in                         | The sign-in ran with a different config directory. `cdeck account show <name>` prints the directory and the credential item; run `cdeck account login <name>` again.                                                                                                                                                    |
+| A profile says "signed out" right after you signed in                         | The sign-in ran with a different config directory. `cdeck account show <name>` prints the directory; run `cdeck account login <name>` again.                                                                                                                                                    |
 | `cdeck account add` removed the profile it just made                          | The sign-in did not finish (browser closed, wrong account refused), and a half-made profile is never kept. Run it again, or pass `--no-login` and sign in later.                                                                                                                                                        |
 | Plain `claude` in a new terminal is signed out                                | Your shell exports `CLAUDE_CONFIG_DIR`, probably from `eval "$(cdeck account env …)"`. `cdeck self info` reports it. Unset it, and prefer `cdeck account shell`.                                                                                                                                                        |
 | Plain `claude` is on the wrong account                                        | cdeck never changes it. Whatever `claude /login` last signed in is what it uses; `cdeck account list` shows it as the first row.                                                                                                                                                                                        |
 | The VS Code extension changed accounts                                        | Something launched the editor from a pinned shell. Start it from a clean terminal.                                                                                                                                                                                                                                      |
 | `cdeck account remove` refuses                                                | A session is running on that profile. Quit it, or pass `--force`.                                                                                                                                                                                                                                                       |
-| "unknown (keychain locked?)" in `cdeck account list`                          | The Keychain could not be queried, which happens over SSH and on a locked screen. It is not a claim that you are signed out.                                                                                                                                                                                            |
 | A profile keeps asking to trust a folder                                      | Trust is per config directory. Answer once per profile, or let `cdeck account add` carry your trusted folders over when settings are shared.                                                                                                                                                                            |
-| A profile was signed out on its own                                           | `invalid_grant` on a refresh: another client held the same login. Sign it in again with `cdeck account login <name>`; cdeck itself never refreshes a login it does not own.                                                                                                                                             |
+| A profile was signed out on its own | Its login came to its end, or somebody ended it at Anthropic. Sign it in again, once for all machines: `cdeck fleet sign-in`. |
 | Shared agents or commands stopped updating                                    | A write turned the symlink into a real file. `cdeck account check` names it; move the local copy aside and run `cdeck account check --fix`.                                                                                                                                                                             |
 | `cdeck` exits 2 naming a settings file, or a Z.ai profile ignores your models | A settings `env` block overrides the session. cdeck names the file and the keys; edit that block, or set `CDECK_ALLOW_SETTINGS_OVERRIDE=1`.                                                                                                                                                                             |
-| A new machine waits to join                                                   | Nobody has approved it. On a machine already syncing, `cdeck sync status` shows its label and code; `cdeck sync approve <machine>` lets it in.                                                                                                                                                                          |
+| A new machine waits to join | Nobody has accepted it. `cdeck fleet`, or the Fleet page on a machine that is in, shows its name and digits; `cdeck fleet accept` lets it in, and the new machine then asks whether it shows the same digits. |
 | `claude` through the shim starts cdeck for some accounts                      | The shim answers an Anthropic profile, your default login or a fresh `auto` pick from its table and runs claude itself, with no cdeck process. A Z.ai profile (its key is in the fleet's store), routing on    with the daemon not running, or a missing table goes through `cdeck exec`; `cdeck setup` shows what is in place. |
 
 ## Exit codes
@@ -1565,7 +1400,7 @@ profile in needs a browser and so a terminal.
   spawns, plus the profile's own directory. It never edits your project's `.claude/` files, and under
   `~/.claude` it writes only what [Sharing](#sharing-and-what-profiles-do-not-isolate) names.
 - **It never writes your default login.** Not the Keychain item `Claude Code-credentials`, not
-  `~/.claude.json`, and it copies no credential between stores. A contract test lists the few source
+  `~/.claude.json`. A contract test lists the few source
   files that may name a Claude Code path at all and checks that none of them writes one, and an
   end-to-end check hashes `~/.claude` before and after creating and removing a profile.
 - cdeck never writes a Claude Code settings file or an editor's settings, with one exception: the
@@ -1574,18 +1409,14 @@ profile in needs a browser and so a terminal.
 - The launch table (`~/.cdeck/launch.env`) holds the account a `claude` started in each folder runs
   on and, while routing is on, the router's address and admission token. It is readable by you alone
   and is rewritten, never edited.
-- API keys, and the sign-ins that cdeck makes itself (ChatGPT, Copilot, Grok, GitLab, MCP servers, Google Drive):
+- API keys and sign-ins (Claude, ChatGPT, Copilot, Grok, GitLab, MCP servers, Google Drive):
   `~/.cdeck/fleet/store.age`, an [age](https://age-encryption.org) file sealed to the key of each machine of your fleet. Nothing of it is in a
   Keychain or a credential manager, so commands over ssh work. `~/.cdeck/keys/private` (0600) opens it: whoever can read
   that file has all of them, so encrypt the disk of each machine.
 - The `cdeck` key on your Z.ai account is durable: `cdeck account logout` and `cdeck account remove` take it off your machines, so
   revoke the key itself at https://z.ai/manage-apikey/apikey-list.
-- Anthropic logins are stored by Claude Code itself, keyed by the config directory. cdeck reads one
-  only to ask a plan how much quota is left, or to refresh a login nothing else holds; `cdeck account list`
-  only asks whether an item exists. Every write is read back before it is called done.
-- Uninstalling signs every profile out: each profile's Claude Code credential item sits outside
-  `~/.cdeck`, so it is removed by name. `--keep-config` keeps the profiles, and therefore their
-  logins. Your default login is never touched.
+- In each profile's folder cdeck puts a file of Claude Code's own form (0600) with the token of the moment, which lapses after some hours, and nothing that could renew it.
+- Uninstalling removes the profiles with those files, and on macOS the Keychain item that Claude Code may have made for one. `--keep-config` keeps them. Your default login is never touched.
 - The key travels only to `api.z.ai`, `zcode.z.ai` and `chat.z.ai`. No telemetry.
 - **Routing Anthropic traffic carries an account risk** that no setting removes: Anthropic's terms
   restrict third parties intermediating subscription credentials. See
@@ -1607,7 +1438,7 @@ profile in needs a browser and so a terminal.
 - **The router's request log is metadata only**: class, target, account, model id, status, duration,
   token counts, session and purpose. No prompts and no responses, not behind a flag, and no setting turns it on. It is
   kept for 90 days.
-- **A session keeps what was said and done**, in `~/.cdeck/sessions/<id>`, readable by you alone and never synced:
+- **A session keeps what was said and done**, in `~/.cdeck/sessions/<id>`, readable by you alone, and on no other machine:
   prompts, replies, and what commands printed. Text that looks like a secret is masked where output is shown or sent to
   a model. A session goes 90 days after its last event and full outputs after 7; `cdeck sessions rm <id>` removes one
   now.
@@ -1617,8 +1448,7 @@ profile in needs a browser and so a terminal.
   is open to commands everywhere, so a command can send what it can read. A project's box with `network = false` closes that on Linux, and `cdeck run --in <image>` does.
 - **A project's `.cdeck/` folder is committed**, so nothing goes into it that holds a secret, a name, a mail address or a
   path of yours. What fails that check stays on the machine.
-- **Sync** keeps its secrets (the Google sign-in, the vault key, the device key) in your credential
-  store and everything else encrypted, in your own Drive. [The cdeck privacy
+- **In Google Drive**, where you turned that on, are the fleet's store and shared files, sealed, in a folder that only cdeck sees. [The cdeck privacy
   policy](https://gramini.com/privacy/zclaude) says what sits where. Secrets are masked in every log
   line and error message.
 

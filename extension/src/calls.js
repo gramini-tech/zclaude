@@ -14,7 +14,7 @@ function settings() {
 }
 
 /**
- * A read the bar can do without (`router`, `sync`, `sessions`, `best`, `use`):
+ * A read the bar can do without (`router`, `fleet`, `sessions`, `best`, `use`):
  * its value, or the fallback when this daemon cannot give it (an area it
  * lacks, a read it refused). No daemon answering is still an error, since then
  * nothing else will answer either. A daemon without the route (404) is said
@@ -77,9 +77,9 @@ function readRoles() {
   return optional("roles");
 }
 
-/** `GET sync`: on or off, as whom, the last round, the machines; null from a daemon without sync. */
-function readSync() {
-  return optional("sync");
+/** `GET fleet`: its name, how many machines, who asks to join, and what is not as it should be; null from an older daemon. */
+function readFleet() {
+  return optional("fleet", null, { quiet: true });
 }
 
 /** The permission mode new sessions start in, what it means, and the next one; null when the daemon gives none. */
@@ -111,7 +111,7 @@ const READS = {
   // Every machine with every team and what it is doing.
   machines: () => optional("machines", null, { quiet: true }),
   router: readRouter,
-  sync: readSync,
+  fleet: readFleet,
   roles: readRoles,
   mode: readMode,
 };
@@ -128,7 +128,7 @@ function view() {
  * `teams` every team of every machine with what it is doing (null from a daemon without the list).
  */
 async function readView() {
-  const { profiles, usage, use, sessions, machines, router, sync, roles, mode } = await view().current();
+  const { profiles, usage, use, sessions, machines, router, fleet, roles, mode } = await view().current();
   const entries = withUsage(profiles, usage);
   return {
     entries,
@@ -136,7 +136,7 @@ async function readView() {
     busy: busyByName(entries, sessions),
     teams: Array.isArray(machines?.machines) ? machines.machines.flatMap((one) => one.is?.teams ?? []) : null,
     router,
-    sync,
+    fleet,
     roles,
     mode,
   };
@@ -150,7 +150,6 @@ module.exports = {
   readPick,
   readRoles,
   readRouter,
-  readSync,
   readView,
   settings,
   view,

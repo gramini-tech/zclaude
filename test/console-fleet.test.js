@@ -1,0 +1,245 @@
+// The Fleet page against a fake daemon: joining, letting a machine in, rules, removal and Google
+// Drive, each by what it asks first and what it sends.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  acceptQuestion,
+  ERASE_QUESTION,
+  leaveQuestion,
+  removeQuestion,
+  troubles,
+} from "../rust/assets/app/pages/fleet.js";
+import { buttonNamed, read } from "./console-dom.js";
+import { alphabetical, boot, daemon, installFakeDocument, NOW, settled } from "./console-world.js";
+
+installFakeDocument();
+
+const HEADERS = { "content-type": "application/json", "x-cdeck-csrf": "csrf-value" };
+const KNOCK = { id: "k-1", label: "laptop", digits: "482913", at_ms: NOW, until_ms: NOW + 900_000 };
+const DESK = { id: "m-1", label: "desk", me: true, leads: true, up: true, is: { version: "1.0.0" }, note: null };
+const SHED = { id: "m-2", label: "shed", me: false, up: false, seen_ms: NOW - 60_000, is: {}, note: null };
+
+function fleetOf(world, fleet = {}, machines = [DESK, SHED]) {
+  world.answers.fleet = {
+    id: "f-1",
+    name: "home",
+    me: "m-1",
+    machines: machines.length,
+    knocks: [],
+    drive: null,
+    has_passphrase: false,
+    ...fleet,
+  };
+  world.answers.machines = { machines };
+}
+
+async function opened(world, options = {}) {
+  const page = boot(world, { hash: "#fleet", ...options });
+  await page.app.start();
+  return page;
+}
+
+/** Each write as "METHOD path" with its body. */
+const sent = (world) => world.writes().map((call) => [`${call.method} ${call.path}`, call.body]);
+
+/** Fill the form that has a button of this name, by the order of its fields, and send it. */
+async function fill(main, submit, ...values) {
+  const form = main.byTag("form").find((one) => one.byTag("button").some((b) => b.textContent === submit));
+  for (const [at, value] of values.entries()) {
+    const field = form.byTag("input")[at];
+    field.value = value;
+    field.dispatch("input");
+  }
+  form.dispatch("submit");
+  await settled();
+}
+
+async function press(main, name) {
+  buttonNamed(main, name).click();
+  await settled();
+}
+
+test("the page shows every machine with its state, and every account once", async () => {
+  const world = daemon();
+  fleetOf(world);
+  const { main } = await opened(world);
+  assert.deepEqual(world.reads().toSorted(alphabetical), ["/fleet", "/machines", "/profiles"]);
+  const text = read(main);
+  assert.match(text, /^Fleet fleet home machines 2 leads desk/u);
+  assert.match(text, /desk \(leads, this one\) reached/u);
+  assert.match(text, /shed last seen/u);
+  assert.match(text, /Signed in once, on any machine, for all of them\. .*work/u);
+});
+
+test("a machine that asks is let in only after a question with its name and digits; a refusal needs none", async () => {
+  const world = daemon();
+  fleetOf(world, { knocks: [KNOCK] });
+  let isSure = false;
+  const { main, questions } = await opened(world, { confirm: () => isSure });
+  assert.match(read(main), /laptop asks to join home\. Its screen has to show 482 913/u);
+  await press(main, "Accept");
+  assert.deepEqual(questions, [acceptQuestion(KNOCK)]);
+  assert.match(questions[0], /every login and key/u);
+  assert.equal(world.writes().length, 0, "declined, so nothing is sent");
+
+  isSure = true;
+  await press(main, "Accept");
+  await press(main, "Refuse");
+  assert.deepEqual(sent(world), [
+    ["POST fleet/knocks/k-1", { accept: true }],
+    ["POST fleet/knocks/k-1", { accept: false }],
+  ]);
+  assert.deepEqual(world.writes()[0].headers, HEADERS);
+  assert.equal(questions.length, 2);
+});
+
+test("the machine that asks is told on the pages that lead sessions too", async () => {
+  const world = daemon();
+  fleetOf(world, { knocks: [KNOCK] });
+  const { app, main } = await opened(world, { hash: "#overview" });
+  assert.match(read(main), /laptop asks to join home/u);
+  await app.followHash("#stats");
+  assert.doesNotMatch(read(main), /laptop asks/u);
+});
+
+test("a machine that is alone joins by name; it is in when the person has compared the digits", async () => {
+  const world = daemon();
+  fleetOf(world, { name: "" }, [DESK]);
+  const { app, main } = await opened(world);
+  assert.match(read(main), /this one alone/u);
+  assert.equal(buttonNamed(main, "Leave the fleet"), null);
+  await fill(main, "Join or begin", " home ", "");
+  assert.deepEqual(sent(world), [["POST fleet/join", { name: "home", at: "" }]]);
+
+  world.answers.fleet.joining = { fleet: "home", host: "shed", digits: "482913", stage: "asks", confirm: true };
+  await app.store.handle({ kind: "fleet" });
+  assert.match(read(main), /shed shows a machine that asks to join, with six digits\. Here they are 482 913\./u);
+  await press(main, "They differ");
+  await press(main, "They are the same");
+  assert.deepEqual(sent(world).slice(1), [
+    ["POST fleet/confirm", { yes: false }],
+    ["POST fleet/confirm", { yes: true }],
+  ]);
+
+  world.answers.fleet.joining = { fleet: "home", host: "shed", digits: null, stage: "failed", why: "nobody answered" };
+  await app.store.handle({ kind: "fleet" });
+  assert.match(read(main), /Not joined: nobody answered\./u);
+});
+
+test("a rule for a machine is written in place, and kept in the form when the daemon refuses it", async () => {
+  const world = daemon();
+  fleetOf(world);
+  const { main } = await opened(world);
+  const rules = () => main.byTag("button").filter((one) => one.textContent === "Rule");
+  rules()[1].click();
+  world.refuse["POST fleet/note"] = [500, { error: "The disk is full." }];
+  await fill(main, "Save", "nothing heavy in the daytime");
+  assert.deepEqual(sent(world), [
+    ["POST fleet/note", { machine: "m-2", text: "nothing heavy in the daytime", shared: false }],
+  ]);
+  assert.match(read(main), /The disk is full\./u);
+  assert.ok(buttonNamed(main, "Save"), "the words are not lost");
+  delete world.refuse["POST fleet/note"];
+  await fill(main, "Save", "nothing heavy in the daytime");
+  assert.equal(buttonNamed(main, "Save"), null);
+});
+
+test("taking a machine out asks first, and then for a new sign-in to Google with another passphrase", async () => {
+  const world = daemon();
+  fleetOf(world, { drive: { email: "me@example.com", kept_ms: NOW, fault: null }, has_passphrase: true });
+  const { main, questions } = await opened(world);
+  assert.match(read(main), /Google account me@example\.com/u);
+  await press(main, "Remove");
+  assert.deepEqual(questions, [removeQuestion("shed")]);
+  assert.deepEqual(sent(world)[0], ["POST fleet/remove", { name: "m-2" }]);
+  world.answers["POST fleet/drive"] = { state: "waiting", startedAtMs: 5 };
+  await fill(main, "Sign in to Google", "four plain words here");
+  assert.deepEqual(sent(world)[1], [
+    "POST fleet/drive",
+    { step: "start", passphrase: "four plain words here", anew: true },
+  ]);
+});
+
+test("Google is signed in to with the page's link, a pasted code, or not at all; signing out can erase", async () => {
+  const world = daemon();
+  fleetOf(world);
+  const { app, main, questions } = await opened(world);
+  world.answers["POST fleet/drive"] = { state: "waiting", startedAtMs: 5 };
+  await fill(main, "Sign in to Google", "four plain words here");
+  world.answers.fleet.signing = { state: "waiting", url: "https://accounts.example/x", startedAtMs: 5, result: null };
+  await app.store.handle({ kind: "fleet" });
+  const link = main.byTag("a").find((one) => one.getAttribute("href") === "https://accounts.example/x");
+  assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+
+  world.answers.fleet.signing = {
+    state: "done",
+    url: null,
+    startedAtMs: 5,
+    result: { ok: false, why: "that Google account was not chosen", fix: "Choose it again." },
+  };
+  await app.store.handle({ kind: "fleet" });
+  assert.match(read(main), /that Google account was not chosen\. Choose it again\./u);
+
+  Object.assign(world.answers.fleet, { signing: null, drive: { email: "me@example.com", kept_ms: null, fault: "full" } });
+  await app.store.handle({ kind: "fleet" });
+  assert.match(read(main), /Not kept there: full\./u);
+  await press(main, "Sign out");
+  await press(main, "Sign out and erase");
+  assert.deepEqual(questions, [ERASE_QUESTION]);
+  assert.deepEqual(sent(world).slice(1), [
+    ["POST fleet/drive", { step: "out", erase: false }],
+    ["POST fleet/drive", { step: "out", erase: true }],
+  ]);
+});
+
+test("a machine alone picks a fleet up from Google with its passphrase, and says when it is the wrong one", async () => {
+  const world = daemon();
+  fleetOf(world, { name: "" }, [DESK]);
+  const { app, main } = await opened(world);
+  world.answers["POST fleet/pick"] = { state: "waiting", startedAtMs: 9 };
+  await press(main, "Sign in to Google");
+  assert.deepEqual(sent(world), [["POST fleet/pick", { step: "start" }]]);
+  const fleets = [
+    { id: "f-9", name: "home", can_be_picked: true },
+    { id: "f-8", name: "old", can_be_picked: false },
+  ];
+  world.answers.fleet.signing = { state: "done", url: null, startedAtMs: 9, result: { ok: true, fleets } };
+  await app.store.handle({ kind: "fleet" });
+  assert.match(read(main), /old has no passphrase, so only its machines open it\./u);
+  world.refuse["POST fleet/pick"] = [400, { error: "That passphrase does not open it." }];
+  await fill(main, "Pick up home", "wrong words");
+  assert.deepEqual(sent(world)[1], ["POST fleet/pick", { step: "take", fleet: "f-9", passphrase: "wrong words" }]);
+  assert.match(read(main), /That passphrase does not open it\./u);
+});
+
+test("leaving asks first by the fleet's name", async () => {
+  const world = daemon();
+  fleetOf(world);
+  world.answers["POST fleet/leave"] = { left: "home", told: 1 };
+  const { main, questions } = await opened(world);
+  await press(main, "Leave the fleet");
+  assert.deepEqual(questions, [leaveQuestion("home")]);
+  assert.deepEqual(sent(world), [["POST fleet/leave", {}]]);
+});
+
+test("every trouble is one sentence, and what a removed machine still knows is named without the logins", () => {
+  assert.deepEqual(troubles({}), []);
+  const said = troubles({
+    fault: "The store is damaged.",
+    waiting: 2,
+    files: { wants: 3, bytes: 3 * 2 ** 20, beside: [{ name: "CLAUDE.md", of: "shed", file: "CLAUDE.shed.md" }] },
+    known_outside: [
+      { what: "login/work", by: "attic" },
+      { what: "key/zk", by: "attic" },
+    ],
+  });
+  assert.deepEqual(said, [
+    "The store is damaged.",
+    "Changes made here wait for the machine that leads.",
+    "On their way here: 3 shared files, 3 MB.",
+    "CLAUDE.md was changed on two machines. What shed had is in ~/.claude/CLAUDE.shed.md.",
+    "attic was taken out and still knows key/zk. Replace them.",
+  ]);
+});

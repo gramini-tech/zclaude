@@ -219,7 +219,7 @@ fn the_driver_declares_an_api_key_account_that_syncs_and_cannot_launch_claude_co
     assert_eq!(google.id(), ProviderId::Google);
     let scheme = google.auth().first().copied().unwrap();
     assert_eq!(scheme.kind, AuthKind::ApiKey);
-    assert!(scheme.enabled && scheme.syncs);
+    assert!(scheme.enabled);
     assert_eq!(scheme.isolation, Isolation::PerProcessEnv);
     assert_eq!(scheme.refresher, Refresher::Nobody);
     assert_eq!(
@@ -255,7 +255,7 @@ fn the_registry_lists_google_as_an_addable_provider() {
     let listing = crate::providers::listing();
     let entry = listing.iter().find(|e| e.id == ProviderId::Google).unwrap();
     let way = &entry.ways[0];
-    assert!(entry.enabled && way.syncs && entry.models_only);
+    assert!(entry.enabled && entry.models_only);
     assert_eq!(entry.asks[0].name, "project");
     let kinds: Vec<&str> = way.sign_in.iter().map(|m| m.kind).collect();
     assert_eq!(kinds, ["pasteKey", "envKey"]);

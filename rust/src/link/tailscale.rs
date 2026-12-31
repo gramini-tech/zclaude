@@ -47,12 +47,6 @@ impl<'a> Tailscale<'a> {
         })
     }
 
-    /// This machine's name on the network.
-    pub fn name(&self) -> Option<String> {
-        let name = self.status.pointer("/Self/DNSName")?.as_str()?;
-        Some(name.trim_end_matches('.').to_owned()).filter(|name| !name.is_empty())
-    }
-
     /// The addresses of each other machine on it that is awake, the usual one first.
     pub fn neighbours(&self) -> Vec<Vec<IpAddr>> {
         let peers = self.status.get("Peer").and_then(Value::as_object);

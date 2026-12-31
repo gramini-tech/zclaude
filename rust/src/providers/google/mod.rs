@@ -57,7 +57,6 @@ static AUTH: [AuthScheme; 1] = [AuthScheme {
     sign_in: &[SignIn::PasteKey, SignIn::EnvKey(KEY_ENV)],
     isolation: Isolation::PerProcessEnv,
     refresher: Refresher::Nobody,
-    syncs: true,
     enabled: true,
 }];
 

@@ -131,9 +131,7 @@ impl Logins for Keys {
         Ok(format!("oat-{profile}"))
     }
 
-    fn refuse(&self, _: &str) {}
-
-    fn renewing(&self) -> bool {
+    fn again(&self, _: ProviderId, _: Option<&str>, _: &str) -> bool {
         false
     }
 

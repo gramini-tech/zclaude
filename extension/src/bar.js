@@ -171,7 +171,7 @@ async function refresh() {
     paintMode(mode);
     paintTeams(teams);
     askQuestions(teams).catch((error) => log(`question: ${error.message}`));
-    offerJoins(accounts.sync).catch((error) => log(`join request: ${error.message}`));
+    offerJoins(accounts.fleet).catch((error) => log(`join request: ${error.message}`));
     announceMoves(accounts.router);
   } catch (error) {
     log(`could not read the accounts: ${error.message}`);

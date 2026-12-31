@@ -8,7 +8,6 @@ const { change, readPick, readView } = require("./calls.js");
 const { refreshAll } = require("./bar.js");
 const { reportTooOld, signInTerminal } = require("./terminal.js");
 const { killSwitchOff, routerOff, routerOn } = require("./router.js");
-const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
 const {
   addProfile,
   lockAccount,
@@ -35,12 +34,12 @@ async function pick() {
     await reportTooOld();
     return;
   }
-  const [{ entries, chosen: current, busy, router, sync, roles }, { pick: auto }] = await Promise.all([
+  const [{ entries, chosen: current, busy, router, fleet, roles }, { pick: auto }] = await Promise.all([
     readView(),
     readPick(),
   ]);
   const chosen = await vscode.window.showQuickPick(
-    quickPickItems({ entries, chosen: current, folder: folder(), auto, busy, router, sync, roles }),
+    quickPickItems({ entries, chosen: current, folder: folder(), auto, busy, router, fleet, roles }),
     {
       title: "cdeck",
       placeHolder: "Pick the account new Claude Code sessions start on, or an action",
@@ -60,10 +59,7 @@ const ROW_ACTIONS = new Map([
   [ACTIONS.routerBalanced, () => routerOn("balanced")],
   [ACTIONS.routerOff, () => routerOff()],
   [ACTIONS.off, () => killSwitchOff()],
-  [ACTIONS.syncOn, () => syncOn()],
-  [ACTIONS.syncNow, () => syncNow()],
-  [ACTIONS.syncOff, () => syncOff()],
-  [ACTIONS.syncLogin, () => syncLogin()],
+  [ACTIONS.fleet, () => openConsole({ hash: "#fleet" })],
   [ACTIONS.pin, () => pinHere()],
   [ACTIONS.unpin, () => unpin()],
   [ACTIONS.refresh, () => refreshAll({ force: true })],

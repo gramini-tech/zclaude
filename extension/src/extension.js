@@ -37,7 +37,6 @@ const {
 const { openConsole } = require("./panel.js");
 const { signInTerminal } = require("./terminal.js");
 const { killSwitchOff, killSwitchOn, routerOff, routerOn } = require("./router.js");
-const { syncLogin, syncNow, syncOff, syncOn } = require("./sync.js");
 const { readView, view } = require("./calls.js");
 const { sessions } = require("./sessions.js");
 
@@ -85,10 +84,7 @@ function activate(context) {
     command("cdeck.routerOff", () => routerOff()),
     command("cdeck.off", () => killSwitchOff()),
     command("cdeck.on", () => killSwitchOn()),
-    command("cdeck.syncOn", () => syncOn()),
-    command("cdeck.syncLogin", () => syncLogin()),
-    command("cdeck.syncNow", () => syncNow()),
-    command("cdeck.syncOff", () => syncOff()),
+    command("cdeck.fleet", () => openConsole({ hash: "#fleet" })),
     command("cdeck.signIn", (name) => signInTerminal(name)),
     command("cdeck.add", () => addProfile()),
     command("cdeck.remove", async () => removeProfile((await readView()).entries)),

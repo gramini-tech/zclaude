@@ -6,13 +6,13 @@ use std::path::Path;
 
 use crate::model::testkit::{Answer, http_server};
 
-use crate::model::credentials::Login;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use serde_json::{Value, json};
 
 use super::fetch::Endpoints;
 use super::lookup::{Record, Source, Sources, for_all};
+use crate::providers::PollFailure;
 
 const NOW: f64 = 1_797_757_200_000.0;
 const RESPONSE: &str = include_str!(concat!(
@@ -54,32 +54,14 @@ struct World {
     record: Record,
 }
 
-/// A home with one signed-in profile ("work", account a-1/o-1), its login a plaintext file.
+/// A home with one signed-in account ("work", a-1/o-1).
 fn world() -> World {
     let dir = tempfile::tempdir().unwrap();
     let home = Home::at(dir.path().join("home"));
-    let profile = dir.path().join("work-home");
-    std::fs::create_dir_all(&profile).unwrap();
-    std::fs::write(
-        profile.join(".claude.json"),
-        r#"{"oauthAccount":{"accountUuid":"a-1","organizationUuid":"o-1","emailAddress":"me@example.com"}}"#,
-    )
-    .unwrap();
-    let expires = 1_797_757_200_000_u64 + 3_600_000;
-    std::fs::write(
-        profile.join(".credentials.json"),
-        format!(r#"{{"claudeAiOauth":{{"accessToken":"tok-test","refreshToken":"ref-test","expiresAt":{expires}}}}}"#),
-    )
-    .unwrap();
+    let key = "a-1/o-1".to_owned();
     let record = Record {
         name: "work".into(),
-        source: Source::Anthropic {
-            login: Login::Profile {
-                canonical_dir: profile.to_string_lossy().into_owned(),
-            },
-            identity_file: profile.join(".claude.json"),
-            bound: None,
-        },
+        source: Source::Claude { key },
     };
     World {
         _dir: dir,
@@ -89,23 +71,47 @@ fn world() -> World {
     }
 }
 
-fn run(w: &World, url: &str, force: bool, now: f64) -> Vec<(String, Value)> {
-    let no_zai = |_: &str| Err("no key".to_owned());
-    let sources = Sources {
-        env: &w.env,
+impl World {
+    /// The login of `~/.claude`, on the same account, its token good until `ends`.
+    fn default_login(&self, ends: u64) -> Record {
+        let home_dir = self.home.root().with_file_name("person");
+        std::fs::create_dir_all(home_dir.join(".claude")).unwrap();
+        let block = r#"{"oauthAccount":{"accountUuid":"a-1","organizationUuid":"o-1"}}"#;
+        std::fs::write(home_dir.join(".claude.json"), block).unwrap();
+        let login = json!({ "claudeAiOauth": { "accessToken": "own", "refreshToken": "r", "expiresAt": ends } });
+        let file = home_dir.join(".claude/.credentials.json");
+        std::fs::write(file, login.to_string()).unwrap();
+        Record {
+            name: "claude".into(),
+            source: Source::Default { home_dir },
+        }
+    }
+}
+
+const NO_KEY: &(dyn Fn(&str) -> Result<String, String> + Sync) = &|_| Err("no key".to_owned());
+const TOKEN: &(dyn Fn(&str) -> Result<String, PollFailure> + Sync) = &|_| Ok("tok-test".to_owned());
+
+/// What every lookup here needs: Anthropic at `url`.
+fn asks<'a>(env: &'a Env, url: &str) -> Sources<'a> {
+    Sources {
+        env,
         endpoints: Endpoints {
             anthropic_usage: url.to_owned(),
             zai_quota: String::new(),
         },
-        zai_key: &no_zai,
-    };
-    for_all(
-        &w.home,
-        std::slice::from_ref(&w.record),
-        &sources,
-        now,
-        force,
-    )
+        zai_key: NO_KEY,
+        claude_token: TOKEN,
+    }
+}
+
+fn run(w: &World, url: &str, force: bool, now: f64) -> Vec<(String, Value)> {
+    let records = std::slice::from_ref(&w.record);
+    for_all(&w.home, records, &asks(&w.env, url), now, force)
+}
+
+fn state_of(found: &[(String, Value)]) -> Vec<&str> {
+    let states = found.iter().map(|(_, reading)| reading["state"].as_str());
+    states.map(Option::unwrap).collect()
 }
 
 fn cache(w: &World) -> String {
@@ -162,46 +168,42 @@ fn a_failed_lookup_after_a_good_one_keeps_the_numbers_stale() {
 }
 
 #[test]
-fn an_expired_token_is_reported_not_refreshed() {
+fn the_default_login_is_read_and_never_renewed() {
     let w = world();
-    let Source::Anthropic { identity_file, .. } = &w.record.source else {
+    let ran_out = w.default_login(1000);
+    let Source::Default { home_dir } = &ran_out.source else {
         return;
     };
-    let dir = identity_file.parent().unwrap();
-    std::fs::write(
-        dir.join(".credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"old","refreshToken":"r","expiresAt":1000}}"#,
-    )
-    .unwrap();
-    let found = run(&w, "http://127.0.0.1:9/never", false, NOW);
-    assert_eq!(
-        found.first().unwrap().1.get("state"),
-        Some(&json!("stale-token"))
+    let file = home_dir.join(".claude/.credentials.json");
+    let before = std::fs::read_to_string(&file).unwrap();
+    let sources = asks(&w.env, "http://127.0.0.1:9/never");
+    let found = for_all(
+        &w.home,
+        std::slice::from_ref(&ran_out),
+        &sources,
+        NOW,
+        false,
     );
-    assert_eq!(
-        std::fs::read_to_string(dir.join(".credentials.json")).unwrap(),
-        r#"{"claudeAiOauth":{"accessToken":"old","refreshToken":"r","expiresAt":1000}}"#,
-        "the login file is never written"
-    );
+    assert_eq!(state_of(&found), ["stale-token"]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
 }
 
 #[test]
-fn a_signed_out_slot_says_so_and_one_without_a_file_is_unauthorized() {
-    let w = world();
-    let Source::Anthropic { identity_file, .. } = &w.record.source else {
-        return;
-    };
-    let dir = identity_file.parent().unwrap();
-    std::fs::remove_file(dir.join(".credentials.json")).unwrap();
-    let found = run(&w, "http://127.0.0.1:9/never", false, NOW);
-    assert_eq!(
-        found.first().unwrap().1.get("state"),
-        Some(&json!("unauthorized"))
-    );
-    assert!(
-        Path::new(&w.home.usage()).exists(),
-        "a definite answer is cached"
-    );
+fn a_signed_out_account_is_a_definite_answer_and_one_that_could_not_be_renewed_is_none() {
+    for (state, keeps) in [("unauthorized", false), ("stale-token", true)] {
+        let w = world();
+        run(&w, &serve("200 OK", "", RESPONSE, 1), false, NOW);
+        let refused = |_: &str| Err(PollFailure::new(state));
+        let sources = Sources {
+            claude_token: &refused,
+            ..asks(&w.env, "http://127.0.0.1:9/never")
+        };
+        let records = std::slice::from_ref(&w.record);
+        let found = for_all(&w.home, records, &sources, NOW + 400_000.0, true);
+        let has_numbers = found[0].1.pointer("/fiveHour/pct").is_some();
+        assert_eq!(has_numbers, keeps, "{state}: {found:?}");
+        assert!(Path::new(&w.home.usage()).exists());
+    }
 }
 
 #[test]
@@ -211,53 +213,22 @@ fn two_names_on_one_account_share_one_lookup() {
         name: "twin".into(),
         source: w.record.source.clone(),
     };
-    let url = serve("200 OK", "", RESPONSE, 1);
-    let no_zai = |_: &str| Err("no key".to_owned());
-    let sources = Sources {
-        env: &w.env,
-        endpoints: Endpoints {
-            anthropic_usage: url,
-            zai_quota: String::new(),
-        },
-        zai_key: &no_zai,
-    };
+    let (base, seen) = http_server(|_| Answer::status(200, RESPONSE));
+    let sources = asks(&w.env, &base);
     let found = for_all(&w.home, &[w.record.clone(), twin], &sources, NOW, false);
-    assert_eq!(found.len(), 2);
+    assert_eq!(state_of(&found), ["ok", "ok"]);
     assert_eq!(found.first().map(|f| &f.1), found.get(1).map(|f| &f.1));
-    assert_eq!(found.first().unwrap().1.get("state"), Some(&json!("ok")));
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }
 
 #[test]
 fn an_account_is_read_by_the_login_that_still_serves() {
-    let (w, old) = (world(), world());
-    let Source::Anthropic { identity_file, .. } = &old.record.source else {
-        return;
-    };
-    let file = identity_file.with_file_name(".credentials.json");
-    let mut default = old.record.clone();
-    default.name = "claude".into();
-    let url = serve("200 OK", "", RESPONSE, 1);
-    let no_zai = |_: &str| Err("no key".to_owned());
-    let sources = Sources {
-        env: &w.env,
-        endpoints: Endpoints {
-            anthropic_usage: url,
-            zai_quota: String::new(),
-        },
-        zai_key: &no_zai,
-    };
-    let state = |records: &[Record]| {
-        for_all(&w.home, records, &sources, NOW, true)
-            .iter()
-            .map(|(_, reading)| reading["state"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    let ran_out = r#"{"claudeAiOauth":{"accessToken":"old","refreshToken":"r","expiresAt":1000}}"#;
-    std::fs::write(&file, ran_out).unwrap();
-    // On its own it says why it cannot be read; beside a login that serves, that one answers.
-    assert_eq!(state(std::slice::from_ref(&default)), ["stale-token"]);
-    std::fs::remove_file(w.home.usage()).unwrap();
-    assert_eq!(state(&[default, w.record.clone()]), ["ok", "ok"]);
+    let w = world();
+    let default = w.default_login(1000);
+    let sources = asks(&w.env, &serve("200 OK", "", RESPONSE, 1));
+    let found = for_all(&w.home, &[default, w.record.clone()], &sources, NOW, true);
+    // On its own it could not be read; beside a login that serves, that one answers.
+    assert_eq!(state_of(&found), ["ok", "ok"]);
 }
 
 #[test]
@@ -285,6 +256,7 @@ fn a_zai_profile_is_read_with_its_key_and_the_worst_limit_per_window() {
             zai_quota: url,
         },
         zai_key: &key,
+        claude_token: TOKEN,
     };
     let found = for_all(&home, &[record], &sources, NOW, false);
     let reading = &found.first().unwrap().1;
@@ -310,14 +282,14 @@ fn a_zai_profile_without_a_key_is_unauthorized_and_one_that_is_down_is_offline()
         source: Source::Zai,
     };
     let env = Env::default();
-    let none = |_: &str| Err("no key".to_owned());
     let down = Sources {
         env: &env,
         endpoints: Endpoints {
             anthropic_usage: String::new(),
             zai_quota: "http://127.0.0.1:9/q".into(),
         },
-        zai_key: &none,
+        zai_key: NO_KEY,
+        claude_token: TOKEN,
     };
     let found = for_all(&home, std::slice::from_ref(&record), &down, NOW, false);
     assert_eq!(
@@ -355,33 +327,6 @@ fn a_retry_after_date_is_read_like_a_count_of_seconds() {
         (100_000.0..=120_000.0).contains(&ms),
         "Retry-After as a date gave {ms} ms"
     );
-}
-
-/// A login made by `cdeck sync login` has its credential but no `oauthAccount` block: its
-/// numbers are filed under the account the profile is bound to, where the ranking reads them,
-/// never under `slot:<name>` (mini, 21 Dec 2026: four accounts ranked blind).
-#[test]
-fn a_bound_login_without_an_identity_block_is_filed_under_its_binding() {
-    let mut w = world();
-    let Source::Anthropic {
-        identity_file,
-        bound,
-        ..
-    } = &mut w.record.source
-    else {
-        return;
-    };
-    std::fs::write(&*identity_file, "{}").unwrap();
-    *bound = crate::model::registry::Binding::from_value(
-        &json!({"accountUuid": "a-2", "organizationUuid": "o-2"}),
-    );
-    run(&w, &serve("200 OK", "", RESPONSE, 1), false, NOW);
-    let filed: Value = serde_json::from_str(&cache(&w)).unwrap();
-    assert!(
-        filed.pointer("/accounts/a-2~1o-2/fiveHour").is_some(),
-        "{filed}"
-    );
-    assert!(filed.pointer("/accounts/slot:work").is_none(), "{filed}");
 }
 
 /// The daemon polls for itself: a Z.ai reading hours old (mini, 21 Dec: 326 minutes, 91% where

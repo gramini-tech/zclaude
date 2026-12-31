@@ -24,7 +24,6 @@ use crate::model::keychain::SystemKeychain;
 use crate::model::runner::{Run, SystemRun};
 use crate::service::system::Restart;
 
-/// `self renew` is the renewal schedule's own entry (the binary routes it before this area).
 const SELF_SUBCOMMANDS: [&str; 7] = [
     "info",
     "log",
@@ -385,22 +384,12 @@ fn live_machine<'a>(
 
 /// Set up under this name what the machine had under the old one.
 fn put_back(env: &Env, home: &Home, binary: &Path, moved: &adopt::Moved) {
-    for def in crate::service::defs::SERVICES {
-        if moved.services.contains(&def.name) {
-            let done = crate::service::system::install(home, env, def);
-            match done.detail.filter(|_| !done.installed) {
-                Some(detail) => warn(&format!("The {} service did not start: {detail}", def.name)),
-                None => info(&format!(
-                    "The {} service runs under its new name.",
-                    def.name
-                )),
-            }
-        }
-    }
-    if moved.renewal {
-        let done = crate::service::system::install_renewal(home, env);
-        if let Some(detail) = done.detail.filter(|_| !done.installed) {
-            warn(&format!("The renewal schedule is not in place: {detail}"));
+    let router = &crate::service::ROUTER;
+    if moved.services.contains(&router.name) {
+        let done = crate::service::system::install(home, env, router);
+        match done.detail.filter(|_| !done.installed) {
+            Some(detail) => warn(&format!("The router service did not start: {detail}")),
+            None => info("The router service runs under its new name."),
         }
     }
     if moved.shims
@@ -565,7 +554,7 @@ fn profiles_to_remove(parsed: &Parsed, api: &dyn Api) -> Result<Vec<String>, Cli
 ///
 /// 1. the profiles and their logins, through the daemon that owns them (`--keep-config` keeps them);
 /// 2. the shims, the PATH line and the editors' wrapper setting, which `exec` this binary;
-/// 3. the services and the renewal schedule, which run it; then the daemon itself;
+/// 3. the services, which run it; then the daemon itself;
 /// 4. the editor extension, the `cdeck` link and PATH line;
 /// 5. only then the binary (and, without `--keep-config`, the home).
 ///
@@ -685,7 +674,7 @@ fn remove_shims(env: &Env, home: &Home, blocked: &mut Vec<String>) {
     }
 }
 
-/// The services and the renewal schedule, then the daemon they started (one run by hand too).
+/// The services, then the daemon they started (one run by hand too).
 fn remove_services(env: &Env, home: &Home, effects: &Effects<'_>, blocked: &mut Vec<String>) {
     let done = crate::service::system::remove_all(home, env, effects.run);
     for name in &done.removed {

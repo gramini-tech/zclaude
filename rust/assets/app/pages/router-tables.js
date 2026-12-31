@@ -155,9 +155,7 @@ export function modelsTables(models, view = {}, handlers = {}) {
 export function accountState(account) {
   if (account.locked?.source === "manual") return "locked";
   if (account.locked?.source === "penalty") return "sitting out";
-  if (account.quarantined) return "quarantined";
   if (account.signedOut) return "signed out";
-  if (account.refreshExpired) return "login expired";
   if (account.locked?.source === "auth") return "needs sign-in";
   return "ok";
 }

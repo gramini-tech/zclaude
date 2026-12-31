@@ -24,6 +24,7 @@ use crate::model::keychain::SystemKeychain;
 use crate::model::paths::Home;
 use crate::model::pool;
 use crate::router::server::{Body, Router};
+use crate::ui::notice;
 use crate::wire::made::fleet_server::FleetServer;
 use crate::wire::over::{MOST, Over};
 
@@ -40,7 +41,9 @@ const LINE_WINDOW: u32 = 8 << 20;
 /// `router` with its lines to the other machines, which are kept from here on.
 /// `fleet`: the one that the daemon was started for.
 pub fn begin(mut router: Router, home: &Home, fleet: Option<String>) -> Arc<Router> {
-    let links = Arc::new(Links::new(home.clone(), Env::process(), Pace::USUAL));
+    let mut links = Links::new(home.clone(), Env::process(), Pace::USUAL);
+    links.notify = notice::show;
+    let links = Arc::new(links);
     router.links = Some(Arc::clone(&links));
     let router = Arc::new(router);
     if let Some(name) = fleet {

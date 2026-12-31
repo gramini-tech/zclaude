@@ -7,7 +7,6 @@
 use std::io;
 use std::path::Path;
 
-use crate::model::paths::canonical_config_dir;
 use crate::model::registry::Binding;
 use crate::model::store;
 use serde::Serialize;
@@ -61,18 +60,6 @@ fn read_config(path: &Path) -> Config {
 
 fn oauth_account(config: &Value) -> Option<&Value> {
     config.get("oauthAccount").filter(|v| v.is_object())
-}
-
-/// The account Claude Code believes it is signed in as: the raw block.
-pub fn read_identity_block(config_dir: &str) -> Result<Option<Value>, IdentityError> {
-    let path = config_file_in(config_dir);
-    match read_config(&path) {
-        Config::Json(config) => Ok(oauth_account(&config).cloned()),
-        Config::Missing => Ok(None),
-        Config::Unparseable => Err(IdentityError::Unparseable {
-            path: path.display().to_string(),
-        }),
-    }
 }
 
 fn text(account: &Value, key: &str) -> Option<String> {
@@ -131,13 +118,6 @@ pub fn write_identity_block(
     Ok(())
 }
 
-/// The identity of the config directory `dir` names, or `None` when it cannot be read or names none.
-#[must_use]
-pub fn identity_in(dir: &str) -> Option<Identity> {
-    let canonical = canonical_config_dir(dir, std::path::Path::new("/")).ok()?;
-    describe_identity(read_identity_block(&canonical).ok()?.as_ref())
-}
-
 /// The `oauthAccount` block of the config file at `path`, `None` when absent or unreadable.
 #[must_use]
 pub fn block_in(path: &Path) -> Option<Value> {
@@ -151,28 +131,4 @@ pub fn block_in(path: &Path) -> Option<Value> {
 #[must_use]
 pub fn account_key_in(path: &Path) -> Option<String> {
     binding_of(describe_identity(block_in(path).as_ref()).as_ref()).map(|b| b.account_key())
-}
-
-/// Where a Claude login's usage, pace and sessions are filed, for every writer and reader
-/// (the usage poller, the router's ranking and its own header readings, the listings,
-/// launch): the account its config is signed in to now, else the account the profile is
-/// bound to, else `slot:<name>`. The binding matters on a machine whose login came by
-/// `cdeck sync login`, which writes the credential but no `oauthAccount` block (mini,
-/// 21 Dec 2026: the poller filed four accounts under `slot:` while the ranking read their
-/// uuids, and ranked a full account as empty).
-#[must_use]
-pub fn filed_under(signed_in: Option<&Identity>, bound: Option<&Binding>, slot: &str) -> String {
-    binding_of(signed_in)
-        .or_else(|| bound.cloned())
-        .map_or_else(|| format!("slot:{slot}"), |b| b.account_key())
-}
-
-/// [`filed_under`] for a login whose config file is at `config_file`.
-#[must_use]
-pub fn filed_under_file(config_file: &Path, bound: Option<&Binding>, slot: &str) -> String {
-    filed_under(
-        describe_identity(block_in(config_file).as_ref()).as_ref(),
-        bound,
-        slot,
-    )
 }

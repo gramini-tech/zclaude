@@ -251,7 +251,7 @@ mod tests {
         assert_eq!(own.label("dev.cdeck.router"), "dev.cdeck.router");
         assert_eq!(own.unit("cdeck-router.service"), "cdeck-router.service");
         assert_eq!(
-            own.cron_marker(crate::service::defs::RENEW.marker),
+            own.cron_marker(crate::service::defs::PAST_RENEWAL.marker),
             "# cdeck renew"
         );
         // HOME pointing elsewhere does not make a home the account's own.

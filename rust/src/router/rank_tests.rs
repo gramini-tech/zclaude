@@ -40,16 +40,12 @@ fn account(name: &str, weight: f64, windows: Vec<Window>) -> AccountState {
 }
 
 #[test]
-fn full_signed_out_and_drifted_accounts_drop_out_and_a_passed_reset_counts_as_reset() {
+fn full_and_signed_out_accounts_drop_out_and_a_passed_reset_counts_as_reset() {
     let accounts = vec![
         account("full", 20.0, vec![window("fiveHour", 96.0, Some(2.0))]),
         AccountState {
             signed_out: true,
             ..account("out", 20.0, vec![])
-        },
-        AccountState {
-            drifted: true,
-            ..account("drifted", 20.0, vec![])
         },
         account(
             "came-back",
@@ -280,8 +276,8 @@ fn a_plan_without_a_five_hour_limit_is_base_load_while_pro_windows_lapse() {
 }
 
 #[test]
-fn the_next_event_is_the_earliest_reset_or_refresh_expiry() {
-    let mut accounts = vec![
+fn the_next_event_is_the_earliest_reset() {
+    let accounts = vec![
         account(
             "a",
             5.0,
@@ -303,11 +299,6 @@ fn the_next_event_is_the_earliest_reset_or_refresh_expiry() {
         next_event_ms(&accounts, Demand::default(), NOW),
         Some(NOW + 3.0 * HOUR),
         "a past reset is not next"
-    );
-    accounts[1].refresh_expires_at_ms = Some(NOW + HOUR);
-    assert_eq!(
-        next_event_ms(&accounts, Demand::default(), NOW),
-        Some(NOW + HOUR)
     );
     assert!(next_event_ms(&[], Demand::default(), NOW).is_none());
 }
@@ -1082,25 +1073,6 @@ fn a_lock_s_end_is_a_moment_the_ranking_changes() {
         next_event_ms(&[forever], Demand::default(), NOW),
         None,
         "a lock that never ends is none"
-    );
-}
-
-#[test]
-fn an_account_whose_access_token_expired_is_not_ranked_until_it_is_renewed() {
-    let fresh = account("fresh", 1.0, vec![window("fiveHour", 50.0, Some(1.0))]);
-    let expired = AccountState {
-        access_expired: true,
-        ..account("expired", 1.0, vec![window("fiveHour", 10.0, Some(0.5))])
-    };
-    let accounts = [expired.clone(), fresh.clone()];
-    assert_eq!(rank(&accounts, Tier::T2, Demand::default(), NOW), ["fresh"]);
-    let renewed = AccountState {
-        access_expired: false,
-        ..expired
-    };
-    assert_eq!(
-        rank(&[renewed, fresh], Tier::T2, Demand::default(), NOW),
-        ["expired", "fresh"]
     );
 }
 

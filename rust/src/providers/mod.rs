@@ -142,16 +142,14 @@ pub fn refused_header(name: &str) -> bool {
 /// What kind of credential an account holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthKind {
-    /// An OAuth lineage whose refresh token rotates: Anthropic. Exactly one refresher.
-    OAuthLineage,
     /// A key minted by an OAuth sign-in: Z.ai's coding plan.
     MintedKey,
     /// A static API key the owner pastes or sets in the environment.
     ApiKey,
     /// No credential: a local server.
     NoAuth,
-    /// A sign-in to a subscription in the browser, with a refresh token only cdeck uses on this
-    /// machine (`ChatGPT`, Copilot, `SuperGrok`, GitLab).
+    /// A sign-in to a subscription in the browser, one for the whole fleet (Claude, `ChatGPT`,
+    /// Copilot, `SuperGrok`, GitLab).
     SubscriptionOAuth,
     /// A short-lived token the vendor's own program prints (`az`, `gcloud`, `aws`).
     VendorProgram,
@@ -189,15 +187,14 @@ impl Way {
 }
 
 impl AuthKind {
-    /// The way in this kind of credential is; `None` where a provider has only the one (Claude
-    /// Code's own login, a server without a credential).
+    /// The way in this kind of credential is; `None` for a server without one.
     #[must_use]
     pub const fn way(self) -> Option<Way> {
         match self {
             Self::MintedKey | Self::ApiKey => Some(Way::Key),
             Self::SubscriptionOAuth => Some(Way::Subscription),
             Self::VendorProgram => Some(Way::Command),
-            Self::OAuthLineage | Self::NoAuth => None,
+            Self::NoAuth => None,
         }
     }
 }
@@ -207,7 +204,6 @@ impl AuthKind {
     #[must_use]
     pub const fn holds(self) -> &'static str {
         match self {
-            Self::OAuthLineage => "login",
             Self::MintedKey | Self::ApiKey => "key",
             Self::SubscriptionOAuth => "subscription",
             Self::VendorProgram => "command",
@@ -220,9 +216,7 @@ impl AuthKind {
 /// these, so adding a provider adds no per-provider UI code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignIn {
-    /// Claude Code's own `claude auth login`, run by cdeck, its URL shown in the console.
-    ClaudeCodeBrowser,
-    /// A browser OAuth flow cdeck runs itself (PKCE), as `sync login` and Z.ai's mint do.
+    /// A browser OAuth flow that cdeck runs itself (PKCE).
     BrowserPkce,
     /// A key pasted into the console or the terminal.
     PasteKey,
@@ -243,7 +237,6 @@ impl SignIn {
     #[must_use]
     pub const fn kind(self) -> &'static str {
         match self {
-            Self::ClaudeCodeBrowser => "claudeCodeBrowser",
             Self::BrowserPkce => "browserPkce",
             Self::PasteKey => "pasteKey",
             Self::EnvKey(_) => "envKey",
@@ -257,7 +250,6 @@ impl SignIn {
     #[must_use]
     pub fn label(self) -> String {
         match self {
-            Self::ClaudeCodeBrowser => "Sign in with your browser, through Claude Code".to_owned(),
             Self::BrowserPkce => "Sign in with your browser".to_owned(),
             Self::PasteKey => "Paste an API key".to_owned(),
             Self::EnvKey(name) => format!("Read the key from {name}"),
@@ -283,7 +275,7 @@ pub enum Isolation {
 /// Who refreshes a login.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refresher {
-    /// cdeck's renewal service, one lineage per machine, and never while a holder runs it.
+    /// cdeck, one machine of the fleet at a time.
     Cdeck,
     /// The client that owns the login (Claude Code for its default login, `agy` for its own).
     Client,
@@ -298,9 +290,6 @@ pub struct AuthScheme {
     pub sign_in: &'static [SignIn],
     pub isolation: Isolation,
     pub refresher: Refresher,
-    /// Whether the secret syncs to the owner's other machines. OAuth lineages never do:
-    /// each machine signs in for its own.
-    pub syncs: bool,
     /// Off schemes are modelled but refused at `account add` (terms unverified, or no
     /// account to prove them on).
     pub enabled: bool,
@@ -313,7 +302,7 @@ impl AuthScheme {
         match self.kind {
             AuthKind::ApiKey => "an API key".to_owned(),
             AuthKind::SubscriptionOAuth => "your subscription, in your browser".to_owned(),
-            AuthKind::OAuthLineage | AuthKind::MintedKey => "your browser".to_owned(),
+            AuthKind::MintedKey => "your browser".to_owned(),
             AuthKind::VendorProgram => match self.sign_in.first() {
                 Some(SignIn::Program(command)) => format!("the token `{command}` prints"),
                 _ => "the vendor's own command".to_owned(),
@@ -908,8 +897,6 @@ pub struct WayListing {
     /// `None` where the provider has only the one.
     pub way: Option<Way>,
     pub label: String,
-    /// Whether its secret syncs to the owner's other machines.
-    pub syncs: bool,
     /// Whether the account has to say how it is paid for ([`asks_plan`]).
     pub asks_plan: bool,
     /// Its sign-in methods; the first is the default.
@@ -922,7 +909,6 @@ impl WayListing {
         Self {
             way,
             label: scheme.label(),
-            syncs: scheme.syncs,
             asks_plan: asks_plan(driver, way),
             sign_in: scheme
                 .sign_in
@@ -1052,33 +1038,20 @@ mod tests {
                 .flat_map(|way| way.sign_in.iter().map(|method| method.kind))
                 .collect::<Vec<_>>()
         };
-        let syncs = |id: &str| -> Vec<bool> {
-            let entry = listing.iter().find(|entry| entry.id.as_str() == id);
-            entry.map_or(Vec::new(), |entry| {
-                entry.ways.iter().map(|way| way.syncs).collect()
-            })
-        };
         let flag = |id: &str, what: fn(&Listing) -> bool| {
             listing
                 .iter()
                 .find(|entry| entry.id.as_str() == id)
                 .is_some_and(what)
         };
-        assert_eq!(kinds("anthropic"), ["claudeCodeBrowser"]);
+        assert_eq!(kinds("anthropic"), ["browserPkce"]);
         assert_eq!(kinds("zai"), ["browserPkce", "pasteKey"]);
         assert!(kinds("local").is_empty(), "nothing to sign in");
         assert!(flag("anthropic", |e| e.enabled && !e.models_only));
-        assert_eq!(syncs("anthropic"), [false], "an OAuth lineage never syncs");
-        assert_eq!(syncs("zai"), [true]);
         assert!(!flag("local", |e| e.models_only));
         assert!(flag("google", |e| e.enabled && e.models_only));
         assert!(listing.iter().all(|entry| entry.enabled));
         assert_eq!(kinds("openai"), ["pasteKey", "envKey", "browserPkce"]);
-        assert_eq!(
-            syncs("openai"),
-            [true, false],
-            "a key does, its ChatGPT sign-in never"
-        );
         let plans = |id: &str| -> Vec<bool> {
             let entry = listing.iter().find(|entry| entry.id.as_str() == id);
             entry.map_or(Vec::new(), |entry| {

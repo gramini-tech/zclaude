@@ -50,12 +50,7 @@ impl World {
             keychain: Memory::default(),
             editors: FakeEditors::with(&[], &[("VS Code", true)]),
         };
-        let shadow = format!("zclaude-shadow-{}", shadow::tag(profile.to_str().unwrap()));
-        for (service, account) in [
-            ("zclaude", "zai:work"),
-            ("zclaude-sync-vault", "me"),
-            (shadow.as_str(), "me"),
-        ] {
+        for (service, account) in [("zclaude", "zai:work"), ("zclaude-sync-vault", "me")] {
             world.keychain.write(service, account, "s3").unwrap();
         }
         world
@@ -96,7 +91,7 @@ fn a_machine_of_the_old_version_moves_with_its_logins_at_the_paths_their_records
     fs::write(w.path(".cdeck/bin/cdeck"), "new").unwrap();
     let moved = w.adopt();
     assert_eq!(moved.left, Vec::<String>::new());
-    assert_eq!((moved.secrets, moved.mcp, moved.shims), (3, 1, true));
+    assert_eq!((moved.secrets, moved.mcp, moved.shims), (2, 1, true));
     assert!(moved.extension);
     assert_eq!(fs::read_link(w.path(".zclaude")).unwrap(), w.path(".cdeck"));
     assert_eq!(
@@ -148,7 +143,7 @@ fn an_interrupted_move_is_finished_by_the_next_one() {
     fs::create_dir_all(w.path(".zclaude/logs")).unwrap();
     fs::write(w.path(".zclaude/logs/a.log"), "line").unwrap();
     let moved = w.adopt();
-    assert_eq!((moved.secrets, moved.left.len()), (3, 0));
+    assert_eq!((moved.secrets, moved.left.len()), (2, 0));
     assert_eq!(
         fs::read_to_string(w.path(".cdeck/logs/a.log")).unwrap(),
         "line"
@@ -178,29 +173,6 @@ fn a_store_that_refuses_keeps_its_secrets_and_the_daemon_moves_them_later() {
 }
 
 #[test]
-fn a_service_that_starts_beside_the_daemon_waits_until_the_secrets_are_moved() {
-    let w = World::new();
-    *w.keychain.shut_out.lock().unwrap() = true;
-    w.adopt();
-    let pause = Duration::from_millis(5);
-    let (home, env, keychain) = (w.home(), &w.env, &w.keychain);
-    std::thread::scope(|s| {
-        let service = s.spawn(|| await_secrets(&home, env, keychain, pause));
-        std::thread::sleep(pause * 10);
-        assert!(!service.is_finished(), "went on without its secrets");
-        // The daemon's turn: the service comes second.
-        let turn = fs::File::open(w.path(".cdeck").join(SECRETS_LEFT)).unwrap();
-        turn.lock().unwrap();
-        *w.keychain.shut_out.lock().unwrap() = false;
-        std::thread::sleep(pause * 10);
-        assert!(!service.is_finished(), "took no notice of the daemon");
-        drop(turn);
-        service.join().unwrap();
-    });
-    assert!(w.item("cdeck", "zai:work") && !pending(&w.home()));
-}
-
-#[test]
 fn a_store_that_loses_writes_keeps_the_old_item() {
     let w = World::new();
     *w.keychain.loses_writes.lock().unwrap() = true;
@@ -223,7 +195,7 @@ fn going_back_gives_the_old_version_its_folder_settings_and_secrets() {
     let w = World::new();
     w.adopt();
     let back = restore(&w.home(), &w.machine()).unwrap();
-    assert_eq!((back.secrets, back.left.len()), (3, 0));
+    assert_eq!((back.secrets, back.left.len()), (2, 0));
     assert!(is_real_dir(&w.path(".zclaude")) && !w.path(".cdeck").exists());
     assert_eq!(
         profile_dirs(&Home::at(w.path(".zclaude"))),
@@ -285,7 +257,6 @@ fn the_old_services_end_under_the_names_they_were_installed_with() {
     fs::write(units.join(format!("zclaude-renew-{scope}.timer")), "").unwrap();
     let moved = w.adopt();
     assert_eq!(moved.services, ["router"]);
-    assert!(moved.renewal);
     let gone = if cfg!(target_os = "macos") {
         &agents
     } else {

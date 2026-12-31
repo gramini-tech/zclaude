@@ -145,9 +145,19 @@ impl Links {
             .iter()
             .filter(|row| row.what == IS || row.what == LINES || row.what.starts_with(SESSION));
         let is_shown = shown.count() > 0;
-        if told.rows.iter().any(|row| row.what.starts_with(KNOCK)) {
+        let knocks: Vec<_> = told
+            .rows
+            .iter()
+            .filter(|row| row.what.starts_with(KNOCK))
+            .collect();
+        if !knocks.is_empty() {
             tell_decks(router);
         }
+        // An empty one says that it is over.
+        let asking = knocks
+            .iter()
+            .filter_map(|row| serde_json::from_slice(&row.value).ok());
+        asking.for_each(|knock| self.tell_of(&knock));
         for machine in self.news.take(told.rows) {
             if is_shown {
                 let event = json!({ "kind": "machine", "machine": machine });

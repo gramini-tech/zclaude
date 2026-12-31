@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::accounts::login_flow::{self, Running, ended};
+use crate::accounts::login_flow::{self, ended};
 use crate::accounts::oauth::Fault;
 use crate::fleet::entries::{Key, Kind};
 use crate::model::api::{ApiError, Call, Ctx, ErrorKind, Reply};
@@ -76,7 +76,7 @@ fn start(home: &Home, server: String, given: Given) -> Value {
     let home = home.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let key = key(&server);
-    let (id, started_at_ms) = login_flow::open(&key, Running::Ours(Arc::clone(&stop)));
+    let (id, started_at_ms) = login_flow::open(&key, Arc::clone(&stop));
     std::thread::spawn(move || {
         let kept = grant::kept(&home, &kept_at(&server)).ok().flatten();
         let held = kept.map(|(_, grant)| grant);

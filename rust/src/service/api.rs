@@ -1,5 +1,4 @@
-//! The calls this area answers (`GET router`, `POST router/on`, `GET setup`,
-//! `POST renew`, ...). Each does what its command-line twin does through the
+//! The calls this area answers (`GET router`, `POST router/on`, `GET setup`, ...). Each does what its command-line twin does through the
 //! same code; the daemon announces every write on `api/events`.
 
 use std::time::Duration;
@@ -12,7 +11,7 @@ use serde_json::{Value, json};
 use crate::model::runner::SystemRun;
 use crate::service::defs::{self, Def};
 use crate::service::system::Parts;
-use crate::service::{renew, routing, setup};
+use crate::service::{routing, setup};
 
 fn wrong_method(call: &Call) -> Reply {
     Err(ApiError::new(
@@ -37,18 +36,12 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         ["router", "models"] if call.method == "GET" => Ok(models(ctx, call)),
         ["router", "models", "context"] if call.method == "PUT" => set_context(ctx, call),
         ["router", "config"] => router_config(ctx, call),
-        ["setup"] if call.method == "GET" => Ok(with_manager(ctx.home, ctx, |m| {
-            setup::status_value(m, ctx.home, crate::model::time::now_js())
-        })),
+        ["setup"] if call.method == "GET" => Ok(with_manager(ctx.home, ctx, setup::status_value)),
         ["setup", "services"] => services(ctx, call, None),
         ["setup", "services", name] => services(ctx, call, Some(name)),
-        ["setup", "renewal"] => renewal(ctx, call),
         ["setup", "listen"] => listen(ctx, call),
         ["setup", "restart"] if call.method == "POST" => Ok(restart(ctx)),
-        ["renew"] if call.method == "POST" => run_renewal(ctx, call),
-        ["router" | "renew", ..] | ["setup", "services" | "renewal" | "listen" | "restart", ..] => {
-            wrong_method(call)
-        }
+        ["router", ..] | ["setup", "services" | "listen" | "restart", ..] => wrong_method(call),
         _ => return None,
     };
     Some(reply)
@@ -187,7 +180,7 @@ fn set_context(ctx: &Ctx<'_>, call: &Call) -> Reply {
 fn services(ctx: &Ctx<'_>, call: &Call, name: Option<&&str>) -> Reply {
     let defs: Vec<&Def> = match name {
         None => vec![&defs::ROUTER],
-        Some(&"all") => defs::SERVICES.to_vec(),
+        Some(&"all") => defs::EVERY.to_vec(),
         Some(name) => vec![
             defs::find(name)
                 .ok_or_else(|| ApiError::not_found(format!("`{name}` is not a service")))?,
@@ -195,11 +188,7 @@ fn services(ctx: &Ctx<'_>, call: &Call, name: Option<&&str>) -> Reply {
     };
     match call.method.as_str() {
         "GET" => {
-            let all = setup::status_value(
-                &Parts::new(ctx.home, ctx.env).manager(&SystemRun),
-                ctx.home,
-                crate::model::time::now_js(),
-            );
+            let all = setup::status_value(&Parts::new(ctx.home, ctx.env).manager(&SystemRun));
             Ok(all.get("services").cloned().unwrap_or(Value::Null))
         }
         "POST" => {
@@ -235,41 +224,6 @@ fn services(ctx: &Ctx<'_>, call: &Call, name: Option<&&str>) -> Reply {
                     .map(|d| d.name)
                     .collect()
             });
-            (ctx.emit)(json!({ "kind": "setup" }));
-            Ok(json!({ "removed": removed }))
-        }
-        _ => wrong_method(call),
-    }
-}
-
-// The closures name `Manager`'s methods through a higher-ranked borrow, which a method path cannot.
-#[allow(clippy::redundant_closure_for_method_calls)]
-fn renewal(ctx: &Ctx<'_>, call: &Call) -> Reply {
-    match call.method.as_str() {
-        "GET" => Ok(with_manager(ctx.home, ctx, |m| {
-            setup::renewal_value(m, ctx.home, crate::model::time::now_js())
-        })),
-        "POST" => {
-            let registry = crate::model::registry::Registry::read(
-                &ctx.home.registry(),
-                &std::env::current_dir().unwrap_or_default(),
-            )
-            .0;
-            if routing::anthropic_names(&registry).is_empty() && !call.flag("force") {
-                return Ok(json!({ "installed": false, "skipped": "no-profiles" }));
-            }
-            let scheduled = with_manager(ctx.home, ctx, |m| m.install_renewal());
-            (ctx.emit)(json!({ "kind": "setup" }));
-            Ok(json!({
-                "installed": scheduled.installed,
-                "mechanism": scheduled.mechanism,
-                "path": scheduled.path.map(|p| p.display().to_string()),
-                "detail": scheduled.detail,
-                "manual": scheduled.manual,
-            }))
-        }
-        "DELETE" => {
-            let removed = with_manager(ctx.home, ctx, |m| m.remove_renewal());
             (ctx.emit)(json!({ "kind": "setup" }));
             Ok(json!({ "removed": removed }))
         }
@@ -316,13 +270,6 @@ fn listen(ctx: &Ctx<'_>, call: &Call) -> Reply {
 fn restart(ctx: &Ctx<'_>) -> Value {
     crate::service::system::restart_daemon_soon(ctx.home, ctx.env);
     json!({ "restart": "scheduled" })
-}
-
-fn run_renewal(ctx: &Ctx<'_>, call: &Call) -> Reply {
-    let report = renew::run_now(ctx.home, ctx.env, call.flag("force"))
-        .map_err(|why| ApiError::new(crate::model::api::ErrorKind::Upstream, why))?;
-    (ctx.emit)(json!({ "kind": "renewal" }));
-    Ok(report.to_value())
 }
 
 /// How long the command line waits for a daemon it started.

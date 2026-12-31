@@ -43,11 +43,6 @@ impl Policy {
         stale: Duration::from_secs(120),
         timeout: Duration::from_secs(30),
     };
-    /// `sync/lock`: one sync round.
-    pub const SYNC: Self = Self {
-        stale: Duration::from_secs(120),
-        timeout: Duration::from_secs(30),
-    };
 }
 
 #[derive(Debug, thiserror::Error)]

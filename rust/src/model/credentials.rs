@@ -208,6 +208,17 @@ pub struct OAuth {
     pub blob: Value,
 }
 
+/// The login of `~/.claude`, the person's own.
+///
+/// # Errors
+///
+/// The Keychain or the file does not open.
+pub fn default_login(env: &Env) -> Result<Option<OAuth>, ReadError> {
+    let home_dir = env.pick("HOME").unwrap_or("/").into();
+    let text = read_login(&SystemSecurity, &Login::Default { home_dir }, env)?;
+    Ok(text.and_then(|text| parse_login(&text)))
+}
+
 /// Node's `parseCredential`: an object with a string `claudeAiOauth.accessToken`, else no login. An
 /// empty one is no login either: Claude Code blanks the tokens and keeps the rest when it signs out.
 #[must_use]
@@ -224,22 +235,6 @@ pub fn parse_login(text: &str) -> Option<OAuth> {
         rate_limit_tier: text("rateLimitTier"),
         blob,
     })
-}
-
-impl OAuth {
-    /// Node's `needsRefresh`: no numeric expiry, or within five minutes of it.
-    #[must_use]
-    pub fn needs_refresh(&self, now_ms: f64) -> bool {
-        self.expires_at_ms.is_none_or(|at| now_ms + 300_000.0 >= at)
-    }
-
-    /// A refresh token's lineage: its fingerprint (the first 16 hex of its SHA-256).
-    #[must_use]
-    pub fn lineage(&self) -> Option<String> {
-        self.refresh_token
-            .as_deref()
-            .and_then(crate::model::renew_state::fingerprint)
-    }
 }
 
 #[cfg(test)]
@@ -354,27 +349,17 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_login_and_knows_when_it_needs_a_refresh() {
+    fn parses_a_login_and_nothing_that_is_none() {
         let text = r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1000000,"subscriptionType":"max","rateLimitTier":"default_claude_max_20x"},"other":1}"#;
         let login = parse_login(text).unwrap();
         assert_eq!(login.subscription_type.as_deref(), Some("max"));
-        assert!(!login.needs_refresh(0.0));
-        assert!(
-            login.needs_refresh(700_000.0),
-            "inside five minutes of expiry"
-        );
-        assert_eq!(
-            login.lineage().as_deref(),
-            Some("454349e422f05297"),
-            "Node's sha256(\"r\").slice(0, 16)"
-        );
+        assert_eq!(login.refresh_token.as_deref(), Some("r"));
+        assert_eq!(login.expires_at_ms, Some(1_000_000.0));
         assert!(
             parse_login(r#"{"claudeAiOauth":{}}"#).is_none(),
             "no access token, no login"
         );
         assert!(parse_login("not json").is_none());
-        let no_expiry = parse_login(r#"{"claudeAiOauth":{"accessToken":"a"}}"#).unwrap();
-        assert!(no_expiry.needs_refresh(0.0));
     }
 
     #[test]

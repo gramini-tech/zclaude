@@ -163,8 +163,7 @@ daemon never polls. It recomputes the order when one of these happens:
 | A penalty starts                                                       | in process, from the retry layer                     |
 | Quota headers arrive on a response                                     | written to `usage.json`, which the file watcher sees |
 | `usage.json` is written by another process                             | file watcher                                         |
-| A login changes (`.credentials.json` or `.claude.json` of any profile) | file watcher                                         |
-| Renewal marks a login quarantined (`renew.json`)                       | file watcher                                         |
+| A sign-in is given, renewed or ended (the fleet's store)               | in process                                           |
 | A profile is added, removed or renamed (`profiles.json`)               | file watcher                                         |
 | The route table changes (`router.json`)                                | file watcher                                         |
 | The kill switch is set or cleared                                      | file watcher                                         |
@@ -221,4 +220,4 @@ The daemon keeps the order in memory and every client reads that copy:
 - `cdeck account best` names the account the router ranks first and why.
 - `GET /__cdeck/api/state` returns it as `ranking`, and `/__cdeck/api/events` (server-sent events) announces each
   change as `{"kind":"ranking", ...}`. The VS Code extension and the web console follow that feed and redraw when
-  it speaks. A state file written outside the API (by the sync job, say) is announced as `{"kind":"files"}`.
+  it speaks. A state file written outside the API (by an editor, say) is announced as `{"kind":"files"}`.

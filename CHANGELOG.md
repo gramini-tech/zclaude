@@ -14,6 +14,13 @@ The program, its folder, its variables, its services and its extension are calle
   turn on or a round to wait for. An account that gets another name keeps its folder on each machine, and a pin follows the new name.
 - **So is what you give Claude Code**: settings, `CLAUDE.md`, skills, agents, hooks, commands and the memory of your projects go straight from machine to machine, seconds after
   an edit, and a deletion stays one. Two machines that changed one file before they heard of each other keep both versions. A machine that lost its files gets them back.
+- **You sign in to Claude once for all your machines.** `cdeck fleet sign-in` goes through the accounts that need it, on Claude's own page. The daemon renews each login on
+  every system, whichever machine is up, so the renewal schedule and the services for sync and keys are gone; they are taken off at the first start. The logins that your
+  accounts have now are taken over, each once no window is open on it; until then the router leaves that account out if the fleet has no login for it.
+- Claude Code finds the token of the moment in a profile and nothing that renews it. A window takes a renewed one with its next message, and works with the router off too.
+- **`cdeck sync` is gone**; `cdeck fleet` does its work, and the console and VS Code have the fleet in its place, with who asks to join, what each machine is for, and
+  Google Drive. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
+- `cdeck auto` starts on the account that the router ranks first. It had fallen back to the first one with a login, since it read a field that is no longer there.
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
 - `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.

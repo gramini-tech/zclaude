@@ -46,7 +46,7 @@ pub struct Settled {
     pub gave: bool,
     /// What is in the way of the rest, for the person.
     pub hindered: Vec<String>,
-    /// Something is for a folder or an account that is not here.
+    /// Something is for a folder or an account that is not here, or a window has to close first.
     pub waits: bool,
 }
 

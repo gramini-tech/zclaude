@@ -6,6 +6,7 @@ import { el } from "./dom.js";
 import { createStore } from "./state.js";
 import { notice } from "./ui.js";
 import { createAddPage } from "./pages/add.js";
+import { createFleetPage, knocks } from "./pages/fleet.js";
 import { createOverviewPage } from "./pages/overview.js";
 import { createProfileDetailPage } from "./pages/profile-detail.js";
 import { createProfilesPage } from "./pages/profiles.js";
@@ -15,7 +16,6 @@ import { createSessionPage } from "./pages/session.js";
 import { createSessionsPage } from "./pages/sessions.js";
 import { createSettingsPage } from "./pages/settings.js";
 import { createStatsPage } from "./pages/stats.js";
-import { createSyncPage } from "./pages/sync.js";
 import { createUpdatesPage } from "./pages/updates.js";
 import { clock } from "./format.js";
 
@@ -26,13 +26,16 @@ export const NAV = [
   ["stats", "Usage"],
   ["router", "Router"],
   ["roles", "Roles"],
-  ["sync", "Sync"],
+  ["fleet", "Fleet"],
   ["settings", "Settings"],
   ["updates", "Updates"],
 ];
 
 /** Pages whose hash can name something more: one profile, one session, the add stepper (with the profile it is adding once it exists), and the days or the session that usage is shown for. */
 const NAMED = new Set(["profile", "session", "add", "stats"]);
+
+/** The pages on top of which a machine that asks to join is shown: each reads the fleet. */
+const KNOCKED_AT = new Set(["overview", "sessions", "fleet"]);
 
 /** The page and profile a hash names; anything else is the overview. */
 export function parseHash(hash) {
@@ -61,21 +64,6 @@ export const BYPASS_QUESTION =
 export function lockLine(name, locked) {
   if (!locked?.until) return `${name} is locked until you unlock it.`;
   return `${name} is locked until ${clock(locked.until)}.`;
-}
-
-/** What approving a join request came to, in words. */
-export function approvalLine(done, request) {
-  const who = request.label ?? request.machine;
-  const words = {
-    granted: `Approved ${who}: it now has the vault key.`,
-    already: `${who} was already approved.`,
-    gone: `${who}'s request is gone.`,
-    changed: `${who}'s request changed while it waited: look at the code again.`,
-    expired: `${who}'s request expired: it has to ask again.`,
-    nobody: "No machine is waiting to join.",
-    several: "Several machines are waiting: approve one by name.",
-  };
-  return words[done.result] ?? `Approval answered ${done.result}.`;
 }
 
 /**
@@ -205,25 +193,6 @@ function createActions(api, store, confirm, open) {
         [],
         () => "The daemon is restarting. Open this page again with `cdeck open`.",
       ),
-    renewalOn: () =>
-      write(
-        () => api.post("/setup/renewal", {}),
-        ["setup"],
-        (done) =>
-          done.skipped ? "No Claude account yet, so there is nothing to renew." : "The renewal schedule is installed.",
-      ),
-    renewalOff: () =>
-      write(
-        () => api.remove("/setup/renewal"),
-        ["setup"],
-        () => "The renewal schedule is removed.",
-      ),
-    renewNow: () =>
-      write(
-        () => api.post("/renew", {}),
-        ["setup"],
-        () => "Renewal ran.",
-      ),
     shimsOn: () =>
       write(
         () => api.post("/setup/shims", {}),
@@ -248,29 +217,45 @@ function createActions(api, store, confirm, open) {
         ["editor"],
         () => "The editor item is removed.",
       ),
-    syncNow: () =>
+    /** Yes or no to a machine that asks to join. */
+    answerKnock: (knock, accept) =>
       write(
-        () => api.post("/sync/now", {}),
-        ["sync"],
-        (round) => `Synced: ${round.applied ?? 0} applied, ${round.pushed ?? 0} sent.`,
+        () => api.post(`/fleet/knocks/${enc(knock.id)}`, { accept }),
+        store.pageKeys(),
+        () => (accept ? `${knock.label} is let in.` : `${knock.label} was refused.`),
       ),
-    syncOff: () =>
+    joinFleet: (body) => form(() => api.post("/fleet/join", body), ["fleet"]),
+    /** Whether the digits here are the ones that the other machine shows. */
+    confirmFleet: (yes) => write(() => api.post("/fleet/confirm", { yes }), store.pageKeys()),
+    leaveFleet: () =>
       write(
-        () => api.post("/sync/off", { yes: true }),
-        ["sync"],
-        () => "Sync is off on this machine.",
+        () => api.post("/fleet/leave", {}),
+        store.pageKeys(),
+        (done) =>
+          done.told
+            ? `This machine left ${done.left}.`
+            : `This machine left ${done.left}. No other machine was reached, so take it out on one of them.`,
       ),
-    approve: (request) =>
+    removeMachine: (machine) =>
       write(
-        () => api.post("/sync/approve", { name: request.machine, requestId: request.requestId }),
-        ["sync"],
-        (done) => approvalLine(done, request),
+        () => api.post("/fleet/remove", { name: machine.id }),
+        store.pageKeys(),
+        (done) => `Removed ${done.removed}. The fleet renews its logins now, which ends the ones it has.`,
       ),
-    deny: (request) =>
+    noteMachine: (body) =>
       write(
-        () => api.post("/sync/deny", { name: request.machine }),
-        ["sync"],
-        () => `Denied ${request.label ?? request.machine}.`,
+        () => api.post("/fleet/note", body),
+        ["machines"],
+        (done) => `Every session is told so before it uses ${done.machine}.`,
+      ),
+    /** One step of the fleet's sign-in to Google Drive, and of picking a fleet up from there. */
+    drive: (body) => form(() => api.post("/fleet/drive", body), ["fleet"]),
+    pick: (body) => form(() => api.post("/fleet/pick", body), store.pageKeys()),
+    driveOut: (erase) =>
+      write(
+        () => api.post("/fleet/drive", { step: "out", erase }),
+        ["fleet"],
+        () => (erase ? "Signed out of Google; what the fleet had there is erased." : "Signed out of Google."),
       ),
     checkUpdates: async () => {
       await store.reload(["selfCheck"]);
@@ -383,7 +368,7 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
     router: createRouterPage(actions),
     roles: createRolesPage(actions),
     add: createAddPage(actions),
-    sync: createSyncPage(actions),
+    fleet: createFleetPage(actions),
     settings: createSettingsPage(actions),
     updates: createUpdatesPage(actions),
   };
@@ -405,6 +390,7 @@ export function createApp({ api, confirm, now = () => Date.now(), location = glo
       data.ended ? notice(ended, "error") : null,
       data.failure ? notice(data.failure, "error") : null,
       message ? notice(message.text, message.tone) : null,
+      KNOCKED_AT.has(route.page) ? knocks(data.fleet, actions) : null,
     ].filter(Boolean);
     const page = pages[route.page];
     const node = page.render(data, { now: now() });

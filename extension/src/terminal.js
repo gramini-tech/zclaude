@@ -25,8 +25,7 @@ async function reportMissing() {
 /**
  * Run a cdeck command in a terminal of its own, as the terminal's process:
  * no shell in between and nothing typed into one, so a slow or unusual shell
- * start-up cannot swallow it (typing into a fresh shell is how "Set up sync"
- * once did nothing). It opens in the editor area, where it cannot be missed,
+ * start-up cannot swallow it. It opens in the editor area, where it cannot be missed,
  * and stays open on its output when the command ends. Null, after saying why,
  * when there is no cdeck to run.
  * @param {string} title

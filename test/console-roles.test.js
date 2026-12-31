@@ -254,7 +254,7 @@ test("the page re-reads on the roles event and says nothing is assigned when no 
 
 test("a profile's page shows its roles, or what a profile with none does", async () => {
   const one = daemon();
-  one.answers["profiles/work"] = { ...WORK, roles: ["master", "coding"], binding: { state: "bound" } };
+  one.answers["profiles/work"] = { ...WORK, roles: ["master", "coding"], boundTo: "me@example.com" };
   const { app, main } = boot(one, { hash: "#profile/work" });
   await app.start();
   assert.match(read(main), /Roles master, coding/u);

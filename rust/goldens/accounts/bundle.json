@@ -206,19 +206,6 @@
       }
     },
     {
-      "op": "keepShadow",
-      "profile": "work",
-      "outcome": "saved",
-      "tree": {
-        "files": {
-          "cdeck/shadow/<tag of work>.json": "{\"credential\":null,\"fileText\":\"{\\n  \\\"claudeAiOauth\\\": {\\n    \\\"accessToken\\\": \\\"at-1\\\",\\n    \\\"refreshToken\\\": \\\"rt-1\\\",\\n    \\\"expiresAt\\\": 1797760800000,\\n    \\\"refreshTokenExpiresAt\\\": 1797843600000,\\n    \\\"subscriptionType\\\": \\\"max\\\",\\n    \\\"rateLimitTier\\\": \\\"default_claude_max_5x\\\",\\n    \\\"scopes\\\": [\\n      \\\"user:inference\\\"\\n    ]\\n  }\\n}\\n\",\"identity\":{\"emailAddress\":\"me@example.com\",\"accountUuid\":\"a1\",\"organizationUuid\":\"o1\",\"organizationName\":\"Example Inc\"}}"
-        },
-        "removed": [],
-        "links": {},
-        "linksRemoved": []
-      }
-    },
-    {
       "op": "syncSettings",
       "profile": "work",
       "provider": "anthropic",
@@ -347,48 +334,6 @@
       }
     },
     {
-      "op": "writeRenewState",
-      "state": {
-        "lastRun": "2026-12-20T08:00:00.000Z",
-        "results": {
-          "acme": {
-            "ok": true,
-            "at": "2026-12-20T08:00:00.000Z"
-          },
-          "zai": {
-            "ok": false
-          }
-        },
-        "quarantined": {
-          "zai": {
-            "fingerprint": "deadbeefdeadbeef",
-            "at": "2026-12-19T00:00:00.000Z"
-          }
-        },
-        "rotates": true
-      },
-      "tree": {
-        "files": {
-          "cdeck/renew.json": "{\n  \"lastRun\": \"2026-12-20T08:00:00.000Z\",\n  \"results\": {\n    \"acme\": {\n      \"ok\": true,\n      \"at\": \"2026-12-20T08:00:00.000Z\"\n    },\n    \"zai\": {\n      \"ok\": false\n    }\n  },\n  \"quarantined\": {\n    \"zai\": {\n      \"fingerprint\": \"deadbeefdeadbeef\",\n      \"at\": \"2026-12-19T00:00:00.000Z\"\n    }\n  },\n  \"rotates\": true\n}\n"
-        },
-        "removed": [],
-        "links": {},
-        "linksRemoved": []
-      }
-    },
-    {
-      "op": "forgetRenew",
-      "name": "zai",
-      "tree": {
-        "files": {
-          "cdeck/renew.json": "{\n  \"lastRun\": \"2026-12-20T08:00:00.000Z\",\n  \"results\": {\n    \"acme\": {\n      \"ok\": true,\n      \"at\": \"2026-12-20T08:00:00.000Z\"\n    }\n  },\n  \"quarantined\": {},\n  \"rotates\": true\n}\n"
-        },
-        "removed": [],
-        "links": {},
-        "linksRemoved": []
-      }
-    },
-    {
       "op": "removeRegistered",
       "name": "ml",
       "removed": true,
@@ -397,18 +342,6 @@
           "cdeck/profiles.json": "{\n  \"version\": 1,\n  \"profiles\": {\n    \"zai\": {\n      \"name\": \"zai\",\n      \"provider\": \"zai\",\n      \"dir\": \"<root>/cdeck/profiles/zai/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": false\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": null\n    },\n    \"acme\": {\n      \"name\": \"acme\",\n      \"provider\": \"anthropic\",\n      \"dir\": \"<root>/cdeck/profiles/work/home\",\n      \"share\": {\n        \"config\": true,\n        \"history\": true\n      },\n      \"createdAt\": \"2026-12-20T09:00:00.000Z\",\n      \"account\": {\n        \"accountUuid\": \"a1\",\n        \"organizationUuid\": \"o1\",\n        \"email\": \"me@example.com\",\n        \"organization\": \"Example Inc\",\n        \"boundAt\": \"2026-12-01T00:00:00.000Z\"\n      }\n    }\n  }\n}\n"
         },
         "removed": [],
-        "links": {},
-        "linksRemoved": []
-      }
-    },
-    {
-      "op": "forgetShadow",
-      "profile": "acme",
-      "tree": {
-        "files": {},
-        "removed": [
-          "cdeck/shadow/<tag of work>.json"
-        ],
         "links": {},
         "linksRemoved": []
       }

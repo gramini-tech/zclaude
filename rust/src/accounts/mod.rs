@@ -11,8 +11,8 @@ mod api_key;
 mod api_lock;
 mod api_login;
 pub mod before;
-pub mod best;
 pub mod binding;
+pub mod busy;
 pub mod change;
 pub mod claude_bin;
 pub(crate) mod client;
@@ -21,12 +21,13 @@ mod cmd_add;
 mod cmd_agent;
 pub(crate) mod cmd_follow;
 mod cmd_lock;
-mod cmd_login;
+pub(crate) mod cmd_login;
 mod cmd_manage;
 pub(crate) mod cmd_model;
 mod cmd_read;
 mod cmd_shell;
 pub mod company;
+pub mod copies;
 pub mod create;
 pub mod doctor;
 pub mod follow;
@@ -42,6 +43,7 @@ pub(crate) mod login_flow;
 pub mod model_account;
 pub mod oauth;
 mod oauth_flow;
+pub mod own_logins;
 pub mod paths;
 pub mod probe;
 pub mod record;
@@ -50,8 +52,6 @@ pub mod seed;
 pub mod server;
 pub mod servers;
 pub mod settings_sync;
-pub mod settle;
-pub mod shadow;
 pub mod share;
 mod show;
 pub mod store;
@@ -125,8 +125,6 @@ pub fn command(
 #[path = "api_tests.rs"]
 mod api_tests;
 #[cfg(test)]
-#[path = "best_tests.rs"]
-mod best_tests;
 #[cfg(test)]
 #[path = "goldens_tests.rs"]
 mod goldens_tests;
@@ -143,8 +141,6 @@ mod settings_tests;
 #[path = "share_tests.rs"]
 mod share_tests;
 #[cfg(test)]
-#[path = "sign_in_tests.rs"]
-mod sign_in_tests;
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub(crate) mod test_support;

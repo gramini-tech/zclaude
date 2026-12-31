@@ -1,5 +1,7 @@
 //! What a token endpoint says when it refuses, as JSON or as a form.
 
+use serde_json::Value;
+
 use super::http::Reply;
 use super::login::pairs;
 
@@ -22,6 +24,13 @@ pub struct Refusal {
     pub interval: Option<u64>,
 }
 
+/// The kind of an error that is told as an object of its own (Anthropic).
+fn kind_of(reply: &Reply) -> Option<String> {
+    let said = reply.json()?;
+    let kind = said.pointer("/error/type").and_then(Value::as_str)?;
+    Some(kind.to_owned())
+}
+
 impl Refusal {
     #[must_use]
     pub fn of(reply: &Reply) -> Self {
@@ -32,7 +41,7 @@ impl Refusal {
             value.filter(|value| !value.is_empty())
         };
         Self {
-            error: get("error").unwrap_or_default(),
+            error: get("error").or_else(|| kind_of(reply)).unwrap_or_default(),
             description: get("error_description"),
             interval: get("interval").and_then(|value| value.parse().ok()),
         }

@@ -1,7 +1,6 @@
-//! `cdeck setup` (the status of every part), `setup services [name]
-//! [--remove] [--restart]` and `setup renewal [--remove] [--force]` (Node's
-//! command-groups.js `setup` and renew-commands.js). Shims and the editor item
-//! belong to other areas; their status lines come from their own endpoints.
+//! `cdeck setup` (the status of every part) and `setup services [name] [--remove] [--restart]`.
+//! Shims and the editor item belong to other areas; their status lines come from their own
+//! endpoints.
 //!
 //! Installing or removing a service runs in this process, never through the
 //! daemon: the daemon cannot reload or remove its own service from inside a call
@@ -21,7 +20,7 @@ use crate::service::wsl;
 
 /// How long the daemon may take to answer once its service has started it.
 const STARTS: std::time::Duration = std::time::Duration::from_secs(15);
-const PARTS: [&str; 4] = ["services", "renewal", "phone", "wsl"];
+const PARTS: [&str; 3] = ["services", "phone", "wsl"];
 
 fn grey(text: &str) -> String {
     paint(text, Style::Grey, Stream::Stdout)
@@ -37,7 +36,6 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     match parsed.arg(0) {
         None => status(&home, env),
         Some("services") => services(&home, env, parsed),
-        Some("renewal") => renewal(&home, env, parsed),
         Some("phone") => phone::run(&home, &SystemRun, parsed),
         Some("wsl") => wsl::run(&home, env, parsed),
         Some(other) => Err(
@@ -121,8 +119,6 @@ fn status(home: &Home, env: &Env) -> Outcome {
             cli::out(&format!("{:<9}{}", "", grey(path)));
         }
     }
-    cli::out(&format!("{:<9}{}", "renewal", grey("cdeck setup renewal")));
-    print_renewal(all.get("renewal").unwrap_or(&Value::Null));
     if let Some(line) = phones(home, env) {
         cli::out(&format!("{line}  {}", grey("cdeck setup phone")));
     }
@@ -132,88 +128,28 @@ fn status(home: &Home, env: &Env) -> Outcome {
     Ok(cli::exit::OK)
 }
 
-/// The rows of one of the renewal's tables: a profile's name and what is known of it.
-fn rows<'a>(renewal: &'a Value, key: &str) -> impl Iterator<Item = (&'a String, &'a Value)> {
-    let table = renewal.get(key).and_then(Value::as_object);
-    table.into_iter().flatten()
-}
-
-/// The system's own job for when the daemon is down, if there is one.
-fn also_scheduled(schedule: &Value) -> Option<String> {
-    let mechanism = schedule["installed"]
-        .as_bool()?
-        .then(|| said(schedule, "mechanism"))?;
-    let is_loose = schedule["loaded"] == false;
-    let path = schedule["path"].as_str().unwrap_or_default();
-    let state = if is_loose {
-        " (written, not loaded)"
-    } else {
-        ""
-    };
-    Some(
-        format!("{mechanism}{state} {}", grey(path))
-            .trim_end()
-            .to_owned(),
-    )
-}
-
-fn said<'a>(value: &'a Value, key: &str) -> &'a str {
-    value[key].as_str().unwrap_or_default()
-}
-
-fn print_renewal(renewal: &Value) {
-    let mut lines = vec![("runs", format!("{}, by the daemon", defs::renew_cadence()))];
-    lines.extend(also_scheduled(&renewal["schedule"]).map(|job| ("and also", job)));
-    lines.push((
-        "last run",
-        renewal["lastRun"].as_str().unwrap_or("never").to_owned(),
-    ));
-    for (name, entry) in rows(renewal, "results") {
-        lines.push((
-            name,
-            format!("{} {}", said(entry, "state"), grey(said(entry, "at"))),
-        ));
-    }
-    for (name, entry) in rows(renewal, "quarantined") {
-        let since = grey(&format!("since {}", said(entry, "at")));
-        lines.push((name, format!("needs signing in again {since}")));
-    }
-    let rotation = renewal["rotates"].as_bool().map(|rotates| {
-        if rotates {
-            "your account rotates refresh tokens, so renewing keeps the lineage alive"
-        } else {
-            "your account keeps the same refresh token across renewals"
-        }
-    });
-    lines.extend(rotation.map(|told| ("rotation", told.to_owned())));
-    let width = lines
-        .iter()
-        .map(|(label, _)| label.chars().count() + 2)
-        .fold(12, usize::max);
-    for (label, told) in &lines {
-        cli::out(&format!("{}{told}", grey(&format!("{label:<width$}"))));
-    }
-    let problems = renewal["problems"].as_array();
-    problems
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .for_each(cli::warn);
-}
-
 // ----------------------------------------------------------------- services
 
-fn services(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
-    let which: Vec<&Def> = match parsed.arg(1) {
-        None => vec![&defs::ROUTER],
-        Some("all") => defs::SERVICES.to_vec(),
-        Some(name) => vec![defs::find(name).ok_or_else(|| {
+/// The services that `setup services [name]` means.
+fn meant(name: Option<&str>) -> Result<Vec<&'static Def>, CliError> {
+    match name {
+        None => Ok(vec![&defs::ROUTER]),
+        Some("all") => Ok(defs::EVERY.to_vec()),
+        Some(name) => defs::find(name).map(|def| vec![def]).ok_or_else(|| {
             CliError::usage(format!("`{name}` is not a service.")).with_hint(format!(
                 "One of: {}, all.",
-                defs::SERVICES.map(|d| d.name).join(", ")
+                defs::EVERY
+                    .iter()
+                    .map(|d| d.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))
-        })?],
-    };
+        }),
+    }
+}
+
+fn services(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
+    let which = meant(parsed.arg(1))?;
     let parts = Parts::new(home, env);
     let manager = parts.manager(&SystemRun);
     if parsed.flag("remove") {
@@ -264,73 +200,4 @@ fn services(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
         }
     }
     Ok(cli::exit::OK)
-}
-
-// ------------------------------------------------------------------ renewal
-
-fn renewal(home: &Home, env: &Env, parsed: &Parsed) -> Outcome {
-    if parsed.flag("remove") {
-        let removed = ask(home, env, "DELETE", "setup/renewal", &[], &Value::Null)?;
-        let list: Vec<&str> = removed
-            .get("removed")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        if list.is_empty() {
-            cli::info("Nothing was scheduled.");
-        } else {
-            cli::success(&format!("Removed: {}.", list.join(", ")));
-        }
-        return Ok(cli::exit::OK);
-    }
-    let done = ask(
-        home,
-        env,
-        "POST",
-        "setup/renewal",
-        &[],
-        &serde_json::json!({ "force": parsed.flag("force") }),
-    )?;
-    if done.get("skipped").and_then(Value::as_str) == Some("no-profiles") {
-        cli::info("There are no Anthropic profiles to keep alive yet, so nothing was scheduled.");
-        cli::info(
-            "Run this again after `cdeck account add`, or pass --force to schedule it anyway.",
-        );
-        return Ok(cli::exit::OK);
-    }
-    if done.get("installed") == Some(&Value::Bool(true)) {
-        let mechanism = done
-            .get("mechanism")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let at = done
-            .get("path")
-            .and_then(Value::as_str)
-            .map(|p| format!(" ({p})"))
-            .unwrap_or_default();
-        cli::success(&format!("Scheduled with {mechanism}{at}."));
-        cli::info(&format!(
-            "It runs {} and refreshes only what is about to expire.",
-            defs::renew_cadence()
-        ));
-        return Ok(cli::exit::OK);
-    }
-    if let Some(manual) = done.get("manual").and_then(Value::as_str) {
-        cli::info("On Windows, schedule it yourself with:");
-        cli::out(manual);
-        return Ok(cli::exit::OK);
-    }
-    Err(CliError::usage(format!(
-        "Could not schedule the renewal with {}.",
-        done.get("mechanism")
-            .and_then(Value::as_str)
-            .unwrap_or("the system")
-    ))
-    .with_hint(
-        done.get("detail")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    ))
 }

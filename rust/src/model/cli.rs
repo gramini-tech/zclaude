@@ -23,13 +23,13 @@ pub mod exit {
 }
 
 /// Commands that collect their subcommands and names as `args` (cli.js `COMMAND_GROUPS`).
-const COMMAND_GROUPS: [&str; 22] = [
-    "sessions", "attach", "account", "router", "sync", "setup", "self", "use", "pin", "help",
-    "mode", "open", "move", "house", "remember", "rules", "stats", "acp", "box", "machines",
-    "slop", "fleet",
+const COMMAND_GROUPS: [&str; 21] = [
+    "sessions", "attach", "account", "router", "setup", "self", "use", "pin", "help", "mode",
+    "open", "move", "house", "remember", "rules", "stats", "acp", "box", "machines", "slop",
+    "fleet",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 28] = [
+const VALUE_FLAGS: [(&str, &str); 27] = [
     ("--at", "at"),
     ("--on", "on"),
     ("--harness", "harness"),
@@ -38,7 +38,6 @@ const VALUE_FLAGS: [(&str, &str); 28] = [
     ("--account", "profile"),
     ("--provider", "provider"),
     ("--share", "share"),
-    ("--email", "email"),
     ("--project", "project"),
     ("--limits", "limits"),
     ("--way", "way"),
@@ -60,10 +59,9 @@ const VALUE_FLAGS: [(&str, &str); 28] = [
     ("-n", "number"),
 ];
 
-const BOOL_FLAGS: [(&str, &str); 36] = [
+const BOOL_FLAGS: [(&str, &str); 31] = [
     ("--shared", "shared"),
     ("--plain", "plain"),
-    ("--editor", "editor"),
     ("--no-banner", "noBanner"),
     ("--reconfigure", "reconfigure"),
     ("--no-login", "noLogin"),
@@ -79,10 +77,7 @@ const BOOL_FLAGS: [(&str, &str); 36] = [
     ("--yes", "yes"),
     ("--fix", "fix"),
     ("--force", "force"),
-    ("--replace", "replace"),
     ("--usage", "usage"),
-    ("--sso", "sso"),
-    ("--console", "console"),
     ("--print", "print"),
     ("--clear", "clear"),
     ("--wrapper", "wrapper"),
@@ -90,7 +85,6 @@ const BOOL_FLAGS: [(&str, &str); 36] = [
     ("--remove", "remove"),
     ("--restart", "restart"),
     ("--init", "init"),
-    ("--forget", "forget"),
     ("--erase", "erase"),
     ("--lan", "lan"),
     ("--sticky", "sticky"),

@@ -1,6 +1,7 @@
 //! Signing in to ChatGPT, GitHub Copilot (github.com and Enterprise), SuperGrok, GitLab
-//! (gitlab.com and self-managed) and Google AI Ultra, and keeping those logins alive,
-//! under cdeck's own name. The flows are ported from OpenCode (MIT, see
+//! (gitlab.com and self-managed), Google AI Ultra and Claude, and keeping those logins alive.
+//! Claude is signed in to as Claude Code, whose public client it is and whose windows use the
+//! login; every other one is under cdeck's own name. The flows are ported from OpenCode (MIT, see
 //! `THIRD_PARTY.md`) and each endpoint was read again in the vendor's own metadata or
 //! client on 24 Dec 2026.
 //!
@@ -16,15 +17,19 @@
 //! Nothing starts a thread of its own, and nothing reads another program's credential file.
 
 pub mod browser;
+pub mod claude;
 pub mod device;
 pub mod dpop;
+mod exchange;
 pub mod http;
 pub mod issuer;
 pub mod login;
 mod page;
 pub mod pkce;
 pub mod refusal;
+pub mod sign_in;
 pub mod store;
+mod whose;
 
 use std::time::Duration;
 
@@ -155,6 +160,8 @@ pub struct App<'a> {
     pub secret: Option<&'a str>,
     /// This machine's id at `OpenAI`.
     pub host: Option<&'a str>,
+    /// The address that the page is opened for, where one is known.
+    pub who: Option<&'a str>,
 }
 
 /// Whether the browser redirect needs one fixed port.
@@ -190,12 +197,14 @@ pub enum Refresh {
     Redirect,
     /// The same, behind a DPoP proof ([`dpop`]).
     Dpop,
+    /// The same, written as JSON, as the exchange of the code is (Anthropic).
+    Json,
 }
 
 /// One company's sign-in, as data.
 #[derive(Debug, Clone, Copy)]
 pub struct Row {
-    /// Its name in the table (`"openai"`, `"github-copilot"`, `"xai"`, `"gitlab"`, `"google"`).
+    /// Its name in the table (`"openai"`, `"github-copilot"`, `"xai"`, `"gitlab"`, `"google"`, `"anthropic"`).
     pub name: &'static str,
     /// How it reads to a person.
     pub label: &'static str,
@@ -204,6 +213,8 @@ pub struct Row {
     pub scope: &'static str,
     pub client: ClientId,
     pub port: Port,
+    /// This machine's name in the browser redirect, as the client was registered with it.
+    pub callback_host: &'static str,
     /// The path of the browser redirect.
     pub callback_path: &'static str,
     /// Where the sign-in talks to by default (a GitLab instance or a GitHub host replaces it).
@@ -232,6 +243,7 @@ const CHATGPT: Row = Row {
         app_name: "cdeck",
     },
     port: Port::Free,
+    callback_host: browser::LOOPBACK,
     callback_path: "/auth/callback",
     issuer: "https://auth.openai.com",
     api_base: "https://api.openai.com/v1",
@@ -254,6 +266,7 @@ const COPILOT: Row = Row {
         until_set: "Until then set COPILOT_GITHUB_TOKEN, or run `copilot --acp`.",
     },
     port: Port::Free,
+    callback_host: browser::LOOPBACK,
     callback_path: "",
     issuer: "https://github.com",
     api_base: "https://api.githubcopilot.com",
@@ -272,6 +285,7 @@ const SUPERGROK: Row = Row {
     scope: "openid profile email offline_access grok-cli:access api:access",
     client: ClientId::Printed("b1a00492-073a-47ea-816f-4c329264a828"),
     port: Port::Free,
+    callback_host: browser::LOOPBACK,
     callback_path: "",
     issuer: "https://auth.x.ai",
     api_base: "https://api.x.ai/v1",
@@ -294,6 +308,7 @@ const GITLAB: Row = Row {
         until_set: "Until then set GITLAB_TOKEN to a personal access token.",
     },
     port: Port::Fixed(8080),
+    callback_host: browser::LOOPBACK,
     callback_path: "/callback",
     issuer: "https://gitlab.com",
     api_base: "https://gitlab.com/api/v4",
@@ -316,6 +331,7 @@ const GOOGLE: Row = Row {
         until_set: "Until then run `agy acp`, which serves the same subscription.",
     },
     port: Port::Free,
+    callback_host: browser::LOOPBACK,
     callback_path: "/oauth2callback",
     issuer: "https://accounts.google.com",
     api_base: "https://generativelanguage.googleapis.com/v1beta",
@@ -332,8 +348,28 @@ const GOOGLE: Row = Row {
     extra: &[("access_type", "offline")],
 };
 
+const CLAUDE: Row = Row {
+    name: "anthropic",
+    label: "Claude",
+    kind: RowKind::Browser,
+    scope: "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins user:privacy_consents:write",
+    // Claude Code's public client: its windows go on with the login, which is bound to its client.
+    client: ClientId::Printed("9d1c250a-e61b-44d9-88ed-5944d1962f5e"),
+    port: Port::Free,
+    callback_host: "localhost",
+    callback_path: "/callback",
+    issuer: "https://platform.claude.com",
+    api_base: "https://api.anthropic.com",
+    endpoints: claude_urls,
+    refresh: Refresh::Json,
+    wants: Wants::Plain,
+    notice: None,
+    revoke: None,
+    extra: &[("code", "true")],
+};
+
 /// Every row, the order the console lists them in.
-pub const ROWS: [Row; 5] = [CHATGPT, COPILOT, SUPERGROK, GITLAB, GOOGLE];
+pub const ROWS: [Row; 6] = [CHATGPT, COPILOT, SUPERGROK, GITLAB, GOOGLE, CLAUDE];
 
 /// The row a table row names, or `None` for a name this module does not know.
 #[must_use]
@@ -353,7 +389,8 @@ pub struct Urls {
     pub token: String,
     /// The API an account's requests go to.
     pub api_base: String,
-    /// GitHub's `copilot_internal/user`, which says whether Copilot is on and where its API is.
+    /// What says whose account it is: GitHub's `copilot_internal/user` (which also says whether
+    /// Copilot is on, and where its API is), Anthropic's profile.
     pub user: Option<String>,
 }
 
@@ -422,6 +459,16 @@ fn google_urls(_: Option<&str>) -> Urls {
         token: "https://oauth2.googleapis.com/token".to_owned(),
         api_base: GOOGLE.api_base.to_owned(),
         user: None,
+    }
+}
+
+fn claude_urls(_: Option<&str>) -> Urls {
+    Urls {
+        authorize: Some("https://claude.com/cai/oauth/authorize".to_owned()),
+        device_code: None,
+        token: format!("{}/v1/oauth/token", CLAUDE.issuer),
+        api_base: CLAUDE.api_base.to_owned(),
+        user: Some(format!("{}/api/oauth/profile", CLAUDE.api_base)),
     }
 }
 
@@ -518,15 +565,22 @@ mod tests {
     }
 
     #[test]
-    fn the_table_names_five_rows_and_refuses_any_other_name() {
+    fn the_table_names_its_rows_and_refuses_any_other_name() {
         let names: Vec<&str> = ROWS.iter().map(|row| row.name).collect();
         assert_eq!(
             names,
-            ["openai", "github-copilot", "xai", "gitlab", "google"]
+            [
+                "openai",
+                "github-copilot",
+                "xai",
+                "gitlab",
+                "google",
+                "anthropic"
+            ]
         );
         assert_eq!(row(" xai ").map(|r| r.kind), Some(RowKind::Device));
         assert_eq!(row("github-copilot").map(|r| r.kind), Some(RowKind::Device));
-        for browser in ["openai", "gitlab", "google"] {
+        for browser in ["openai", "gitlab", "google", "anthropic"] {
             assert_eq!(row(browser).map(|r| r.kind), Some(RowKind::Browser));
         }
         assert!(row("zai").is_none(), "Z.ai keeps its own sign-in");

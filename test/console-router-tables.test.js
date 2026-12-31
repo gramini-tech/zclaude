@@ -158,8 +158,7 @@ test("targets, models and accounts as tables", () => {
         ],
       },
       { name: "side", plan: "Max 5x", signedOut: true },
-      { name: "old", refreshExpired: true },
-      { name: "bad", quarantined: true, signedOut: true },
+      { name: "old", locked: { source: "auth" } },
     ],
     sittingOut: [
       { name: "side", tier: "T2", until: NOW + 5 * MINUTE, why: "rate limited" },
@@ -171,7 +170,7 @@ test("targets, models and accounts as tables", () => {
       .byTag("tbody")[0]
       .byTag("tr")
       .map((row) => read(row)),
-    ["work Pro ok 12% 70%", "side Max 5x signed out", "old login expired", "bad quarantined"],
+    ["work Pro ok 12% 70%", "side Max 5x signed out", "old needs sign-in"],
   );
   assert.equal(
     sittingOutText(ranking.sittingOut, NOW),
@@ -307,7 +306,7 @@ test("the state column says when an account is locked, sitting out or waits for 
   );
   assert.equal(accountState({ locked: { source: "auth", why: "the access token has expired" } }), "needs sign-in");
   assert.equal(
-    accountState({ locked: { source: "manual" }, quarantined: true }),
+    accountState({ locked: { source: "manual" }, signedOut: true }),
     "locked",
     "a hand lock names the row",
   );

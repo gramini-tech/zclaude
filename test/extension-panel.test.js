@@ -122,16 +122,16 @@ describe("which rows are drawn", () => {
 describe("the panel's markup", () => {
   const busy = { work: { total: 2, working: 1 } };
   const router = { enabled: true, anthropic: "sticky", alternates: [{ name: "ml", up: false }] };
-  const sync = { enabled: true, lastSync: new Date(NOW - 120_000).toISOString(), lastError: "<no vault>" };
+  const fleet = { name: "home", machines: 2, fault: "The store is damaged: <no key>." };
   const chosen = { account: "work", pinned: true, followed: false };
-  const html = panel({ entries: [WORK], busy, router, sync, chosen, editorClaude: false });
+  const html = panel({ entries: [WORK], busy, router, fleet, chosen, editorClaude: false });
 
   it("uses only what VS Code's sanitiser keeps, and no blank line, which would end the HTML block", () => {
     const style = /^(?:color:var\(--vscode-[a-zA-Z]+\);|background-color:#[0-9a-f]+;)$/u;
     for (const [, value] of html.matchAll(/style="([^"]*)"/gu)) assert.match(value, style);
     for (const [, value] of html.matchAll(/class="([^"]*)"/gu)) assert.match(value, /^codicon codicon-[a-z-]+$/u);
     assert.doesNotMatch(html, /\n/u);
-    assert.doesNotMatch(html, /<no vault>/u, "somebody else's text is escaped");
+    assert.doesNotMatch(html, /<no key>/u, "somebody else's text is escaped");
   });
 
   it("gives every icon button a tooltip, and every icon in a row a cell of its own", () => {
@@ -161,7 +161,7 @@ describe("the panel's markup", () => {
       "not installed in this editor",
       "Install the shims",
       "ml is not answering",
-      "The last sync failed",
+      "The store is damaged",
     ])
       assert.ok(notes.includes(words), words);
     assert.ok(panel({ entries: [WORK] }).endsWith("</table>"), "nothing wrong, nothing said");
@@ -289,8 +289,6 @@ describe("a login only the person can repair", () => {
     assert.match(html, /errorForeground/u);
     assert.match(html, /command:cdeck\.signIn\?%5B%22work%22%5D/u);
     assert.match(rowOf(html, "side"), /29%/u, "the others are as they were");
-    const wrong = panel({ entries: [{ ...dead, signIn: { why: "wrongAccount", as } }] });
-    assert.match(rowOf(wrong, "work"), /Signed in to another account sign in as vip@/u);
   });
 
   it("is said in the bar in words for this window's account, by name for another", () => {

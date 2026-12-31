@@ -619,9 +619,7 @@ impl Logins for NoLogins {
         ))
     }
 
-    fn refuse(&self, _token: &str) {}
-
-    fn renewing(&self) -> bool {
+    fn again(&self, _: ProviderId, _: Option<&str>, _: &str) -> bool {
         false
     }
 }
@@ -665,7 +663,7 @@ pub fn ranking(routing: &Routing, now_ms: u64) -> serde_json::Value {
 }
 
 /// The accounts of the standing with a refusal's or an outage's sit-out in `locked` where
-/// nothing else keeps the account out (a hand lock, a login problem, a quarantine come first).
+/// nothing else keeps the account out (a hand lock and a login problem come first).
 fn with_sit_outs(routing: &Routing, now_ms: u64) -> serde_json::Value {
     let mut accounts = routing
         .snapshot
@@ -1539,9 +1537,7 @@ mod tests {
                 .ok_or_else(|| "no login".to_owned())
         }
 
-        fn refuse(&self, _token: &str) {}
-
-        fn renewing(&self) -> bool {
+        fn again(&self, _: ProviderId, _: Option<&str>, _: &str) -> bool {
             false
         }
     }

@@ -1,9 +1,9 @@
-//! Anthropic: a subscription login (the session's own, or another account's read from its
+//! Anthropic: a subscription login (the session's own, or another account's from the fleet's
 //! store) in front of `api.anthropic.com`. Passthrough with rewrites, never an allowlist: one
 //! that dropped `anthropic-beta` once broke thinking binding.
 //!
-//! One account is one OAuth lineage with exactly one refresher; a 401 here means the token
-//! rotated under the request, so the verdict is [`Verdict::Reauth`], not a penalty.
+//! One login serves every machine of a fleet; a 401 here means that its token was
+//! renewed under the request, so the verdict is [`Verdict::Reauth`], not a penalty.
 
 mod billing;
 mod catalog;
@@ -12,6 +12,7 @@ pub(crate) mod launch;
 mod prepare;
 mod quota;
 mod usage;
+mod usage_call;
 
 pub use billing::plan_name;
 pub(crate) use classify::classify as classify_reply;
@@ -36,13 +37,12 @@ pub const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 pub const MODELS_URL: &str = "https://api.anthropic.com/v1/models";
 
 static AUTH: [AuthScheme; 1] = [AuthScheme {
-    kind: AuthKind::OAuthLineage,
-    sign_in: &[SignIn::ClaudeCodeBrowser],
+    kind: AuthKind::SubscriptionOAuth,
+    sign_in: &[SignIn::BrowserPkce],
     isolation: Isolation::PerDir {
         env: "CLAUDE_CONFIG_DIR",
     },
     refresher: Refresher::Cdeck,
-    syncs: false,
     enabled: true,
 }];
 
@@ -64,7 +64,7 @@ impl Driver for Anthropic {
     fn describe(&self) -> (&'static str, &'static str) {
         (
             "An Anthropic account",
-            "Claude subscription or Console billing, signed in through Claude Code",
+            "A Claude subscription, signed in to once for all your machines",
         )
     }
 

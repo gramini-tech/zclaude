@@ -19,7 +19,7 @@ use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
 use crate::model::store;
 use crate::model::time::now_ms;
-use crate::providers::AuthKind;
+use crate::providers::{AuthKind, ProviderId};
 
 /// The field of `state.json` that says it was done.
 const DONE: &str = "takenOver";
@@ -119,7 +119,8 @@ fn of_profile<K: Keychain>(old: &Old<'_, K>, registry: &Registry, profile: &Prof
         Some(AuthKind::MintedKey | AuthKind::ApiKey) => {
             Ok(old.key(&root)?.map(|key| (Kind::ApiKey.of(name), key)))
         }
-        Some(AuthKind::SubscriptionOAuth) => {
+        // Claude Code's own: [`super::own_logins`] takes it over, when no window uses it.
+        Some(AuthKind::SubscriptionOAuth) if profile.provider != ProviderId::Anthropic => {
             let file = root.join("oauth-login.json");
             let grant = old.login(&kept_as("oauth", &root), &file)?;
             let grant = grant.filter(|grant| Login::of(grant).is_ok());
@@ -212,7 +213,9 @@ pub fn take_over(home: &Home, env: &Env, kc: &impl Keychain) -> Result<(), Strin
         found.map(|(key, value)| (key, Some(value))).collect()
     });
     taken.map_err(|why| why.to_string())?;
-    patch_state(home, &json!({ DONE: now_ms() })).map_err(|why| why.to_string())
+    let (left, names) = super::own_logins::of(&registry);
+    let done = json!({ DONE: now_ms(), left: names });
+    patch_state(home, &done).map_err(|why| why.to_string())
 }
 
 #[cfg(test)]

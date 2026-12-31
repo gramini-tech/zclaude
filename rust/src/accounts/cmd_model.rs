@@ -456,7 +456,7 @@ pub(crate) fn said_removed(name: &str, record: &Value, is_removed: bool) {
             ));
             return;
         }
-        AuthKind::OAuthLineage | AuthKind::NoAuth => return,
+        AuthKind::NoAuth => return,
     };
     let label = driver.label();
     if !is_removed {

@@ -24,13 +24,13 @@ rest, and every one names what it does in its tooltip:
 - a dot and a number: the sessions open on it, filled while one is working;
 - play: start new sessions on this account (`cdeck use`);
 - a padlock: lock the account so no new work goes to it, or, closed, why it is locked;
-- a red error in place of the numbers: the login has expired, is signed out, or holds another account.
+- a red error in place of the numbers: the login has expired, or is signed out.
   The link under it names the account to sign in as and opens a terminal running `cdeck account login
 <name>`; for the default login, use `/login` in Claude Code. The status bar turns red and names the
   account too, and a notice asks once.
 
 The line of column titles has the router (a click turns it on or off), the roles mode when roles are
-in use, and sync (a click syncs now), then refresh, add an account, the console and the menu. Sentences
+in use, and the fleet (a click opens its page), then refresh, add an account, the console and the menu. Sentences
 appear under the accounts only when something needs you. Which account each kind of work goes to next,
 and by when an account must start being spent, is in the console and `cdeck router status`; [how
 cdeck chooses an account](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md) explains
@@ -41,23 +41,22 @@ Clicking the item opens a menu in sections:
 - **New sessions start on**: Auto, the default login and each profile, with their usage and resets.
 - **This folder**: pin it to an account, or unpin it (`cdeck pin`).
 - **Router**: sticky, balanced or off.
-- **More**: set up, run or stop sync, add an account (a terminal, because signing in needs a browser),
+- **More**: the fleet, add an account (a terminal, because signing in needs a browser),
   remove one behind a confirmation, refresh usage past the cache, and turn cdeck off.
 
-A command that needs a terminal (signing in, adding an account, setting up sync) opens one in the
+A command that needs a terminal (signing in, adding an account) opens one in the
 editor area running cdeck itself, not typed into a shell.
 
 After a switch, sessions already open move to the new account at their next turn boundary, with no
 reload: the wrapper `cdeck setup shims` installs relays each panel's claude and ends it there, and
 the panel's next message starts a new claude on the new account, resuming the same transcript.
 
-With [sync](https://github.com/gramini-tech/zclaude#sync-the-same-profiles-on-every-machine) on, the
-item shows sync's state and, when another machine asks to join, a notification with that machine's
-label and six-digit code and **Allow** / **Deny**: allow it only if the other screen shows the same
-code. Commands also turn the router on and off and start, run and stop sync.
+Your machines share their accounts as a [fleet](https://github.com/gramini-tech/zclaude#sessions-that-stay-native-and-the-deck). When one
+asks to join, a notification shows its name and six digits, with **Accept** and **Refuse**: accept it only if its own screen shows the
+same digits. On the machine that joins, the editor asks whether they are the same.
 
 The status bar, its hover and the mode item refresh whenever the cdeck daemon announces a change
-on its event stream (the account in use, a pin, the mode, the router, sync, a profile, a new order),
+on its event stream (the account in use, a pin, the mode, the router, the fleet, a profile, a new order),
 and reads only what that change can have moved. Nothing is polled; focusing the window redraws from
 memory. When the daemon is not running the item says
 so, with the command that starts it, and comes back by itself once it does.
@@ -103,9 +102,7 @@ key goes into the process environment.
 A wrapper someone else set is left alone. `cdeck setup shims --remove` removes cdeck's own. The
 CLI is the one writer of that setting: this extension only asks it to.
 
-This extension never moves a login. Copying OAuth tokens between login stores gave one single-use
-refresh token two owners and logged people out, which is why cdeck chooses a directory per session
-instead.
+This extension never sees a login or a key: the daemon has them.
 
 ## What it needs
 
@@ -121,16 +118,13 @@ When the daemon running has no API (a cdeck older than the Rust one) the item sa
 (`/__cdeck/api/...`), finding it as the command line does: `CDECK_HOME`, else `~/.cdeck`, then
 `router/router.json` for the port and the token. It spawns no `cdeck` command to read or change
 anything, and it follows the daemon's change feed (`api/events`, server-sent events) so that every
-change is shown as the daemon announces it. The binary itself runs only where a terminal-style channel
-is needed: `sync on --editor` and `sync login --editor` (one JSON line per step on stdout, the
-recovery passphrase on stdin), and a terminal for signing in, adding an account or updating. It holds
-no credential logic of its own: every Keychain read happens in the daemon, which is also where the
-tests for that live.
+change is shown as the daemon announces it. The binary itself runs only in a
+terminal: for signing in, adding an account or updating. The extension holds no credential logic of its own.
 
 If VS Code was started from the dock on macOS its `PATH` is not your shell's, so the extension also
 looks where the Rust installer puts cdeck: `~/.cdeck/bin` (or `$CDECK_HOME/bin`), a link in
 `~/.local/bin` or `~/bin`, and Homebrew. When it still cannot find cdeck, a command that needs the
-binary (setting up sync, signing in, updating) says so; set `cdeck.path`. Reading the status bar
+binary (signing in, updating) says so; set `cdeck.path`. Reading the status bar
 needs no binary, only the daemon.
 
 ## Settings

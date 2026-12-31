@@ -115,14 +115,15 @@ fn a_scratch_home_can_never_name_the_live_services() {
     // 19 Dec 2026: a scratch-home test booted out the live router through the bare label.
     let bed = Bed::scratch();
     let manager = bed.manager(Platform::Darwin);
-    for def in defs::SERVICES {
+    for def in defs::EVERY.iter().chain(&defs::PAST) {
         manager.install(def);
         manager.restart(def);
         manager.start(def);
         manager.uninstall(def);
     }
-    manager.install_renewal();
-    manager.remove_renewal();
+    let renewal = bed.agent(defs::PAST_RENEWAL.label);
+    std::fs::write(&renewal, "x").unwrap();
+    manager.remove_schedule(&defs::PAST_RENEWAL);
     for call in bed.fake.log() {
         for bare in [
             "dev.cdeck.router",
@@ -475,148 +476,51 @@ fn status_reports_loaded_running_and_whether_the_file_is_current() {
     assert!(!manager.status(&ROUTER).current);
 }
 
+/// What earlier versions had the system run each hour goes, and nothing else does.
 #[test]
-fn the_renewal_schedule_is_nodes_plist_units_or_crontab_line() {
-    let bed = Bed::scratch();
-    let scheduled = bed.manager(Platform::Darwin).install_renewal();
-    assert!(scheduled.installed);
-    assert_eq!(
-        bed.as_node(&std::fs::read_to_string(scheduled.path.unwrap()).unwrap()),
-        crate::service::text::from_node_renewal(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/goldens/service/renew.scratch.plist"
-        )))
-    );
-    let status = bed.manager(Platform::Darwin).renewal_status();
-    assert!(status.installed && status.current && status.since.is_some());
+fn the_schedule_of_an_earlier_version_goes_from_every_scheduler() {
+    let remove = |bed: &Bed, platform| bed.manager(platform).remove_schedule(&defs::PAST_RENEWAL);
+    let mac = Bed::scratch();
+    assert_eq!(remove(&mac, Platform::Darwin).len(), 0, "there was none");
+    let plist = mac.agent("dev.cdeck.renew");
+    std::fs::create_dir_all(plist.parent().unwrap()).unwrap();
+    std::fs::write(&plist, "x").unwrap();
+    assert_eq!(remove(&mac, Platform::Darwin).len(), 1);
+    assert!(!plist.exists());
+    let bootout = format!("launchctl bootout gui/501/dev.cdeck.renew.{GOLDEN_SCOPE}");
+    assert!(mac.fake.log().contains(&bootout), "{:?}", mac.fake.log());
 
     let linux = Bed::own();
-    let scheduled = linux.manager(Platform::Linux).install_renewal();
-    assert!(scheduled.installed);
+    let units =
+        ["cdeck-renew.timer", "cdeck-renew.service"].map(|unit| linux.place.unit_path(unit));
+    std::fs::create_dir_all(units[0].parent().unwrap()).unwrap();
+    for unit in &units {
+        std::fs::write(unit, "x").unwrap();
+    }
+    let (marker, line) = ("# cdeck renew", "0 */1 * * * cdeck self renew");
+    let table = format!("MAILTO=me\n{line} {marker}\n0 1 * * * other {marker} ffffffff\n");
+    linux.fake.answer(&["crontab -l"], Fake::ok(&table));
     assert_eq!(
-        std::fs::read_to_string(linux.place.unit_path("cdeck-renew.service")).unwrap(),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/goldens/service/renew.own.service"
-        ))
+        remove(&linux, Platform::Linux).len(),
+        2,
+        "a timer and a line"
     );
+    assert!(units.iter().all(|unit| !unit.exists()));
+    let log = linux.fake.log();
+    assert!(log.contains(&"systemctl --user disable --now cdeck-renew.timer".to_owned()));
+    let kept = "crontab - <<MAILTO=me\n0 1 * * * other # cdeck renew ffffffff\n";
     assert_eq!(
-        std::fs::read_to_string(scheduled.path.unwrap()).unwrap(),
-        crate::service::text::from_node_renewal(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/goldens/service/renew.own.timer"
-        )))
-    );
-    assert!(
-        linux
-            .fake
-            .log()
-            .last()
-            .unwrap()
-            .ends_with("enable --now cdeck-renew.timer")
-    );
-    assert!(linux.manager(Platform::Linux).renewal_status().current);
-
-    let cron = Bed::own();
-    cron.fake
-        .answer(&["--version"], Fake::failed(1, "no systemd"));
-    cron.fake.answer(
-        &["crontab -l"],
-        Fake::ok("MAILTO=me\n0 */1 * * * old >/dev/null 2>&1 # cdeck renew\n"),
-    );
-    let scheduled = cron.manager(Platform::Linux).install_renewal();
-    assert_eq!((scheduled.installed, scheduled.mechanism), (true, "cron"));
-    let written = cron
-        .fake
-        .log()
-        .into_iter()
-        .find(|c| c.starts_with("crontab - "))
-        .unwrap();
-    let body = written.strip_prefix("crontab - <<").unwrap();
-    assert_eq!(
-        body,
-        format!(
-            "MAILTO=me\n{}",
-            crate::service::text::from_node_renewal(include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/goldens/service/renew.own.cron"
-            )))
-        ),
-        "ours replaced, the user's kept"
-    );
-}
-
-#[test]
-fn removing_the_schedule_takes_only_our_crontab_line_and_files() {
-    let cron = Bed::scratch();
-    cron.fake.answer(
-        &["crontab -l"],
-        Fake::ok(&format!(
-            "MAILTO=me\n{}{}",
-            crate::service::text::from_node_renewal(include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/goldens/service/renew.scratch.cron"
-            ))),
-            "0 1 * * * other # cdeck renew ffffffff\n"
-        )),
-    );
-    let removed = cron.manager(Platform::Linux).remove_renewal();
-    assert_eq!(removed, ["crontab line"]);
-    let body = cron
-        .fake
-        .log()
-        .into_iter()
-        .find(|c| c.starts_with("crontab - "))
-        .unwrap();
-    assert_eq!(
-        body, "crontab - <<MAILTO=me\n0 1 * * * other # cdeck renew ffffffff\n",
+        log.last().unwrap(),
+        kept,
         "another scope's line is not ours"
     );
-    let nothing = Bed::own();
-    assert_eq!(nothing.manager(Platform::Darwin).remove_renewal().len(), 0);
-    let bare = Bed::own();
-    bare.fake
-        .answer(&["schtasks"], Fake::failed(1, "not found"));
-    assert_eq!(bare.manager(Platform::Windows).remove_renewal().len(), 0);
-    let windows = bare.manager(Platform::Windows).install_renewal();
-    assert!(!windows.installed);
-    assert_eq!(windows.mechanism, "task scheduler");
-    assert!(
-        windows
-            .manual
-            .unwrap()
-            .starts_with("schtasks /create /tn \"cdeck renew\" /tr \"")
-    );
-}
 
-#[test]
-fn the_renewal_is_an_hourly_task_on_windows() {
-    let bed = windows_bed();
-    bed.fake.answer(&["schtasks /create"], Fake::ok("SUCCESS"));
-    bed.fake
+    let windows = windows_bed();
+    assert_eq!(remove(&windows, Platform::Windows).len(), 0);
+    windows
+        .fake
         .answer(&["schtasks /query /tn"], Fake::ok("TaskName: cdeck-renew"));
-    bed.fake.answer(
-        &["schtasks /query /xml"],
-        Fake::ok("<Command>C:\\Users\\u\\.cdeck\\bin\\cdeck.exe</Command>"),
-    );
-    let manager = bed.manager(Platform::Windows);
-    let scheduled = manager.install_renewal();
-    assert!(scheduled.installed, "{:?}", scheduled.detail);
-    assert_eq!(scheduled.mechanism, "task scheduler");
-    assert!(
-        bed.fake.log().iter().any(|l| l.starts_with(
-            "schtasks /create /tn cdeck-renew /tr conhost.exe --headless /Users/u/.cdeck/bin/cdeck self renew /sc hourly /mo 1"
-        )),
-        "{:?}",
-        bed.fake.log()
-    );
-    let status = manager.renewal_status();
-    assert!(status.installed && status.loaded == Some(true));
-    assert!(
-        !status.current,
-        "it runs another program than this installation's"
-    );
-    assert_eq!(manager.remove_renewal(), ["cdeck-renew"]);
+    assert_eq!(remove(&windows, Platform::Windows), ["cdeck-renew"]);
 }
 
 #[cfg(unix)]
@@ -633,9 +537,6 @@ fn a_launchd_install_makes_the_log_directory_its_plist_names() {
         0o700,
         "launchd opens the log before the job runs; owner only"
     );
-    std::fs::remove_dir(bed.logs()).unwrap();
-    assert!(bed.manager(Platform::Darwin).install_renewal().installed);
-    assert!(bed.logs().is_dir(), "the renewal schedule's log too");
 }
 
 #[test]

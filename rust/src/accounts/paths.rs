@@ -53,12 +53,6 @@ pub fn profiles_root(home: &Home) -> String {
     canon(&home.root().join("profiles").to_string_lossy())
 }
 
-/// Where the credential file lives when no Keychain is available.
-#[must_use]
-pub fn credential_file_path(canonical_dir: &str) -> PathBuf {
-    PathBuf::from(format!("{canonical_dir}/.credentials.json"))
-}
-
 /// The config file inside a config directory (`.claude.json`).
 #[must_use]
 pub fn config_file_in(dir: &str) -> PathBuf {

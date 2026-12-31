@@ -15,11 +15,10 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::accounts::{before, shadow};
+use crate::accounts::before;
 use crate::admin::editor::Editors;
 use crate::model::credentials::credential_account;
 use crate::model::env::Env;
@@ -86,8 +85,8 @@ const NEW: Name = Name {
     word: "cdeck",
     variables: "CDECK_",
     extension: crate::admin::editor::EXTENSION_ID,
-    services: defs::SERVICES,
-    renewal: &defs::RENEW,
+    services: [&defs::ROUTER, &defs::SYNC, &defs::KEYS],
+    renewal: &defs::PAST_RENEWAL,
     shell_marks: [
         crate::launch::shims::RC_MARKER,
         crate::admin::install::PATH_MARK,
@@ -115,7 +114,6 @@ pub struct Machine<'a, K: Keychain> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Moved {
     pub services: Vec<&'static str>,
-    pub renewal: bool,
     pub shims: bool,
     pub extension: bool,
     /// Where the folder was; `None` when an earlier move is being finished.
@@ -313,14 +311,6 @@ pub fn finish_secrets(home: &Home, env: &Env, keychain: &impl Keychain) -> bool 
     done.is_all()
 }
 
-/// Return once [`finish_secrets`] has moved all, asking again after each `pause`: a Keychain that
-/// is locked now is opened when the person signs in.
-pub fn await_secrets(home: &Home, env: &Env, keychain: &impl Keychain, pause: Duration) {
-    while !finish_secrets(home, env, keychain) {
-        std::thread::sleep(pause);
-    }
-}
-
 /// Drop the note that secrets are left once none is.
 fn settle_secrets(home: &Home, has_store: bool, done: &Secrets) {
     if done.is_all() && has_store {
@@ -390,7 +380,7 @@ fn end_services<K: Keychain>(
                 .push(format!("the service {} is still installed", def.label));
         }
     }
-    moved.renewal = !manager.remove_schedule(name.renewal).is_empty();
+    let _ = manager.remove_schedule(name.renewal);
 }
 
 /// The link alone where the system keeps a folder in use from being renamed; elsewhere one rename,
@@ -614,7 +604,7 @@ impl Secrets {
 }
 
 /// Every item of ours the secure store can hold, as what follows the name in its service and
-/// its account: a key per profile folder, a shadow per profile, and sync's three.
+/// its account: a key per profile folder, and sync's three.
 fn items(home: &Home, env: &Env) -> Vec<(String, String)> {
     let account = credential_account(env);
     let (registry, _) = Registry::read(&home.registry(), Path::new("/"));
@@ -635,13 +625,6 @@ fn items(home: &Home, env: &Env) -> Vec<(String, String)> {
         .iter()
         .map(|root| (String::new(), before::key_account(root)))
         .collect();
-    out.extend(
-        registry
-            .profiles
-            .iter()
-            .filter_map(Profile::dir)
-            .map(|d| (format!("-shadow-{}", shadow::tag(d)), account.clone())),
-    );
     out.extend(["google", "vault", "device"].map(|s| (format!("-sync-{s}"), account.clone())));
     out.sort();
     out.dedup();

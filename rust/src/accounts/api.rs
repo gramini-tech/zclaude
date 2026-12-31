@@ -1,5 +1,5 @@
-//! The accounts area's side of the one API: the profiles, their logins and the
-//! ranking. The daemon asks this module with every call under `/__cdeck/api/`;
+//! The accounts area's side of the one API: the profiles, and their
+//! logins. The daemon asks this module with every call under `/__cdeck/api/`;
 //! `None` says the path is another area's. Each handler does the work with the
 //! code beside it, so the command line, the console and the extension cannot
 //! disagree with each other.
@@ -14,8 +14,6 @@ use crate::providers::{ProviderId, Way};
 use serde_json::{Value, json};
 
 use crate::accounts::access::Keeper;
-use crate::accounts::best;
-use crate::accounts::binding::describe_binding;
 use crate::accounts::change;
 use crate::accounts::clock::Now;
 use crate::accounts::create::{create_profile, delete_profile, prepare_launch, save_registry};
@@ -23,7 +21,6 @@ use crate::accounts::doctor;
 use crate::accounts::list::listing;
 use crate::accounts::local::{choose_model, model_json, parse_stand_in, server_url};
 use crate::accounts::server::{inspect_model, list_models, locate, timeouts};
-use crate::accounts::settle;
 use crate::accounts::share::{Start, apply_change, plan_change};
 use crate::accounts::show;
 use crate::accounts::support;
@@ -37,15 +34,16 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
         ("GET", ["profiles"]) => Some(list(ctx)),
         ("GET", ["providers"]) => Some(providers(ctx)),
         ("POST", ["profiles"]) => Some(add(ctx, call)),
-        ("GET", ["best"]) => Some(best_call(ctx, call)),
         ("GET", ["roles"]) => Some(Ok(crate::accounts::roles::payload(ctx.home))),
         ("PUT", ["roles"]) => Some(crate::accounts::roles::put(ctx, call)),
         ("GET", ["profiles", _]) => Some(show_call(ctx, call, name.unwrap_or_default())),
         ("PATCH", ["profiles", _]) => Some(rename(ctx, call, name.unwrap_or_default())),
         ("DELETE", ["profiles", _]) => Some(remove(ctx, call, name.unwrap_or_default())),
-        ("GET" | "POST" | "DELETE", ["profiles", _, "login"]) => Some(
-            crate::accounts::api_login::login(ctx, call, name.unwrap_or_default()),
-        ),
+        ("GET" | "POST", ["profiles", _, "login"]) => Some(crate::accounts::api_login::login(
+            ctx,
+            call,
+            name.unwrap_or_default(),
+        )),
         ("POST", ["profiles", _, "lock"]) => Some(crate::accounts::api_lock::lock(
             ctx,
             call,
@@ -60,14 +58,8 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
             call,
             name.unwrap_or_default(),
         )),
-        ("PUT", ["profiles", _, "record"]) => Some(crate::accounts::record::put(
-            ctx,
-            call,
-            name.unwrap_or_default(),
-        )),
         ("POST", ["profiles", _, "check"]) => Some(check(ctx, call, name.unwrap_or_default())),
         ("POST", ["profiles", _, "prepare"]) => Some(prepare(ctx, call, name.unwrap_or_default())),
-        ("POST", ["profiles", _, "settle"]) => Some(settle_call(ctx, name.unwrap_or_default())),
         _ => None,
     }
 }
@@ -143,24 +135,10 @@ fn list(ctx: &Ctx<'_>) -> Reply {
     ))
 }
 
-/// `GET best`: which profile Auto would start a session on, and the ranking behind it.
-#[allow(clippy::unnecessary_wraps)]
-fn best_call(ctx: &Ctx<'_>, call: &Call) -> Reply {
-    let tier = Tier::parse(call.query("tier").unwrap_or("T2"))
-        .ok_or_else(|| ApiError::invalid("A tier is one of T1, T2, T3, T4 or T5."))?;
-    let security = crate::model::credentials::SystemSecurity;
-    let registry = support::registry(ctx.home);
-    let accounts = best::inventory(&registry, ctx.home, ctx.env, &security, Now::real());
-    let now = Now::real();
-    let (target, reason) = best::pick(&accounts, tier, best::demand(ctx.home, now), now);
-    Ok(best::payload(target.as_deref(), &reason, tier, &accounts))
-}
-
 /// `GET profiles/{name}`: one profile in detail.
 fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let registry = support::registry(ctx.home);
     let profile = require(&registry, name, None)?;
-    let security = crate::model::credentials::SystemSecurity;
     let auth = if profile.provider == ProviderId::Anthropic {
         crate::accounts::claude_bin::find(ctx.env).and_then(|bin| {
             crate::accounts::claude_bin::auth_status(&bin, profile.dir().unwrap_or_default())
@@ -169,7 +147,7 @@ fn show_call(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         None
     };
     let _ = call;
-    let mut shown = show::payload(&profile, ctx.home, ctx.env, &security, auth.as_ref());
+    let mut shown = show::payload(&profile, ctx.home, auth.as_ref());
     if let Some(shown) = shown.as_object_mut() {
         let runs = crate::accounts::api_harness::runs(&profile);
         shown.insert("runs".to_owned(), runs);
@@ -620,16 +598,14 @@ fn check(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
                 .collect()
         })
         .unwrap_or_default();
-    let security = crate::model::credentials::SystemSecurity;
     let problems = if name == "*" {
-        doctor::check_all(&registry, ctx.home, ctx.env, &security, environment)
+        doctor::check_all(&registry, ctx.home, environment)
     } else {
         let profile = require(&registry, name, None)?;
-        let rows = crate::accounts::list::rows(&registry, ctx.home, ctx.env, &security);
+        let rows = crate::accounts::list::rows(&registry, ctx.home);
         environment
             .into_iter()
             .chain(doctor::check_shared_accounts(&rows))
-            .chain(doctor::check_drift(&rows))
             .chain(
                 rows.iter()
                     .filter(|row| row.profile.name == profile.name)
@@ -658,32 +634,4 @@ fn prepare(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let prepared = prepare_launch(ctx.home, ctx.env, &profile, inject.as_ref(), Now::real())
         .map_err(|e| io_error(&e))?;
     serde_json::to_value(&prepared).map_err(|e| ApiError::internal(e.to_string()))
-}
-
-/// `POST profiles/{name}/settle`: which account a profile is about to run as.
-fn settle_call(ctx: &Ctx<'_>, name: &str) -> Reply {
-    let mut registry = support::registry(ctx.home);
-    let profile = require(&registry, name, None)?;
-    let security = crate::model::credentials::SystemSecurity;
-    let kc = support::keychain();
-    let report = settle::report_account(
-        &mut registry,
-        ctx.home,
-        &profile,
-        ctx.env,
-        &security,
-        &kc,
-        Now::real(),
-    )
-    .map_err(|e| io_error(&e))?;
-    if report.bound {
-        (ctx.emit)(json!({ "kind": "profiles", "name": profile.name }));
-    }
-    Ok(settle::to_value(&report))
-}
-
-/// A binding as a person reads it.
-#[must_use]
-pub fn describe(bound: Option<&crate::model::registry::Binding>) -> String {
-    describe_binding(bound)
 }

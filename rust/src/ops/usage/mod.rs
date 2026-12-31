@@ -3,17 +3,19 @@
 //! `usageForAll`). The reply maps each name to its reading; `cdeck usage`
 //! joins it with the account list.
 
+mod claude;
 mod fetch;
 mod lookup;
 mod pace;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use crate::accounts::access::Keeper;
+use crate::accounts::list::usage_key;
 use crate::model::api::{Call, Ctx};
-use crate::model::credentials::Login;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
-use crate::providers::AuthKind;
+use crate::providers::{AuthKind, PollFailure, ProviderId};
 use crate::router::machine::Machine;
 use serde_json::{Map, Value};
 
@@ -32,30 +34,16 @@ fn records(ctx: &Ctx<'_>) -> Vec<Record> {
         .map_or_else(|| PathBuf::from("/"), PathBuf::from);
     let default = Record {
         name: "claude".to_owned(),
-        source: Source::Anthropic {
-            login: Login::Default {
-                home_dir: home_dir.clone(),
-            },
-            identity_file: home_dir.join(".claude.json"),
-            bound: None,
-        },
+        source: Source::Default { home_dir },
     };
     let (registry, _) = Registry::read(&ctx.home.registry(), &base_dir());
     let mut sorted: Vec<_> = registry.profiles.iter().collect();
     sorted.sort_by(|a, b| locale_compare(&a.name, &b.name));
-    // What a profile's numbers are read from follows its driver's credential: an OAuth
-    // lineage is read through Claude Code's login and identity file in its directory, a key
-    // through the provider's usage endpoint; a server of the owner's own has none.
+    // What is asked follows what lets the account in; most companies tell no quota.
     let profiles = sorted.into_iter().filter_map(|p| match p.scheme()?.kind {
-        AuthKind::OAuthLineage => Some(Record {
+        AuthKind::SubscriptionOAuth if p.provider == ProviderId::Anthropic => Some(Record {
             name: p.name.clone(),
-            source: Source::Anthropic {
-                login: Login::Profile {
-                    canonical_dir: p.dir()?.to_owned(),
-                },
-                identity_file: Path::new(p.dir()?).join(".claude.json"),
-                bound: p.account().cloned(),
-            },
+            source: Source::Claude { key: usage_key(p) },
         }),
         AuthKind::MintedKey => Some(Record {
             name: p.name.clone(),
@@ -69,15 +57,41 @@ fn records(ctx: &Ctx<'_>) -> Vec<Record> {
     std::iter::once(default).chain(profiles).collect()
 }
 
+/// The token of the Claude account `name`, or why there is none: the numbers of one that is signed
+/// out are cleared, those of one that could not be renewed yet stay.
+fn claude_token(ctx: &Ctx<'_>, name: &str) -> Result<String, PollFailure> {
+    let keeper = Keeper {
+        home: ctx.home,
+        env: ctx.env,
+    };
+    let login = keeper.login(name);
+    login.map(|login| login.access_token).map_err(|why| {
+        let (registry, _) = Registry::read(&ctx.home.registry(), &base_dir());
+        let is_out = registry.get(name).is_some_and(|p| keeper.signed_out(p));
+        let state = if is_out {
+            "unauthorized"
+        } else {
+            "stale-token"
+        };
+        PollFailure {
+            state,
+            detail: Some(why),
+            retry_after_ms: None,
+        }
+    })
+}
+
 /// `GET usage[?force=1]`: `{ "<name>": reading, ... }`.
 pub(crate) fn get(ctx: &Ctx<'_>, call: &Call) -> Value {
     let force = matches!(call.query("force"), Some("1" | "true"));
     let machine = Machine::new(ctx.home.clone(), ctx.env.clone(), base_dir());
     let zai_key = |name: &str| machine.zai_key(Some(name));
+    let claude_token = |name: &str| claude_token(ctx, name);
     let sources = Sources {
         env: ctx.env,
         endpoints: Endpoints::live(ctx.env),
         zai_key: &zai_key,
+        claude_token: &claude_token,
     };
     with_tiers(readings(ctx.home, &records(ctx), &sources, force))
 }

@@ -1,6 +1,5 @@
-//! The long-running services cdeck asks the operating system to keep:
-//! labels, units, commands and log names as Node's router/daemon.js,
-//! sync/service.js and sync/keys-agent.js define them.
+//! The long-running services cdeck asks the operating system to keep: labels, units, commands and
+//! log names.
 
 /// One service: its launchd label, systemd unit, what it runs and where it logs.
 #[derive(Debug, PartialEq, Eq)]
@@ -25,25 +24,6 @@ pub const ROUTER: Def = Def {
     log_name: "router.log",
 };
 
-pub const SYNC: Def = Def {
-    name: "sync",
-    label: "dev.cdeck.sync",
-    unit: "cdeck-sync.service",
-    description: "cdeck sync: keeps this machine's profiles in step with your other machines",
-    args: &["sync", "watch"],
-    log_name: "sync.log",
-};
-
-/// Started on demand, exits when idle.
-pub const KEYS: Def = Def {
-    name: "keys",
-    label: "dev.cdeck.keys",
-    unit: "cdeck-keys.service",
-    description: "cdeck keys: sync's Keychain secrets for commands in an SSH session",
-    args: &["sync", "keys"],
-    log_name: "keys.log",
-};
-
 /// Windows only: keeps the Linux distribution up in which the machine's sessions work.
 pub const WSL: Def = Def {
     name: "wsl",
@@ -54,17 +34,35 @@ pub const WSL: Def = Def {
     log_name: "wsl.log",
 };
 
-/// The services of any machine, in the order `setup services` lists them.
-pub const SERVICES: [&Def; 3] = [&ROUTER, &SYNC, &KEYS];
-
-/// Every service that this machine may have.
+/// Every service that this machine may have, in the order they are listed.
 pub const EVERY: &[&Def] = if cfg!(windows) {
-    &[&ROUTER, &SYNC, &KEYS, &WSL]
+    &[&ROUTER, &WSL]
 } else {
-    &SERVICES
+    &[&ROUTER]
 };
 
-/// Where the renewal schedule goes under each system's scheduler.
+/// Those of versions before 0.9, whose work the daemon does now.
+pub const PAST: [&Def; 2] = [&SYNC, &KEYS];
+
+pub const SYNC: Def = Def {
+    name: "sync",
+    label: "dev.cdeck.sync",
+    unit: "cdeck-sync.service",
+    description: "cdeck sync",
+    args: &["sync", "watch"],
+    log_name: "sync.log",
+};
+
+pub const KEYS: Def = Def {
+    name: "keys",
+    label: "dev.cdeck.keys",
+    unit: "cdeck-keys.service",
+    description: "cdeck keys",
+    args: &["sync", "keys"],
+    log_name: "keys.log",
+};
+
+/// A job that a scheduler ran, under each system's name for it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Schedule {
     pub label: &'static str,
@@ -73,37 +71,17 @@ pub struct Schedule {
     /// The end of its crontab line.
     pub marker: &'static str,
 }
-pub const RENEW: Schedule = Schedule {
+
+/// The renewal of logins that earlier versions had scheduled.
+pub const PAST_RENEWAL: Schedule = Schedule {
     label: "dev.cdeck.renew",
     timer: "cdeck-renew.timer",
     service: "cdeck-renew.service",
     marker: "# cdeck renew",
 };
-/// What the schedule runs.
-pub const RENEW_ARGS: [&str; 2] = ["self", "renew"];
-/// An hour. A run refreshes only the tokens inside `renew::HORIZON_MS` (two hours), so a
-/// token is still refreshed once, as it nears its end, and no rotation is spent twice; the
-/// interval must stay inside the horizon or a token can expire between two runs. Six hours
-/// (Node's, kept until 21 Dec) let a token lapse four hours after the cut-over.
-pub const RENEW_INTERVAL_SECS: u64 = 60 * 60;
-#[allow(clippy::cast_precision_loss)] // an hour in seconds is exact in f64
-pub const RENEW_INTERVAL_MS: f64 = (RENEW_INTERVAL_SECS as f64) * 1000.0;
-const _: () = assert!(
-    RENEW_INTERVAL_MS < crate::service::renew::HORIZON_MS,
-    "the renewal must run more often than its horizon"
-);
 
-/// How often the renewal runs, in words ("every hour", "every 6 hours").
-#[must_use]
-pub fn renew_cadence() -> String {
-    match RENEW_INTERVAL_SECS / 3600 {
-        1 => "every hour".to_owned(),
-        hours => format!("every {hours} hours"),
-    }
-}
-
-/// The service a name or a sync/keys alias picks.
+/// The service of that name.
 #[must_use]
 pub fn find(name: &str) -> Option<&'static Def> {
-    SERVICES.iter().copied().find(|d| d.name == name)
+    EVERY.iter().copied().find(|def| def.name == name)
 }

@@ -1,30 +1,13 @@
 //! Anthropic's usage endpoint (Node's usage/anthropic.js `fetchUsage` and `normaliseUsage`):
-//! the HTTP call, and the answer in the one shape every surface renders.
-
-use std::time::Duration;
+//! its answer in the one shape every surface renders.
 
 use serde_json::{Map, Value, json};
 
 use crate::model::js;
-use crate::providers::poll::{client, finite, reset_time, windows_of};
-use crate::providers::wire::retry_after_ms;
+use crate::providers::poll::{finite, reset_time, windows_of};
 use crate::providers::{Credential, PollFailure, Reading};
 
-const BETA_HEADER: &str = "oauth-2025-04-20";
-const USAGE_TIMEOUT: Duration = Duration::from_secs(6);
-const DEFAULT_RETRY_AFTER_MS: f64 = 60_000.0;
-
-fn failure(
-    state: &'static str,
-    detail: Option<String>,
-    retry_after_ms: Option<f64>,
-) -> PollFailure {
-    PollFailure {
-        state,
-        detail,
-        retry_after_ms,
-    }
-}
+use super::usage_call::{asked, failure};
 
 /// Ask the usage endpoint with an access token, and normalise what it says.
 ///
@@ -33,74 +16,10 @@ fn failure(
 /// The endpoint could not be read: `unauthorized` (a 401 or 403), `throttled` (a 429, with its
 /// own wait), `offline`, `error`, or `unknown` (answered, but with no window in it).
 pub fn poll(url: &str, credential: &Credential) -> Result<Reading, PollFailure> {
-    let Credential::Secret(access_token) = credential else {
+    let Some(access_token) = credential.token() else {
         return Err(failure("unauthorized", None, None));
     };
-    let Some(client) = client(USAGE_TIMEOUT) else {
-        return Err(failure("offline", Some("no HTTP client".into()), None));
-    };
-    let response = match client
-        .get(url)
-        .bearer_auth(access_token)
-        .header("anthropic-beta", BETA_HEADER)
-        .header("Accept", "application/json")
-        .send()
-    {
-        Ok(response) => response,
-        Err(error) => {
-            tracing::debug!(%error, "usage request failed");
-            return Err(failure(
-                "offline",
-                Some(error.without_url().to_string()),
-                None,
-            ));
-        }
-    };
-    let status = response.status().as_u16();
-    #[allow(clippy::cast_precision_loss)]
-    let retry =
-        retry_after_ms(response.headers(), crate::model::time::now_js()).map(|ms| ms as f64);
-    let data = match status {
-        200..=299 => match response.json::<Value>() {
-            Ok(data) => data,
-            Err(_) => return Err(failure("error", Some(format!("HTTP {status}")), None)),
-        },
-        // Which refusal it was, in the endpoint's own words (its error body holds no credential):
-        // a login that works for requests yet is refused here is otherwise indistinguishable
-        // from one that is gone (max, 21 Dec).
-        401 | 403 => {
-            let said = response
-                .json::<Value>()
-                .ok()
-                .and_then(|body| {
-                    let error = body.get("error")?;
-                    let kind = error.get("type").and_then(Value::as_str).unwrap_or("error");
-                    let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-                    Some(format!(
-                        "{kind}: {}",
-                        message.chars().take(160).collect::<String>()
-                    ))
-                })
-                .unwrap_or_default();
-            return Err(failure(
-                "unauthorized",
-                Some(
-                    format!("usage endpoint HTTP {status} {said}")
-                        .trim()
-                        .to_owned(),
-                ),
-                None,
-            ));
-        }
-        429 => {
-            return Err(failure(
-                "throttled",
-                None,
-                Some(retry.unwrap_or(DEFAULT_RETRY_AFTER_MS)),
-            ));
-        }
-        _ => return Err(failure("error", Some(format!("HTTP {status}")), None)),
-    };
+    let data = asked(url, access_token)?;
     let entry = normalise(&data).ok_or_else(|| failure("unknown", None, None))?;
     Ok(Reading {
         windows: windows_of(&entry),

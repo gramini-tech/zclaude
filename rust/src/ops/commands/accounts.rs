@@ -124,8 +124,16 @@ fn run_on(client: &Client, parsed: &Parsed, harness: &str) -> Outcome {
     Ok(exit::OK)
 }
 
+fn fleet_row(fleet: &Value) -> Row {
+    let label = match fleet.get("machines").and_then(Value::as_u64) {
+        Some(many) if many > 1 => format!("{} · {many} machines", text(fleet, "name")),
+        _ => "this machine alone".to_owned(),
+    };
+    Row::new("fleet", label, Some("cdeck fleet"))
+}
+
 /// `cdeck use` with no account: where new sessions start, then the router,
-/// sync, the shims and the pins, each with the command that changes it.
+/// the fleet, the shims and the pins, each with the command that changes it.
 fn show_overview(client: &Client, state: &Value, env: &Env) -> Outcome {
     if kill_switch::is_off(&home(env)?) {
         view::print(
@@ -137,7 +145,7 @@ fn show_overview(client: &Client, state: &Value, env: &Env) -> Outcome {
         return Ok(exit::OK);
     }
     let router = client.get("router").ok();
-    let sync = client.get("sync").ok();
+    let fleet = client.get("fleet").ok();
     let mut rows = Vec::new();
     if let Some(since) = state
         .get("since")
@@ -157,18 +165,8 @@ fn show_overview(client: &Client, state: &Value, env: &Env) -> Outcome {
             Row::new("router", "off", Some("cdeck router on"))
         });
     }
-    if let Some(sync) = sync {
-        rows.push(if sync.get("enabled") == Some(&Value::Bool(true)) {
-            let email = text(&sync, "email");
-            let who = if email.is_empty() {
-                String::new()
-            } else {
-                format!(" · {email}")
-            };
-            Row::new("sync", format!("on{who}"), Some("cdeck sync status"))
-        } else {
-            Row::new("sync", "off", Some("cdeck sync on"))
-        });
+    if let Some(fleet) = fleet {
+        rows.push(fleet_row(&fleet));
     }
     let shims = state.get("shims");
     if shims.and_then(|s| s.get("installed")) == Some(&Value::Bool(true)) {

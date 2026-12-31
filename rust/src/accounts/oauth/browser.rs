@@ -17,7 +17,8 @@ use super::page::{ALREADY, NO_REDIRECT, NOT_FOUND, NOT_MINE, failed, page, signe
 use super::pkce::{self, Pkce};
 use super::{Fault, Options, Port};
 
-const LOOPBACK: &str = "127.0.0.1";
+/// This machine, as a redirect names it.
+pub const LOOPBACK: &str = "127.0.0.1";
 /// The most a callback request may take (the request line and its headers).
 const ASK_MAX: u64 = 16 * 1024;
 /// A connection that says nothing for this long is closed (browsers open spare ones).
@@ -150,6 +151,13 @@ impl Flow {
             label: label.to_owned(),
             issuer: None,
         })
+    }
+
+    /// Name this machine as the company knows it in the redirect.
+    #[must_use]
+    pub fn named(mut self, host: &str) -> Self {
+        self.redirect = format!("http://{host}:{}{}", self.port, self.path);
+        self
     }
 
     /// Take the answer of this service only.

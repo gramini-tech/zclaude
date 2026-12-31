@@ -61,9 +61,9 @@ test("whatever kind of change the daemon announces, the open page is re-read", a
     await store.handle(event);
     assert.deepEqual([...reads].toSorted(alphabetical), expected, `${event.kind} on ${page}`);
   };
-  await after({ kind: "files" }, "overview", ["/overview", "/state"]);
-  await after({ kind: "ranking" }, "overview", ["/overview", "/state"]);
-  await after({ kind: "something-new" }, "overview", ["/overview", "/state"]);
+  await after({ kind: "files" }, "overview", ["/fleet", "/overview", "/state"]);
+  await after({ kind: "ranking" }, "overview", ["/fleet", "/overview", "/state"]);
+  await after({ kind: "something-new" }, "overview", ["/fleet", "/overview", "/state"]);
 
   reads.length = 0;
   await store.open("profiles");
@@ -74,7 +74,7 @@ test("whatever kind of change the daemon announces, the open page is re-read", a
   await after({ kind: "profiles", name: "work" }, "profile", ["/profiles", "/profiles/work", "/profiles/work/login"]);
 
   await store.open("sessions");
-  await after({ kind: "session" }, "sessions", ["/machines", "/profiles", "/sessions", "/use"]);
+  await after({ kind: "session" }, "sessions", ["/fleet", "/machines", "/profiles", "/sessions", "/use"]);
 
   reads.length = 0;
   await store.open("router");
@@ -90,7 +90,7 @@ test("whatever kind of change the daemon announces, the open page is re-read", a
   reads.length = 0;
   await store.open("overview");
   assert.equal(store.current.profile, null, "leaving a profile's page forgets it");
-  assert.deepEqual(reads, ["/overview", "/state"]);
+  assert.deepEqual(reads, ["/overview", "/state", "/fleet"]);
 });
 
 test("a failed read is said with its hint until one succeeds", async () => {

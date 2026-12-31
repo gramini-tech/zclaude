@@ -26,3 +26,11 @@ pub fn registry(home: &Home) -> Registry {
 pub fn keychain() -> SystemKeychain {
     SystemKeychain
 }
+
+/// What a profile that is not signed in is told to do.
+#[must_use]
+pub fn how_to_sign_in(name: &str) -> String {
+    format!(
+        "sign in: `cdeck account login {name}` or the console's sign-in, once for all your machines"
+    )
+}

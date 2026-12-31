@@ -4,7 +4,8 @@
 use crate::model::registry::Registry;
 use serde_json::{Value, json};
 
-use crate::accounts::test_support::{Scratch, add, call, put, session_on};
+use crate::accounts::record::hold;
+use crate::accounts::test_support::{Scratch, add, call, in_ctx, put, session_on};
 
 fn row_of<'a>(rows: &'a [Value], name: &str) -> &'a Value {
     rows.iter()
@@ -62,12 +63,8 @@ fn the_listing_carries_what_node_prints_and_the_extension_reads() {
         Some(&json!({ "config": false, "history": true }))
     );
     assert_eq!(
-        work.get("binding").unwrap().get("state"),
-        Some(&json!("unbound"))
-    );
-    assert_eq!(
         work["account"],
-        crate::router::locks::sign_in_here(&scratch.home, "work")
+        crate::accounts::support::how_to_sign_in("work")
     );
     assert!(
         work.get("accountKey")
@@ -107,7 +104,7 @@ fn the_listing_carries_what_node_prints_and_the_extension_reads() {
     );
     let work = text.lines().find(|l| l.starts_with("work")).unwrap();
     assert!(
-        work.starts_with("work    anthropic sign in on this machine: `cdeck account login work`")
+        work.starts_with("work    anthropic sign in: `cdeck account login work`")
             && work.ends_with("shares history"),
         "{work}"
     );
@@ -627,7 +624,7 @@ mod lock {
         assert_eq!(status(&scratch, "work")["source"], "auth");
         assert_eq!(
             status(&scratch, "work")["why"],
-            "sign in on this machine: `cdeck account login work` or the console's sign-in"
+            crate::accounts::support::how_to_sign_in("work")
         );
         call(
             &scratch,
@@ -645,13 +642,11 @@ mod lock {
         let scratch = Scratch::new();
         add(&scratch, "work", "anthropic", &json!({}));
         let given = json!({ "until": "2999-01-01T00:00:00.000Z", "why": "from the studio" });
-        let (reply, events) = call(
-            &scratch,
-            "PUT",
-            "profiles/work/record",
-            json!({ "lock": given }),
-        );
-        reply.unwrap();
+        let hold = |record: Value| {
+            let record = record.as_object().unwrap().clone();
+            in_ctx(&scratch, |ctx| hold(ctx, "work", &record).unwrap()).1
+        };
+        let events = hold(json!({ "lock": given }));
         assert_eq!(events, [json!({ "kind": "profiles", "name": "work" })]);
         assert_eq!(
             registry(&scratch)
@@ -665,9 +660,7 @@ mod lock {
             Some("from the studio")
         );
         assert_eq!(source(&scratch, "work"), "manual");
-        call(&scratch, "PUT", "profiles/work/record", json!({}))
-            .0
-            .unwrap();
+        hold(json!({}));
         assert_eq!(registry(&scratch).get("work").unwrap().lock, None);
     }
 }
@@ -772,17 +765,13 @@ fn a_synced_record_leaves_what_is_this_machines_own() {
         "provider": "anthropic", "label": "Work", "roles": ["research"],
         "login": { "dir": "/elsewhere", "share": { "config": true, "history": true }, "account": null },
     });
-    call(&scratch, "PUT", "profiles/work/record", record)
-        .0
-        .unwrap();
+    let record = record.as_object().unwrap();
+    let hold = |name| in_ctx(&scratch, |ctx| hold(ctx, name, record)).0;
+    hold("work").unwrap();
     let after = registry(&scratch).get("work").unwrap().clone();
     assert_eq!(after.label.as_deref(), Some("Work"));
     assert_eq!(after.roles, before.roles);
     assert_eq!(after.login, before.login);
-    for (name, body) in [("work", json!([])), ("nobody", json!({}))] {
-        let path = format!("profiles/{name}/record");
-        assert!(call(&scratch, "PUT", &path, body).0.is_err());
-    }
 }
 
 #[test]

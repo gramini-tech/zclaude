@@ -54,7 +54,6 @@ static AUTH: [AuthScheme; 1] = [AuthScheme {
     sign_in: &[SignIn::BrowserPkce, SignIn::PasteKey],
     isolation: Isolation::PerProcessEnv,
     refresher: Refresher::Nobody,
-    syncs: true,
     enabled: true,
 }];
 

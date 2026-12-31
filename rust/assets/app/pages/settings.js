@@ -1,10 +1,9 @@
-// Settings: the permission mode and the kill switch, the renewal schedule, the
-// shims, the editor item, and whether the daemon listens on the LAN. The model
+// Settings: the permission mode and the kill switch, the shims,
+// the editor item, and whether the daemon listens on the LAN. The model
 // context windows live on the Router page.
 
 import { button, el, facts, labelled, select, table } from "../dom.js";
-import { dateTime } from "../format.js";
-import { buttonRow, head, link, notice, pill, section } from "../ui.js";
+import { buttonRow, head, link, pill, section } from "../ui.js";
 import { createDevices } from "./devices.js";
 import { killSwitch, modeForm } from "./router.js";
 
@@ -12,45 +11,8 @@ export const SHIMS_OFF_QUESTION =
   "Remove the shims? Plain `claude` is Claude Code's own again in new terminals, and updates leave the shims out until you install them again.";
 export const EDITOR_OFF_QUESTION =
   "Remove the cdeck item from your editors? Claude Code there goes back to its own login.";
-export const RENEWAL_OFF_QUESTION = "Remove the renewal schedule? The daemon still renews your logins every hour while it runs.";
 export const RESTART_QUESTION =
   "Restart the daemon? Sessions routed through it reconnect, and this page's session ends: open it again with `cdeck open`.";
-
-/** The renewal schedule as a sentence. */
-export function renewalLine(renewal) {
-  const schedule = renewal?.schedule;
-  if (!schedule?.installed) return "The daemon renews your logins every hour.";
-  const loaded = schedule.loaded === false ? ", but it is not loaded" : "";
-  const stale = schedule.current === false ? " Its definition is out of date; installing it again rewrites it." : "";
-  return `The daemon renews your logins every hour. For when it is down there is a job of ${schedule.mechanism}${schedule.since ? ` since ${dateTime(schedule.since)}` : ""}${loaded}.${stale}`;
-}
-
-function renewalBlock(data, actions) {
-  const renewal = data.setup?.renewal;
-  if (!renewal) return section("Renewal", el("p", { class: "empty", text: "Reading the schedule..." }));
-  const quarantined = Object.keys(renewal.quarantined ?? {});
-  const problems = renewal.problems ?? [];
-  const installed = renewal.schedule?.installed;
-  const buttons = [
-    button(installed ? "Install again" : "Install the schedule", () => actions.renewalOn(), "primary"),
-    installed
-      ? button("Remove", async () => {
-          if (await actions.confirm(RENEWAL_OFF_QUESTION)) actions.renewalOff();
-        })
-      : null,
-    button("Renew now", () => actions.renewNow()),
-  ];
-  return section(
-    "Renewal",
-    el("p", { class: "muted", text: renewalLine(renewal) }),
-    facts([
-      ["Last run", renewal.lastRun ? dateTime(renewal.lastRun) : ""],
-      ["Quarantined", quarantined.join(", ")],
-    ]),
-    problems.length > 0 ? notice(problems.join(" "), "error") : null,
-    buttonRow(...buttons),
-  );
-}
 
 function shimsBlock(data, actions) {
   const { shims } = data;
@@ -149,7 +111,6 @@ export function createSettingsPage(actions) {
         modeForm(data.mode, actions),
         killSwitch(data.overview, actions),
         devices.render(data.devices, now),
-        renewalBlock(data, actions),
         shimsBlock(data, actions),
         editorBlock(data, actions),
         listenBlock(data, actions, draft),

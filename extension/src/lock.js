@@ -1,7 +1,7 @@
 // Locking an account takes it out of contention: while someone uses it
 // elsewhere (the web, Claude Desktop), or because cdeck set it aside itself (a
-// login that expired, errors, a quarantined login). The daemon owns the lock and
-// says who set it (`source`: manual, auth, penalty or quarantine); this module
+// login that expired, errors). The daemon owns the lock and
+// says who set it (`source`: manual, auth or penalty); this module
 // words it for the hover and the menu, and holds the durations a lock is offered
 // for. Pure: no VS Code.
 
@@ -34,8 +34,6 @@ function lockText(locked, now = rightNow()) {
       return `Locked: ${locked.why ?? "login expired"}. It comes back when it is signed in again${until ? `, or ${until}` : ""}.`;
     case "penalty":
       return `Sitting out after errors${until ? ` ${until}` : ""}${locked.why ? `: ${locked.why}` : ""}.`;
-    case "quarantine":
-      return `Quarantined: ${locked.why ?? "the renewal found this login unusable"}. It comes back when it is signed in again.`;
     default:
       return `Locked by you${locked.why ? ` (${locked.why})` : ""}, ${until || "until you unlock it"}.`;
   }

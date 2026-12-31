@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::model::credentials::SystemSecurity;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
@@ -15,7 +14,6 @@ use serde_json::{Map, Value};
 use crate::accounts::clock::Now;
 use crate::accounts::create::NewProfile;
 use crate::accounts::settings_sync::Paths;
-use crate::model::keychain::SystemKeychain;
 
 /// Written by version 0.6.7.
 const BUNDLE: &str = include_str!(concat!(
@@ -64,8 +62,6 @@ fn profile_of(registry: &Registry, name: &str) -> Result<Profile, String> {
 fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> {
     let home = Home::at(root.join("cdeck"));
     let mut registry = crate::accounts::support::registry(&home);
-    let security = SystemSecurity;
-    let kc = SystemKeychain;
     let cwd = Path::new("/");
     let default_dir = root.join("home/.claude").to_string_lossy().into_owned();
     let op = text(step, "op");
@@ -135,17 +131,6 @@ fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> 
             crate::accounts::identity::write_identity_block(text(step, "dir"), step.get("account"))
                 .map_err(|e| e.to_string())
         }
-        "keepShadow" => {
-            let profile = profile_of(&registry, text(step, "profile"))?;
-            crate::accounts::shadow::keep(&home, &profile, env, &security, &kc)
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        }
-        "forgetShadow" => {
-            let profile = profile_of(&registry, text(step, "profile"))?;
-            crate::accounts::shadow::forget(&home, profile.dir().unwrap_or_default(), env, &kc);
-            Ok(())
-        }
         "syncSettings" => {
             let profile = profile_of(&registry, text(step, "profile"))?;
             let dir = profile.dir().unwrap_or_default().to_owned();
@@ -181,15 +166,6 @@ fn replay(step: &Value, root: &Path, env: &Env, now: Now) -> Result<(), String> 
             crate::accounts::store::patch_state(&home, step.get("patch").unwrap_or(&Value::Null))
                 .map_err(|e| e.to_string())
         }
-        "writeRenewState" => crate::model::renew_state::RenewState::from_value(
-            step.get("state").unwrap_or(&Value::Null),
-        )
-        .write(&home)
-        .map_err(|e| e.to_string()),
-        "forgetRenew" => crate::model::renew_state::RenewState::read(&home)
-            .without_profile(text(step, "name"))
-            .write(&home)
-            .map_err(|e| e.to_string()),
         "linkShares" => {
             let profile = profile_of(&registry, text(step, "profile"))?;
             let share = share_of(step.get("share"))?;
@@ -322,13 +298,7 @@ fn list(value: Option<&Value>) -> Vec<&str> {
 #[test]
 fn every_file_the_accounts_writers_write_is_what_node_wrote() {
     let root = root();
-    let work = root.join("cdeck/profiles/work/home");
-    let bundle = BUNDLE
-        .replace("<root>", &crate::model::spelling::worded(&root))
-        .replace(
-            "<tag of work>",
-            &crate::accounts::shadow::tag(&crate::model::spelling::worded(&work)),
-        );
+    let bundle = BUNDLE.replace("<root>", &crate::model::spelling::worded(&root));
     let bundle: Value = serde_json::from_str(&bundle).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();

@@ -115,7 +115,7 @@ pub fn list_profiles(home: &Home, vars: &Vars) -> (Vec<Choice>, Vec<String>) {
                     },
                 ),
                 kind: ChoiceKind::Served {
-                    key: crate::accounts::list::usage_key_of(profile),
+                    key: crate::accounts::list::usage_key(profile),
                 },
                 harness: profile.harness.clone(),
             };

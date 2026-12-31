@@ -9,7 +9,7 @@ use crate::model::testkit::{Answer, Requests, http_server};
 
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// A scripted answer: a status and a JSON body.
 pub fn answer(status: u16, body: &Value) -> Answer {
@@ -38,10 +38,6 @@ impl Fake {
 
     pub fn calls(&self) -> usize {
         self.seen.lock().unwrap().len()
-    }
-
-    pub fn body(&self, n: usize) -> Value {
-        serde_json::from_str(&self.seen.lock().unwrap()[n].body).unwrap_or(Value::Null)
     }
 }
 
@@ -88,30 +84,4 @@ impl Scratch {
         )
         .unwrap_or_default()
     }
-
-    /// The canonical config directory of a profile.
-    pub fn dir(&self, name: &str) -> String {
-        Self::dir_in(self.dir.path(), name)
-    }
-
-    /// The Keychain service Claude Code keeps a profile's login under.
-    pub fn service(&self, name: &str) -> String {
-        crate::model::paths::claude_credential_service(Some(&self.dir(name)))
-    }
-}
-
-/// A login blob as Claude Code writes it, with extra keys that a refresh must keep.
-pub fn login(access: &str, refresh: &str, expires_at: u64) -> String {
-    json!({
-        "claudeAiOauth": {
-            "accessToken": access,
-            "refreshToken": refresh,
-            "expiresAt": expires_at,
-            "scopes": ["user:inference"],
-            "subscriptionType": "max",
-            "rateLimitTier": "default_claude_max_5x",
-        },
-        "other": {"kept": true},
-    })
-    .to_string()
 }

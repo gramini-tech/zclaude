@@ -1,12 +1,11 @@
-// Settings, Sync and Updates against a fake daemon: what each page reads, what
+// Settings and Updates against a fake daemon: what each page reads, what
 // each button sends (method, path, body, CSRF header) and which ones ask first.
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { approvalLine, BYPASS_QUESTION, lockLine } from "../rust/assets/app/shell.js";
+import { BYPASS_QUESTION, lockLine } from "../rust/assets/app/shell.js";
 import { RESTART_QUESTION, SHIMS_OFF_QUESTION } from "../rust/assets/app/pages/settings.js";
-import { approveQuestion, denyQuestion, offQuestion } from "../rust/assets/app/pages/sync.js";
 import { updateQuestion } from "../rust/assets/app/pages/updates.js";
 import { buttonNamed, read } from "./console-dom.js";
 import { alphabetical, boot, daemon, installFakeDocument, NOW, settled } from "./console-world.js";
@@ -16,18 +15,9 @@ installFakeDocument();
 const HEADERS = { "content-type": "application/json", "x-cdeck-csrf": "csrf-value" };
 const reads = (world) => world.reads().toSorted(alphabetical);
 
-const RENEWAL = {
-  schedule: { installed: true, mechanism: "launchd", loaded: true, current: true, since: "2026-12-20T09:00:00.000Z" },
-  lastRun: "2026-12-21T01:00:00.000Z",
-  results: {},
-  quarantined: { side: "refresh refused" },
-  problems: [],
-};
-
 function settingsWorld() {
   const world = daemon();
   Object.assign(world.answers, {
-    setup: { services: [], renewal: RENEWAL },
     "setup/shims": { installed: true, dir: "/z/bin", wrapper: "/z/bin/claude", onPath: false },
     "setup/editor": {
       extension: "gramini-labs.cdeck",
@@ -39,7 +29,7 @@ function settingsWorld() {
   return world;
 }
 
-test("settings reads the mode, the kill switch, the schedule, the shims, the listening and (after the page) the editors", async () => {
+test("settings reads the mode, the kill switch, the shims, the listening and (after the page) the editors", async () => {
   const world = settingsWorld();
   const { app, main } = boot(world, { hash: "#settings" });
   await app.start();
@@ -48,7 +38,6 @@ test("settings reads the mode, the kill switch, the schedule, the shims, the lis
     "/devices",
     "/mode",
     "/overview",
-    "/setup",
     "/setup/editor",
     "/setup/listen",
     "/setup/shims",
@@ -56,10 +45,6 @@ test("settings reads the mode, the kill switch, the schedule, the shims, the lis
   const text = read(main);
   assert.match(text, /^Settings Permission mode/u);
   assert.match(text, /Kill switch/u);
-  assert.match(
-    text,
-    /The daemon renews your logins every hour\. For when it is down there is a job of launchd since .*\. Last run .* Quarantined side/u,
-  );
   assert.match(
     text,
     /Shims shims installed .* Folder \/z\/bin Wrapper \/z\/bin\/claude On PATH no: open a new terminal/u,
@@ -84,23 +69,15 @@ test("each setting's button sends its write with the CSRF header, and a removal 
   await settled();
   const sent = () => world.writes().map((call) => `${call.method} ${call.path}`);
 
-  buttonNamed(main, "Install again").click();
-  await settled();
-  buttonNamed(main, "Renew now").click();
-  await settled();
-  assert.deepEqual(sent(), ["POST setup/renewal", "POST renew"]);
-  assert.deepEqual(world.writes()[0].headers, HEADERS);
-  assert.match(read(main), /Renewal ran\./u);
-
-  const removals = ["Remove", "Remove", "Remove"].map(
+  const removals = ["Remove", "Remove"].map(
     (_, at) => main.byTag("button").filter((one) => one.textContent === "Remove")[at],
   );
   for (const one of removals) {
     one.click();
     await settled();
   }
-  assert.deepEqual(sent().slice(2), ["DELETE setup/renewal", "DELETE setup/shims", "DELETE setup/editor"]);
-  assert.equal(questions.length, 3);
+  assert.deepEqual(sent(), ["DELETE setup/shims", "DELETE setup/editor"]);
+  assert.equal(questions.length, 2);
   assert.ok(questions.includes(SHIMS_OFF_QUESTION));
 
   const choice = main.byTag("select").find((one) => one.value === "all");
@@ -135,7 +112,7 @@ test("a removal that is declined sends nothing, and bypass mode is asked about b
   await settled();
   main
     .byTag("button")
-    .filter((one) => one.textContent === "Remove")[1]
+    .filter((one) => one.textContent === "Remove")[0]
     .click();
   const mode = main.byTag("select").find((one) => one.value === "claude");
   mode.value = "bypass";
@@ -146,88 +123,7 @@ test("a removal that is declined sends nothing, and bypass mode is asked about b
   assert.equal(world.writes().length, 0);
 });
 
-test("sync shows the machine, the requests and the others; approving and denying ask first, naming the machine", async () => {
-  const world = daemon();
-  const request = { machine: "m-2", label: "Mini", code: "4821", at: NOW, requestId: "r-9" };
-  world.answers.sync = {
-    enabled: true,
-    state: "on",
-    email: "me@example.com",
-    machine: { id: "m-1", label: "Studio" },
-    lastSync: NOW,
-    lastError: null,
-    keys: 12,
-    pending: [],
-    conflicts: [],
-    machines: [{ machine: "m-3", label: "Laptop" }],
-  };
-  world.answers["sync/requests"] = [request];
-  world.answers["POST sync/approve"] = { result: "granted", machine: "m-2", label: "Mini" };
-  world.answers["POST sync/deny"] = { removed: true };
-  world.answers["POST sync/now"] = { applied: 2, pushed: 3 };
-  world.answers["POST sync/off"] = { off: true };
-  const questions = [];
-  const { app, main } = boot(world, {
-    hash: "#sync",
-    confirm: (question) => {
-      questions.push(question);
-      return true;
-    },
-  });
-  await app.start();
-  assert.deepEqual(reads(world), ["/sync", "/sync/requests"]);
-  const text = read(main);
-  assert.match(text, /^Sync sync on This machine Machine Studio Signed in as me@example\.com State on/u);
-  assert.match(text, /Keys applied 12/u);
-  assert.match(text, /Join requests Machine Code Asked Mini 4821 .* Approve Deny/u);
-  assert.match(text, /Other machines Name Machine Last seen Laptop m-3/u);
-
-  buttonNamed(main, "Approve").click();
-  await settled();
-  assert.equal(questions[0], approveQuestion(request));
-  assert.match(questions[0], /^Approve "Mini" showing the code 4821\?/u);
-  const approve = world.writes()[0];
-  assert.equal(approve.path, "sync/approve");
-  assert.deepEqual(approve.body, { name: "m-2", requestId: "r-9" });
-  assert.deepEqual(approve.headers, HEADERS);
-  assert.match(read(main), /Approved Mini: it now has the vault key\./u);
-
-  buttonNamed(main, "Deny").click();
-  await settled();
-  assert.equal(questions[1], denyQuestion(request));
-  assert.deepEqual(world.writes()[1].body, { name: "m-2" });
-
-  buttonNamed(main, "Sync now").click();
-  await settled();
-  assert.deepEqual(world.writes()[2].body, {});
-  assert.match(read(main), /Synced: 2 applied, 3 sent\./u);
-
-  buttonNamed(main, "Turn sync off").click();
-  await settled();
-  assert.equal(questions[2], offQuestion("Studio"));
-  assert.deepEqual(world.writes()[3].body, { yes: true });
-});
-
-test("sync that is off says how to turn it on and asks for no requests; a refused request read is said", async () => {
-  const world = daemon();
-  world.answers.sync = { enabled: false, state: "off", machine: { label: "Studio" }, lastError: null };
-  const { app, main } = boot(world, { hash: "#sync" });
-  await app.start();
-  assert.deepEqual(reads(world), ["/sync"], "a machine that does not sync has no join requests to read");
-  assert.match(read(main), /Sync is off on this machine\. Turning it on signs in with Google .* cdeck sync on/u);
-  assert.equal(main.byTag("button").length, 0);
-
-  world.answers.sync = { enabled: true, state: "on", machine: { label: "Studio" }, machines: [] };
-  world.refuse["GET sync/requests"] = [500, { error: "Drive did not answer." }];
-  await app.store.handle({ kind: "sync" });
-  assert.match(read(main), /Drive did not answer\./u);
-});
-
-test("approval answers are worded, and a lock's end is a clock time", () => {
-  const request = { machine: "m-2", label: "Mini" };
-  assert.equal(approvalLine({ result: "expired" }, request), "Mini's request expired: it has to ask again.");
-  assert.equal(approvalLine({ result: "nobody" }, request), "No machine is waiting to join.");
-  assert.match(approvalLine({ result: "other" }, request), /answered other/u);
+test("a lock's end is a clock time", () => {
   assert.equal(lockLine("work", { until: null }), "work is locked until you unlock it.");
   assert.match(lockLine("work", { until: NOW }), /^work is locked until \d\d:\d\d\.$/u);
 });

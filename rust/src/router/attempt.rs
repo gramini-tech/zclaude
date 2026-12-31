@@ -6,7 +6,7 @@
 //! loop has an answer to give.
 
 use std::pin::Pin;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::Stream;
@@ -43,12 +43,10 @@ pub trait Logins: Send + Sync {
         }
     }
 
-    /// `provider` refused this key or token: whether the account has another one now, its own
-    /// sign-in refreshed if that is what it takes. Anthropic's logins are asked for by
-    /// [`renewed`] instead, since cdeck's renewal or Claude Code refreshes those.
-    fn again(&self, _provider: ProviderId, _profile: Option<&str>, _refused: &str) -> bool {
-        false
-    }
+    /// `provider` refused this key or token: whether the account has another one now, its
+    /// sign-in renewed if that is what it takes. No default: an implementation that dropped this
+    /// sent the dead token again (21 Dec 2026).
+    fn again(&self, provider: ProviderId, profile: Option<&str>, refused: &str) -> bool;
 
     /// The model id a selector names now (`latest` and `latest:fast` from the provider's
     /// catalogue); a provider with no selectors answers the id as given.
@@ -60,15 +58,6 @@ pub trait Logins: Send + Sync {
     fn limits(&self, _provider: ProviderId, _name: &str, _model: &str) -> Limits {
         Limits::default()
     }
-
-    /// Anthropic refused this token (a 401): it is never answered from memory again, so
-    /// `token` reads the profile's login afresh until a newer one is there. No default: an
-    /// implementation that dropped this resent the dead token (21 Dec 2026).
-    fn refuse(&self, token: &str);
-
-    /// Whether a login is being renewed right now: the server retires the old token before the
-    /// new one is stored, and the credentials lock is held across both.
-    fn renewing(&self) -> bool;
 
     /// File the quota a reply reported under the account that answered (a
     /// profile, or `None` for the default login). Never blocks the request.
@@ -93,35 +82,8 @@ pub trait Logins: Send + Sync {
     }
 }
 
-/// How long a renewal under way is waited for: its request's own timeout, and the store's write.
-const RENEWAL_WAIT: Duration = Duration::from_secs(15);
-/// How long a new token is waited for when nothing of cdeck's is renewing: Claude Code
-/// refreshes a profile it runs on itself, and stores the token a moment after the server's answer.
-const STORE_WAIT: Duration = Duration::from_secs(1);
-const LOGIN_POLL: Duration = Duration::from_millis(250);
 /// Newer tokens one request tries on one account.
 const MAX_RENEWED: u64 = 3;
-
-/// The token that replaced a refused one, once it is stored; `None` when there is no newer one.
-pub async fn renewed(logins: &dyn Logins, profile: &str, refused: &str) -> Option<String> {
-    logins.refuse(refused);
-    let started = Instant::now();
-    loop {
-        // Asked before the read: a renewal that had ended by then has stored its token.
-        let renewing = logins.renewing();
-        if let Ok(token) = logins.token(profile)
-            && token != refused
-        {
-            tracing::info!(profile, "a refused token had been renewed");
-            return Some(token);
-        }
-        let limit = if renewing { RENEWAL_WAIT } else { STORE_WAIT };
-        if started.elapsed() >= limit {
-            return None;
-        }
-        tokio::time::sleep(LOGIN_POLL).await;
-    }
-}
 
 /// What the loop ended with.
 pub enum Answer {
@@ -465,19 +427,11 @@ impl Attempts<'_> {
             && let (Resolved::Account { profile, .. }, Some(refused)) =
                 (target, access.credential.token())
         {
-            let anthropic = provider == ProviderId::Anthropic;
-            let replaced = attempts < MAX_RENEWED
-                && if anthropic {
-                    renewed(self.logins, profile.as_deref().unwrap_or_default(), refused)
-                        .await
-                        .is_some()
-                } else {
-                    self.logins.again(provider, profile.as_deref(), refused)
-                };
-            let sits_out = if anthropic {
-                REFUSED_LOGIN_MS
-            } else {
-                REFUSED_KEY_MS
+            let has_another = || self.logins.again(provider, profile.as_deref(), refused);
+            let replaced = attempts < MAX_RENEWED && has_another();
+            let sits_out = match provider {
+                ProviderId::Anthropic => REFUSED_LOGIN_MS,
+                _ => REFUSED_KEY_MS,
             };
             step = Step::of(after_refused_login(replaced, sits_out));
         }

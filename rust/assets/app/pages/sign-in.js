@@ -7,7 +7,6 @@ import { button, el } from "../dom.js";
 const WHY = {
   expired: "login expired",
   signedOut: "signed out",
-  wrongAccount: "signed in to another account",
 };
 
 /** "login expired: sign in as me@example.com · Example", or "" for a login that needs nothing. */

@@ -3,10 +3,13 @@
 use std::sync::Arc;
 
 use super::Links;
+use crate::accounts::copies::Folders;
+use crate::accounts::{busy, support};
 use crate::fleet::keys::Public;
 use crate::fleet::store::Sealed;
 use crate::mirror::{self, Settled};
 use crate::model::api::Ctx;
+use crate::model::keychain::SystemKeychain;
 use crate::model::pool;
 use crate::router::server::Router;
 
@@ -17,9 +20,11 @@ impl Links {
         state.fault.is_some() || state.settled.waits || !state.settled.hindered.is_empty()
     }
 
-    /// Make this machine's accounts and choices and the store the same.
+    /// Make this machine's accounts and choices and the store the same, and lay the fleet's logins
+    /// where Claude Code looks for them.
     pub(super) async fn settle(self: &Arc<Self>, router: &Arc<Router>) {
-        let settled = self.on_this_machine(router, mirror::settle).await;
+        let work = |ctx: &Ctx<'_>| mirror::settle(ctx).map(|settled| with_logins(ctx, settled));
+        let settled = self.on_this_machine(router, work).await;
         let settled = settled.unwrap_or_else(|why| Settled {
             hindered: vec![why],
             ..Settled::default()
@@ -62,4 +67,17 @@ impl Links {
         };
         pool::blocking(work).await
     }
+}
+
+fn with_logins(ctx: &Ctx<'_>, mut settled: Settled) -> Settled {
+    let folders = Folders {
+        home: ctx.home,
+        env: ctx.env,
+        kc: &SystemKeychain,
+    };
+    let registry = support::registry(ctx.home);
+    let (hindered, waits) = folders.keep(&registry, &busy::asked(ctx.home, &registry));
+    settled.hindered.extend(hindered);
+    settled.waits |= waits;
+    settled
 }

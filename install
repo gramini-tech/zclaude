@@ -31,7 +31,6 @@
 #   CDECK_INSTALL_NO_CLAUDE   set to 1 to skip installing Claude Code
 #   CDECK_INSTALL_NO_RC       set to 1 to leave shell rc files alone
 #   CDECK_INSTALL_NO_VSIX     set to 1 to skip the VS Code status bar item
-#   CDECK_INSTALL_NO_RENEW    set to 1 to skip the background token renewal
 #   CDECK_INSTALL_NO_SERVICES set to 1 to skip `cdeck setup services`
 #   CDECK_HOME                where cdeck keeps everything (default ~/.cdeck)
 #   CDECK_NO_KEYCHAIN         set to 1 to leave the macOS Keychain items alone
@@ -211,18 +210,6 @@ elif has_editor; then
     "$BIN" setup editor || warn "The VS Code item did not install. Try: cdeck setup editor"
   else
     info "Skipped it. Add it later with: cdeck setup editor"
-  fi
-fi
-
-# Only worth offering when there is an Anthropic profile to keep alive, which a
-# fresh machine does not have yet.
-if [ -n "${CDECK_INSTALL_NO_RENEW:-}" ]; then
-  info "Skipping the background token renewal (CDECK_INSTALL_NO_RENEW is set)."
-elif "$BIN" account list --json 2>/dev/null | grep -q '"provider": *"anthropic"'; then
-  if ask_yes "Keep each profile's Claude Code login refreshed in the background?"; then
-    "$BIN" setup renewal || warn "The renewal job did not install. Try: cdeck setup renewal"
-  else
-    info "Skipped it. Set it up later with: cdeck setup renewal"
   fi
 fi
 

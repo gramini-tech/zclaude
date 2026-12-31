@@ -1,5 +1,5 @@
 // What a refresh says out loud: the router moving a session to another organization,
-// and a machine asking to join sync.
+// a machine that asks to join the fleet, and this machine on its way into one.
 
 "use strict";
 
@@ -60,32 +60,46 @@ async function askSignIns({ entries, chosen }, signIn) {
   }
 }
 
-/** Join requests already asked about in this window, so each is asked once. */
+/** The questions about joining already asked in this window, so each is asked once. */
 const askedJoins = new Set();
 
+const spaced = (digits) => `${String(digits).slice(0, 3)} ${String(digits).slice(3)}`;
+
+/** One question with two answers: true, false, or null when the person gave none or had been asked. */
+async function askOnce(key, text, yes, no) {
+  if (askedJoins.has(key)) return null;
+  askedJoins.add(key);
+  const answer = await vscode.window.showInformationMessage(text, { modal: true }, yes, no);
+  return answer === yes || (answer === no ? false : null);
+}
+
 /**
- * Ask about each machine waiting to join that this window has not asked about:
- * its name and the code its own screen shows, Allow or Deny. The code is the
- * check that the request is the one the person just made on that machine.
+ * Ask about each machine that wants to join and that this window has not asked about, and, while
+ * this machine itself joins, whether the other side shows the same digits. They are what tells
+ * the machine in front of the person from a stranger's.
  */
-async function offerJoins(sync) {
-  const waiting = Array.isArray(sync?.pending) ? sync.pending : [];
-  for (const request of waiting) {
-    if (askedJoins.has(request.machine)) continue;
-    askedJoins.add(request.machine);
-    const code = `${request.code.slice(0, 3)} ${request.code.slice(3)}`;
-    const answer = await vscode.window.showInformationMessage(
-      `"${request.label}" asks to sync your cdeck profiles. Allow it only if its screen shows ${code}.`,
-      { modal: true },
-      `Allow (${code})`,
-      "Deny",
+async function offerJoins(fleet) {
+  for (const knock of fleet?.knocks ?? []) {
+    const accept = await askOnce(
+      knock.id,
+      `"${knock.label}" asks to join ${fleet.name}. Accept it only if its screen shows ${spaced(knock.digits)} too: it gets every login and key of the fleet.`,
+      "Accept",
+      "Refuse",
     );
-    // Several machines can ask at once: the request's own id, where the record carries one.
-    const named = { name: request.machine, requestId: request.requestId };
-    if (answer === "Deny") await change("POST", "sync/deny", named, `refuse ${request.label}`);
-    else if (answer?.startsWith("Allow") && (await change("POST", "sync/approve", named, `approve ${request.label}`)))
-      tell(`${request.label} is approved; it syncs within a few seconds.`);
+    if (accept === null) continue;
+    const what = `${accept ? "accept" : "refuse"} ${knock.label}`;
+    const isTaken = await change("POST", `fleet/knocks/${encodeURIComponent(knock.id)}`, { accept }, what);
+    if (isTaken && accept) tell(`${knock.label} is accepted. It is in once its own screen says that the digits match.`);
   }
+  const joining = fleet?.joining;
+  if (!joining?.confirm) return;
+  const yes = await askOnce(
+    `${joining.fleet} ${joining.digits}`,
+    `${joining.host} shows a machine that asks to join ${joining.fleet}, with six digits. Here they are ${spaced(joining.digits)}.`,
+    "They are the same",
+    "They differ",
+  );
+  if (yes !== null) await change("POST", "fleet/confirm", { yes }, "answer");
 }
 
 module.exports = { announceMoves, askSignIns, offerJoins };

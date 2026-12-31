@@ -5,8 +5,6 @@
 //! Keys and sign-ins are the fleet's: they stand in its store under the account's name, for all its
 //! machines. Nobody renews a sign-in here. Who finds one at its end asks for a newer one
 //! ([`crate::fleet::logins::newer`]).
-//!
-//! Claude Code's own logins are not here: `router::machine` reads those.
 
 use crate::accounts::oauth::login::{Login, revoke};
 use crate::accounts::oauth::store as logins;
@@ -23,6 +21,10 @@ use crate::providers::{Access, AuthKind, Credential, ProviderId, keyed, zai};
 
 /// What the store has of an account that lets it in.
 const LETS_IN: [Kind; 3] = [Kind::ApiKey, Kind::Login, Kind::YearToken];
+
+/// A token refused this soon after it came is not renewed again: the company refuses the account
+/// then, whatever it goes by.
+const JUST_CAME_MS: i64 = 60_000;
 
 /// The accounts of one home, as requests need them. Every call may read a file, run a program or
 /// ask a company, so async callers put it off the runtime's workers.
@@ -98,7 +100,6 @@ impl Keeper<'_> {
                 let token = self.told(profile, &Source::Command(&argv), "")?;
                 Ok(Access::new(endpoint, Credential::Secret(token)))
             }
-            Some(AuthKind::OAuthLineage) => Err(format!("{name}'s login is Claude Code's own")),
         }
     }
 
@@ -157,7 +158,8 @@ impl Keeper<'_> {
             return false;
         };
         if login.refresh_token.is_some() {
-            return crate::fleet::logins::newer(self.home, &key, &held).is_some();
+            let is_new = now_ms() - held.from_ms < JUST_CAME_MS;
+            return !is_new && crate::fleet::logins::newer(self.home, &key, &held).is_some();
         }
         let company = &login.company;
         let why = format!("{company} signed the account out; sign in again");
@@ -218,8 +220,12 @@ impl Keeper<'_> {
         moved.map(|_| ()).map_err(|why| why.to_string())
     }
 
-    /// The login with a token good for a while yet.
-    fn login(&self, name: &str) -> Result<Login, String> {
+    /// The login of the account `name`, with a token good for a while yet.
+    ///
+    /// # Errors
+    ///
+    /// There is none; the message says what to do.
+    pub fn login(&self, name: &str) -> Result<Login, String> {
         let in_words = |why| format!("{name}: {why} (`cdeck account login {name}`)");
         let held = logins::load(self.home, name).map_err(in_words)?;
         let Some((held, login)) = held else {

@@ -144,7 +144,6 @@ fn notes_for(
 fn sign_in_note(name: &str, need: &Value, arrow: &str) -> String {
     let why = match text(need, "why") {
         "signedOut" => "signed out",
-        "wrongAccount" => "signed in to another account",
         _ => "login expired",
     };
     let who = match text(need, "as") {

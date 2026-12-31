@@ -3,10 +3,8 @@
 //! with credentials cdeck already holds: Anthropic's `/v1/models` accepts the
 //! OAuth bearer a subscription login carries, Z.ai's answers with ids only.
 //!
-//! Two rules hold it together. It never mints a token: listing models is not
-//! worth a refresh (lineage.rs explains why a second refresher signs people
-//! out). And it never fails a caller: an unreachable provider answers from the
-//! last live list, else with nothing and the reason.
+//! It never mints a token: listing models is not worth a renewal. And it never fails a caller: an
+//! unreachable provider answers from the last live list, else with nothing and the reason.
 //!
 //! Z.ai's list has no context windows. Z.ai publishes them in its models overview
 //! (a table with a Context column, `1M`, `200K`), read with the list and kept with
@@ -15,17 +13,16 @@
 //! management interface ... and for now build it by parsing what's published").
 //! No model version is written into the code.
 
+use crate::accounts::oauth::store as logins;
+use crate::model::credentials;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::store::{self, Read};
 use crate::model::tiers::Tier;
+use crate::model::time::js;
 use crate::providers::catalog::{context_key, is_fast};
 use crate::providers::{Access, Credential, Limits, ModelEntry, ProviderId, driver};
 use serde_json::{Map, Value, json};
-
-use crate::harness::processes::system_ps;
-use crate::service::keychain::SystemKeychain;
-use crate::service::lineage::{Machine, TOKEN_URL};
 
 pub const PROVIDERS: [&str; 2] = ["anthropic", "zai"];
 /// Six hours: a provider ships a model a few times a year.
@@ -313,27 +310,34 @@ pub struct Sources<'a> {
     pub zai_key: Option<String>,
 }
 
+/// The token of a Claude account that is good now, else that of the default login.
+fn read_only_token(home: &Home, env: &Env, now_ms: f64) -> Option<String> {
+    let is_good = |until_ms: Option<f64>| until_ms.is_some_and(|until| until > now_ms);
+    let of = |name: &str| {
+        let (held, login) = logins::load(home, name).ok()??;
+        let is_open = held.ended.is_none() && is_good(login.expires_at_ms.map(js));
+        is_open.then_some(login.access_token)
+    };
+    let default = || credentials::default_login(env).ok()?;
+    let default = || default().filter(|login| is_good(login.expires_at_ms));
+    let registry = crate::accounts::support::registry(home);
+    let claude = registry.profiles.iter();
+    let mut claude = claude.filter(|p| p.provider == ProviderId::Anthropic);
+    claude
+        .find_map(|profile| of(&profile.name))
+        .or_else(|| default().map(|login| login.access_token))
+}
+
 pub struct Lister<'a> {
     pub home: &'a Home,
-    pub machine: &'a Machine<'a>,
+    pub env: &'a Env,
     pub sources: Sources<'a>,
     pub now_ms: f64,
 }
 
 impl Lister<'_> {
-    /// An access token to ask with, from whichever signed-in store has an
-    /// unexpired one. Read only, always: this never refreshes.
-    fn read_only_token(&self) -> Option<String> {
-        self.machine
-            .all_stores(None)
-            .into_iter()
-            .filter_map(|s| s.login)
-            .find(|l| l.expires_at_ms.is_some_and(|at| at > self.now_ms))
-            .map(|l| l.access_token)
-    }
-
     fn fetch_anthropic(&self) -> Catalogue {
-        let Some(token) = self.read_only_token() else {
+        let Some(token) = read_only_token(self.home, self.env, self.now_ms) else {
             return Catalogue::fallback("anthropic", "no signed-in account has an unexpired token");
         };
         let at = Access::new(Some(self.sources.anthropic_url), Credential::Secret(token));
@@ -477,19 +481,10 @@ impl Lister<'_> {
 /// Every provider's catalogue on this machine, from the cache while it is fresh (blocking).
 #[must_use]
 pub fn read(home: &Home, env: &Env, zai_key: Option<String>, force: bool) -> Vec<Catalogue> {
-    let keychain = SystemKeychain::new(env);
-    let machine = Machine {
-        home,
-        env,
-        keychain: &keychain,
-        ps: &system_ps,
-        token_url: TOKEN_URL,
-        cwd: std::env::current_dir().unwrap_or_default(),
-    };
     let docs = env.pick("CDECK_ZAI_DOCS_URL");
     let lister = Lister {
         home,
-        machine: &machine,
+        env,
         sources: Sources {
             anthropic_url: crate::providers::anthropic::MODELS_URL,
             zai_url: crate::providers::zai::models_url(env),

@@ -1,18 +1,14 @@
-//! The machine as the router sees it: logins read from the Keychain (never
-//! refreshed), Z.ai keys and models, and the snapshot of accounts ranked by
-//! room that selection works from (Node's accounts/inventory.js, rank.js and
-//! router/catalogue.js for Z.ai). Refreshed every 30 s by the router; a
+//! The machine as the router sees it: what lets its accounts in, their models, and the snapshot of
+//! accounts ranked by room that selection works from. Refreshed every 30 s by the router; a
 //! request reads only what the last refresh found.
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::accounts::access::Keeper;
-use crate::accounts::list::usage_key_of;
-use crate::model::credentials::{self, Login, SystemSecurity};
+use crate::accounts::list::usage_key;
 use crate::model::env::Env;
-use crate::model::lock;
 use crate::model::paths::Home;
 use crate::model::pool::{beside, in_place};
 use crate::model::registry::{Profile, Registry};
@@ -30,26 +26,15 @@ use serde_json::Value;
 use crate::router::attempt::Logins;
 use crate::router::select::{Account, LocalServer, ModelAccount, Snapshot};
 
-mod logins;
-use logins::LastRead;
+mod claude;
 
 const SIGNED_OUT: [&str; 2] = ["unauthorized", "dead"];
-
-/// Whether a usage entry's refusal came from the usage endpoint itself (its detail says so), as
-/// opposed to a login missing from the store or unreadable.
-fn usage_endpoint_refusal(entry: Option<&Value>) -> bool {
-    entry
-        .and_then(|e| e.get("detail"))
-        .and_then(Value::as_str)
-        .is_some_and(|d| d.starts_with("usage endpoint"))
-}
 
 /// One account as ranking needs it, whatever its provider (Node's inventory row for an Anthropic
 /// login, the fields rank.js reads; a Z.ai, local or key account fills the same row from its
 /// own driver: its windows from the readings usage.json holds, its billing from
 /// `Driver::billing`).
 #[derive(Debug, Clone, Default, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // independent facts, each a field of Node's inventory row
 pub struct AccountState {
     pub name: String,
     pub provider: ProviderId,
@@ -63,14 +48,10 @@ pub struct AccountState {
     /// it takes that tier and weaker. `None`: no tier limit of its own (a login, or a provider
     /// the route table decides for).
     pub serves: Option<Tier>,
+    /// Nothing lets it in: it was never signed in, or its sign-in has ended.
     pub signed_out: bool,
-    pub refresh_expired: bool,
-    /// When the login's refresh token stops working: a moment the ranking changes at.
-    pub refresh_expires_at_ms: Option<f64>,
-    /// The access token has run out (it is only a label: the renewal job replaces it).
-    pub access_expired: bool,
-    pub quarantined: bool,
-    pub drifted: bool,
+    /// Its company has ended the sign-in that is kept.
+    pub is_ended: bool,
     /// The account the profile is for, as a person reads it: who to sign in as when it needs it.
     pub own: Option<String>,
     /// Taken out of contention by hand (`cdeck account lock`), while the lock holds.
@@ -193,7 +174,6 @@ fn placed(a: &AccountState, deadline: Option<&u64>) -> Value {
 /// The ranking as the CLI and the pages show it: per tier, the accounts best first with
 /// the moment their perishable room must start being spent; every account's windows.
 fn standing(
-    home: &Home,
     registry: &Registry,
     states: &[AccountState],
     ranked: &HashMap<Tier, Vec<String>>,
@@ -223,32 +203,18 @@ fn standing(
                 "provider": a.provider.as_str(),
                 "plan": driver(a.provider).plan(&a.billing),
                 "signedOut": a.signed_out,
-                "refreshExpired": a.refresh_expired,
-                "quarantined": a.quarantined,
-                "drifted": a.drifted,
                 "overage": a.overage,
-                "locked": crate::router::locks::view(a.locked.as_ref(), a.facts_on(home), None, now),
-                "signIn": a.facts_on(home).sign_in(a.own.as_deref()),
+                "locked": crate::router::locks::view(a.locked.as_ref(), a.facts(), None, now),
+                "signIn": a.facts().sign_in(a.own.as_deref()),
                 "weight": a.weight(),
                 "sessions": a.sessions,
                 "runs": registry.get(&a.name).map(crate::accounts::api_harness::runs),
-                "windows": a.windows.iter().map(window_view).collect::<Vec<_>>(),
+                "windows": a.window_views(),
                 "windowsPerWeek": a.windows_per_week,
             })
         })
         .collect();
     serde_json::json!({ "tiers": order, "accounts": accounts })
-}
-
-/// The account a config directory's `.claude.json` says it is signed in to.
-fn signed_in_as(dir: &str) -> Option<(String, String)> {
-    let text = std::fs::read_to_string(Path::new(dir).join(".claude.json")).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    let account = value.get("oauthAccount")?;
-    Some((
-        account.get("accountUuid")?.as_str()?.to_owned(),
-        account.get("organizationUuid")?.as_str()?.to_owned(),
-    ))
 }
 
 /// Node's `resolveModel` for Z.ai: latest, latest:fast (newest fast, else newest), an exact id, else newest.
@@ -275,6 +241,35 @@ fn priced(home: &Home, provider: ProviderId, model: &str, tokens: (u64, u64, u64
     match keyed::row(provider.as_str()) {
         Some(row) => keyed::models::cost_usd(home, row.catalogue_id(), model, tokens),
         None => providers::google::prices::cost_usd(model, tokens.0, tokens.1, tokens.2),
+    }
+}
+
+/// What every account of one look is worked out from.
+struct Pass {
+    now: f64,
+    usage: UsageCache,
+    sessions: Vec<crate::model::sessions::SessionRecord>,
+    settings: crate::model::roles::Settings,
+}
+
+impl Pass {
+    fn begin(home: &Home) -> Self {
+        let now = crate::model::time::now_js();
+        Self {
+            now,
+            usage: UsageCache::now(home, now),
+            sessions: crate::model::sessions::read_sessions(home),
+            settings: crate::model::roles::Settings::read(&crate::model::roles::file(home)),
+        }
+    }
+
+    /// How many sessions run on the account that `key` files.
+    fn sessions_on(&self, key: &str) -> u64 {
+        let keys = self
+            .sessions
+            .iter()
+            .filter_map(|s| s.account_key.as_deref());
+        keys.filter(|of| *of == key).count() as u64
     }
 }
 
@@ -309,21 +304,13 @@ pub struct Machine {
     harness_room: Mutex<HashMap<String, bool>>,
     /// The last reading written per account key: (when, five-hour %, weekly %).
     observed: Mutex<HashMap<String, (u64, f64, f64)>>,
-    /// Each Anthropic profile's access token and its expiry, refilled whole by
-    /// every `accounts()` pass (the 30 s snapshot), so a routed turn reads
-    /// memory instead of the registry file and a `security` subprocess.
-    tokens: Mutex<HashMap<String, (String, Option<f64>)>>,
-    logins: LastRead,
-    /// Tokens Anthropic refused: whatever a pass put in `tokens`, these are read afresh.
-    refused: Mutex<HashSet<String>>,
+    /// The tokens that the Claude accounts go by, read again with every snapshot.
+    tokens: claude::Tokens,
     /// Each account's learned five-hour windows per week (`router/pace.json`).
     pace: Mutex<crate::router::pace::Pace>,
     /// What the accounts that are counted here have used.
     counter: Mutex<Counter>,
 }
-
-/// A token this close to its expiry is read afresh (the renewal may have replaced it).
-const TOKEN_MARGIN_MS: f64 = 60_000.0;
 
 /// A reading is written when a window moved by this many points (Node's `OBSERVE_STEP`)...
 const OBSERVE_STEP: f64 = 1.0;
@@ -342,9 +329,7 @@ impl Machine {
             account_models: Mutex::new(HashMap::new()),
             harness_room: Mutex::new(HashMap::new()),
             observed: Mutex::new(HashMap::new()),
-            tokens: Mutex::new(HashMap::new()),
-            logins: LastRead::default(),
-            refused: Mutex::new(HashSet::new()),
+            tokens: claude::Tokens::default(),
             counter: Mutex::default(),
             pace: Mutex::new(crate::router::pace::Pace::load(&crate::router::pace::file(
                 &home,
@@ -353,34 +338,7 @@ impl Machine {
         }
     }
 
-    /// A profile's access token and expiry, read from its login now (registry, then Keychain or file).
-    fn read_token(&self, profile: &str) -> Result<(String, Option<f64>), String> {
-        let record = self
-            .registry()
-            .profiles
-            .into_iter()
-            .find(|p| p.name == profile)
-            .ok_or_else(|| format!("{profile} is not registered"))?;
-        if record.provider != ProviderId::Anthropic {
-            return Err(format!("{profile} is not an Anthropic account"));
-        }
-        let dir = record
-            .dir()
-            .ok_or_else(|| format!("{profile} has no config directory"))?
-            .to_owned();
-        let text = credentials::read_login(
-            &SystemSecurity,
-            &Login::Profile { canonical_dir: dir },
-            &self.env,
-        )
-        .map_err(|e| format!("{profile}: {e}"))?
-        .ok_or_else(|| format!("{profile} is signed out"))?;
-        let login = credentials::parse_login(&text)
-            .ok_or_else(|| format!("{profile} has no usable login"))?;
-        Ok((login.access_token, login.expires_at_ms))
-    }
-
-    /// Where a profile's readings are filed ([`crate::accounts::identity::filed_under`]), or,
+    /// Where a profile's readings are filed ([`usage_key`]), or,
     /// with `None` or `claude`, the account the default login is signed in to now.
     fn live_key(&self, owner: Option<&str>) -> Option<String> {
         match owner.filter(|o| *o != "claude") {
@@ -393,7 +351,7 @@ impl Machine {
                     .profiles
                     .into_iter()
                     .find(|p| p.name == name)?;
-                profile.server.is_none().then(|| usage_key_of(&profile))
+                profile.server.is_none().then(|| usage_key(&profile))
             }
         }
     }
@@ -402,7 +360,7 @@ impl Machine {
         Registry::read(&self.home.registry(), &self.cwd).0
     }
 
-    /// What this machine's accounts are let in with, other than Anthropic's logins.
+    /// What this machine's accounts are let in with.
     const fn keeper(&self) -> Keeper<'_> {
         Keeper {
             home: &self.home,
@@ -466,18 +424,15 @@ impl Machine {
     /// A Z.ai, local or model account: its billing from its driver or its declaration, its windows
     /// from what usage.json holds for it and what the ledger counts against its declared limits, a
     /// model server held to the tier it stands in for.
-    fn other_account(
-        &self,
-        profile: &Profile,
-        state: Option<&str>,
-        entry: Option<&Value>,
-        sessions: u64,
-        now: f64,
-    ) -> AccountState {
+    fn other_account(&self, profile: &Profile, pass: &Pass) -> AccountState {
+        let key = usage_key(profile);
+        let entry = pass.usage.accounts.get(&key);
+        let state = pass.usage.state(&key);
+        let now = pass.now;
         let mut windows = windows_of(entry);
         let (billing, serves) = if profile.is_model_account() {
             let limits = declared(profile);
-            let account = usage_key_of(profile);
+            let account = usage_key(profile);
             let of = Counted {
                 provider: profile.provider,
                 account: &account,
@@ -515,109 +470,37 @@ impl Machine {
             signed_out,
             locked: Hold::of(profile, now),
             windows,
-            sessions,
+            sessions: pass.sessions_on(&key),
             ..AccountState::default()
         }
     }
 
-    /// The machine's accounts, whatever their provider, for ranking: an Anthropic login read
-    /// from its store, any other account from the readings usage.json holds for it.
+    /// The machine's accounts, whatever their provider, for ranking.
     #[must_use]
     pub fn accounts(&self) -> Vec<AccountState> {
-        let now = crate::model::time::now_js();
-        let usage = UsageCache::now(&self.home, now);
-        let renew = crate::model::renew_state::RenewState::read(&self.home);
-        let sessions = crate::model::sessions::read_sessions(&self.home);
-        let settings = crate::model::roles::Settings::read(&crate::model::roles::file(&self.home));
-        let mut out = Vec::new();
-        let mut tokens = HashMap::new();
-        let registry = self.registry();
-        for profile in registry.profiles.clone() {
-            let key = usage_key_of(&profile);
-            let entry = usage.accounts.get(&key);
-            let state = usage.state(&key);
-            let live_sessions = sessions
-                .iter()
-                .filter(|s| s.account_key.as_deref() == Some(key.as_str()))
-                .count() as u64;
-            if profile.provider != ProviderId::Anthropic {
-                out.push(self.other_account(&profile, state, entry, live_sessions, now));
-                continue;
-            }
-            let Some(dir) = profile.dir().map(str::to_owned) else {
-                continue;
-            };
-            let account = profile.account().cloned();
-            let login = self.login_in(&dir);
-            if let Some(login) = &login {
-                tokens.insert(
-                    profile.name.clone(),
-                    (login.access_token.clone(), login.expires_at_ms),
-                );
-            }
-            let learned = {
-                let pace = self
-                    .pace
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (pace.windows_per_week(&key), pace.burn(&key))
-            };
-            let drifted = match (account.as_ref(), signed_in_as(&dir)) {
-                (Some(bound), Some((uuid, org))) => {
-                    bound.account_uuid != uuid || bound.organization_uuid != org
-                }
-                _ => false,
-            };
-            out.push(AccountState {
-                name: profile.name.clone(),
-                provider: ProviderId::Anthropic,
-                account_uuid: account.as_ref().map(|a| a.account_uuid.clone()),
-                billing: billing_of(
-                    login.as_ref().and_then(|l| l.rate_limit_tier.as_deref()),
-                    login.as_ref().and_then(|l| l.subscription_type.as_deref()),
-                ),
-                overage: overage_of(entry, &settings),
-                serves: None,
-                // A login that is there and unexpired is not signed out because the usage endpoint
-                // refused it: that endpoint limits a user's calls (one user in two
-                // organizations, 21 Dec: 429s and 401s by turns while the login served requests). Only
-                // a missing login, or one refused on the request path, is signed out.
-                signed_out: login.is_none()
-                    || (state.is_some_and(|s| SIGNED_OUT.contains(&s))
-                        && !usage_endpoint_refusal(entry)),
-                refresh_expired: login
-                    .as_ref()
-                    .and_then(|l| l.refresh_expires_at_ms)
-                    .is_some_and(|at| at <= now),
-                refresh_expires_at_ms: login.as_ref().and_then(|l| l.refresh_expires_at_ms),
-                access_expired: login
-                    .as_ref()
-                    .and_then(|l| l.expires_at_ms)
-                    .is_some_and(|at| at <= now),
-                locked: Hold::of(&profile, now),
-                quarantined: renew.is_quarantined(
-                    &profile.name,
-                    login
-                        .as_ref()
-                        .and_then(credentials::OAuth::lineage)
-                        .as_deref(),
-                ),
-                drifted,
-                own: account
-                    .as_ref()
-                    .map(|bound| crate::accounts::binding::describe_binding(Some(bound))),
-                windows_per_week: learned.0,
-                burn: learned.1,
-                windows: windows_of(entry),
-                sessions: live_sessions,
-            });
-        }
-        // Whole, so a removed or signed-out profile leaves the cache too.
-        *self
-            .tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = tokens;
-        out
+        let accounts = self.accounts_that(&|_| true);
+        let is_here = |name: &str| accounts.iter().any(|account| account.name == name);
+        self.tokens.only(&is_here);
+        accounts
+    }
+
+    /// The ones of them that `are_wanted` names.
+    #[must_use]
+    pub fn accounts_that(&self, are_wanted: &dyn Fn(&Profile) -> bool) -> Vec<AccountState> {
+        let pass = Pass::begin(&self.home);
+        let profiles = self.registry().profiles.into_iter();
+        let account = |profile: Profile| match profile.provider {
+            // One without a folder of its own runs nothing.
+            ProviderId::Anthropic => profile
+                .dir()
+                .is_some()
+                .then(|| self.claude_account(&profile, &pass)),
+            _ => Some(self.other_account(&profile, &pass)),
+        };
+        profiles
+            .filter(|p| are_wanted(p))
+            .filter_map(account)
+            .collect()
     }
 
     /// The selector's snapshot: every account (with the tiers each can take now), ranked per
@@ -671,7 +554,7 @@ impl Machine {
             .map(|p| ModelAccount {
                 name: p.name.clone(),
                 provider: p.provider,
-                identity: usage_key_of(p),
+                identity: usage_key(p),
                 billing: declared(p).billing(),
                 models: self.models_of(&p.name),
             })
@@ -694,7 +577,7 @@ impl Machine {
             })
             .collect();
         let deadlines = deadlines_of(&states, demand, now);
-        let standing = standing(&self.home, &registry, &states, &ranked, &deadlines, now);
+        let standing = standing(&registry, &states, &ranked, &deadlines, now);
         let roles = self.role_view(&registry);
         // A lock on a Z.ai or local profile ends at a moment the alternates change at too.
         let lock_ends = held
@@ -948,9 +831,6 @@ impl Machine {
 }
 
 impl Logins for Machine {
-    /// A profile's access token: from the cache the snapshot fills, else read
-    /// now (off the runtime's workers). An expired one is refused (the renewal
-    /// job keeps them fresh).
     fn look_again(&self) -> Option<Snapshot> {
         let seen = self
             .registry_seen
@@ -978,35 +858,7 @@ impl Logins for Machine {
     }
 
     fn token(&self, profile: &str) -> Result<String, String> {
-        let now = crate::model::time::now_js();
-        let cached = self
-            .tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(profile)
-            .filter(|(_, expires)| expires.is_none_or(|at| at - TOKEN_MARGIN_MS > now))
-            .map(|(token, _)| token.clone())
-            .filter(|token| {
-                !self
-                    .refused
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .contains(token)
-            });
-        if let Some(token) = cached {
-            return Ok(token);
-        }
-        let (token, expires) = in_place(|| self.read_token(profile))?;
-        if expires.is_some_and(|at| at <= now) {
-            return Err(format!(
-                "{profile}'s token has expired; its renewal will refresh it"
-            ));
-        }
-        self.tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(profile.to_owned(), (token.clone(), expires));
-        Ok(token)
+        self.token_of(profile)
     }
 
     /// By the token the last snapshot read: a profile it has none for, or a token newer than it,
@@ -1020,26 +872,9 @@ impl Logins for Machine {
             .get(http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
-        self.tokens
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(profile)
-            .is_some_and(|(token, _)| Some(token.as_str()) == sent)
+        self.tokens.is(profile, sent)
     }
 
-    fn refuse(&self, token: &str) {
-        self.refused
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(token.to_owned());
-    }
-
-    fn renewing(&self) -> bool {
-        lock::held(&self.home.credentials_lock(), lock::Policy::CREDENTIALS)
-    }
-
-    /// An Anthropic profile's token is Claude Code's own login; what every other account is let
-    /// in with is the keeper's.
     fn access(&self, provider: ProviderId, profile: Option<&str>) -> Result<Access, String> {
         match provider {
             ProviderId::Anthropic => self.token(profile.unwrap_or_default()).map(Access::secret),
@@ -1053,6 +888,7 @@ impl Logins for Machine {
     }
 
     fn again(&self, provider: ProviderId, profile: Option<&str>, refused: &str) -> bool {
+        self.tokens.keep(profile.unwrap_or_default(), None);
         let registry = self.registry();
         Self::profile_of(&registry, provider, profile)
             .is_ok_and(|profile| in_place(|| self.keeper().again(&profile, refused)))
@@ -1102,8 +938,7 @@ impl Logins for Machine {
         }
     }
 
-    /// Node's throttled `observeUsage`: filed under the account the slot is
-    /// signed in to now (its `.claude.json`), written off the request path.
+    /// Filed under the account that the slot is for, seldom, and written off the request path.
     fn observe(&self, owner: Option<&str>, provider: ProviderId, headers: &http::HeaderMap) {
         let clock = crate::model::time::now_ms();
         let now = clock.unsigned_abs();
@@ -1166,25 +1001,17 @@ fn observed_of(windows: &[Window], fetched_at_ms: f64) -> Option<Observed> {
 #[cfg(test)]
 mod tests {
     use crate::accounts::store::{ApiKey, save_key};
+    use crate::accounts::test_support::{Scratch, add, claude_login};
     use std::time::Duration;
 
     use super::*;
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn files_quota_readings_under_the_live_account_and_throttles_them() {
+    async fn files_quota_readings_under_the_account_and_throttles_them() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
-        let config = dir.path().join("profiles/work/home");
-        std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(
-            config.join(".claude.json"),
-            r#"{"oauthAccount":{"accountUuid":"a-1","organizationUuid":"o-1"}}"#,
-        )
-        .unwrap();
-        let registry = format!(
-            r#"{{"version":1,"profiles":{{"work":{{"provider":"anthropic","dir":"{}"}}}}}}"#,
-            config.display().to_string().replace('\\', "/")
-        );
+        let registry = r#"{"version":2,"profiles":{"work":{"name":"work","provider":"anthropic",
+            "login":{"dir":"/profiles/work/home","account":{"accountUuid":"a-1","organizationUuid":"o-1"}}}}}"#;
         std::fs::write(home.registry(), registry).unwrap();
         let machine = Machine::new(home.clone(), Env::default(), PathBuf::from("/"));
         let headers = |pct: &str| {
@@ -1202,7 +1029,7 @@ mod tests {
         assert_eq!(
             pct(),
             Some(40.0),
-            "filed under the account its .claude.json names"
+            "filed under the account that it is bound to"
         );
         machine.observe(Some("work"), ProviderId::Anthropic, &headers("0.405"));
         assert_eq!(
@@ -1214,86 +1041,39 @@ mod tests {
         assert_eq!(pct(), Some(42.0), "a point or more: written");
     }
 
+    /// A machine with the Claude account `work`, and what signs it in with a token.
+    fn signed_in_machine() -> (Scratch, Machine, impl Fn(&str)) {
+        let scratch = Scratch::new();
+        add(&scratch, "work", "anthropic", &serde_json::json!({}));
+        let home = scratch.home.clone();
+        let machine = Machine::new(home.clone(), scratch.env.clone(), PathBuf::from("/"));
+        let sign_in = move |token: &str| {
+            crate::accounts::oauth::store::signed_in(&home, "work", &claude_login(token, "a", "o"))
+                .unwrap();
+        };
+        (scratch, machine, sign_in)
+    }
+
     /// A login that is there is not signed out because the usage endpoint refused it (it limits
-    /// a user's calls: max, 21 Dec); a login missing from the store is.
+    /// a user's calls: 21 Dec 2026); one that is not in the store is, whatever is filed.
     #[test]
-    fn a_usage_endpoint_refusal_never_signs_out_a_login_that_is_there() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path());
-        let config = dir.path().join("profiles/max/home");
-        std::fs::create_dir_all(&config).unwrap();
-        let login =
-            serde_json::json!({ "claudeAiOauth": { "accessToken": "a", "refreshToken": "r" } });
-        std::fs::write(config.join(".credentials.json"), login.to_string()).unwrap();
-        std::fs::write(
-            config.join(".claude.json"),
-            r#"{"oauthAccount":{"accountUuid":"u-1","organizationUuid":"o-1"}}"#,
-        )
-        .unwrap();
-        let registry = serde_json::json!({ "version": 1, "profiles": {
-            "max": { "provider": "anthropic", "dir": config.to_str() } } });
-        std::fs::write(home.registry(), registry.to_string()).unwrap();
-        // Filed under the key the machine itself files this profile under.
-        let key = {
-            let (registry, _) = Registry::read(&home.registry(), Path::new("/"));
-            crate::accounts::list::usage_key_of(registry.get("max").unwrap())
-        };
-        let filed = |detail: &str| {
-            let mut accounts = serde_json::Map::new();
-            accounts.insert(
-                key.clone(),
-                serde_json::json!({ "state": "unauthorized", "fetchedAt": 0, "detail": detail }),
-            );
-            let usage = serde_json::json!({
-                "version": crate::model::usage::CACHE_VERSION,
-                "accounts": accounts,
-            });
-            std::fs::write(home.usage(), usage.to_string()).unwrap();
-        };
-        let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
-        let machine = Machine::new(home.clone(), env, PathBuf::from("/"));
-        let signed_out = || {
-            machine
-                .accounts()
-                .iter()
-                .find(|a| a.name == "max")
-                .unwrap()
-                .signed_out
-        };
-        filed("usage endpoint HTTP 401 authentication_error: refused");
-        assert!(
-            !signed_out(),
-            "the login is there: usage is unknown, not signed out"
-        );
-        filed("no login in the store");
-        assert!(
-            signed_out(),
-            "a refusal that is not the usage endpoint's still counts"
-        );
-        std::fs::remove_file(config.join(".credentials.json")).unwrap();
-        filed("usage endpoint HTTP 401 authentication_error: refused");
-        assert!(
-            signed_out(),
-            "no login at all is signed out whatever the endpoint said"
-        );
+    fn only_the_store_says_who_is_signed_out() {
+        let (scratch, machine, sign_in) = signed_in_machine();
+        let refused = serde_json::json!({ "version": crate::model::usage::CACHE_VERSION, "accounts": {
+            "slot:work": { "state": "unauthorized", "fetchedAt": 0, "detail": "usage endpoint HTTP 401" } } });
+        std::fs::write(scratch.home.usage(), refused.to_string()).unwrap();
+        let is_out = || machine.accounts().first().unwrap().signed_out;
+        assert!(is_out());
+        sign_in("one");
+        assert!(!is_out());
     }
 
     /// A session's name is only what it was started with: it is believed when it sends that
-    /// profile's token (mini, 22 Dec: a session on the default login said gramini).
+    /// profile's token (22 Dec 2026: a session on the default login named another account).
     #[test]
-    fn a_session_is_believed_only_when_it_sends_its_profiles_token() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path());
-        let config = dir.path().join("profiles/work/home");
-        std::fs::create_dir_all(&config).unwrap();
-        let login =
-            serde_json::json!({ "claudeAiOauth": { "accessToken": "own", "refreshToken": "r" } });
-        std::fs::write(config.join(".credentials.json"), login.to_string()).unwrap();
-        let registry = serde_json::json!({ "version": 1, "profiles": {
-            "work": { "provider": "anthropic", "dir": config.to_str() } } });
-        std::fs::write(home.registry(), registry.to_string()).unwrap();
-        let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
-        let machine = Machine::new(home, env, PathBuf::from("/"));
+    fn a_session_is_of_the_profile_it_names_when_it_sends_that_profiles_token() {
+        let (_scratch, machine, sign_in) = signed_in_machine();
+        sign_in("own");
         let sent = |token: &str| {
             let mut headers = http::HeaderMap::new();
             let value = format!("Bearer {token}").parse().unwrap();
@@ -1310,31 +1090,15 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_token_is_never_answered_from_memory_and_a_renewal_shows() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path());
-        let config = dir.path().join("profiles/work/home");
-        std::fs::create_dir_all(&config).unwrap();
-        let store = |token: &str| {
-            let login = serde_json::json!({ "claudeAiOauth": { "accessToken": token, "refreshToken": "r" } });
-            std::fs::write(config.join(".credentials.json"), login.to_string()).unwrap();
-        };
-        let registry = serde_json::json!({ "version": 1, "profiles": {
-            "work": { "provider": "anthropic", "dir": config.to_str() } } });
-        std::fs::write(home.registry(), registry.to_string()).unwrap();
-        let env = Env::from_pairs([("CDECK_NO_KEYCHAIN", "1")]);
-        let machine = Machine::new(home.clone(), env, PathBuf::from("/"));
-        store("one");
+    fn a_refused_token_is_never_answered_from_memory_again() {
+        let (_scratch, machine, sign_in) = signed_in_machine();
+        let again = |refused| machine.again(ProviderId::Anthropic, Some("work"), refused);
+        sign_in("one");
         assert_eq!(machine.accounts().len(), 1);
-        store("two");
+        sign_in("two");
         assert_eq!(machine.token("work").unwrap(), "one", "from memory");
-        machine.refuse("one");
-        assert_eq!(machine.token("work").unwrap(), "two", "read afresh");
-        assert!(!machine.renewing());
-        let held = lock::Lock::acquire(&home.credentials_lock(), lock::Policy::CREDENTIALS);
-        assert!(machine.renewing());
-        drop(held);
-        assert!(!machine.renewing());
+        assert!(again("one"), "the store has another one");
+        assert_eq!(machine.token("work").unwrap(), "two");
     }
 
     #[test]

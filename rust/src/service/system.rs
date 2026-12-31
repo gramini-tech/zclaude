@@ -96,12 +96,6 @@ pub fn install(home: &Home, env: &Env, def: &Def) -> Installed {
     Parts::new(home, env).manager(&SystemRun).install(def)
 }
 
-/// Put the renewal schedule in place.
-#[must_use]
-pub fn install_renewal(home: &Home, env: &Env) -> crate::service::schedule::Scheduled {
-    Parts::new(home, env).manager(&SystemRun).install_renewal()
-}
-
 /// Make sure the daemon answers: install its service (idempotent: a loaded
 /// one is only started) and wait up to `wait` for it. Whether it answers.
 #[must_use]
@@ -220,13 +214,13 @@ fn soon(home: &Home, env: &Env, every_service: bool) {
 /// What taking every service off a machine did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Removal {
-    /// The services and the schedule that were on the machine and are gone.
+    /// The services that were on the machine and are gone.
     pub removed: Vec<String>,
     /// What is still there afterwards (a file that could not be deleted).
     pub remaining: Vec<String>,
 }
 
-/// Take every service and the renewal schedule off the machine (`self uninstall`), through
+/// Take every service off the machine (`self uninstall`), through
 /// `run`. A machine with none gets an empty answer.
 #[must_use]
 pub fn remove_all(home: &Home, env: &Env, run: &dyn Run) -> Removal {
@@ -241,12 +235,7 @@ pub fn remove_all(home: &Home, env: &Env, run: &dyn Run) -> Removal {
             removal.remaining.push(def.name.to_owned());
         }
     }
-    if !manager.remove_renewal().is_empty() {
-        removal.removed.push("renewal".to_owned());
-    }
-    if manager.renewal_status().installed {
-        removal.remaining.push("renewal".to_owned());
-    }
+    removal.removed.extend(remove_past(&manager));
     // Asked only where a phone was set up: Tailscale is not this program's.
     if crate::phone::devices::Devices::of(home).front().is_some()
         && super::phone::take_back(run).is_some()
@@ -254,6 +243,25 @@ pub fn remove_all(home: &Home, env: &Env, run: &dyn Run) -> Removal {
         removal.removed.push("phone".to_owned());
     }
     removal
+}
+
+/// Take off what earlier versions ran beside the daemon; what was there, by name.
+fn remove_past(manager: &Manager<'_>) -> Vec<String> {
+    let services = defs::PAST.iter().filter(|def| manager.uninstall(def));
+    let mut gone: Vec<_> = services.map(|def| def.name.to_owned()).collect();
+    if !manager.remove_schedule(&defs::PAST_RENEWAL).is_empty() {
+        gone.push("renewal".to_owned());
+    }
+    gone
+}
+
+/// [`remove_past`] on this machine, by the daemon when it starts.
+pub fn retire(home: &Home, env: &Env) {
+    let parts = Parts::new(home, env);
+    let gone = remove_past(&parts.manager(&SystemRun));
+    if !gone.is_empty() {
+        tracing::info!(services = gone.join(", "), "the daemon does their work now");
+    }
 }
 
 /// Stop the daemon of this home when one still runs (a service's own stop has landed by now; one
@@ -310,62 +318,57 @@ mod tests {
         }
     }
 
+    fn place(root: &std::path::Path) -> crate::service::names::Place {
+        crate::service::names::Place::new(root.join("home"), "/Users/u", root, None)
+    }
+
     #[cfg(unix)]
     #[test]
-    fn an_update_restarts_the_running_services_before_the_daemon() {
+    fn an_update_restarts_the_daemon_that_runs() {
         let fake = Fake::default();
-        let place = crate::service::names::Place::new(
-            "/tmp/zc-release-lane/home",
-            "/Users/u",
-            "/tmp/zc-release-lane",
-            None,
-        );
+        let place = place(std::path::Path::new("/tmp/zc-release-lane"));
         let manager = scratch_manager(&place, &fake, Platform::Darwin);
-        let label = |base: &str| place.label(base);
-        // launchd: every job running, then sync not loaded (the latest rule wins).
         fake.answer(&["launchctl print"], Fake::ok("state = running"));
-        fake.answer(
-            &[&format!(
-                "launchctl print gui/501/{}",
-                label("dev.cdeck.sync")
-            )],
-            Fake::failed(113, "Could not find service"),
-        );
-        let after = restart_with(&manager, true, true);
-        assert_eq!(after.daemon, Restart::Restarted);
-        assert_eq!(after.services, ["keys"]);
-        let kicks: Vec<String> = fake
-            .log()
-            .into_iter()
-            .filter(|call| call.contains("kickstart"))
-            .collect();
         assert_eq!(
-            kicks,
-            [
-                format!("launchctl kickstart -k gui/501/{}", label("dev.cdeck.keys")),
-                format!(
-                    "launchctl kickstart -k gui/501/{}",
-                    label("dev.cdeck.router")
-                ),
-            ],
-            "the other services go first: the daemon may be the caller and is gone once restarted"
+            restart_with(&manager, true, true).daemon,
+            Restart::Restarted
         );
-        // No daemon answers: the services still go onto the new binary, the router is not kicked.
-        fake.log();
-        let after = restart_with(&manager, false, true);
-        assert_eq!(
-            (after.daemon, after.services),
-            (Restart::NotRunning, vec!["keys"])
-        );
-        // The shape of `POST setup/restart`: the daemon alone.
+        let label = place.label("dev.cdeck.router");
+        let kick = format!("launchctl kickstart -k gui/501/{label}");
+        assert!(fake.log().contains(&kick), "{:?}", fake.log());
         let before = fake.log().len();
-        let after = restart_with(&manager, true, false);
-        assert_eq!((after.daemon, after.services), (Restart::Restarted, vec![]));
+        let after = restart_with(&manager, false, true);
+        assert_eq!(after.daemon, Restart::NotRunning);
         let calls = fake.log()[before..].to_vec();
         assert!(
-            !calls.is_empty() && calls.iter().all(|call| call.contains("router")),
+            !calls.iter().any(|call| call.contains("kickstart")),
             "{calls:?}"
         );
+    }
+
+    #[test]
+    fn what_ran_beside_the_daemon_is_taken_off_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (fake, place) = (Fake::default(), place(root.path()));
+        let manager = scratch_manager(&place, &fake, Platform::Darwin);
+        let old = [
+            "dev.cdeck.sync",
+            "dev.cdeck.keys",
+            "dev.cdeck.renew",
+            "dev.cdeck.router",
+        ];
+        for label in old {
+            let plist = place.agent_path(label);
+            std::fs::create_dir_all(plist.parent().unwrap()).unwrap();
+            std::fs::write(plist, "x").unwrap();
+        }
+        assert_eq!(remove_past(&manager), ["sync", "keys", "renewal"]);
+        let is_there = |label: &&str| place.agent_path(label).exists();
+        assert_eq!(
+            old.iter().filter(|l| is_there(l)).collect::<Vec<_>>(),
+            [&"dev.cdeck.router"]
+        );
+        assert_eq!(remove_past(&manager).len(), 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // Locking an account: taking it out of contention while someone uses it
 // elsewhere (the web, Claude Desktop), or showing why cdeck has set it aside
-// itself (a login that expired, errors, a quarantined login). The daemon owns
+// itself (a login that expired, errors). The daemon owns
 // the lock; this module words it and offers the toggle.
 
 import { button, el, input, labelled, select } from "../dom.js";
@@ -45,8 +45,8 @@ function when(until, now) {
 
 /**
  * What a lock says, in plain words, by who set it: `manual` (you), `auth` (the
- * login expired or was refused), `penalty` (errors made the router set it
- * aside) or `quarantine` (the renewal found the login unusable).
+ * login expired or was refused) or `penalty` (errors made the router set it
+ * aside).
  */
 export function lockText(locked, now = rightNow()) {
   if (!locked) return "";
@@ -57,8 +57,6 @@ export function lockText(locked, now = rightNow()) {
       return `Locked: ${locked.why ?? "login expired"}. It comes back when it is signed in again${until ? `, or ${until}` : ""}.`;
     case "penalty":
       return `Sitting out after errors${until ? ` ${until}` : ""}${locked.why ? `: ${locked.why}` : ""}.`;
-    case "quarantine":
-      return `Quarantined: ${locked.why ?? "the renewal found this login unusable"}. It comes back when it is signed in again.`;
     default:
       return `Locked by you${note}, ${until || "until you unlock it"}.`;
   }

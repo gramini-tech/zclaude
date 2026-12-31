@@ -466,6 +466,17 @@ h2 {
   margin-bottom: 6px;
 }
 
+.notice .rows li {
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.notice + section {
+  margin-top: 22px;
+}
+
 .rows .why {
   flex-basis: 100%;
   color: var(--muted);
@@ -663,8 +674,7 @@ h2 {
   color: var(--accent);
 }
 
-.lock.auth,
-.lock.quarantine {
+.lock.auth {
   color: var(--hot);
 }
 

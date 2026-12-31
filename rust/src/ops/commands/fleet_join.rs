@@ -71,9 +71,8 @@ fn follow(client: &Client, host: &str) -> Result<(), CliError> {
 /// Whoever answers to the name of a fleet could be a stranger: its programs would run here.
 fn is_same(host: &str, digits: &str) -> Result<bool, CliError> {
     if !cli::interactive() {
-        cli::info("Say on this machine's page that they are the same: cdeck open");
         return Err(CliError::usage(
-            "The digits have to be confirmed at a terminal.",
+            "Not in yet: say on this machine's page that they are the same (cdeck open).",
         ));
     }
     let question = format!("Does {host} show {digits} too?");

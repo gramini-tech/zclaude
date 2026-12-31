@@ -316,7 +316,7 @@ export function createAddPage(actions) {
     };
     const intro =
       intros[login?.holds] ??
-      "Sign in to the Claude account this profile is for. Claude Code opens your browser; the profile is bound to the account that signs in.";
+      "Sign in to the account this profile is for. The profile is bound to the account that signs in.";
     return el(
       "div",
       {},
@@ -327,12 +327,11 @@ export function createAddPage(actions) {
   }
 
   function confirmStep(profile, login) {
-    const binding = login?.binding ?? {};
-    const who = binding.signedInAs ?? login?.identity?.email ?? login?.key?.email ?? "";
+    const who = login?.identity?.email ?? login?.key?.email ?? "";
     const rows = [
       ["Profile", profile.name],
       ["Signed in as", who],
-      ["Bound to", binding.boundTo],
+      ["Bound to", login?.boundTo],
       ["Key from", login?.key?.source],
     ];
     const finish = () => {

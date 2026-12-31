@@ -20,10 +20,7 @@ const ACTIONS = Object.freeze({
   routerBalanced: "cdeck.action.routerBalanced",
   routerOff: "cdeck.action.routerOff",
   off: "cdeck.action.off",
-  syncOn: "cdeck.action.syncOn",
-  syncNow: "cdeck.action.syncNow",
-  syncOff: "cdeck.action.syncOff",
-  syncLogin: "cdeck.action.syncLogin",
+  fleet: "cdeck.action.fleet",
   pin: "cdeck.action.pin",
   unpin: "cdeck.action.unpin",
   refresh: "cdeck.action.refresh",
@@ -109,16 +106,12 @@ function lockRows(entries) {
   ].filter(Boolean);
 }
 
-/** "Sign in another machine…", once sync is on and another machine syncs. */
-function signInMachineRow(sync) {
-  if (!sync?.enabled || (sync.machines ?? []).length === 0) return [];
-  return [
-    {
-      label: "$(device-desktop) Sign in another machine…",
-      description: "its Claude accounts, from this browser",
-      action: ACTIONS.syncLogin,
-    },
-  ];
+/** The fleet: how many machines share these accounts, and the way to its page. */
+function fleetRow(fleet) {
+  if (!fleet) return [];
+  const isAlone = (fleet.machines ?? 1) < 2;
+  const description = isAlone ? "share these accounts with your other machines" : `${fleet.name}: ${fleet.machines} machines`;
+  return [{ label: "$(server) Fleet…", description, action: ACTIONS.fleet }];
 }
 
 /**
@@ -126,7 +119,7 @@ function signInMachineRow(sync) {
  * profile), this folder's pin, the router, and the rest. Each section is
  * labelled, every row is one line, and the current choice is ticked.
  *
- * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean} | null, folder?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>, router?: object | null, sync?: object | null, roles?: object | null}} args
+ * @param {{entries?: Array<object>, chosen?: {account: string, pinned: boolean} | null, folder?: string | null, auto?: {profile?: string, reason?: string} | null, busy?: Record<string, object>, router?: object | null, fleet?: object | null, roles?: object | null}} args
  */
 function quickPickItems({
   entries = [],
@@ -135,7 +128,7 @@ function quickPickItems({
   auto = null,
   busy = {},
   router = null,
-  sync = null,
+  fleet = null,
   roles = null,
 }) {
   const current = chosen?.account ?? DEFAULT_LOGIN;
@@ -166,12 +159,6 @@ function quickPickItems({
           : { label: "$(pin) Pin to an account…", description: "only sessions in this folder", action: ACTIONS.pin },
       ]
     : [];
-  const syncRows = sync?.enabled
-    ? [
-        { label: "$(cloud) Sync now", action: ACTIONS.syncNow },
-        { label: "$(circle-slash) Stop syncing", description: "on this machine", action: ACTIONS.syncOff },
-      ]
-    : [{ label: "$(cloud) Set up sync…", description: "same profiles on your other machines", action: ACTIONS.syncOn }];
   return [
     { label: "New sessions start on", kind: -1 },
     {
@@ -185,8 +172,7 @@ function quickPickItems({
     ...pinning,
     ...routerItems(router),
     { label: "More", kind: -1 },
-    ...(sync ? syncRows : []),
-    ...signInMachineRow(sync),
+    ...fleetRow(fleet),
     { label: "$(add) Add account…", action: ACTIONS.add },
     ...lockRows(entries),
     ...rolesRows(entries, roles),

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::create::{delete_profile, save_registry};
 use super::store::{patch_state, read_state};
-use super::{probe, shadow, support};
+use super::{probe, support};
 use crate::model::active::Accounts;
 use crate::model::api::Call;
 use crate::model::env::Env;
@@ -116,10 +116,9 @@ pub fn remove(
     record: &Profile,
 ) -> io::Result<Removed> {
     let kc = support::keychain();
-    let had_login = record.dir().is_some_and(|dir| {
-        shadow::forget(home, dir, env, &kc);
-        probe::forget_credential(dir, env, &kc)
-    });
+    let had_login = record
+        .dir()
+        .is_some_and(|dir| probe::forget_credential(dir, env, &kc));
     let service = record.dir().map(|dir| claude_credential_service(Some(dir)));
     let root = delete_profile(home, registry, record)?.root;
     Ok(Removed {

@@ -15,7 +15,6 @@ static AUTH: [AuthScheme; 1] = [AuthScheme {
     sign_in: &[SignIn::Nothing],
     isolation: Isolation::PerProcessEnv,
     refresher: Refresher::Nobody,
-    syncs: false,
     enabled: true,
 }];
 

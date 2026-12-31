@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::model::tiers::Tier;
-use crate::router::attempt::{self, Logins};
+use crate::providers::ProviderId;
+use crate::router::attempt::Logins;
 use crate::router::safeguard::{self, StreamCalls, ToolCall, Unavailable};
 
 /// The tiers tried for the check, cheapest first: T4 (haiku) work, then T3 (sonnet).
@@ -40,17 +41,14 @@ pub struct CheckLogins {
 }
 
 /// `login` on the token that replaced its refused one, if there is one.
-async fn renewed(
-    source: &dyn Logins,
-    profile: Option<&str>,
-    login: &HeaderMap,
-) -> Option<HeaderMap> {
+fn renewed(source: &dyn Logins, profile: Option<&str>, login: &HeaderMap) -> Option<HeaderMap> {
     let sent = login
         .get(http::header::AUTHORIZATION)?
         .to_str()
         .ok()?
         .strip_prefix("Bearer ")?;
-    let token = attempt::renewed(source, profile?, sent).await?;
+    let has_another = source.again(ProviderId::Anthropic, profile, sent);
+    let token = has_another.then(|| source.token(profile?).ok()).flatten()?;
     let mut next = login.clone();
     next.insert(
         http::header::AUTHORIZATION,
@@ -229,8 +227,7 @@ impl Checker {
             outcome = self.judge(login, calls, request).await;
             // The reply streamed for a while before its check: the login may have been renewed since.
             if matches!(&outcome, Err(failed) if failed.refused)
-                && let Some(login) =
-                    renewed(logins.source.as_ref(), profile.as_deref(), login).await
+                && let Some(login) = renewed(logins.source.as_ref(), profile.as_deref(), login)
             {
                 outcome = self.judge(&login, calls, request).await;
             }

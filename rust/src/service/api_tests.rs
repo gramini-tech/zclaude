@@ -1,7 +1,6 @@
 //! The API calls and the model catalogue: what a client of the daemon gets
 //! for each call of this area, against a scratch home and a local models server.
 
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::model::api::{Call, Ctx, ErrorKind};
@@ -10,10 +9,8 @@ use crate::model::route_table::RouteTable;
 use serde_json::{Value, json};
 
 use crate::service::api::api;
-use crate::service::keychain::fake::Memory;
-use crate::service::lineage::Machine;
 use crate::service::models::{Lister, Source, Sources};
-use crate::service::testkit::{Fake, Scratch, answer, closed_port_url, login};
+use crate::service::testkit::{Fake, Scratch, answer, closed_port_url};
 
 fn call(
     scratch: &Scratch,
@@ -189,17 +186,6 @@ fn the_daemon_does_not_reload_or_remove_its_own_service() {
 }
 
 #[test]
-fn renewal_is_not_scheduled_with_nobody_to_keep_alive_unless_forced() {
-    let scratch = Scratch::new(&[]);
-    let (reply, events) = call(&scratch, "POST", "setup/renewal", json!({}));
-    assert_eq!(
-        reply.unwrap().unwrap(),
-        json!({"installed": false, "skipped": "no-profiles"})
-    );
-    assert_eq!(events.len(), 0);
-}
-
-#[test]
 fn the_config_is_read_and_initialised_without_overwriting_a_file() {
     let scratch = Scratch::new(&[]);
     let (read, _) = call(&scratch, "GET", "router/config", Value::Null);
@@ -223,27 +209,19 @@ fn the_config_is_read_and_initialised_without_overwriting_a_file() {
 
 struct Bed {
     scratch: Scratch,
-    keychain: Memory,
     env: Env,
 }
 
 impl Bed {
-    fn new(token_expires_at: u64) -> Self {
+    /// An account whose token is good until `ends`.
+    fn new(ends: i64) -> Self {
         let scratch = Scratch::new(&["work"]);
-        let keychain = Memory::default();
-        keychain
-            .items
-            .borrow_mut()
-            .insert(scratch.service("work"), login("tok", "r", token_expires_at));
-        let env = Env::from_pairs([
-            ("HOME", scratch.dir.path().to_str().unwrap()),
-            ("USER", "tester"),
-        ]);
-        Self {
-            scratch,
-            keychain,
-            env,
-        }
+        let mut login = crate::accounts::test_support::claude_login("tok", "a", "o");
+        login.expires_at_ms = Some(ends);
+        crate::accounts::oauth::store::signed_in(&scratch.home, "work", &login).unwrap();
+        let home = scratch.dir.path().to_str().unwrap();
+        let env = Env::from_pairs([("HOME", home), ("CDECK_NO_KEYCHAIN", "1")]);
+        Self { scratch, env }
     }
 
     fn list(
@@ -253,18 +231,9 @@ impl Bed {
         now_ms: f64,
         force: bool,
     ) -> Vec<crate::service::models::Catalogue> {
-        let ps = |_: &[&str]| Some(String::new());
-        let machine = Machine {
-            home: &self.scratch.home,
-            env: &self.env,
-            keychain: &self.keychain,
-            ps: &ps,
-            token_url: "http://unused.invalid",
-            cwd: PathBuf::from("/"),
-        };
         Lister {
             home: &self.scratch.home,
-            machine: &machine,
+            env: &self.env,
             sources: Sources {
                 anthropic_url: anthropic,
                 zai_url: zai.unwrap_or("http://unused.invalid").to_owned(),
@@ -315,10 +284,6 @@ fn the_catalogue_asks_with_a_login_token_caches_for_six_hours_and_never_refreshe
             .map(|m| m.id.as_str())
             .collect::<Vec<_>>(),
         ["glm-5.3", "glm-5.3-flash", "glm-4.5"]
-    );
-    assert!(
-        bed.keychain.writes.borrow().is_empty(),
-        "listing models never writes a login"
     );
     let cached = bed.list(&anthropic.url, Some(&zai.url), now + 3_600_000.0, false);
     assert_eq!(cached[0].source, Source::Cached);

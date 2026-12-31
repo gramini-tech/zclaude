@@ -10,7 +10,7 @@ installFakeDocument();
 test("the hash names a page, and a page names its hash", () => {
   assert.deepEqual(
     NAV.map(([id]) => id),
-    ["overview", "profiles", "sessions", "stats", "router", "roles", "sync", "settings", "updates"],
+    ["overview", "profiles", "sessions", "stats", "router", "roles", "fleet", "settings", "updates"],
   );
   assert.deepEqual(parseHash("#stats/30"), { page: "stats", name: "30" });
   assert.equal(hashFor("stats"), "#stats");
@@ -47,15 +47,15 @@ test("each page reads only what it shows, and a change on the feed re-reads exac
   await app.start();
   assert.equal(location.hash, "#overview");
   assert.match(read(main), /^Overview cdeck on/u);
-  assert.deepEqual(world.reads().toSorted(alphabetical), ["/overview", "/state"]);
+  assert.deepEqual(world.reads().toSorted(alphabetical), ["/fleet", "/overview", "/state"]);
   assert.deepEqual(
     nav.byTag("a").map((a) => `${a.textContent}${a.className === "active" ? "*" : ""}`),
-    ["Overview*", "Profiles", "Sessions", "Usage", "Router", "Roles", "Sync", "Settings", "Updates"],
+    ["Overview*", "Profiles", "Sessions", "Usage", "Router", "Roles", "Fleet", "Settings", "Updates"],
   );
 
   await app.followHash("#router");
   await settled();
-  assert.deepEqual(world.reads().slice(2).toSorted(alphabetical), [
+  assert.deepEqual(world.reads().slice(3).toSorted(alphabetical), [
     "/log?n=100",
     "/mode",
     "/overview",

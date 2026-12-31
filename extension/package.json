@@ -86,20 +86,8 @@
         "title": "cdeck: Turn cdeck back on"
       },
       {
-        "command": "cdeck.syncLogin",
-        "title": "cdeck: Sign in another machine's Claude accounts from this browser"
-      },
-      {
-        "command": "cdeck.syncOn",
-        "title": "cdeck: Sync profiles with your other machines (sign in with Google)"
-      },
-      {
-        "command": "cdeck.syncNow",
-        "title": "cdeck: Sync now"
-      },
-      {
-        "command": "cdeck.syncOff",
-        "title": "cdeck: Stop syncing on this machine"
+        "command": "cdeck.fleet",
+        "title": "cdeck: Fleet (machines, accounts, joining, Google Drive)"
       },
       {
         "command": "cdeck.cycleMode",

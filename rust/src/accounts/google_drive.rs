@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Value, json};
 
 use super::google_program::program;
-use super::login_flow::{self, DRIVE, Running, ended};
+use super::login_flow::{self, DRIVE, ended};
 use super::oauth::browser::{Callback, Flow};
 use super::oauth::http::{self, Body, CALL, Request};
 use super::oauth::login::Tokens;
@@ -85,7 +85,7 @@ pub fn start(
     then: impl FnOnce(SignIn) -> Result<Value, String> + Send + 'static,
 ) -> Value {
     let stop = Arc::new(AtomicBool::new(false));
-    let (id, started_at_ms) = login_flow::open(DRIVE, Running::Ours(Arc::clone(&stop)));
+    let (id, started_at_ms) = login_flow::open(DRIVE, Arc::clone(&stop));
     let (home, env) = (home.clone(), env.clone());
     std::thread::spawn(move || {
         let cancelled = || stop.load(Ordering::Relaxed);

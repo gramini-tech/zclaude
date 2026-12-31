@@ -8,7 +8,7 @@ import test from "node:test";
 import { clock } from "../rust/assets/app/format.js";
 import { durations, forMs, lockBody, lockText, unlockQuestion, untilTomorrow } from "../rust/assets/app/pages/lock.js";
 import { addBody, stepOf } from "../rust/assets/app/pages/add.js";
-import { refusal } from "../rust/assets/app/pages/login-panel.js";
+import { } from "../rust/assets/app/pages/login-panel.js";
 import { signOutQuestion } from "../rust/assets/app/pages/profile-detail.js";
 import { buttonNamed, read } from "./console-dom.js";
 import { boot, daemon, installFakeDocument, NOW, settled, WORK } from "./console-world.js";
@@ -45,10 +45,6 @@ test("each kind of lock says who set it, why, and when it ends", () => {
   assert.equal(
     lockText({ source: "penalty", until, why: "rate limited by Anthropic" }, NOW),
     `Sitting out after errors until ${at}: rate limited by Anthropic.`,
-  );
-  assert.equal(
-    lockText({ source: "quarantine", until: null, why: "the renewal was refused" }, NOW),
-    "Quarantined: the renewal was refused. It comes back when it is signed in again.",
   );
   assert.equal(
     unlockQuestion("work"),
@@ -160,7 +156,7 @@ test("an unlock that is declined sends nothing; a lock the daemon refuses is rep
 test("the profiles list marks a locked profile, and the profile's page offers the same toggle", async () => {
   const world = daemon();
   world.answers.profiles = [{ ...WORK, locked: { source: "manual", until: null, why: "web work" } }];
-  world.answers["profiles/work"] = { ...WORK, binding: { state: "bound" } };
+  world.answers["profiles/work"] = { ...WORK, boundTo: "me@example.com" };
   const { app, main } = boot(world, { hash: "#profiles" });
   await app.start();
   assert.match(read(main), /work \u{1F512} Anthropic/u);
@@ -174,7 +170,7 @@ test("a profile is added as a stepper: provider, details, the daemon's sign-in, 
   const acme = { name: "acme", provider: "anthropic", account: "signed out", signedIn: false, dir: "/p/acme" };
   world.answers.profiles = [WORK, acme];
   world.answers["POST profiles"] = { profile: acme, linked: { linked: [], absent: [] } };
-  world.answers["profiles/acme/login"] = { name: "acme", signedIn: false, binding: { state: "unbound" }, flow: null };
+  world.answers["profiles/acme/login"] = { name: "acme", signedIn: false, boundTo: null, flow: null };
   world.answers["POST profiles/acme/login"] = { state: "waiting", startedAtMs: 111 };
   const { app, main, location } = boot(world, { hash: "#add" });
   await app.start();
@@ -209,11 +205,11 @@ test("a profile is added as a stepper: provider, details, the daemon's sign-in, 
   await settled();
   const start = world.writes().at(-1);
   assert.equal(start.path, "profiles/acme/login");
-  assert.deepEqual(start.body, { step: "start", email: "", sso: false });
+  assert.deepEqual(start.body, { step: "start" });
   world.answers["profiles/acme/login"] = {
     name: "acme",
     signedIn: false,
-    binding: { state: "unbound" },
+    boundTo: null,
     flow: { state: "waiting", url: "https://claude.ai/oauth/authorize?x=1", startedAtMs: 111, result: null },
   };
   await app.store.handle({ kind: "profiles", login: "waiting" });
@@ -232,12 +228,13 @@ test("a profile is added as a stepper: provider, details, the daemon's sign-in, 
   world.answers["profiles/acme/login"] = {
     name: "acme",
     signedIn: true,
-    binding: { state: "bound", boundTo: "acme@example.com (Acme)", signedInAs: "acme@example.com (Acme)" },
+    identity: "acme@example.com (Acme)",
+    boundTo: "acme@example.com (Acme)",
     flow: { state: "done", url: null, startedAtMs: 111, result: { ok: true, as: "acme@example.com", bound: true } },
   };
   await app.store.handle({ kind: "profiles", login: "done" });
   assert.equal(main.byClass("active")[0].textContent, "4. Confirm");
-  assert.match(read(main), /Signed in as acme@example\.com \(Acme\) Bound to acme@example\.com \(Acme\)/u);
+  assert.match(read(main), /Bound to acme@example\.com \(Acme\)/u);
   buttonNamed(main, "Finish").click();
   assert.equal(main.byClass("active")[0].textContent, "5. Done");
   assert.match(read(main), /Added "acme"\./u);
@@ -248,7 +245,7 @@ test("a sign-in the daemon refused says why and offers another try; a cancel and
   const acme = { name: "acme", provider: "anthropic", account: "signed out", signedIn: false, dir: "/p/acme" };
   world.answers.profiles = [WORK, acme];
   world.answers["POST profiles/acme/login"] = { state: "waiting", startedAtMs: 7 };
-  world.answers["profiles/acme/login"] = { name: "acme", signedIn: false, binding: { state: "unbound" }, flow: null };
+  world.answers["profiles/acme/login"] = { name: "acme", signedIn: false, boundTo: null, flow: null };
   const questions = [];
   const { app, main } = boot(world, {
     hash: "#add/acme",
@@ -264,23 +261,19 @@ test("a sign-in the daemon refused says why and offers another try; a cancel and
     ok: false,
     why: 'acme@example.com (Acme) is already "work"',
     fix: 'Sign in as the other account, or remove "work" first.',
-    restored: true,
-    hadLogin: false,
   };
   world.answers["profiles/acme/login"] = {
     name: "acme",
     signedIn: false,
-    binding: { state: "unbound" },
+    boundTo: null,
     flow: { state: "done", url: null, startedAtMs: 7, result },
   };
   await app.store.handle({ kind: "profiles" });
   assert.match(
     read(main),
-    /Refused: acme@example\.com \(Acme\) is already "work"\. Sign in as the other account, or remove "work" first\. The profile is signed out, as it was\./u,
+    /Refused: acme@example\.com \(Acme\) is already "work"\. Sign in as the other account, or remove "work" first\./u,
   );
   assert.ok(buttonNamed(main, "Try again"));
-  assert.match(refusal({ ...result, restored: false }), /could not be put back/u);
-  assert.match(refusal({ ...result, hadLogin: true }), /still holds the login it had/u);
 
   buttonNamed(main, "Remove this unfinished profile").click();
   assert.deepEqual(questions, ['Remove "acme"? It was just created and is not signed in.']);
@@ -303,7 +296,7 @@ test("a Z.ai profile takes a key the daemon checks; a refused key is shown besid
     signedIn: false,
     holds: "key",
     key: null,
-    binding: null,
+    boundTo: null,
     flow: null,
   };
   world.refuse["POST profiles/zk/login"] = [
@@ -433,7 +426,7 @@ test("a profile is signed out after a question naming it, a folder is pinned to 
   world.answers.profiles = [WORK, zk];
   world.answers["profiles/zk"] = { name: "zk", provider: "zai", key: { source: "console" } };
   world.answers["profiles/zk/login"] = { name: "zk", signedIn: true, flow: null };
-  world.answers["profiles/work"] = { ...WORK, dir: "/p/work", binding: { state: "bound" } };
+  world.answers["profiles/work"] = { ...WORK, dir: "/p/work", boundTo: "me@example.com" };
   world.answers["profiles/work/login"] = { name: "work", signedIn: true, flow: null };
   const questions = [];
   const { app, main } = boot(world, {

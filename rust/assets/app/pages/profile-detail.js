@@ -16,7 +16,7 @@ export function removeQuestion(name) {
 
 /** What signing out asks, naming the profile. */
 export function signOutQuestion(name) {
-  return `Sign "${name}" out? Its login is removed from this machine, so it cannot take work until it is signed in again. Your other profiles and your default login are untouched.`;
+  return `Sign "${name}" out? Its login ends for all your machines, so it cannot take work until it is signed in again. Your other profiles and your default login are untouched.`;
 }
 
 /** A profile's roles as one phrase, or what a profile with none does. */
@@ -28,21 +28,17 @@ export function rolesText(profile) {
 
 /** The facts of one profile, from its detail and its row in the list. */
 export function profileFacts(profile, row) {
-  const binding = profile.binding ?? {};
-  const item = profile.credentialService;
-  const credential = item ? `${profile.credential}, keychain item ${item}` : (profile.credential ?? "");
   return facts([
     ["Provider", providerText(profile)],
     ["Account", row?.account ?? ""],
     ["Folder", profile.dir],
     ["Created", dateTime(profile.createdAt)],
     ["Shares", profile.dir ? shareText(profile.share) : ""],
-    ["Credential", credential],
+    ["Credential", profile.credential],
+    ["Login ends", dateTime(profile.loginEndsAt)],
     ["Account key", profile.accountKey],
     ["Roles", rolesText(profile)],
-    ["Binding", binding.state ?? ""],
-    ["Bound to", binding.boundTo],
-    ["Signed in as", binding.signedInAs],
+    ["Bound to", profile.boundTo],
     ["Model", profile.model ? shown(profile.model) : ""],
     ["Stands in for", profile.standIn],
     ["Network", profile.network],

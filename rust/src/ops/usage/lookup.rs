@@ -2,13 +2,11 @@
 //! usage/index.js): one claim per account under the cache lock, one lookup per
 //! account however many names share it, one write for the whole fan-out.
 //!
-//! A login is read, never refreshed: an access token that has run out is
-//! reported as `stale-token`, because the renewal job (or Claude Code itself)
-//! is the one refresher of a login and two refreshers sign the account out.
+//! The default login is Claude Code's own: it is read, never refreshed, and an access token of it
+//! that has run out is reported as `stale-token`.
 
 use std::path::PathBuf;
 
-use crate::model::credentials::{self, Login, SystemSecurity};
 use crate::model::env::Env;
 use crate::model::js;
 use crate::model::lock::{Lock, Policy};
@@ -17,19 +15,21 @@ use crate::model::usage::UsageCache;
 use crate::providers::{Credential, PollFailure, ProviderId, Reading, driver};
 use serde_json::{Map, Value, json};
 
+use super::claude::{asked_of_anthropic, default_entry};
 use super::fetch::Endpoints;
 use super::pace::{self, POLL_MS, number_field};
 use crate::ops::text::signed_out;
 
-/// What a lookup reads: a Claude login, or a Z.ai key.
+/// What a lookup reads.
 #[derive(Debug, Clone)]
 pub enum Source {
-    Anthropic {
-        login: Login,
-        /// The `.claude.json` that says which account the slot is signed in to.
-        identity_file: PathBuf,
-        /// The account the profile is bound to (none for the default login).
-        bound: Option<crate::model::registry::Binding>,
+    /// The login of `~/.claude`, in the home of the person.
+    Default {
+        home_dir: PathBuf,
+    },
+    /// A Claude account of the fleet, and where its numbers are filed.
+    Claude {
+        key: String,
     },
     Zai,
 }
@@ -41,43 +41,39 @@ pub struct Record {
     pub source: Source,
 }
 
-/// Everything a lookup needs from outside: where, with what environment, and how to read a Z.ai key.
+/// Everything a lookup needs from outside: where, with what environment, and what lets an account in.
 pub struct Sources<'a> {
     pub env: &'a Env,
     pub endpoints: Endpoints,
     pub zai_key: &'a (dyn Fn(&str) -> Result<String, String> + Sync),
+    pub claude_token: &'a (dyn Fn(&str) -> Result<String, PollFailure> + Sync),
 }
 
 impl Record {
     fn endpoint(&self) -> &'static str {
         match self.source {
-            Source::Anthropic { .. } => "anthropic",
+            Source::Default { .. } | Source::Claude { .. } => "anthropic",
             Source::Zai => "zai",
         }
     }
 
-    /// Where its numbers are filed ([`crate::accounts::identity::filed_under`]); `zai:<name>`
-    /// for a key.
+    /// Where its numbers are filed.
     fn key(&self) -> String {
         match &self.source {
             Source::Zai => format!("zai:{}", self.name),
-            Source::Anthropic {
-                identity_file,
-                bound,
-                ..
-            } => crate::accounts::identity::filed_under_file(
-                identity_file,
-                bound.as_ref(),
-                &self.name,
-            ),
+            Source::Claude { key } => key.clone(),
+            Source::Default { home_dir } => {
+                let key = crate::accounts::identity::account_key_in(&home_dir.join(".claude.json"));
+                key.unwrap_or_else(|| format!("slot:{}", self.name))
+            }
         }
     }
 }
 
-type Entry = Map<String, Value>;
+pub(super) type Entry = Map<String, Value>;
 
 /// A reading with no numbers: why there are none.
-fn empty(state: &str, detail: Option<&str>) -> Entry {
+pub(super) fn empty(state: &str, detail: Option<&str>) -> Entry {
     let mut entry = Map::new();
     entry.insert("state".into(), state.into());
     entry.insert("fiveHour".into(), Value::Null);
@@ -240,12 +236,16 @@ fn settle(key: &str, fetched: Entry, now: f64, previous: Option<&Value>) -> Sett
 fn fetch_one(record: &Record, sources: &Sources<'_>, now: f64) -> Entry {
     match &record.source {
         Source::Zai => zai_entry(record, sources, now),
-        Source::Anthropic { login, .. } => anthropic_entry(login, sources, now),
+        Source::Claude { .. } => match (sources.claude_token)(&record.name) {
+            Ok(token) => asked_of_anthropic(token, sources, now),
+            Err(why) => polled(Err(why), now),
+        },
+        Source::Default { home_dir } => default_entry(home_dir, sources, now),
     }
 }
 
 /// A poll's result as the entry usage.json files: the numbers when there are some, else why not.
-fn polled(result: Result<Reading, PollFailure>, now: f64) -> Entry {
+pub(super) fn polled(result: Result<Reading, PollFailure>, now: f64) -> Entry {
     match result {
         Err(failed) => {
             let mut entry = empty(failed.state, failed.detail.as_deref());
@@ -273,29 +273,6 @@ fn zai_entry(record: &Record, sources: &Sources<'_>, now: f64) -> Entry {
     };
     polled(
         driver(ProviderId::Zai).poll(Some(&sources.endpoints.zai_quota), &Credential::Secret(key)),
-        now,
-    )
-}
-
-fn anthropic_entry(login: &Login, sources: &Sources<'_>, now: f64) -> Entry {
-    let text = match credentials::read_login(&SystemSecurity, login, sources.env) {
-        Ok(Some(text)) => text,
-        Ok(None) => return empty("unauthorized", Some("no login in the store")),
-        Err(error) => return empty("unknown", Some(&error.to_string())),
-    };
-    let Some(oauth) = credentials::parse_login(&text) else {
-        return empty("unauthorized", Some("the stored login does not parse"));
-    };
-    // `needs_refresh` fires five minutes early, so a token due a refresh is
-    // usually still good for this one request; one that has run out is not.
-    if oauth.needs_refresh(now) && !oauth.expires_at_ms.is_some_and(|at| at > now) {
-        return empty("stale-token", None);
-    }
-    polled(
-        driver(ProviderId::Anthropic).poll(
-            Some(&sources.endpoints.anthropic_usage),
-            &Credential::Secret(oauth.access_token),
-        ),
         now,
     )
 }
@@ -462,15 +439,8 @@ fn usage_for(
     let Some((record, fetched)) = fetch_any(names, sources, now) else {
         return (with_account(empty("unknown", None)), None);
     };
-    // Filed under the account the slot holds after the lookup: a sign-in that
-    // landed while it ran moved the slot, and these numbers came from whichever
-    // credential the lookup read, so they are filed only when the two agree.
-    let after = if matches!(record.source, Source::Anthropic { .. }) {
-        record.key()
-    } else {
-        key.to_owned()
-    };
-    if after != key {
+    // A sign-in of the default login while the lookup ran: nobody knows whose numbers these are.
+    if record.key() != key {
         tracing::warn!(profile = %record.name, "the account changed during a usage lookup; not filed");
         let moved = empty(
             "unknown",

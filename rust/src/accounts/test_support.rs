@@ -49,6 +49,17 @@ pub fn call(
     path: &str,
     body: serde_json::Value,
 ) -> (Reply, Vec<serde_json::Value>) {
+    in_ctx(scratch, |ctx| {
+        crate::accounts::api::api(ctx, &Call::new(method, path, body))
+            .unwrap_or_else(|| Err(crate::model::api::ApiError::internal("no area answered")))
+    })
+}
+
+/// What `does` answers on a scratch home, and what was announced.
+pub fn in_ctx<T>(
+    scratch: &Scratch,
+    does: impl FnOnce(&Ctx<'_>) -> T,
+) -> (T, Vec<serde_json::Value>) {
     let events = Mutex::new(Vec::new());
     let emit = |event: serde_json::Value| {
         events
@@ -61,12 +72,11 @@ pub fn call(
         env: &scratch.env,
         emit: &emit,
     };
-    let reply = crate::accounts::api::api(&ctx, &Call::new(method, path, body))
-        .unwrap_or_else(|| Err(crate::model::api::ApiError::internal("no area answered")));
+    let done = does(&ctx);
     let announced = events
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    (reply, announced)
+    (done, announced)
 }
 
 /// A profile created through the API, as `account add --no-login` does.
@@ -134,4 +144,29 @@ pub fn rich_default(scratch: &Scratch) {
         &scratch.path("home/.claude/settings.json"),
         "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(ls)\"\n    ]\n  }\n}\n",
     );
+}
+
+/// What Claude Code keeps of a login that it made itself.
+pub fn own_text(token: &str) -> String {
+    serde_json::json!({ "claudeAiOauth": {
+        "accessToken": token, "refreshToken": format!("{token}-renews"),
+        "expiresAt": 4_000_000_000_000_i64, "scopes": ["user:inference", "user:profile"],
+        "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x" } })
+    .to_string()
+}
+
+/// Whose a Claude account is, as Claude Code's own file says it.
+pub fn identity(account: &str, organization: &str) -> serde_json::Value {
+    serde_json::json!({ "emailAddress": "me@example.com", "accountUuid": account,
+        "organizationUuid": organization, "organizationName": "Example Inc" })
+}
+
+/// A sign-in to a Claude account.
+pub fn claude_login(
+    token: &str,
+    account: &str,
+    organization: &str,
+) -> crate::accounts::oauth::login::Login {
+    let identity = identity(account, organization);
+    crate::accounts::oauth::claude::from_claude_code(&own_text(token), Some(identity)).unwrap()
 }
