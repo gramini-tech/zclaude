@@ -51,7 +51,8 @@ mod pick;
 mod renew;
 mod renewal;
 pub mod served;
-pub mod share;
+pub mod settle;
+mod share;
 pub mod start;
 pub mod tailscale;
 pub mod tls;
@@ -70,6 +71,7 @@ use tokio::sync::{Semaphore, oneshot, watch};
 
 use crate::fleet::entries::Kind;
 use crate::fleet::rows::News;
+use crate::mirror::Settled;
 use crate::model::api::{ApiError, ErrorKind};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -125,6 +127,8 @@ struct State {
     lines: HashMap<String, Arc<Line>>,
     /// Why there is no store.
     fault: Option<String>,
+    /// What came of making this machine and the store the same.
+    settled: Settled,
     /// Machines that ask to be let in here, by id: each waits for a yes or no.
     knocks: HashMap<String, oneshot::Sender<bool>>,
     /// This machine asks to be let in elsewhere, or did.

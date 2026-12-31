@@ -99,20 +99,6 @@ impl Entries {
         (is_itself && !self.is_gone(id)).then_some(member)
     }
 
-    /// What a machine that joins the fleet of `theirs` brings along of its own: all that is not about
-    /// machines, and that nobody there ever wrote or deleted.
-    #[must_use]
-    pub fn brought_to(&self, theirs: &Self) -> Self {
-        let is_its_own = |kind| {
-            use Kind::{Files, Gone, Google, Member, Name, Note, Recovery, Seal};
-            [Name, Member, Gone, Note, Files, Google, Recovery, Seal].contains(&kind)
-        };
-        let along = self.0.iter().filter(|(key, entry)| {
-            !is_its_own(key.kind) && entry.value.is_some() && !theirs.0.contains_key(key)
-        });
-        Self(along.map(|(k, e)| (k.clone(), e.clone())).collect())
-    }
-
     /// What the signature of the machine `id` is checked with, or of the key behind the passphrase.
     fn signer(&self, id: &str) -> Option<Public> {
         let recovery = self.recovery().filter(|recovery| recovery.id == id);

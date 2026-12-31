@@ -2,42 +2,25 @@
 //! another one, and else as it was read last.
 
 use std::collections::BTreeMap;
-use std::fs::Metadata;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
 
 use serde_json::Value;
 
 use super::{Done, Held, STORE, Store, WAITING};
 use crate::fleet::entries::Key;
 use crate::model::paths::Home;
-
-/// Tells a file from the one that took its place.
-type File = Option<(SystemTime, u64, u64)>;
+use crate::model::store::{Mark, mark};
 
 /// What was read last from each store, and its files then.
-type Last = BTreeMap<PathBuf, ([File; 2], Arc<Held>)>;
+type Last = BTreeMap<PathBuf, ([Mark; 2], Arc<Held>)>;
 
 static LAST: Mutex<Last> = Mutex::new(BTreeMap::new());
 
-#[cfg(unix)]
-fn number(of: &Metadata) -> u64 {
-    std::os::unix::fs::MetadataExt::ino(of)
-}
-
-#[cfg(not(unix))]
-const fn number(_: &Metadata) -> u64 {
-    0
-}
-
 /// What tells whether the store is another than before.
 #[must_use]
-pub fn stamp(home: &Home) -> [File; 2] {
-    [STORE, WAITING].map(|name| {
-        let is = std::fs::metadata(home.fleet().join(name)).ok()?;
-        Some((is.modified().ok()?, is.len(), number(&is)))
-    })
+pub fn stamp(home: &Home) -> [Mark; 2] {
+    [STORE, WAITING].map(|name| mark(&home.fleet().join(name)))
 }
 
 /// What the store holds now.

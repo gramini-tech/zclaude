@@ -10,6 +10,8 @@ The program, its folder, its variables, its services and its extension are calle
 - **API keys and cdeck's own sign-ins are given once for the whole fleet.** They are in the fleet's sealed store, no longer in the Keychain or in files of each
   profile, and `cdeck account logout` ends one on every machine. What you have is taken over at the first start; the old items stay where they are. Any machine can
   renew a sign-in, and never two with the same token.
+- **Your accounts are the same on every machine of the fleet**, with their names, the routes, the account that sessions start on and those of folders, without a sync to
+  turn on or a round to wait for. An account that gets another name keeps its folder on each machine, and a pin follows the new name.
 - `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`.
 - Your machines tell each other what is new as it happens, where each had asked every other one again and again. `GET machines` also names the

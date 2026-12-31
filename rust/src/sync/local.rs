@@ -90,7 +90,10 @@ impl<'a> Local<'a> {
         let mut profiles: Vec<&Profile> = registry.profiles.iter().collect();
         profiles.sort_by(|a, b| locale_compare(&a.name, &b.name));
         for profile in profiles {
-            out.push((format!("profile/{}", profile.name), portable(profile)));
+            out.push((
+                format!("profile/{}", profile.name),
+                crate::accounts::record::portable(profile),
+            ));
             if let Some(secret) = self.secret_of(profile) {
                 out.push((format!("secret/{}", profile.name), secret));
             }
@@ -161,34 +164,6 @@ pub(crate) const SECRET_KIND_KEY: &str = "key";
 pub(crate) fn syncs_key(provider: ProviderId, way: Option<Way>) -> bool {
     scheme(provider, way)
         .is_some_and(|scheme| scheme.enabled && scheme.syncs && scheme.kind.way() == Some(Way::Key))
-}
-
-/// The record as it syncs: the provider and the facts another machine needs, never this
-/// machine's own (`createdAt`, the config directory's path, the roles).
-#[must_use]
-pub(crate) fn portable(profile: &Profile) -> Value {
-    let record = profile.to_value();
-    let mut out = Map::new();
-    for field in [
-        "provider", "label", "server", "auth", "asked", "endpoint", "limits", "identity",
-        "headers", "lock",
-    ] {
-        if let Some(value) = record.get(field) {
-            out.insert(field.into(), value.clone());
-        }
-    }
-    // An account with no login does not say what it is for; its roles are part of what it is.
-    if profile.is_model_account()
-        && let Some(roles) = record.get("roles")
-    {
-        out.insert("roles".into(), roles.clone());
-    }
-    if let Some(login) = record.get("login").and_then(Value::as_object).cloned() {
-        let mut login = login;
-        let _ = login.shift_remove("dir");
-        out.insert("login".into(), Value::Object(login));
-    }
-    Value::Object(out)
 }
 
 #[cfg(test)]

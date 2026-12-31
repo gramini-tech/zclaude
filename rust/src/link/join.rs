@@ -14,7 +14,7 @@ use super::keeper::Task;
 use super::key::Public;
 use super::share;
 use super::{Kept, Links};
-use crate::fleet::entries::{Entries, Kind};
+use crate::fleet::entries::Kind;
 use crate::fleet::knock::{Side, digits, fixed};
 use crate::fleet::store::Sealed;
 use crate::model::api::{ApiError, ErrorKind, Reply};
@@ -182,10 +182,7 @@ impl Links {
         };
         let confirm = self.shows(router, digits(&host.fleet, asks, asked), place.is_known);
         let (sealed, ()) = tokio::try_join!(let_in(heard), confirmed(confirm))?;
-        let joined = self.with_store(router, move |store| {
-            store.join(&sealed, &key, Entries::brought_to)
-        });
-        joined.await
+        self.comes_in(router, sealed, key).await
     }
 
     /// Say who this machine is, hear who the other one is, and only then name the number that was

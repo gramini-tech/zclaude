@@ -4,7 +4,7 @@
 use crate::model::registry::Registry;
 use serde_json::{Value, json};
 
-use crate::accounts::test_support::{Scratch, add, call, put};
+use crate::accounts::test_support::{Scratch, add, call, put, session_on};
 
 fn row_of<'a>(rows: &'a [Value], name: &str) -> &'a Value {
     rows.iter()
@@ -192,20 +192,7 @@ fn rename_keeps_the_directory_and_names_the_routes_that_went_stale() {
 fn a_profile_with_a_live_session_is_not_removed_without_force() {
     let scratch = Scratch::new();
     let made = add(&scratch, "busy", "anthropic", &json!({}));
-    let record = crate::model::sessions::SessionRecord {
-        id: "s1".into(),
-        host: "h".into(),
-        started_at_ms: 1,
-        profile: "busy".into(),
-        account: None,
-        account_key: None,
-        config_dir: made["login"]["dir"].as_str().unwrap().to_owned(),
-        cwd: "/".into(),
-        routed: false,
-        pid: std::process::id(),
-        start_token: None,
-    };
-    record.write(&scratch.home).unwrap();
+    session_on(&scratch, "busy");
     let (reply, _) = call(&scratch, "DELETE", "profiles/busy", json!({}));
     let error = reply.unwrap_err();
     assert_eq!(error.kind, crate::model::api::ErrorKind::Conflict);

@@ -150,7 +150,7 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
             return;
         }
         let mut result = match signed {
-            Ok(login) => keep(&home, &name, &login).unwrap_or_else(|why| ended(&why)),
+            Ok(login) => keep_alone(&home, &name, &login).unwrap_or_else(|why| ended(&why)),
             Err(why) => ended(&why.to_string()),
         };
         if let Some(fields) = result.as_object_mut() {
@@ -159,6 +159,11 @@ pub fn start(ctx: &Ctx<'_>, call: &Call, profile: &Profile) -> Reply {
         login_flow::done(&name, id, result);
     });
     Ok(json!({ "state": "waiting", "startedAtMs": started_at_ms }))
+}
+
+fn keep_alone(home: &Home, name: &str, login: &Login) -> Result<Value, String> {
+    let _alone = super::change::alone();
+    keep(home, name, login)
 }
 
 /// Keep the login a sign-in ended with, if it is the account this profile is for: the first one it

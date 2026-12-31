@@ -17,6 +17,7 @@ pub mod house;
 pub mod launch;
 pub mod link;
 pub mod mcp;
+pub mod mirror;
 pub mod model;
 pub mod native;
 pub mod ops;

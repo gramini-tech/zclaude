@@ -22,7 +22,7 @@ enabled = true
 paths = ["src/lib.rs", "src/main.rs", "src/carried.rs"]
 
 [architecture.layers]
-order = ["model", "clock", "wire", "fleet", "providers", "session", "native", "ui", "harness", "agui", "phone", "acp", "house", "accounts", "router", "link", "service", "launch", "mcp", "ops", "host", "deck", "former", "admin", "sync"]
+order = ["model", "clock", "wire", "fleet", "providers", "session", "native", "ui", "harness", "agui", "phone", "acp", "house", "accounts", "mirror", "router", "link", "service", "launch", "mcp", "ops", "host", "deck", "former", "admin", "sync"]
 unmatched_behavior = "strict_error"
 
 [architecture.layers.model]
@@ -66,6 +66,9 @@ paths = ["src/house/**"]
 
 [architecture.layers.accounts]
 paths = ["src/accounts/**"]
+
+[architecture.layers.mirror]
+paths = ["src/mirror/**"]
 
 [architecture.layers.router]
 paths = ["src/router/**"]

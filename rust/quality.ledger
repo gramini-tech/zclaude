@@ -1,7 +1,7 @@
 src/accounts/access.rs Keeper<'_>: nom = 34.0
 src/accounts/access.rs Keeper<'_>: wmc = 58.0
-src/accounts/api.rs <file>: loc.ploc = 638.0
-src/accounts/api.rs SRP_MODULE lines = 638.0
+src/accounts/api.rs <file>: loc.ploc = 616.0
+src/accounts/api.rs SRP_MODULE lines = 616.0
 src/accounts/api.rs VIOLATION logic + calls  in change_share
 src/accounts/api.rs VIOLATION logic + calls  in rename
 src/accounts/api.rs add_model_account: abc = 41.2
@@ -13,17 +13,13 @@ src/accounts/api.rs ask_the_server: nexits = 7.0
 src/accounts/api.rs change_share: halstead.effort = 79393.0
 src/accounts/api.rs change_share: nexits = 6.0
 src/accounts/api.rs check: halstead.effort = 59298.7
-src/accounts/api.rs rename: abc = 59.5
-src/accounts/api.rs rename: halstead.effort = 130688.0
+src/accounts/api.rs rename: abc = 59.2
+src/accounts/api.rs rename: halstead.effort = 129660.1
 src/accounts/api.rs rename: nexits = 11.0
 src/accounts/api_login.rs finish: halstead.effort = 79124.6
 src/accounts/api_login.rs finish: nargs = 7.0
 src/accounts/api_login.rs post: abc = 53.7
 src/accounts/api_login.rs post: halstead.effort = 96645.6
-src/accounts/api_record.rs VIOLATION logic + calls  in put
-src/accounts/api_record.rs put: abc = 43.0
-src/accounts/api_record.rs put: halstead.effort = 52533.3
-src/accounts/api_record.rs put: nexits = 9.0
 src/accounts/best.rs ARCHITECTURE layer accounts ↛ router via crate::router::machine::AccountState: layer import rule
 src/accounts/best.rs SRP_MODULE lines = 300.0
 src/accounts/best.rs account_of: abc = 54.6

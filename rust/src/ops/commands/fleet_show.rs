@@ -48,6 +48,8 @@ fn told(fleet: &Value, machines: &[Value]) -> Vec<String> {
     if fleet.get("waiting").and_then(Value::as_u64) > Some(0) {
         says.push("Changes made here wait for the machine that leads.".to_owned());
     }
+    let hindered = rows(fleet, "hindered").into_iter();
+    says.extend(hindered.filter_map(|why| Some(format!("Not yet here: {}.", why.as_str()?))));
     says.extend(of_drive(fleet));
     says.extend(outside(fleet));
     let asks = rows(fleet, "knocks");

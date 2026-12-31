@@ -3,8 +3,8 @@ use std::path::Path;
 use serde_json::json;
 
 use super::*;
+use crate::accounts::record::portable;
 use crate::model::registry::Registry;
-use crate::sync::local::portable;
 use crate::sync::testkit::{
     daemon_of, fake_daemon, golden_json, golden_text, machine, machine_from, node_value,
 };
@@ -192,55 +192,6 @@ fn with_no_daemon_a_profile_change_says_so_instead_of_doing_half() {
 }
 
 #[test]
-fn a_zai_key_is_stored_in_the_profiles_credentials_file_with_nodes_fields() {
-    let m = machine_from("n1");
-    let creds = m.home.root().join("profiles/glm/zai-credentials.json");
-    let node_shape: Vec<String> = golden_json("n1/profiles/glm/zai-credentials.json")
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect();
-    std::fs::remove_file(&creds).unwrap();
-    let (mut local, _) = local_with_daemon(&m);
-    let value = json!({ "kind": "zai", "apiKey": "synced-key-not-real", "email": "z@example.com" });
-    assert_eq!(
-        local.apply("secret/glm", &value).unwrap(),
-        "glm's zai key stored"
-    );
-    let stored = json_at(&creds);
-    assert_eq!(
-        stored
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>(),
-        node_shape
-    );
-    assert_eq!(
-        (stored["apiKey"].as_str(), stored["email"].as_str()),
-        (Some("synced-key-not-real"), Some("z@example.com"))
-    );
-    let meta = json_at(&m.home.root().join("profiles/glm/zai-profile.json"));
-    assert_eq!(
-        (meta["source"].as_str(), meta["location"].as_str()),
-        (Some("sync"), Some("file"))
-    );
-    #[cfg(unix)]
-    assert_eq!(
-        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&creds).unwrap().permissions())
-            & 0o777,
-        0o600
-    );
-    assert_eq!(
-        local.apply("secret/glm", &Value::Null).unwrap(),
-        "glm's synced credential removed"
-    );
-    assert!(!creds.exists());
-}
-
-#[test]
 fn a_key_for_a_profile_not_here_yet_waits_and_an_unknown_kind_is_not_stored() {
     let m = machine_from("n1");
     let (mut local, _) = local_with_daemon(&m);
@@ -269,25 +220,4 @@ fn a_key_this_cdeck_does_not_know_is_reported_not_applied() {
             .unwrap()
             .contains("update cdeck")
     );
-}
-
-#[test]
-fn a_profile_moved_aside_takes_the_machines_name() {
-    let m = machine_from("n1");
-    let (mut local, _) = local_of(&m, daemon_of(&m));
-    let before = synced(&m, "work");
-    assert_eq!(
-        local.move_aside("work", "MacBook-Pro.local").unwrap(),
-        "work-macbook-pro"
-    );
-    assert_eq!(synced(&m, "work-macbook-pro"), before);
-    assert!(
-        Registry::read(&m.home.registry(), std::path::Path::new("/"))
-            .0
-            .get("work")
-            .is_none()
-    );
-    assert_eq!(host_tag("Robin's Mac Mini.local"), "robin-s-mac-mini");
-    assert_eq!(host_tag("..."), "here");
-    assert_eq!(host_tag(""), "here");
 }

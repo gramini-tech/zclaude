@@ -320,7 +320,8 @@ const USAGE: &str = r"See usage and what is running
   cdeck fleet drive out         sign the fleet out of it; --erase removes it from there too
   cdeck fleet pick [<name>]     take a fleet up from Google Drive, with its passphrase, when none of
                                   its machines is on
-  cdeck fleet leave             out of the fleet, with a new key (--yes)
+  cdeck fleet leave             out of the fleet, with a new key (--yes); the accounts that came
+                                  from it go from this machine
 
   A session is kept for 90 days after its last event, and the whole of what its commands printed
   for 7. The files of your project are never part of it.

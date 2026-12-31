@@ -106,7 +106,7 @@ impl Local<'_> {
             .iter()
             .map(|p| p.name.clone())
             .collect();
-        let base = format!("{name}-{}", host_tag(label));
+        let base = format!("{name}-{}", crate::fleet::bring::tag(label));
         let mut target = base.clone();
         let mut suffix = 2_u32;
         while taken.contains(&target) {
@@ -269,22 +269,6 @@ impl SyncedKey {
             api_key: text("apiKey"),
             email: text("email"),
         })
-    }
-}
-
-/// A short machine name for a profile moved aside: "MacBook-Pro.local" becomes "macbook-pro".
-#[must_use]
-pub fn host_tag(label: &str) -> String {
-    let lower = label.to_lowercase();
-    let trimmed = lower.strip_suffix(".local").unwrap_or(&lower);
-    let words: Vec<&str> = trimmed
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    if words.is_empty() {
-        "here".to_owned()
-    } else {
-        words.join("-")
     }
 }
 

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::accounts::access::Keeper;
 use crate::accounts::best;
 use crate::accounts::binding::describe_binding;
+use crate::accounts::change;
 use crate::accounts::clock::Now;
 use crate::accounts::create::{create_profile, delete_profile, prepare_launch, save_registry};
 use crate::accounts::doctor;
@@ -59,7 +60,7 @@ pub fn api(ctx: &Ctx<'_>, call: &Call) -> Option<Reply> {
             call,
             name.unwrap_or_default(),
         )),
-        ("PUT", ["profiles", _, "record"]) => Some(crate::accounts::api_record::put(
+        ("PUT", ["profiles", _, "record"]) => Some(crate::accounts::record::put(
             ctx,
             call,
             name.unwrap_or_default(),
@@ -356,14 +357,13 @@ fn ask_the_server(
     Ok((network, model, stand_in))
 }
 
-/// Give a profile its new name: in the registry, in what is kept under its name, and as the last
-/// one a launch used.
+/// Give a profile its new name, in what is kept under its name first.
 fn move_to_name(
     ctx: &Ctx<'_>,
     registry: &mut Registry,
     record: &Profile,
     name: &str,
-) -> Result<Profile, ApiError> {
+) -> Result<(), ApiError> {
     let keeper = Keeper {
         home: ctx.home,
         env: ctx.env,
@@ -372,28 +372,18 @@ fn move_to_name(
     keeper
         .moved(&record.name, name)
         .map_err(ApiError::internal)?;
-    let Some(renamed) = registry.rename(&record.name, name) else {
-        return Err(ApiError::not_found(format!(
-            "There is no profile named \"{}\".",
-            record.name
-        )));
-    };
-    save_registry(ctx.home, registry).map_err(|e| {
+    change::call_them(
+        ctx.home,
+        registry,
+        &[(record.name.clone(), name.to_owned())],
+    )
+    .map_err(|e| {
         // The registry on disk still has the old name, so what it holds goes back under it.
         if let Err(kept) = keeper.moved(name, &record.name) {
             tracing::warn!(target: "profile", "{kept}");
         }
         io_error(&e)
-    })?;
-    // The last profile a launch used keeps following it under its new name.
-    let state = crate::accounts::store::read_state(ctx.home);
-    if state.get("lastProfile").and_then(Value::as_str) == Some(record.name.as_str())
-        && let Err(error) =
-            crate::accounts::store::patch_state(ctx.home, &json!({ "lastProfile": name }))
-    {
-        tracing::debug!(target: "profile", "state not saved: {error}");
-    }
-    Ok(renamed)
+    })
 }
 
 /// `PATCH profiles/{name}`: `{to}` renames, `{share}` changes what it shares, `{roles}` sets
@@ -459,10 +449,10 @@ fn rename(ctx: &Ctx<'_>, call: &Call, from: &str) -> Reply {
             json!({ "renamed": false, "local": record.provider == ProviderId::Local, "routes": routes }),
         );
     }
-    let renamed = move_to_name(ctx, &mut registry, &record, &name)?;
+    move_to_name(ctx, &mut registry, &record, &name)?;
     (ctx.emit)(json!({ "kind": "profiles", "name": name }));
     Ok(
-        json!({ "renamed": true, "from": record.name, "to": renamed.name, "local": renamed.provider == ProviderId::Local, "routes": routes, "share": share_change }),
+        json!({ "renamed": true, "from": record.name, "to": name, "local": record.provider == ProviderId::Local, "routes": routes, "share": share_change }),
     )
 }
 
@@ -567,15 +557,6 @@ fn routes_naming(home: &Home, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// The sessions that run on an account now.
-fn running_on(home: &Home, name: &str) -> Vec<u32> {
-    let sessions = crate::model::sessions::read_sessions(home);
-    let alive = crate::model::sessions::running(&sessions);
-    let on_it = sessions.iter().zip(&alive);
-    let on_it = on_it.filter(|(session, running)| session.profile == name && **running);
-    on_it.map(|(session, _)| session.pid).collect()
-}
-
 fn is_in_use(name: &str, pids: &[u32]) -> ApiError {
     let (sessions, it) = match pids {
         [_] => ("session", "it"),
@@ -596,11 +577,10 @@ fn is_in_use(name: &str, pids: &[u32]) -> ApiError {
 fn remove(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
     let mut registry = support::registry(ctx.home);
     let record = require(&registry, name, None)?;
-    let running = running_on(ctx.home, &record.name);
+    let running = change::running_on(ctx.home, &record.name);
     if !running.is_empty() && !call.flag("force") {
         return Err(is_in_use(&record.name, &running));
     }
-    let kc = support::keychain();
     // Whatever its scheme keeps for it goes (a key, a sign-in of ours); a login under its own
     // directory holds Claude Code's credential there.
     crate::accounts::login_flow::cancel(&record.name);
@@ -609,21 +589,15 @@ fn remove(ctx: &Ctx<'_>, call: &Call, name: &str) -> Reply {
         env: ctx.env,
     };
     let had_credential = keeper.sign_out(&record).map_err(ApiError::internal)?;
-    let mut removed_login = false;
-    let mut service = None;
-    if let Some(dir) = record.dir() {
-        crate::accounts::shadow::forget(ctx.home, dir, ctx.env, &kc);
-        removed_login = crate::accounts::probe::forget_credential(dir, ctx.env, &kc);
-        service = Some(crate::model::paths::claude_credential_service(Some(dir)));
-    }
-    let deleted = delete_profile(ctx.home, &mut registry, &record).map_err(|e| io_error(&e))?;
+    let removed =
+        change::remove(ctx.home, ctx.env, &mut registry, &record).map_err(|e| io_error(&e))?;
     (ctx.emit)(json!({ "kind": "profiles", "name": record.name }));
     Ok(json!({
         "name": record.name,
-        "root": deleted.root.map(|r| r.display().to_string()),
+        "root": removed.root.map(|r| r.display().to_string()),
         "removedCredential": had_credential,
-        "removedLogin": removed_login,
-        "service": service,
+        "removedLogin": removed.had_login,
+        "service": removed.service,
     }))
 }
 

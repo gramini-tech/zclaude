@@ -12,7 +12,6 @@ use super::join::others;
 use super::offsite::said;
 use super::{Links, pool};
 use crate::accounts::google_drive;
-use crate::fleet::entries::Entries;
 use crate::fleet::google::SignIn;
 use crate::fleet::keys::Keys;
 use crate::fleet::offsite::{Offsite, There, fleets};
@@ -123,11 +122,9 @@ impl Links {
 
     async fn is_in(self: &Arc<Self>, router: &Arc<Router>, picked: Sealed) -> Reply {
         let name = picked.head.name.clone();
-        let join = move |store: &Store| {
-            let me = store.keys.line.clone();
-            store.join(&picked, &me, Entries::brought_to)
-        };
-        let joined = self.with_store(router, join).await;
+        let me = self.kept_or().map_err(ApiError::conflict)?;
+        let me = me.store.keys.line.clone();
+        let joined = self.comes_in(router, picked, me).await;
         joined.map_err(ApiError::internal)?;
         self.folder().picking = None;
         tell_decks(router);

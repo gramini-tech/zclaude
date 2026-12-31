@@ -4,10 +4,11 @@ use std::io::Read as _;
 
 use serde_json::{Value, json};
 
-use crate::fleet::entries::Entries;
 use crate::fleet::members::Member;
 use crate::fleet::store::{Held, Sealed, Store};
 use crate::link::book;
+use crate::mirror;
+use crate::model::api::Ctx;
 use crate::model::cli::{self, CliError, Outcome, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -34,7 +35,7 @@ pub fn key(env: &Env) -> Outcome {
 
 /// `cdeck fleet take`: come into the fleet whose store is on the standard input.
 pub fn take(env: &Env) -> Outcome {
-    let (_, store, held) = store_of(env)?;
+    let (home, _, held) = store_of(env)?;
     if held.entries.members().len() > 1 {
         return Err(
             CliError::usage(format!("This machine is in the fleet {}.", held.head.name))
@@ -54,8 +55,12 @@ pub fn take(env: &Env) -> Outcome {
             "That is no store. `cdeck fleet add` on the other machine gives it.",
         ));
     };
-    let joined = store.join(&sealed, &by, Entries::brought_to);
-    joined.map_err(|trouble| CliError::internal(trouble.to_string()))?;
+    let ctx = Ctx {
+        home: &home,
+        env,
+        emit: &|_| {},
+    };
+    mirror::join(&ctx, &sealed, &by).map_err(CliError::internal)?;
     cli::success(&format!("This machine is in {}.", sealed.head.name));
     Ok(exit::OK)
 }

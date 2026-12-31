@@ -7,13 +7,16 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::accounts::record;
 use crate::fleet::entries::{Entries, Key, Kind};
 use crate::fleet::keys::Keys;
 use crate::fleet::members::Member;
 use crate::fleet::store::{Sealed, Store};
 use crate::link::{API, Links, Pace};
+use crate::model::api::Ctx;
 use crate::model::env::Env;
 use crate::model::paths::Home;
+use crate::model::registry::Registry;
 use crate::model::router_state::{RouterState, hostname};
 use crate::router::server::Router;
 use crate::router::tests::deck_contract::{Machine, TOKEN, is, kinds, model};
@@ -339,6 +342,38 @@ async fn a_team_on_another_machine_is_led_from_here() {
         .call("GET", "at/nobody/sessions", TOKEN, &Value::Null)
         .await;
     assert_eq!(status, 404, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_account_that_one_machine_adds_or_removes_is_on_the_other_or_gone() {
+    let (a, b) = two(true).await;
+    a.sees(&b.id(), is_up).await;
+    let work = |of: &Joined| {
+        let (registry, _) = Registry::read(&of.home.registry(), of.home.root());
+        registry.get("work").cloned()
+    };
+    let until = |is_there: bool| {
+        let (a, b) = (&a, &b);
+        async move {
+            let until = Instant::now() + Duration::from_secs(15);
+            while work(a).is_some() != is_there || work(b).is_some() != is_there {
+                assert!(Instant::now() < until, "{:?}, {:?}", work(a), work(b));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    let record = json!({ "provider": "zai", "label": "mine" });
+    let ctx = Ctx {
+        home: &b.home,
+        env: &b.links().env,
+        emit: &|_| {},
+    };
+    record::hold(&ctx, "work", record.as_object().unwrap()).unwrap();
+    until(true).await;
+    assert_eq!(work(&a).unwrap().label.as_deref(), Some("mine"));
+    // The other one's daemon says it to its surfaces, and removes it everywhere.
+    Registry::default().write(&a.home.registry()).unwrap();
+    until(false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

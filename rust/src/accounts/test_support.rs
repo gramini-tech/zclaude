@@ -91,6 +91,25 @@ pub fn add(
         .expect("the daemon answers with the record")
 }
 
+/// A session that runs on the account `name`; the file that says so.
+pub fn session_on(scratch: &Scratch, name: &str) -> PathBuf {
+    let record = crate::model::sessions::SessionRecord {
+        id: "s1".into(),
+        host: "h".into(),
+        started_at_ms: 1,
+        profile: name.into(),
+        account: None,
+        account_key: None,
+        config_dir: "/".into(),
+        cwd: "/".into(),
+        routed: false,
+        pid: std::process::id(),
+        start_token: None,
+    };
+    record.write(&scratch.home).unwrap();
+    scratch.home.sessions().join("s1.json")
+}
+
 /// A file with some lines in it, and its parent directories.
 pub fn put(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();

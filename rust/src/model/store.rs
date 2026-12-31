@@ -101,6 +101,25 @@ pub fn write_json_atomic(path: &Path, value: &impl Serialize, mode: u32) -> io::
     write_text_atomic(path, &text, mode)
 }
 
+/// Tells a file from the one that took its place; `None` where there is none.
+pub type Mark = Option<(std::time::SystemTime, u64, u64)>;
+
+#[cfg(unix)]
+fn number(of: &fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(of)
+}
+
+#[cfg(not(unix))]
+const fn number(_: &fs::Metadata) -> u64 {
+    0
+}
+
+#[must_use]
+pub fn mark(path: &Path) -> Mark {
+    let is = fs::metadata(path).ok()?;
+    Some((is.modified().ok()?, is.len(), number(&is)))
+}
+
 /// What a tolerant read found.
 #[derive(Debug)]
 pub enum Read {

@@ -38,6 +38,11 @@ impl Policy {
         stale: Duration::from_secs(20),
         timeout: Duration::from_secs(10),
     };
+    /// `fleet/mirror.lock`: while this machine's accounts and the store are made the same.
+    pub const MIRROR: Self = Self {
+        stale: Duration::from_secs(120),
+        timeout: Duration::from_secs(30),
+    };
     /// `sync/lock`: one sync round.
     pub const SYNC: Self = Self {
         stale: Duration::from_secs(120),

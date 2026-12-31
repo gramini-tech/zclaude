@@ -18,6 +18,7 @@ use super::share::Kept;
 use super::tls::Way;
 use super::{Links, Pace, served};
 use crate::fleet::store;
+use crate::mirror;
 use crate::model::env::Env;
 use crate::model::keychain::SystemKeychain;
 use crate::model::paths::Home;
@@ -70,18 +71,27 @@ fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 8] {
 /// Keep the lines of `router` until the task is dropped.
 pub async fn keep(links: Arc<Links>, router: Arc<Router>) {
     let _all = begun(&links, &router);
+    let mut renewed = links.renewed.subscribe();
     let mut stamp = None;
     let mut asked = Instant::now();
     loop {
+        renewed.mark_unchanged();
         let home = links.home.clone();
-        let now = pool::blocking(move || stamp_of(&home)).await;
-        let again = links.state().fault.is_some() && asked.elapsed() > AGAIN;
+        let now = pool::blocking(move || (stamp_of(&home), mirror::stamp(&home))).await;
+        let again = links.has_more_to_do() && asked.elapsed() > AGAIN;
+        let is_store = |was: &(_, _)| was.0 == now.0;
+        if !stamp.as_ref().is_some_and(is_store) || again {
+            links.read_again(&router).await;
+        }
         if stamp.as_ref() != Some(&now) || again {
             stamp = Some(now);
             asked = Instant::now();
-            links.read_again(&router).await;
+            links.settle(&router).await;
         }
-        tokio::time::sleep(links.pace.look).await;
+        tokio::select! {
+            () = tokio::time::sleep(links.pace.look) => {}
+            _ = renewed.changed() => {}
+        }
     }
 }
 

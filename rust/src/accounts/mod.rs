@@ -10,10 +10,10 @@ pub(crate) mod api_harness;
 mod api_key;
 mod api_lock;
 mod api_login;
-mod api_record;
 pub mod before;
 pub mod best;
 pub mod binding;
+pub mod change;
 pub mod claude_bin;
 pub(crate) mod client;
 pub mod clock;
@@ -44,6 +44,7 @@ pub mod oauth;
 mod oauth_flow;
 pub mod paths;
 pub mod probe;
+pub mod record;
 pub mod roles;
 pub mod seed;
 pub mod server;
@@ -63,6 +64,7 @@ pub fn api(
     ctx: &crate::model::api::Ctx<'_>,
     call: &crate::model::api::Call,
 ) -> Option<crate::model::api::Reply> {
+    let _alone = change::alone_for(call);
     api::api(ctx, call)
 }
 
