@@ -412,6 +412,7 @@ or 502.
 | `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                                                                                                    | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work                                                                                                                                                                                                                                                                                                                 |
 | `GET sessions/{id}/events?after=N` |                                                                                                                                                                                                               | a stream, below                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `GET sessions/{id}/ui?after=N` | | the same session in AG-UI, below |
+| `POST sessions/{id}/ag-ui` | `RunAgentInput` of AG-UI 1.0, 32 MB at most | the standard's own call: one run as a stream, below |
 | `GET sessions/{id}/messages?after=N&upto=M` | | `messages`: those of AG-UI that began after event N and not after event M |
 | `GET sessions/{id}/piles/{pile}`   |                                                                                                                                                                                                               | the whole of it as it is on disk; `Range: bytes=a-b`, `a-` or `-n` gives 206. `?page` opens it as a page that is locked in, `?save=<name>` saves it as a file                                                                                                                                                                                                                                                                                                                                                |
 | `POST sessions/{id}/piles`         | the bytes of a PDF or of a PNG, JPEG, GIF or WebP image, 3.7 MB at most                                                                                                                                                   | `pile`: name it in an `image` block of what is said next                                                                                                                                                                                                                                                                                                                                                                    |
@@ -431,56 +432,7 @@ Native is between two steps, or while a turn waits for its children, and for oth
 The next one goes on from the log. A worker with a command in the background keeps the old program until that ends, and one in a
 container until its session is idle for ten minutes.
 
-### Between machines
-
-Machines of one fleet hold a line to each other: TLS 1.3 with raw public keys (RFC 7250), each end pinned to the key
-that the fleet's store names for the other, and HTTP/2 inside, on the daemon's own port. Whoever dials says which
-of the two will ask on that line, so a machine that nobody can dial is asked on a line of its own. A line that is silent
-for 25 seconds is dead and is dialled again, after 1 s and up to a minute apart. A machine that slept hangs up all of its
-lines when it wakes and dials anew. The one that is asked answers what is listed above for `at/{machine}/`, and 404 to
-everything else.
-
-What they tell each other themselves goes over gRPC on the same line, as `rust/proto/cdeck.proto` writes it down. A machine
-says how it is and what each of its sessions does, in rows that it alone writes, numbered since its daemon started. On each
-line it asks for the rows that it lacks: of the other machine, and of those that it has no line to. Nothing is sent
-while nothing changes, and what changes within a second is one message. A figure that moves by less than a twentieth is
-no change.
-
-One of the machines leads. Each works out which from the same rows, so there is no vote: whoever leads goes on; when it
-says goodbye, or was not reached for 30 seconds, the next is a machine without a battery before one with it, then the
-one that joined first. A network in two halves has two leaders until the halves meet.
-
-A machine that says goodbye while it leads is not waited for, though its lines may stand for a moment longer.
-
-**The store** (`~/.cdeck/fleet/store.age`) holds what the machines share: which they are, the notes about them, API keys, and the logins that cdeck made. Every
-member has the whole of it, as an age v1 file sealed to all of them, with a head beside it that the leader signed. Only the
-leader makes a new version. What is changed elsewhere counts there at once, lies in `waiting.age`, is brought to the leader
-and dropped once the leader has written it. Entries are merged by the time of their change, and what was deleted stays as
-an entry that says so. A version is taken from whichever machine has it, if one that was in the fleet signed it. Two halves
-that led themselves lose nothing when they meet.
-
-**This machine and the store** (`rust/src/mirror/`). The accounts, `router.json` and `accounts.json` are files that each machine's programs read and
-change. The daemon compares them with the store when one of either changed: what changed on one side since both last agreed (`fleet/agreed.json`) is
-written to the other. Where both changed, what this machine has goes into the store, but an edit is kept over a deletion. What was never agreed on is taken from the store if it has it, or
-had it, and given to it if not. The two sides of an agreement may differ, so a machine with an older cdeck does not take away what it cannot read. An account is told by who it is
-(`fleet/who.rs`), so a new name in the store gives the one here that name. A file that is missing counts as lost, never as emptied, and one that is
-damaged stops the comparison; `hindered` of `GET fleet` says so.
-
-**Renewing a login.** A refresh token works once, and a second use ends the login everywhere. So each login names the file
-in Google Drive that its next renewal has to make, by an id that Drive gave out beforehand and accepts once. A machine first reads what is there (a
-newer login ends the matter), makes the file, opens its connection to the company, and asks only if less than a
-minute has gone since; the new login, with the id for the renewal after it, is sealed into that file and into the store. A machine that finds the file
-made waits for its result, and goes on with a second id that stands in it only when a tenth of the token's life is left and the claim is
-10 minutes old by Google's clock. `cdeck account logout` ends a login on every machine. A machine that was taken out makes every login it knew due at once.
-
-**In Google Drive** the leader keeps one copy of the store, gathering changes for 30 seconds. It is also sealed to a key
-that only the passphrase opens (scrypt), by which a machine that picks the fleet up lets itself in; it then replaces the copy with one that it can open.
-
-**Joining.** A machine without a key in the store may ask two things on a line, `Gate.Find` and `Gate.Knock`. The one that
-knocks sends its keys and the hash of a random number; the one that is asked answers with a random number of its own, and
-only then does the first name the number behind the hash. Both make six digits out of both keys and both numbers, so
-somebody in between would have to find numbers that fit in one try. A person says yes on the one side and that the digits
-are the same on the other. A question that nobody answers ends after 15 minutes, and eight machines at most may ask at once.
+How machines find, trust and tell each other is in [fleet.md](fleet.md), and what goes over which line in [wire.md](wire.md).
 
 ### A new team on a machine
 
@@ -911,6 +863,29 @@ history, and VS Code's chat (`extension/src/chat.js`) holds the console's page i
 
 A run ends when nothing goes on, and at a question on which all stands still: with `outcome: interrupt` and every open question,
 each with a JSON schema of its answers. A question of ours never lapses, so `expiresAt` is never set.
+
+### `ag-ui`
+
+`POST sessions/{id}/ag-ui` lets any program that speaks [AG-UI 1.0](https://docs.ag-ui.com/spec/1.0) lead a session, over HTTP with server-sent events. Its address is all that a stock client needs, with
+the daemon's token as a bearer. `at/{machine}/` before the path leads a session of another machine.
+
+| In the request | What becomes of it |
+|---|---|
+| `threadId`, `runId` | the names under which the run is told. The session is the one in the address, whatever the thread is called |
+| `messages` | your last ones, as far as the session does not know their ids, are said to it. The rest is what was told before. Text, and pictures and PDFs that come as data |
+| `resume` | answers to questions. `cancelled` refuses a permission; it stops the turn where all stands still at a question; and where the work goes on without an answer, the question stays open |
+| `context` | told to the agent once, with its next request; it wakes nobody |
+| `state`, `forwardedProps` | not read: the state is the session's, and the run begins with it |
+| `tools` | not offered to the agent, which has the tools of its harness |
+
+The stream is one run: `RUN_STARTED`, the messages and the state so far (of a long session what came of its last 5,000 events), then what happens, up to `RUN_FINISHED` or `RUN_ERROR`. It lasts until the agent has read
+what you said and its turn is over, or all stands still at a question. A request that says nothing new shows where the session stands, and follows the turn that is at work.
+
+What could not be used is named in a `CUSTOM` event, `cdeck.left_out`, with `why`; for a question that somebody else had answered already also with that answer, and by whom. Everything else in the request counts.
+An answer that is none for its question is refused with 400 before anything is given to the session.
+
+A connection that breaks off stops nothing, and neither does a request that is sent twice. To stop a turn, or to set or rewind something, use `orders`: the standard has no way to speak into a run. Words and answers that came this way
+are the owner's, `at` `app`, in the log and in the inbox. A page of another origin cannot call it, since the daemon answers no such page.
 
 ## Claude Code in a window
 

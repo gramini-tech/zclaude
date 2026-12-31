@@ -8,13 +8,10 @@ use serde_json::Value;
 
 use super::Dial;
 use crate::agui::event::{Event, Kind};
-use crate::agui::screen::{ours, seq_of};
+use crate::agui::screen::{STRETCH, ours, seq_of};
 use crate::deck::Msg;
 use crate::session::ids::SessionId;
 use crate::session::talk::{self, Heard, Place};
-
-/// How many events back a screen begins that is opened on a long session.
-const STRETCH: u64 = 5000;
 
 /// The last event of the log that was told, once one was.
 #[derive(Debug, Default)]

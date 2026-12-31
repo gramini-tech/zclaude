@@ -7,6 +7,7 @@ mod children;
 pub mod door;
 mod files;
 pub mod http;
+mod led;
 pub mod letters;
 mod line;
 mod lists;

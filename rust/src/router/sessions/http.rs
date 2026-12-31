@@ -16,8 +16,12 @@ use super::looks::looked_up;
 use super::piles::{opened, taken_in};
 use super::{Given, Open, Sessions, answer_of};
 use crate::model::api::ApiError;
-use crate::router::server::{Body, json_body, said};
+use crate::router::server::{Body, json_body, json_within, said};
 use crate::session::event::Author;
+use crate::session::ids::SessionId;
+
+/// The most that a program sends that leads a session: the whole conversation, with its pictures.
+const LED_MAX: usize = 32 << 20;
 
 fn named<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
@@ -67,16 +71,12 @@ pub async fn answer(
             Ok(piles) => said(taken_in(piles, request).await),
             Err(error) => said(Err(error)),
         },
-        Asked::Events(id) => {
-            // A browser that reconnects by itself says how far it was.
-            let last = named(request.headers(), "last-event-id").and_then(|v| v.parse().ok());
-            let after = last.unwrap_or_else(|| number(request.uri().query(), "after"));
-            events(sessions.follow(&id, after))
-        }
+        Asked::Events(id) => events(sessions.follow(&id, reached(&request))),
         Asked::Ui(id) => {
             let after = number(request.uri().query(), "after");
             events(sessions.view(&id, after).await)
         }
+        Asked::Run(id) => led(sessions, &id, request).await,
         Asked::Pile(id, pile) => match sessions.piles(&id) {
             Ok(piles) => opened(piles, pile, &request).await,
             Err(error) => said(Err(error)),
@@ -85,6 +85,27 @@ pub async fn answer(
             Ok(body) => said(write(sessions, asked, body).await),
             Err(refused) => refused,
         },
+    }
+}
+
+/// How far a front end is: a browser that reconnects by itself says so in a header.
+fn reached(request: &Request<Incoming>) -> u64 {
+    let last = named(request.headers(), "last-event-id").and_then(|v| v.parse().ok());
+    last.unwrap_or_else(|| number(request.uri().query(), "after"))
+}
+
+/// One run of a program that leads the session.
+async fn led(
+    sessions: &Arc<Sessions>,
+    id: &SessionId,
+    request: Request<Incoming>,
+) -> Response<Body> {
+    match json_within(request, LED_MAX).await {
+        Ok(body) => match read(body) {
+            Ok(input) => events(sessions.led(id, input).await),
+            Err(error) => said(Err(error)),
+        },
+        Err(refused) => refused,
     }
 }
 

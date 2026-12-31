@@ -7,7 +7,8 @@ that it serves.
 - One crate, one binary, one test binary: `rust/`. `unsafe` only in `rust/win/`.
 - The interface texts, goldens and docs change with the code that they describe, in the same commit.
 - Model ids and provider lists are never written into code: they come from catalogues and `rust/assets/*.json`.
-- One login has one refresher, the daemon. Never copy a token; never write another program's credential store.
+- The fleet shares its logins; a refresh token is used only by the machine that holds its claim (docs/fleet.md). Never write another program's
+  credential store beyond the token of the moment in a cdeck profile.
 - Ask what a harness, tool, surface or driver can do, never which one it is.
 - Nothing here needs Node. The extension's and the console's JavaScript is checked and tested with what VS Code
   carries (`sh scripts/vscode-js.sh check|test`).

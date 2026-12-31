@@ -13,6 +13,8 @@ pub enum Asked {
     Open,
     Show(SessionId),
     Order(SessionId),
+    /// A run of it, for a program that leads it by the standard.
+    Run(SessionId),
     Move(SessionId),
     Remove(SessionId),
     Events(SessionId),
@@ -74,6 +76,7 @@ impl Asked {
     fn done_to(id: SessionId, what: &str) -> Option<Self> {
         Some(match what {
             "orders" => Self::Order(id),
+            "ag-ui" => Self::Run(id),
             "move" => Self::Move(id),
             "piles" => Self::Image(id),
             "mcp" => Self::Login(id),

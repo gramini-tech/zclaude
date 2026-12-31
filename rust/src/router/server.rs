@@ -38,8 +38,10 @@ use crate::router::sse::Tap;
 use crate::session::ids::SessionId;
 use crate::wire::over::is_call;
 
+mod body;
 mod caller;
 mod choosing;
+pub(crate) use body::{json_body, json_within};
 use caller::{Caller, Peer, admitted};
 use choosing::Choosing;
 
@@ -239,9 +241,6 @@ fn fail(status: StatusCode, kind: &str, message: &str) -> Response<Body> {
     response
 }
 
-/// Largest API body the daemon reads (Node's control.js `readJson` cap).
-const API_BODY_CAP: usize = 1_048_576;
-
 /// What a call of the API answers, as a response.
 pub(crate) fn said(reply: crate::model::api::Reply) -> Response<Body> {
     match reply {
@@ -251,33 +250,6 @@ pub(crate) fn said(reply: crate::model::api::Reply) -> Response<Body> {
             &error.to_value(),
         ),
     }
-}
-
-/// The JSON a call carries (`Null` for none), or the response that refuses it.
-pub(crate) async fn json_body(
-    request: Request<Incoming>,
-) -> Result<serde_json::Value, Response<Body>> {
-    let refuse =
-        |status, why: String| crate::router::control::send(status, &json!({ "error": why }));
-    let bytes = Limited::new(request.into_body(), API_BODY_CAP)
-        .collect()
-        .await
-        .map_err(|_| {
-            refuse(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "that is more than the daemon accepts in one call".to_owned(),
-            )
-        })?
-        .to_bytes();
-    if bytes.is_empty() {
-        return Ok(serde_json::Value::Null);
-    }
-    serde_json::from_slice(&bytes).map_err(|error| {
-        refuse(
-            StatusCode::BAD_REQUEST,
-            format!("the body is not JSON: {error}"),
-        )
-    })
 }
 
 /// An admitted call that may be for another machine.

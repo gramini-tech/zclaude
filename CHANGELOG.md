@@ -58,6 +58,8 @@ The program, its folder, its variables, its services and its extension are calle
 - `cdeck machines` breaks its lines between two facts, never inside a word. Native no longer asks whether a project may work here where all it sets is how long a window gets.
 - A session can be read in AG-UI 1.0, the open protocol between an agent and its front end: `GET sessions/{id}/ui`. The terminal, the console and the phone draw
   that stream, so a session reads the same on each. The terminal opens a long session at its last 5,000 events, where it had read all of it first.
+- **Any program that speaks AG-UI can lead a session**: `POST sessions/{id}/ag-ui` is the standard's own call. Its messages and answers reach the session like yours from any other place,
+  and a question comes with the form of its answer.
 - Your machines tell each other what is new as it happens, where each had asked every other one again and again. `GET machines` also names the
   graphics cards with their free memory, the free disk, the programs that are there, and which machine leads. All machines need this version to see each other.
 - Native signs in to MCP servers. `/mcp login <name>` in a session, or `cdeck setup mcp login <name>`, shows the page; the daemon keeps the login and

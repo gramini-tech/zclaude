@@ -6,6 +6,8 @@ pub(crate) mod deck_contract;
 mod editor;
 mod goldens_node;
 mod helpers_route;
+#[cfg(unix)] // its agent is a shell script
+mod led;
 mod new_account;
 mod phone;
 mod relay;

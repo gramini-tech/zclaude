@@ -7,6 +7,7 @@ use super::tell::Teller;
 use crate::harness::{Delta, DeltaOf};
 use crate::session::event::Event;
 
+mod led;
 /// What was told of each recorded log, for the page's own reader of the stream.
 mod recorded;
 

@@ -1059,9 +1059,9 @@ src/router/select.rs Picker<'_>::model_targets: halstead.effort = 75575.7
 src/router/select.rs Picker<'_>::place_by_role: halstead.effort = 86117.1
 src/router/select.rs SRP_STRUCT ModelAccount: LCOM4=2
 src/router/select.rs SRP_STRUCT Penalties: LCOM4=2
-src/router/server.rs <file>: loc.ploc = 1279.0
-src/router/server.rs <file>: loc.sloc = 1479.0
-src/router/server.rs SRP_MODULE lines = 1279.0
+src/router/server.rs <file>: loc.ploc = 1255.0
+src/router/server.rs <file>: loc.sloc = 1451.0
+src/router/server.rs SRP_MODULE lines = 1255.0
 src/router/server.rs VIOLATION logic + calls  in commit
 src/router/server.rs api: halstead.effort = 55262.7
 src/router/server.rs commit: abc = 57.4

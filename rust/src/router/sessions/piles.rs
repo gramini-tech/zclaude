@@ -24,22 +24,27 @@ const IMAGE_MAX: usize = 3_700_000;
 /// Keep an image or a PDF that a surface sends for what is said next; the answer names it.
 pub async fn taken_in(piles: Piles, request: Request<Incoming>) -> Reply {
     let bytes = Limited::new(request.into_body(), IMAGE_MAX).collect().await;
-    let bytes = bytes.map_err(|_| {
-        ApiError::invalid(format!("It is larger than {} MB.", IMAGE_MAX / 1_000_000))
-            .with_hint("Make it smaller, or name its file in the prompt.")
-    })?;
-    let bytes = bytes.to_bytes();
-    off(move || {
-        if kind_of(&bytes).is_none() {
-            return Err(ApiError::invalid(
-                "A model takes images (PNG, JPEG, GIF, WebP) and PDFs, and this is neither.",
-            ));
-        }
-        let pile = piles.keep(&bytes);
-        let pile = pile.map_err(|error| ApiError::internal(format!("It was not kept: {error}")))?;
-        Ok(json!({ "pile": pile }))
-    })
-    .await
+    let bytes = bytes.map_err(|_| too_large())?.to_bytes();
+    off(move || Ok(json!({ "pile": kept(&piles, &bytes)? }))).await
+}
+
+fn too_large() -> ApiError {
+    ApiError::invalid(format!("It is larger than {} MB.", IMAGE_MAX / 1_000_000))
+        .with_hint("Make it smaller, or name its file in the prompt.")
+}
+
+/// The same for one that is here whole.
+pub(super) fn kept(piles: &Piles, bytes: &[u8]) -> Result<PileId, ApiError> {
+    if bytes.len() > IMAGE_MAX {
+        return Err(too_large());
+    }
+    if kind_of(bytes).is_none() {
+        return Err(ApiError::invalid(
+            "A model takes images (PNG, JPEG, GIF, WebP) and PDFs, and this is neither.",
+        ));
+    }
+    let pile = piles.keep(bytes);
+    pile.map_err(|error| ApiError::internal(format!("It was not kept: {error}")))
 }
 
 fn no_pile(pile: &PileId) -> ApiError {

@@ -1,0 +1,121 @@
+# The fleet: your machines as one
+
+A fleet is the machines of one person. They share the accounts, logins, keys and settings, show each other's sessions, and hand work to each other.
+How to use it is in the [README](../README.md#sessions-that-stay-native-and-the-deck); this page says how it works.
+
+```
+Google login   holds the sealed copies of one or more fleets
+ └ fleet       one name, one store, one leader at a time
+    └ machine  one daemon for each user of it, in exactly one fleet; without a name it is a fleet of its own
+       └ session   one main agent and its conversation in the inbox, opened by you or by another main agent
+          └ children   its subagents: same machine, same folder, led by it alone
+```
+
+A window, a tab or a phone that opens a session holds nothing of it, so several can show the same one.
+
+Inside a fleet nothing waits for your approval because it comes from another machine: who is trusted is decided when a machine joins. What bounds the work is
+what bounds it on one machine: its room, the quotas of the accounts, and the rules that hold for every session.
+
+## Who a machine is
+
+At its first start a machine makes one key pair in `~/.cdeck/keys`. `private` is an age identity that only its owner can read (0600); cdeck does not start on one
+that others can read, and says how to repair that. `public` is what the others may know. The key for lines and signatures is made from it. The folder also names the computer: on a copy
+of the disk the daemon makes a new key and joins as another machine.
+
+## Joining
+
+A machine without a key in the store may ask two things on a line, `Gate.Find` and `Gate.Knock`. The one that
+knocks sends its keys and the hash of a random number; the one that is asked answers with a random number of its own, and
+only then does the first name the number behind the hash. Both make six digits out of both keys and both numbers, so
+somebody in between would have to find numbers that fit in one try. A person says yes on the one side and that the digits
+are the same on the other. A question that nobody answers ends after 15 minutes, and eight machines at most may ask at once.
+
+`cdeck fleet add <host>` goes over ssh, which knows the other side already, so there is nothing to compare. A machine that joins brings its accounts and settings
+along (`fleet/bring.rs`): the same account, told by its ids at the provider, becomes one.
+
+## The line between two machines
+
+Machines of one fleet hold a line to each other: TLS 1.3 with raw public keys (RFC 7250), each end pinned to the key
+that the fleet's store names for the other, and HTTP/2 inside, on the daemon's own port. Whoever dials says which
+of the two will ask on that line, so a machine that nobody can dial is asked on a line of its own. A line that is silent
+for 25 seconds is dead and is dialled again, after 1 s and up to a minute apart. A machine that slept hangs up all of its
+lines when it wakes and dials anew. The one that is asked answers what
+[the API](harness.md#the-api) lists for `at/{machine}/`, and 404 to everything else.
+
+## News
+
+What they tell each other themselves goes over gRPC on the same line, as `rust/proto/cdeck.proto` writes it down. A machine
+says how it is and what each of its sessions does, in rows that it alone writes, numbered since its daemon started. On each
+line it asks for the rows that it lacks: of the other machine, and of those that it has no line to. Nothing is sent
+while nothing changes, and what changes within a second is one message. A figure that moves by less than a twentieth is
+no change.
+
+An account's usage is news too. Whichever machine finds a reading old asks the provider, and the others have the answer.
+
+## The leader
+
+One of the machines leads. Each works out which from the same rows, so there is no vote: whoever leads goes on; when it
+says goodbye, or was not reached for 30 seconds, the next is a machine without a battery before one with it, then the
+one that joined first. A network in two halves has two leaders until the halves meet. A machine that says goodbye while it leads is not waited for, though its lines may stand for a moment longer.
+
+It does only what may be done twice: it writes the store's versions, keeps Drive, and renews logins before anybody else would.
+
+## The store
+
+`~/.cdeck/fleet/store.age` holds what the machines share: which they are, the notes about them, API keys, and the logins that cdeck made. Every
+member has the whole of it, as an age v1 file sealed to all of them, with a head beside it that the leader signed. Only the
+leader makes a new version. What is changed elsewhere counts there at once, lies in `waiting.age`, is brought to the leader
+and dropped once the leader has written it. Entries are merged by the time of their change, and what was deleted stays as
+an entry that says so. A version is taken from whichever machine has it, if one that was in the fleet signed it. Two halves
+that led themselves lose nothing when they meet.
+
+It opens without cdeck: `age -d -i ~/.cdeck/keys/private ~/.cdeck/fleet/store.age`. No system store (Keychain, Credential Manager, Secret Service) holds
+anything of cdeck's, so a command over ssh finds what one at the screen does.
+
+### What a machine makes of it
+
+The code is in `rust/src/mirror/`. The accounts, `router.json` and `accounts.json` are files that each machine's programs read and
+change. The daemon compares them with the store when one of either changed: what changed on one side since both last agreed (`fleet/agreed.json`) is
+written to the other. Where both changed, what this machine has goes into the store, but an edit is kept over a deletion. What was never agreed on is taken from the store if it has it, or
+had it, and given to it if not. The two sides of an agreement may differ, so a machine with an older cdeck does not take away what it cannot read. An account is told by who it is
+(`fleet/who.rs`), so a new name in the store gives the one here that name. A file that is missing counts as lost, never as emptied, and one that is
+damaged stops the comparison; `hindered` of `GET fleet` says so.
+
+## Renewing a login
+
+A refresh token works once, and a second use ends the login everywhere. So each login names the file
+in Google Drive that its next renewal has to make, by an id that Drive gave out beforehand and accepts once. A machine first reads what is there (a
+newer login ends the matter), makes the file, opens its connection to the company, and asks only if less than a
+minute has gone since; the new login, with the id for the renewal after it, is sealed into that file and into the store. A machine that finds the file
+made waits for its result, and goes on with a second id that stands in it only when a tenth of the token's life is left and the claim is
+10 minutes old by Google's clock. `cdeck account logout` ends a login on every machine. A machine that was taken out makes every login it knew due at once.
+
+The leader asks at half of a token's life, any other machine when only a quarter is left. So none of them is needed for the others to go on. Without Drive the leader alone renews; if
+the network then falls in two halves and both renew, that account needs one new sign-in. `fleet/claim_tests.rs` plays five machines that sleep, crash, are cut off or copied, against a
+company that signs everybody out at a second use.
+
+Claude Code gets the token of the moment and nothing that renews it. A `/login` inside a window lasts as long as the window and never reaches the fleet.
+
+## In Google Drive
+
+The leader keeps one copy of the store, gathering changes for 30 seconds. It is also sealed to a key
+that only the passphrase opens (scrypt), by which a machine that picks the fleet up lets itself in; it then replaces the copy with one that it can open.
+
+The shared files and the [inbox](inbox.md) lie there as well, sealed to a key that stands in the store; once a machine was taken out, what is new is sealed to another key.
+
+## Taking a machine out
+
+Its lines are cut and its key is refused for good. You sign in to Google anew, which ends the access that it had; the logins that it knew are renewed at once, which ends its copies; and
+you choose another passphrase. What it has read it still knows, so `cdeck fleet` names the API keys that you have to replace.
+
+## What is on the disk
+
+| Path below `~/.cdeck` | What |
+|---|---|
+| `keys/private`, `keys/public` | who this machine is |
+| `fleet/store.age`, `fleet/store.sig` | what the fleet shares, and who wrote that version |
+| `fleet/waiting.age` | what was changed here and the leader does not have yet |
+| `fleet/agreed.json` | what the files of this machine and the store last agreed on |
+| `fleet/letters/` | words of main agents here that have not arrived |
+| `fleet/inbox/` | the chat, see [inbox.md](inbox.md#where-it-lies) |
+| `before-fleet/` | the logins of profiles from before, sealed to this machine |

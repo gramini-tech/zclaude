@@ -2,6 +2,8 @@
 //! told in it, and the screen that a stream of it gives. Nothing of it is stored; the log is the truth.
 
 pub mod event;
+pub mod input;
+pub mod led;
 pub mod patch;
 pub mod rules;
 pub mod screen;

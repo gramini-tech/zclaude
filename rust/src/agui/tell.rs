@@ -9,7 +9,7 @@ use super::{OURS, words};
 use crate::harness::Delta;
 use crate::session::ask::{Ask, Want, form};
 use crate::session::event::{Body, Event, Fault, TurnEnd};
-use crate::session::ids::SessionId;
+use crate::session::ids::{AskId, SessionId};
 use crate::session::reading::{CHILD, Reading as _, State};
 
 mod agents;
@@ -54,6 +54,12 @@ impl Teller {
     #[must_use]
     pub const fn seq(&self) -> u64 {
         self.stream.seq
+    }
+
+    /// The question of that id, as long as it is open.
+    #[must_use]
+    pub fn ask(&self, id: &AskId) -> Option<&Ask> {
+        self.now.glance.ask(id)
     }
 
     /// Tell one event. One that was told before changes nothing.

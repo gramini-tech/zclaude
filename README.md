@@ -93,7 +93,7 @@ http://ml.lan:8003`), so your Claude window lasts through a lot more work.
 
 **Let no window's room lapse.** A five-hour window resets whether or not you spent it. The router
 uses first the room that resets first and keeps as reserve the room that lasts, so a week of demand
-on several accounts stalls less ([the order it picks in](#the-order-earliest-deadline-first)).
+on several accounts stalls less ([the order it picks in](#the-order-least-waste-first-then-least-downtime)).
 
 **Leave a session alone.** A session of [cdeck's own](#sessions-that-stay-native-and-the-deck) belongs to the daemon. It
 goes on when you close the window, and its questions wait in one place, where you answer them from any surface.
@@ -907,6 +907,8 @@ A session that runs keeps what it started with.
 In Drive there is one sealed copy of the store, in a folder that only cdeck sees. `cdeck fleet pick` opens it with the
 passphrase that you chose with `cdeck fleet drive`; nobody can reset that. One Google account can hold several fleets.
 
+[docs/fleet.md](docs/fleet.md) says how it works inside: who leads, how two machines agree on a renewal, what lies on the disk.
+
 What a removed machine has read it still knows. The fleet renews every sign-in that it had, which ends its copies; `cdeck fleet` names the
 API keys that you have to replace; and `cdeck fleet remove` leads you through a new sign-in to Google with another passphrase.
 
@@ -918,6 +920,13 @@ its remote when it is missing, to the same place under the home folder, with tha
 told what you have not pushed, since the team works without it. No machine is overrun: it takes one team for every 4 GB
 of memory, starts a few at a time, and the rest wait in line with what you told them. Whole test suites and full builds
 run one at a time on a machine; name more such commands with `heavy = ["make release"]` in `.cdeck/project.toml`.
+
+**Main agents work together.** Each one, whatever its harness, sees the other sessions of the fleet and what each machine has free, down to the memory of its graphics cards. It writes to
+another one, sends files along, and starts a new session where the work fits; the answer comes back by itself. You see all of it on the deck, and a machine follows the note that you gave it.
+[More](docs/harness.md#main-agents-of-a-fleet).
+
+**What you and your agents say to each other is kept in one chat.** The status that you asked for stands under your question, however much the agent has done since, and what waits for you is on top.
+Ask Native during a long build, and it answers beside it. What you write to a session on a machine that is off arrives when that is back. [docs/inbox.md](docs/inbox.md) has the calls; the screens for it are still to come.
 
 **A question seldom stops the work.** Native says what it recommends. What can be undone it does at once, marked as
 assumed, and you can overturn it. What cannot be undone waits for you, while the other items go on.
@@ -935,7 +944,10 @@ often each rule fired, and what every session used and for what.
 for ten minutes, for at most 1% of the project's tokens, and commits that folder alone. `cdeck house` shows what it
 changed and `cdeck house undo <id>` takes it back; `house = false` in `.cdeck/project.toml` switches it off.
 
-[docs/harness.md](docs/harness.md) describes a session's log and the API; [docs/deck.md](docs/deck.md) says where this
+**Any front end can lead a session** that speaks [AG-UI](https://docs.ag-ui.com), the open protocol between agents and what shows them: give it the address `/__cdeck/api/sessions/<id>/ag-ui` and the daemon's token.
+[More](docs/harness.md#ag-ui).
+
+[docs/harness.md](docs/harness.md) describes a session's log and the API; [docs/wire.md](docs/wire.md) says what goes over which protocol; [docs/deck.md](docs/deck.md) says where this
 is going.
 
 ### On a phone
@@ -1106,7 +1118,7 @@ window is closed. The old login is set aside, sealed, in `~/.cdeck/before-fleet/
 
 `cdeck auto` starts a session on the Anthropic account the router ranks first right now, and
 `cdeck use auto` does the same for every new session. It is a choice made at launch, by
-[the order above](#the-order-earliest-deadline-first): the account whose room runs out first, by its
+[the order above](#the-order-least-waste-first-then-least-downtime): the account whose room runs out first, by its
 five-hour window, its week and the model class asked for. It never moves a login or touches a running
 session; for failover in the middle of a session use the
 [router](#routing-one-router-your-accounts-and-your-own-models), which asks the same question on
@@ -1331,7 +1343,7 @@ and the shims `~/.cdeck/bin`.
 | `ZAI_OAUTH_CLIENT_ID`, `ZAI_OAUTH_AUTHORIZE_URL`, `ZAI_OAUTH_TOKEN_URL`, `ZAI_OAUTH_REDIRECT_URI`, `ZAI_BIZ_LOGIN_URL`, `CDECK_ANTHROPIC_BASE_URL` | endpoint overrides if Z.ai changes its allowlist or paths                                                                                               |
 | `CDECK_ZAI`                                                                                                                                        | ignored: it belonged to the old environment-only profiles                                                                                               |
 
-The installer's variables are under [Install](#install) and the log's under [Run logs](#run-logs).
+The installer's variables are under [Install](#install) and the log's under [Run logs](#run-logs-post-mortem).
 
 ## Settings that would override a session
 

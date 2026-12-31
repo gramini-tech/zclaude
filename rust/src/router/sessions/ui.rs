@@ -20,7 +20,7 @@ use crate::session::log::{self, LogError, Tail};
 
 /// Where a session's events are read again when one of them changes what came before it.
 #[derive(Clone)]
-struct Record {
+pub(super) struct Record {
     id: SessionId,
     home: Home,
     env: Env,
@@ -49,7 +49,7 @@ impl Record {
     }
 
     /// All that happened, told, and the screen that it gives.
-    fn screen(&self) -> Result<(Teller, Screen), LogError> {
+    pub(super) fn screen(&self) -> Result<(Teller, Screen), LogError> {
         let mut teller = Teller::of(&self.id);
         let mut screen = Screen::default();
         for event in self.events()? {
@@ -62,12 +62,6 @@ impl Record {
         show(&mut screen, teller.take());
         Ok((teller, screen))
     }
-
-    /// The same as a viewer is told it who wants what came after `after`.
-    fn told(&self, after: u64) -> Result<(Teller, Vec<Told>), LogError> {
-        let (teller, screen) = self.screen()?;
-        Ok((teller, screen.again(after)))
-    }
 }
 
 fn show(screen: &mut Screen, told: Vec<Told>) {
@@ -79,16 +73,16 @@ fn show(screen: &mut Screen, told: Vec<Told>) {
 }
 
 /// One viewer, between two pieces.
-struct Viewer {
+pub(super) struct Viewer {
     record: Record,
     following: Following,
     teller: Teller,
 }
 
 impl Viewer {
-    /// `None` when the log can no longer be read.
-    async fn next(mut self) -> Option<(Bytes, Self)> {
-        match self.following.next().await? {
+    /// What is told next: nothing, after a while of quiet. `None` when the log can no longer be read.
+    pub(super) async fn next(mut self) -> Option<(Vec<Told>, Self)> {
+        let told = match self.following.next().await? {
             Piece::Events(lines) => {
                 let record = self.record.clone();
                 let mut teller = self.teller;
@@ -99,29 +93,33 @@ impl Viewer {
                             Err(error) => tracing::warn!(%error, "an event could not be read"),
                         }
                     }
-                    (sent(&teller.take(), teller.seq()), teller)
+                    (teller.take(), teller)
                 })
                 .await;
                 self.teller = teller;
-                Some((told, self))
+                told
             }
             Piece::Word(word) => {
                 self.teller.word(&word);
-                let told = sent(&self.teller.take(), self.teller.seq());
-                Some((told, self))
+                self.teller.take()
             }
-            quiet @ Piece::Quiet => Some((quiet.to_bytes(), self)),
-        }
+            Piece::Quiet => Vec::new(),
+        };
+        Some((told, self))
     }
-}
 
-/// As server-sent events, each with the number of the event of the log that it was told of.
-fn sent(told: &[Told], seq: u64) -> Bytes {
-    let lines = told.iter().filter_map(|one| {
-        let data = serde_json::to_string(one).ok()?;
-        Some(format!("id: {seq}\ndata: {data}\n\n"))
-    });
-    lines.collect::<String>().into()
+    /// `told` as server-sent events, each with the number of the event of the log that it was told of.
+    pub(super) fn sent(&self, told: &[Told]) -> Bytes {
+        if told.is_empty() {
+            return Piece::Quiet.to_bytes();
+        }
+        let seq = self.teller.seq();
+        let lines = told.iter().filter_map(|one| {
+            let data = serde_json::to_string(one).ok()?;
+            Some(format!("id: {seq}\ndata: {data}\n\n"))
+        });
+        lines.collect::<String>().into()
+    }
 }
 
 impl Sessions {
@@ -134,12 +132,22 @@ impl Sessions {
         Ok(json!({ "messages": messages }))
     }
 
-    fn record(&self, id: &SessionId) -> Record {
+    pub(super) fn record(&self, id: &SessionId) -> Record {
         Record {
             id: id.clone(),
             home: self.home.clone(),
             env: self.env.clone(),
         }
+    }
+
+    /// Whoever sees from now on what comes after what `teller` has told of `record`.
+    pub(super) fn viewer(&self, record: Record, teller: Teller) -> Result<Viewer, ApiError> {
+        let following = self.hear(&record.id, teller.seq(), BEAT)?;
+        Ok(Viewer {
+            record,
+            following,
+            teller,
+        })
     }
 
     /// The session in AG-UI: a run and the snapshots of what was said after event `after` and of
@@ -151,13 +159,13 @@ impl Sessions {
     ) -> Result<impl Stream<Item = Bytes> + Send + use<>, ApiError> {
         let record = self.record(id);
         let reading = record.clone();
-        let (teller, first) = pool::blocking(move || reading.told(after)).await?;
-        let viewer = Viewer {
-            following: self.hear(id, teller.seq(), BEAT)?,
-            record,
-            teller,
-        };
-        let first = sent(&first, viewer.teller.seq());
-        Ok(stream::iter([first]).chain(stream::unfold(viewer, Viewer::next)))
+        let (teller, screen) = pool::blocking(move || reading.screen()).await?;
+        let viewer = self.viewer(record, teller)?;
+        let first = viewer.sent(&screen.again(after));
+        let rest = stream::unfold(viewer, async |viewer| {
+            let (told, viewer) = viewer.next().await?;
+            Some((viewer.sent(&told), viewer))
+        });
+        Ok(stream::iter([first]).chain(rest))
     }
 }

@@ -97,13 +97,14 @@ async fn what_is_written_on_one_machine_is_heard_and_answered_on_another_and_rea
     // Read there, it is read here.
     assert_eq!(b.writes("read", json!({ "room": "t2" })).await.0, 200);
     a.talk("t2", |talk| talk["head"]["unread"] == 0).await;
-    let (_, list) = a.inbox("").await;
+    // How it is comes with the news, a little after its last words.
+    let is_idle = |list: &Value| list["rooms"][0]["presence"]["state"] == "idle";
+    let list = a.talk("", is_idle).await;
     let row = &list["rooms"][0];
     assert_eq!(
         (&row["id"], &row["title"]),
         (&json!("t2"), &json!("What is here?"))
     );
-    assert_eq!(row["presence"]["state"], "idle", "{row}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

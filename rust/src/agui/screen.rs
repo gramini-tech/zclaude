@@ -10,6 +10,9 @@ use super::event::{Event, Kind, Message, Object, Role, RunStarted};
 use super::patch;
 use super::rules::Rules;
 
+/// How many events back a viewer begins that opens a long session.
+pub const STRETCH: u64 = 5000;
+
 mod back;
 mod talk;
 
@@ -120,6 +123,15 @@ impl Screen {
     #[must_use]
     pub fn message(&self, id: &str) -> Option<&Message> {
         self.talk.message(id)
+    }
+
+    /// The message or activity that shows what the log has under that id: words, a line that the
+    /// harness answered, or a question.
+    #[must_use]
+    pub fn of_item(&self, id: &str) -> Option<&Message> {
+        let is_it = |message: &&Message| message.field("id").is_some_and(|item| item == id);
+        let shown = || self.messages().iter().rev().find(is_it);
+        self.message(id).or_else(shown)
     }
 
     /// The message that holds the call of that id.
