@@ -80,7 +80,7 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\nA Claude subscription, signed in to once for all your machines\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
@@ -114,7 +114,7 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\nA Claude subscription, signed in to once for all your machines\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "2",
@@ -136,7 +136,7 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\nA Claude subscription, signed in to once for all your machines\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "a z",
@@ -158,7 +158,7 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscriptio\nn or an API key\n  GitLab Duo, by its subscription or\n\nClaude subscription or Console billi\nng, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscriptio\nn or an API key\n  GitLab Duo, by its subscription or\n\nA Claude subscription, signed in to\nonce for all your machines\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
@@ -559,7 +559,7 @@
       ],
       "steps": [
         {
-          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\nClaude subscription or Console billing, signed in through Claude Code\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
+          "out": "? What is this profile?\n❯ An Anthropic account\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\nA Claude subscription, signed in to once for all your machines\n↑↓ navigate • ⏎ select\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",

@@ -546,7 +546,6 @@ src/model/jsonc.rs edit_at: halstead.effort = 166545.1
 src/model/jsonc.rs edit_at: nexits = 11.0
 src/model/jsonc.rs scan: nexits = 12.0
 src/model/lock.rs Lock::acquire: halstead.effort = 69450.7
-src/model/logger.rs SRP_MODULE lines = 494.0
 src/model/logger.rs VIOLATION logic + calls  in RunLog::on_event
 src/model/logger.rs VIOLATION logic + calls  in init
 src/model/logger/redact.rs hide_bearer: halstead.effort = 69238.3
@@ -1154,8 +1153,8 @@ src/service/api.rs VIOLATION logic + calls  in router_config
 src/service/api.rs api: cyclomatic = 24.0
 src/service/api.rs api: halstead.effort = 53941.1
 src/service/api.rs services: halstead.effort = 68727.6
-src/service/manager.rs Manager<'_>: nom = 51.0
-src/service/manager.rs Manager<'_>: wmc = 120.0
+src/service/manager.rs Manager<'_>: nom = 50.0
+src/service/manager.rs Manager<'_>: wmc = 119.0
 src/service/manager.rs Manager<'_>::status: halstead.effort = 53845.4
 src/service/manager.rs VIOLATION logic + calls  in Manager<'_>::running
 src/service/manager.rs VIOLATION logic + calls  in Manager<'_>::status

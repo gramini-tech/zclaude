@@ -149,8 +149,9 @@ async fn a_question_on_the_side_waits_for_nothing_and_leaves_no_trace() {
     assert_eq!(rig.call("/btw which colour?").await, "It is blue.");
     assert!(!rig.bodies().iter().any(|b| matches!(b, Body::Ran { .. })));
     let aside = rig.last_words();
+    // The call itself would be refused without its result; what runs is told in words.
     assert!(
-        aside.contains("which colour?") && !aside.contains("sleep 2"),
+        aside.contains("which colour?") && !aside.contains("tool_use"),
         "{aside}"
     );
     rig.quiet(3).await;

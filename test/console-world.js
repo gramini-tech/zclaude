@@ -66,7 +66,7 @@ export function daemon() {
             "id": "anthropic",
             "label": "Anthropic",
             "what": "An Anthropic account",
-            "description": "Claude subscription or Console billing, signed in through Claude Code",
+            "description": "A Claude subscription, signed in to once for all your machines",
             "enabled": true,
             "featured": true,
             "modelsOnly": false,

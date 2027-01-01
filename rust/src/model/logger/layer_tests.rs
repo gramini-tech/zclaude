@@ -180,6 +180,35 @@ fn a_run_with_logging_off_returns_at_once() {
     );
 }
 
+/// Whether a file in `dir` or below it writes to the log.
+fn logs(dir: &std::path::Path) -> bool {
+    let entries = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|one| one.unwrap().path());
+    let speaks = |text: String| text.contains("tracing::");
+    entries.into_iter().any(|at| {
+        if at.is_dir() {
+            logs(&at)
+        } else {
+            std::fs::read_to_string(at).is_ok_and(speaks)
+        }
+    })
+}
+
+#[test]
+fn every_area_that_writes_to_the_log_can_be_asked_for() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let dirs = std::fs::read_dir(src)
+        .unwrap()
+        .map(|one| one.unwrap().path());
+    let names = dirs.filter(|at| at.is_dir() && logs(at));
+    let names = names.map(|at| at.file_name().unwrap().to_str().unwrap().to_owned());
+    let lost: Vec<String> = names
+        .filter(|name| category_of(&format!("cdeck::{name}::x")).as_deref() == Some("cli"))
+        .collect();
+    assert_eq!(lost, [""; 0]);
+}
+
 #[test]
 fn an_event_is_filed_under_the_area_of_the_module_it_came_from() {
     assert_eq!(
@@ -187,8 +216,8 @@ fn an_event_is_filed_under_the_area_of_the_module_it_came_from() {
         Some("router")
     );
     assert_eq!(
-        category_of("cdeck::sync::config::watch").as_deref(),
-        Some("sync")
+        category_of("cdeck::mirror::rules::watch").as_deref(),
+        Some("mirror")
     );
     assert_eq!(category_of("cdeck::model::store").as_deref(), Some("core"));
     assert_eq!(category_of("cdeck::admin::update").as_deref(), Some("self"));

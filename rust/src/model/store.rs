@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::Serialize;
 use serde_json::Value;
 
+use super::shut::shut_to_others;
+
 /// Each write in this process gets its own temporary name: Node uses only the
 /// pid, which is enough for one thread, not for a server writing from many.
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -42,33 +44,11 @@ pub fn write_text_atomic(path: &Path, text: &str, mode: u32) -> io::Result<()> {
 
 /// A secret, in a folder that nobody else may look into.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent().filter(|dir| !dir.is_dir()) {
+    if let Some(dir) = path.parent() {
         make_private_dir(dir)?;
         shut_to_others(dir)?;
     }
     write_atomic(path, bytes, 0o600)
-}
-
-/// On Windows a folder lets in whom the one above it does, until it is told otherwise. The system
-/// itself (`S-1-5-18`) stays in: a backup and a virus scanner run as it.
-#[cfg(windows)]
-fn shut_to_others(dir: &Path) -> io::Result<()> {
-    let name = |key| std::env::var(key).unwrap_or_default();
-    let me = format!("{}\\{}:(OI)(CI)F", name("USERDOMAIN"), name("USERNAME"));
-    let mut command = std::process::Command::new("icacls");
-    command.arg(dir).args(["/inheritance:r", "/grant:r", &me]);
-    command.arg("*S-1-5-18:(OI)(CI)F");
-    let limit = std::time::Duration::from_secs(10);
-    match super::proc::output(&mut command, limit)? {
-        Some(_) => Ok(()),
-        None => Err(io::Error::other("icacls did not shut the folder to others")),
-    }
-}
-
-#[cfg(not(windows))]
-#[allow(clippy::unnecessary_wraps)]
-const fn shut_to_others(_: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 /// Whether another user of this machine could read the file. Windows keeps that with the folder.

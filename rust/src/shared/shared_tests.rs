@@ -171,6 +171,7 @@ fn a_path_under_the_home_directory_means_the_same_everywhere() {
 #[test]
 fn a_path_from_windows_means_the_same_everywhere() {
     let (windows, mac) = (HomeDir::new(r"C:\Users\robin"), HomeDir::new("/Users/me"));
+    assert_eq!(HomeDir::new("C:/Users/robin/"), windows);
     for written in [
         r"C:\Users\robin\.claude\plan",
         "C:/Users/robin/.claude/plan",
@@ -364,7 +365,13 @@ fn settings_go_by_their_keys_and_a_login_in_them_stays() {
         serde_json::json!({ "X": "2", "ZAI_API_KEY": "of b" })
     );
     let there = b.of.path("home").to_string_lossy().into_owned();
-    assert_eq!(of_b["statusLine"]["command"], format!("{there}/bin/line"));
+    let line = format!("{there}/bin/line");
+    let line = if cfg!(windows) {
+        line.replace('\\', "/")
+    } else {
+        line
+    };
+    assert_eq!(of_b["statusLine"]["command"], line);
     let list = std::fs::read_to_string(folder(&a.of.home).join("known.json")).unwrap();
     assert!(!list.contains("of a"));
     // The variables go on one machine; the login of the other stays there.

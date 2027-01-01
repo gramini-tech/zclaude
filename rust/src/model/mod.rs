@@ -39,6 +39,7 @@ pub mod router_state;
 pub mod runner;
 pub mod sessions;
 pub mod settings;
+pub mod shut;
 pub mod spelling;
 pub mod store;
 #[cfg(test)]

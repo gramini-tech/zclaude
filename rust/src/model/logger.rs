@@ -9,6 +9,7 @@
 //! events from other crates are not logged. Lines go to a writer thread that
 //! writes them in batches, so no caller waits on the disk.
 
+mod areas;
 mod files;
 mod redact;
 
@@ -28,7 +29,9 @@ use tracing_subscriber::{Layer, Registry};
 
 use crate::model::cli::Parsed;
 use crate::model::env::Env;
+use areas::category_of;
 
+pub use areas::CATEGORIES;
 pub use files::{
     DEFAULT_KEEP, format_entry, keep_count, list_logs, list_logs_in, logs_dir, prune, read_log,
     run_log_name,
@@ -36,38 +39,6 @@ pub use files::{
 pub use redact::{MASK, keep_out, keep_out_of, redact, redact_shown};
 
 const LEVELS: [&str; 5] = ["error", "warn", "info", "debug", "trace"];
-
-/// The subsystems a log line can be filed under; a filter naming anything else is reported.
-pub const CATEGORIES: [&str; 28] = [
-    "cli",
-    "config",
-    "profile",
-    "auth",
-    "callback",
-    "provision",
-    "store",
-    "zai",
-    "swap",
-    "usage",
-    "renew",
-    "http",
-    "claude",
-    "console",
-    "auto",
-    "sessions",
-    "vscode",
-    "router",
-    "self",
-    "accounts",
-    "launch",
-    "ops",
-    "service",
-    "link",
-    "host",
-    "core",
-    "update",
-    "daemon",
-];
 
 /// What a run asks of its log: the command line's flags and the process.
 #[derive(Debug, Clone, Default)]
@@ -137,28 +108,6 @@ const fn level_index(level: Level) -> usize {
         Level::DEBUG => 3,
         Level::TRACE => 4,
     }
-}
-
-/// The category an event is filed under, or `None` for another crate's event: a named
-/// category as its target (`target: "auth"`), else the area of the module it came from
-/// (`cdeck::router::server` is `router`; `model` and `admin` keep the names they had as
-/// crates, `core` and `self`), and the binary's own `cli`.
-fn category_of(target: &str) -> Option<String> {
-    if CATEGORIES.contains(&target) {
-        return Some(target.to_owned());
-    }
-    let mut parts = target.split("::");
-    if parts.next() != Some("cdeck") {
-        return None;
-    }
-    let area = match parts.next() {
-        Some("model") => "core",
-        Some("admin") => "self",
-        Some(area) if CATEGORIES.contains(&area) => area,
-        // The binary itself (`cdeck`), or a module that is no area.
-        _ => "cli",
-    };
-    Some(area.to_owned())
 }
 
 /// What the writer thread is told.

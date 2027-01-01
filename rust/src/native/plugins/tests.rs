@@ -57,7 +57,7 @@ impl Rig {
     async fn says(&self, line: &str) -> Result<String, String> {
         let desk = Desk {
             at: self.at.places.clone(),
-            env: Env::from_pairs([]),
+            env: Env::from_pairs([("CDECK_HOME", self.at.places.home.to_str().unwrap())]),
             is_logged: true,
         };
         let words: Vec<&str> = line.split_whitespace().collect();

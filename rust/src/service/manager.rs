@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::model::runner::{Ran, Run};
+use crate::model::shut;
 use crate::service::defs::{self, Def};
 use crate::service::names::Place;
 use crate::service::text;
@@ -169,14 +170,8 @@ impl Manager<'_> {
 
     /// This account's SID, for the task's sign-in trigger (`whoami /user`); `None` when unknown.
     fn sid(&self) -> Option<String> {
-        let ran = self
-            .run
-            .run("whoami", &["/user", "/fo", "csv", "/nh"], None);
-        let sid = ran
-            .stdout
-            .split('"')
-            .find(|part| part.starts_with("S-1-"))?;
-        Some(sid.trim().to_owned())
+        let ran = self.run.run("whoami", &shut::WHO, None);
+        shut::sid_in(&ran.stdout).map(str::to_owned)
     }
 
     /// Whether the Task Scheduler has the task; its answer, for the status.

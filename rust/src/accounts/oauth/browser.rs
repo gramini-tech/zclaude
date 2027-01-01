@@ -271,7 +271,13 @@ fn serve(stream: &TcpStream, shared: &Shared, done: bool) -> Option<Arrival> {
     let _ = stream.set_read_timeout(Some(ASK_WAIT));
     let _ = stream.set_write_timeout(Some(ASK_WAIT));
     let ask = read_ask(stream)?;
-    match judged(&ask, shared, done) {
+    let judged = judged(&ask, shared, done);
+    tracing::info!(
+        to = shared.label,
+        is = judged.name(),
+        "the browser came back"
+    );
+    match judged {
         Judged::Aside(status, content) => {
             page(stream, status, content);
             None
@@ -298,6 +304,17 @@ enum Judged {
     /// Its end, for this reason.
     Over(String),
     Code(Callback),
+}
+
+impl Judged {
+    /// For the log: nothing of what the request carried.
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::Aside(..) => "aside",
+            Self::Over(_) => "a refusal",
+            Self::Code(_) => "a code",
+        }
+    }
 }
 
 fn judged(ask: &Ask, shared: &Shared, done: bool) -> Judged {

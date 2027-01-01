@@ -80,7 +80,7 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\n\u001b[36mA Claude subscription, signed in to once for all your machines\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
@@ -114,7 +114,7 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\n\u001b[36mA Claude subscription, signed in to once for all your machines\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
         },
         {
           "keys": "2",
@@ -136,7 +136,7 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\n\u001b[36mA Claude subscription, signed in to once for all your machines\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
         },
         {
           "keys": "a z",
@@ -158,7 +158,7 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscriptio\nn or an API key\n  GitLab Duo, by its subscription or\n\n\u001b[36mClaude subscription or Console billi\u001b[39m\n\u001b[36mng, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscriptio\nn or an API key\n  GitLab Duo, by its subscription or\n\n\u001b[36mA Claude subscription, signed in to \u001b[39m\n\u001b[36monce for all your machines\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",
@@ -559,7 +559,7 @@
       ],
       "steps": [
         {
-          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\n\u001b[36mClaude subscription or Console billing, signed in through Claude Code\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
+          "out": "\u001b[34m?\u001b[39m \u001b[1mWhat is this profile?\u001b[22m\n\u001b[36m❯ An Anthropic account\u001b[39m\n  A Z.ai GLM Coding Plan\n  A model server of your own (vLLM)\n  A Google Gemini API key\n  GitHub Copilot, by its subscription or an API key\n  GitLab Duo, by its subscription or an API key\n  ChatGPT, or OpenAI by an API key\n\n\u001b[36mA Claude subscription, signed in to once for all your machines\u001b[39m\n\u001b[1m↑↓\u001b[22m \u001b[2mnavigate\u001b[22m\u001b[2m • \u001b[22m\u001b[1m⏎\u001b[22m \u001b[2mselect\u001b[22m\u001b[?25l\u001b[23G"
         },
         {
           "keys": "\u001b[B",

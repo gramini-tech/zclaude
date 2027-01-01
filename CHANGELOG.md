@@ -35,6 +35,10 @@ The program, its folder, its variables, its services and its extension are calle
 - CUDA works in Native's commands on Linux. The write fence had kept it from naming its threads, so no program could use a graphics card.
 - A key in the variables of your shell or of Claude Code's settings (`..._KEY`, `..._TOKEN`, `..._SECRET`, `..._PASSWORD`) is masked in what a model of Native reads, as the fleet's keys were. A command
   such as `env` had shown it.
+- A sign-in that is refused says why in the company's own words, and the log of the daemon keeps the reason; it named every refusal an old code.
+- On Windows the folders of the fleet's keys and logins are closed to everybody but you and the system, also where cdeck is started over ssh, which had failed; folders that an
+  earlier cdeck left open are closed with the next write. Work in a transcript no longer counts as an edit of a shared file there.
+- `CDECK_LOG_CATEGORIES` knows every part of cdeck: what Native, the inbox and eleven others log was filed under `cli`.
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
 - `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
 - **A lead of Native can command its children, without asking their model**: run a shell command there, set tier, effort or mode, fold the

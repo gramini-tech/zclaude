@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use notify::event::{EventKind, ModifyKind};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 use super::place::Place;
@@ -11,10 +12,21 @@ use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::spelling::resolved;
 
+/// Windows says of a folder that it changed whenever something in it did, which it tells by itself
+/// as well.
+fn is_only_around(path: &Path, kind: EventKind) -> bool {
+    let is_changed = matches!(
+        kind,
+        EventKind::Modify(ModifyKind::Any | ModifyKind::Data(_) | ModifyKind::Metadata(_))
+    );
+    cfg!(windows) && is_changed && path.is_dir()
+}
+
 fn is_about_a_shared_file(root: &Path, place: &Place, event: &Event) -> bool {
     event.paths.iter().any(|path| {
         let below = path.strip_prefix(root).ok().and_then(Path::to_str);
-        below.is_some_and(|below| concerns(&place.home.name_everywhere(&below.replace('\\', "/"))))
+        let name = below.map(|below| place.home.name_everywhere(&below.replace('\\', "/")));
+        name.is_some_and(|name| concerns(&name)) && !is_only_around(path, event.kind)
     })
 }
 

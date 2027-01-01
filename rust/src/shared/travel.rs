@@ -68,6 +68,12 @@ fn is_of_a_name(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '@' | '+')
 }
 
+/// Whether a path begins with a drive of Windows, as `C:` is one.
+fn is_on_a_drive(path: &str) -> bool {
+    let mut begins = path.chars();
+    begins.next().is_some_and(|c| c.is_ascii_alphabetic()) && begins.next() == Some(':')
+}
+
 /// The home directory of the person whose machine this is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HomeDir(String);
@@ -75,11 +81,16 @@ pub struct HomeDir(String);
 impl HomeDir {
     #[must_use]
     pub fn new(home: &str) -> Self {
-        Self(home.trim_end_matches(['/', '\\']).to_owned())
+        let mut home = home.trim_end_matches(['/', '\\']).to_owned();
+        // A shell on Windows may write it with `/`.
+        if is_on_a_drive(&home) {
+            home = home.replace('/', "\\");
+        }
+        Self(home)
     }
 
     fn is_windows(&self) -> bool {
-        self.0.contains('\\')
+        is_on_a_drive(&self.0) || self.0.contains('\\')
     }
 
     /// `/` in place of `\` where that parts folders.

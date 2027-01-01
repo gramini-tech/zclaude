@@ -48,11 +48,6 @@ async fn a_reading_and_a_reset_each_re_rank_without_a_poll() {
     )
     .unwrap();
     std::fs::write(
-        config.join(".credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"t","subscriptionType":"pro"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
         home.registry(),
         serde_json::json!({ "version": 1, "profiles": { "work": {
             "provider": "anthropic", "dir": config.to_string_lossy(),
@@ -61,6 +56,8 @@ async fn a_reading_and_a_reset_each_re_rank_without_a_poll() {
         .to_string(),
     )
     .unwrap();
+    let login = crate::accounts::test_support::claude_login("t", "a-1", "o-1");
+    crate::accounts::oauth::store::signed_in(&home, "work", &login).unwrap();
     let base_text = base.to_string_lossy().into_owned();
     let env = Env::from_pairs([("HOME", base_text.as_str()), ("CDECK_NO_KEYCHAIN", "1")]);
     let machine = Arc::new(Machine::new(

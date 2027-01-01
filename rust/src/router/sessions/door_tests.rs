@@ -1,4 +1,5 @@
 use std::sync::Condvar;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 
@@ -68,6 +69,8 @@ fn the_room_is_what_memory_and_load_both_leave() {
 #[derive(Default)]
 struct Workers {
     here: Mutex<Vec<String>>,
+    /// The test is over, also where it failed: nobody is waited for.
+    is_over: AtomicBool,
     moved: Condvar,
 }
 
@@ -77,7 +80,7 @@ impl Workers {
         let mut here = self.here.lock().unwrap();
         here.push(name.clone());
         self.moved.notify_all();
-        while here.contains(&name) {
+        while here.contains(&name) && !self.is_over.load(Ordering::Relaxed) {
             here = self.moved.wait(here).unwrap();
         }
     }
@@ -99,6 +102,15 @@ struct Machine {
     dir: tempfile::TempDir,
     sessions: Arc<Sessions>,
     workers: Arc<Workers>,
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let here = self.workers.here.lock();
+        self.workers.is_over.store(true, Ordering::Relaxed);
+        drop(here);
+        self.workers.moved.notify_all();
+    }
 }
 
 impl Machine {
@@ -170,6 +182,14 @@ impl Machine {
         self.sessions.ensure_worker(&id, &self.sessions.line(&id));
     }
 
+    /// Its worker has done what it was told, and goes.
+    fn done(&self, id: &str) {
+        let journal = Journal::resume(&self.sessions.home, &id.into()).unwrap();
+        journal.end(None, TurnEnd::Done).unwrap();
+        drop(journal);
+        self.workers.leaves(id);
+    }
+
     #[allow(clippy::unused_self)]
     fn order(&self, id: &str, what: What) -> Order {
         Order {
@@ -220,7 +240,7 @@ async fn a_lock_that_is_held_for_an_instant_keeps_no_team_from_starting() {
             .ensure_worker(&id, &machine.sessions.line(&id));
     });
     assert!(machine.workers.has("a", SOON));
-    machine.workers.leaves("a");
+    machine.done("a");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -249,12 +269,12 @@ async fn one_team_too_many_waits_with_what_it_was_told_and_starts_when_there_is_
     machine.open("child", Some("a"));
     machine.starts("child");
     assert!(machine.workers.has("child", SOON));
-    machine.workers.leaves("child");
+    machine.done("child");
     assert_eq!(machine.tell("b", "s1", What::Stop).await, Some(Ok(())));
     assert_eq!(machine.now("b")["state"], "idle");
     assert!(!machine.workers.has("c", Duration::from_millis(1500)));
 
-    machine.workers.leaves("a");
+    machine.done("a");
     let (last, line) = ("d".into(), machine.sessions.line(&"d".into()));
     let began = Instant::now();
     while !machine.workers.has("c", Duration::ZERO) && began.elapsed() < SOON {
@@ -264,10 +284,10 @@ async fn one_team_too_many_waits_with_what_it_was_told_and_starts_when_there_is_
     assert!(machine.workers.has("c", Duration::ZERO), "the next one");
     assert!(!machine.workers.has("d", Duration::from_millis(1500)));
     assert_eq!(machine.now("d")["before"], 0);
-    machine.workers.leaves("c");
+    machine.done("c");
     assert!(machine.workers.has("d", SOON));
     assert!(!machine.workers.has("b", Duration::ZERO), "it was stopped");
-    machine.workers.leaves("d");
+    machine.done("d");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -288,9 +308,5 @@ async fn a_start_is_over_once_its_worker_says_what_it_does() {
     machine.sessions.feed(&"s0".into(), feed);
     // Long before a start that says nothing counts no more.
     let is_let_in = machine.workers.has(last, Duration::from_secs(2));
-    // Before anything can fail: the end waits for the workers.
-    for id in ids.iter().cycle().take(ids.len() * 2) {
-        machine.workers.leaves(id);
-    }
     assert_eq!((has_first, is_early, is_let_in), (true, false, true));
 }

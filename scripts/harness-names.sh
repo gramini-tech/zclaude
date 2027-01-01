@@ -19,12 +19,13 @@ if [ "$root" = --self-test ]; then
 fi
 cd "$root"
 ids=$(sed -n 's/^ *"id": "\(.*\)",$/\1/p' rust/assets/agents.json | tr '\n' '|')
+# model/logger/areas.rs lists cdeck's own modules, by which its log can be read.
 # accounts/zai/callback.rs has a word of Z.ai's own that reads the same, and OAuth calls a program on a
 # person's machine a native application (OpenID Connect registration, `application_type`).
 # It is awk that reads the dollars.
 # shellcheck disable=SC2016
 found=$(find rust/src rust/assets/app extension/src -type f \( -name '*.rs' -o -name '*.js' \) 2>/dev/null |
-  grep -vE '^rust/src/(harness|native)/|/tests/|tests?\.rs$|testkit\.rs$|^rust/src/accounts/zai/callback\.rs$' |
+  grep -vE '^rust/src/(harness|native)/|/tests/|tests?\.rs$|testkit\.rs$|^rust/src/(accounts/zai/callback|model/logger/areas)\.rs$' |
   xargs awk -v agents="${ids%|}" -v ours="claude-code|native" '
     FNR == 1 { tests = 0 }
     /^(pub\(crate\) |pub )?mod (tests|testkit) \{/ { tests = 1 }

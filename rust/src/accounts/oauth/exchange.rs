@@ -63,16 +63,10 @@ fn tokens_of(row: &Row, reply: &Reply) -> Result<Tokens, Fault> {
 }
 
 fn refused_by(row: &Row, reply: &Reply) -> Fault {
-    let failure = Refusal::of(reply);
-    let label = row.label;
-    let message = if failure.error.eq_ignore_ascii_case("invalid_grant") {
-        format!(
-            "The authorization code was refused (invalid_grant). Codes are single-use and expire quickly; start the {label} sign-in again."
-        )
-    } else {
-        let why = failure.text(reply.status);
-        format!("{label} refused the sign-in: {why}")
-    };
+    let why = Refusal::of(reply).text(reply.status);
+    let asked = reply.header("request-id");
+    tracing::warn!(company = row.name, status = reply.status, %why, asked, "a sign-in was refused");
+    let message = format!("{} refused the sign-in: {why}", row.label);
     if reply.status >= 500 {
         Fault::Later(message)
     } else {

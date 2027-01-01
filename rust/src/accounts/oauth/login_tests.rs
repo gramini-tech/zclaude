@@ -820,6 +820,8 @@ fn a_claude_sign_in_speaks_json_and_says_whose_account_and_plan_it_is() {
     assert_eq!(body["code"], "c-1");
     assert_eq!(body["state"].as_str(), said("state").as_deref());
     assert_eq!(body["redirect_uri"].as_str(), Some(&*redirect));
+    let proof = pkce::challenge(body["code_verifier"].as_str().unwrap());
+    assert_eq!(said("code_challenge"), Some(proof));
     let asked = saw(&seen, "/api/oauth/profile");
     assert_eq!(asked[0].header("authorization"), Some("Bearer ca-1"));
     assert_eq!(login.account.as_deref(), Some("me@example.test"));

@@ -48,8 +48,7 @@ async fn a_new_server_is_learned_once_and_used_when_wanted() {
         "{found}"
     );
     let (_, all) = run(json!({"find": ""})).await;
-    let there =
-        "fake: echo, hang\nskills: plan\nthe user can add with `/mcp add <name>`: atlassian, ";
+    let there = "fake: echo, hang\nfleet: who, tell, start\nskills: plan\nthe user can add with `/mcp add <name>`: atlassian, ";
     assert!(all.starts_with(there), "{all}");
     let (_, found) = run(json!({"find": "browser screenshot"})).await;
     assert!(found.contains("`/mcp add browser`"), "{found}");
