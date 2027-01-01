@@ -50,9 +50,7 @@ impl Folders {
 
     /// What lies at `below` in the home directory here.
     pub(super) fn at(&self, below: &str) -> PathBuf {
-        below
-            .split('/')
-            .fold(PathBuf::from(&self.home), |at, part| at.join(part))
+        PathBuf::from(format!("{}/{below}", self.home))
     }
 
     /// The folder here that is `~/work` everywhere.
