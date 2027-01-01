@@ -115,7 +115,6 @@ impl Sessions {
     /// Nothing starts for this session: say so in its log, and to whoever waits.
     fn give_up(&self, id: &SessionId, line: &Line) {
         tracing::error!(session = %id, "three workers in a row got nowhere");
-        locked(&line.queue).clear();
         if let Ok(journal) = Journal::resume(&self.home, id) {
             let fault =
                 Fault::new("The session's process ended three times without getting anywhere.")
@@ -124,6 +123,8 @@ impl Sessions {
             let _ = journal.fail(Failure::Crashed);
             let _ = journal.end(None, TurnEnd::Failed(fault));
         }
+        // Whoever waits hears of it now, and finds in the log why.
+        locked(&line.queue).clear();
         line.grew.send_modify(|_| {});
     }
 }
@@ -142,3 +143,7 @@ pub fn spawn_worker(daemon: String, program: std::path::PathBuf) -> Box<Spawn> {
         Box::pin(async move { dialled(command, &dial).await })
     })
 }
+
+#[cfg(test)]
+#[path = "workers_tests.rs"]
+mod tests;

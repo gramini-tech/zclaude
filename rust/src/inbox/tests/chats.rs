@@ -197,6 +197,12 @@ fn a_card_that_changes_is_one_and_never_unread_and_what_was_read_can_wait_for_la
         head.unread
     };
     assert_eq!((unread(NOW), unread(until_ms)), (0, 1));
+    let read = Post {
+        at_ms: until_ms + 1,
+        ..written("r2", What::Read { upto: vec![] })
+    };
+    told.chat.post(vec![read]).unwrap();
+    assert_eq!(unread(until_ms + 2), 0, "it was looked at after that time");
 }
 
 #[test]

@@ -9,6 +9,7 @@ use crate::accounts::test_support::{Scratch, call, session_on};
 use crate::fleet::testkit::{exchange, let_in};
 use crate::fleet::who::account_of;
 use crate::model::active::Accounts;
+use crate::model::registry::Registry;
 use crate::model::store::{Read, read_json};
 use crate::native::mcp::own;
 
@@ -213,6 +214,40 @@ fn a_change_on_one_machine_is_one_on_all_of_them() {
     );
     let evenings = Some("evenings".to_owned());
     assert_eq!((label(&a), label(&b)), (evenings.clone(), evenings));
+}
+
+/// `b` has another account, and while it arrives on `a` another program changes the accounts there.
+fn meanwhile(a: &Machine, b: &Machine, changes: impl Fn(&mut Registry) + Send + Sync) {
+    b.add("new", &person("7"));
+    b.settles();
+    exchange(&a.store(), &b.store());
+    let at = a.of.home.registry();
+    settle(&Ctx {
+        home: &a.of.home,
+        env: &a.of.env,
+        emit: &|_| {
+            let mut registry = support::registry(&a.of.home);
+            changes(&mut registry);
+            registry.write(&at).unwrap();
+        },
+    })
+    .unwrap();
+    a.agrees_with(b);
+}
+
+#[test]
+fn what_another_program_changes_in_the_middle_of_a_round_is_passed_on_in_the_next() {
+    let (a, b) = two();
+    meanwhile(&a, &b, |registry| {
+        registry.remove("new");
+        registry.patch("work", &json!({ "label": "mine" })).unwrap();
+    });
+    for of in [&a, &b] {
+        assert_eq!(of.has(), ["play 2", "work 1"]);
+        let registry = support::registry(&of.of.home);
+        let label = registry.get("work").unwrap().label.clone();
+        assert_eq!(label.as_deref(), Some("mine"));
+    }
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::inbox::handed::{self, Handed};
-use crate::inbox::post::{Kept, Quote, Source};
+use crate::inbox::post::{Kept, Quote, Source, Stands};
 
 /// What is handed on of the post `id`, each as (session, order, words).
 fn handed(chat: &Chat, id: &str) -> Vec<(String, String, String)> {
@@ -90,7 +90,9 @@ fn other_words_take_the_place_of_the_first_ones_or_are_told_as_a_change() {
     let all = |told: &Told| (handed(&told.chat, "e1"), handed(&told.chat, "e2x"));
     let first = ("s1".to_owned(), "e1".to_owned(), "Use port 81".to_owned());
     assert_eq!(all(&told), (vec![first], vec![]), "it has none of them yet");
+    assert_eq!(told.chat.waiting(), [PostId::from("e1")]);
     told.says("e1", "Use port 81");
+    told.ends(&["e1"], TurnEnd::Done);
     told.writes("e3xx", edit("Use port 82"));
     let change = handed(&told.chat, "e3xx").remove(0);
     assert_eq!(change.1, "e3xx~");
@@ -102,7 +104,7 @@ fn other_words_take_the_place_of_the_first_ones_or_are_told_as_a_change() {
     told.says("e3xx~", "I have changed what I wrote");
     assert_eq!(handed(&told.chat, "e3xx"), []);
     told.replies("Port 82 it is.");
-    let answer = told.ends(&["e1", "e3xx~"], TurnEnd::Done).remove(0);
+    let answer = told.ends(&["e3xx~"], TurnEnd::Done).remove(0);
     assert_eq!(answer.thread, Some("e1".into()));
     assert!(told.is("e1", Look::Edited));
     assert!(
@@ -110,6 +112,24 @@ fn other_words_take_the_place_of_the_first_ones_or_are_told_as_a_change() {
         "{:?}",
         told.seen()
     );
+}
+
+#[test]
+fn what_was_taken_away_or_stands_in_a_log_already_is_handed_to_nobody() {
+    let told = Told::new();
+    told.writes("m1", words("m1", "Delete it"));
+    told.writes("m2x", words("m2x", "Keep it"));
+    told.writes("r1", What::Removed { of: "m1".into() });
+    let stands = Some(Stands {
+        session: "s1".into(),
+        seq: 7,
+    });
+    let typed = Post {
+        stands,
+        ..written("m3xx", words("m3xx", "Typed in the terminal"))
+    };
+    told.chat.post(vec![typed]).unwrap();
+    assert_eq!(told.chat.waiting(), [PostId::from("m2x")]);
 }
 
 #[test]

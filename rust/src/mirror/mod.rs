@@ -171,16 +171,29 @@ impl Round<'_> {
         let written = self.give(store, &gives)?;
         steps.retain(|key, step| *step != Step::Give || written.contains(key));
         // Read again: a file may not hold all of what was taken.
-        let here = self.read()?;
-        for key in steps.into_keys() {
-            let agreed = Agreed {
-                here: here.at(&key).clone(),
-                there: self.there(&key).unwrap_or_default(),
+        let now = self.read()?;
+        for (key, step) in steps {
+            let there = self.there(&key).unwrap_or_default();
+            let here = match step {
+                Step::Take => taken(&key, &there, now.at(&key)),
+                // What changed meanwhile the fleet does not know: that is for the next round.
+                Step::Give | Step::Same => here.at(&key),
             };
-            self.known.agreed.insert(key, agreed);
+            let here = here.clone();
+            self.known.agreed.insert(key, Agreed { here, there });
         }
         self.remember_who();
         Ok(())
+    }
+}
+
+/// What this machine has of an entry that it took: what is there `now`. An account that is gone again
+/// was removed by somebody meanwhile, which the next round passes on.
+fn taken<'a>(key: &Key, there: &'a Value, now: &'a Value) -> &'a Value {
+    if key.kind == Kind::Profile && now.is_null() {
+        there
+    } else {
+        now
     }
 }
 

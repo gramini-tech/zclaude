@@ -40,6 +40,8 @@ The program, its folder, its variables, its services and its extension are calle
   earlier cdeck left open are closed with the next write. Work in a transcript no longer counts as an edit of a shared file there.
 - `CDECK_LOG_CATEGORIES` knows every part of cdeck: what Native, the inbox and eleven others log was filed under `cli`.
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
+- What another program changes in an account while the daemon takes over the fleet's news reaches the other machines too. Before, such a change or
+  removal could stay on that one machine for good.
 - Every machine and the doctor say when nothing new is kept in Google Drive, and how to cure it. Before, only the machine that leads did.
 - `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
 - **A lead of Native can command its children, without asking their model**: run a shell command there, set tier, effort or mode, fold the

@@ -403,7 +403,13 @@ async fn an_account_that_one_machine_adds_or_removes_is_on_the_other_or_gone() {
     };
     record::hold(&ctx, "work", record.as_object().unwrap()).unwrap();
     until(true).await;
-    assert_eq!(work(&a).unwrap().label.as_deref(), Some("mine"));
+    // It is made first, and then gets what else there is to it.
+    let is_whole = || work(&a).is_some_and(|work| work.label.as_deref() == Some("mine"));
+    let limit = Instant::now() + Duration::from_secs(15);
+    while !is_whole() {
+        assert!(Instant::now() < limit, "{:?}", work(&a));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     // The other one's daemon says it to its surfaces, and removes it everywhere.
     Registry::default().write(&a.home.registry()).unwrap();
     until(false).await;

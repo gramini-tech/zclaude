@@ -9,12 +9,12 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::deck_contract::{Machine, is, kinds, reply};
-use crate::model::testkit::{Answer, http_server};
+use crate::model::testkit::{Answer, Requests, http_server};
 use crate::router::sessions::testkit::began;
 
 /// A model whose first answer takes a moment, in which the file named by `program` is replaced.
-fn slow_model(program: Arc<OnceLock<PathBuf>>) -> String {
-    let (url, _) = http_server(move |request| {
+fn slow_model(program: Arc<OnceLock<PathBuf>>) -> (String, Requests) {
+    http_server(move |request| {
         let text = if request.body.contains("tool_result") {
             reply(
                 &json!({"type":"text","text":""}),
@@ -36,14 +36,14 @@ fn slow_model(program: Arc<OnceLock<PathBuf>>) -> String {
             )
         };
         Answer::status(200, &text).with_header("content-type", "text/event-stream")
-    });
-    url
+    })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_goes_on_with_the_new_program_and_does_no_step_twice() {
     let program = Arc::new(OnceLock::new());
-    let machine = Machine::with(slow_model(Arc::clone(&program))).await;
+    let (url, asked) = slow_model(Arc::clone(&program));
+    let machine = Machine::with(url).await;
     program.set(machine.dir.path().join("program")).unwrap();
     machine.open("a", "native").await;
     assert_eq!(machine.say("a", "p", "What is here?").await, 200);
@@ -54,4 +54,11 @@ async fn a_turn_goes_on_with_the_new_program_and_does_no_step_twice() {
     assert_eq!(all.last().unwrap()["how"], "done");
     let many = |kind| kinds(&all).iter().filter(|k| **k == kind).count();
     assert_eq!((many("ran"), many("replied")), (1, 2), "{all:#?}");
+    let asked = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|one| one.method == "POST")
+        .count();
+    assert_eq!(asked, 2, "no request was given up half way");
 }
