@@ -14,7 +14,7 @@
 //! | [`knock`] | the digits by which a machine that joins is told from another |
 //! | [`claim`], [`turn`] | which machine may renew a login, and its asking |
 //! | [`logins`] | the logins among them, and who asks for a newer one |
-//! | [`drive`], [`offsite`] | what of it is in the owner's Google Drive |
+//! | [`cloud`], [`offsite`] | what of it is in the owner's Firestore |
 //! | [`seal`], [`sealed`] | files there that only the fleet's machines open |
 //! | [`store`] | the same on this machine's disk, sealed |
 
@@ -22,13 +22,12 @@ pub mod age;
 mod bech32;
 pub mod bring;
 pub mod claim;
+pub mod cloud;
 pub mod computer;
 #[cfg(test)]
 mod dice;
-pub mod drive;
 pub mod entries;
 mod gone;
-pub mod google;
 pub mod keys;
 pub mod knock;
 pub mod leader;

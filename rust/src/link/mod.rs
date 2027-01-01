@@ -10,7 +10,7 @@
 //! | [`gate`], [`join`], [`find`] | a machine that asks to be let in, on both sides, and how it finds a fleet |
 //! | [`knocks`] | who asks at any of them, and the answer |
 //! | [`renew`], [`renewal`] | the logins, renewed for everybody by one machine |
-//! | [`drive`], [`offsite`], [`pick`] | the sign-in to Google Drive, the store there, and a fleet picked up from it |
+//! | [`cloud`], [`offsite`], [`pick`] | the sign-in to Firestore, the store there, and a fleet picked up from it |
 //! | [`copy`] | how the copy there stands, said by the machine that keeps it |
 //! | [`leave`] | a machine that goes, or was taken out |
 //! | [`calls`] | the daemon's calls about the fleet |
@@ -34,11 +34,11 @@
 
 pub mod book;
 mod calls;
+mod cloud;
 mod contents;
 mod copy;
 pub mod dial;
 mod door;
-mod drive;
 mod enclosed;
 pub mod facts;
 mod fetch;

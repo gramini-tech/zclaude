@@ -131,8 +131,8 @@ function machinesBlock({ fleet, machines }, view, actions, now) {
       : button("Remove", async () => {
           if (!(await actions.confirm(removeQuestion(one.label)))) return;
           const removed = await actions.removeMachine(one);
-          // It could still reach the fleet's folder with the sign-in that it has.
-          if (removed && fleet.drive) view.drive.anew = true;
+          // It could still reach the fleet's store with the sign-in that it has.
+          if (removed && fleet.cloud) view.cloud.anew = true;
           actions.changed();
         });
     return [
@@ -302,12 +302,21 @@ function signing(fleet, view, actions, order) {
   return isOurs && flow.result?.ok === false ? notice(refusal(flow.result), "error") : null;
 }
 
-function driveBlock(fleet, view, actions) {
-  const { drive } = fleet;
-  const draft = view.drive;
+/** Where the browser deck is. */
+const ADDRESS = ["address", "Address of your browser deck"];
+
+function cloudBlock(fleet, view, actions) {
+  const { cloud } = fleet;
+  const draft = view.cloud;
   const start = async () => {
     const passphrase = draft.passphrase?.trim();
-    const begun = await actions.drive({ step: "start", ...(passphrase && { passphrase }), ...(draft.anew && { anew: true }) });
+    const address = draft.address?.trim();
+    const begun = await actions.cloud({
+      step: "start",
+      ...(address && { address }),
+      ...(passphrase && { passphrase }),
+      ...(draft.anew && { anew: true }),
+    });
     draft.error = begun.error;
     if (begun.ok) {
       view.started = begun.reply.startedAtMs;
@@ -316,44 +325,48 @@ function driveBlock(fleet, view, actions) {
     actions.changed();
   };
   const asks = draft.anew || !fleet.has_passphrase;
-  const words = [["passphrase", "Passphrase that opens the fleet when no machine is left", "password"]];
-  const hasEnded = drive?.has_ended && !draft.anew;
+  const fields = [
+    ...(cloud ? [] : [ADDRESS]),
+    ...(asks ? [["passphrase", "Passphrase that opens the fleet when no machine is left", "password"]] : []),
+  ];
+  const hasEnded = cloud?.has_ended && !draft.anew;
   const why = draft.anew
-    ? "The sign-in that the fleet has now ends, so that a machine which was taken out can do nothing there. Choose another passphrase with it."
-    : "The machine that leads keeps the fleet there, sealed, so that a new machine can pick it up when all others are off. Nobody can reset the passphrase: keep it well.";
+    ? "Every sign-in before the new one ends, so that a machine which was taken out can do nothing there. Choose another passphrase with it."
+    : "Your browser deck leads the fleet from anywhere. The machine that leads keeps the fleet in your Firestore, sealed, so that a new machine can pick it up when all others are off. Nobody can reset the passphrase: keep it well.";
   const form =
-    !drive || draft.anew || hasEnded
+    !cloud || draft.anew || hasEnded
       ? [
           hasEnded
-            ? notice(`Nothing new is kept in the Google Drive of ${drive.email}: ${drive.fault}.`, "error")
+            ? notice(`Nothing new is kept in Firestore for ${cloud.email}: ${cloud.fault}.`, "error")
             : el("p", { class: "muted", text: why }),
-          fieldsForm(asks ? words : [], draft, "Sign in to Google", start),
+          fieldsForm(fields, draft, "Sign in to Google", start),
           draft.error ? notice(draft.error, "error") : null,
         ]
       : [
           facts([
-            ["Google account", drive.email],
-            ["Kept", drive.kept_ms ? dateTime(drive.kept_ms) : ""],
+            ["Address", cloud.address],
+            ["Google account", cloud.email],
+            ["Kept", cloud.kept_ms ? dateTime(cloud.kept_ms) : ""],
           ]),
-          drive.fault ? notice(`Not kept there: ${drive.fault}.`, "error") : null,
+          cloud.fault ? notice(`Not kept there: ${cloud.fault}.`, "error") : null,
           buttonRow(
             button("Sign in anew", () => {
               draft.anew = true;
               actions.changed();
             }),
-            button("Sign out", () => actions.driveOut(false)),
+            button("Sign out", () => actions.cloudOff(false)),
             button(
               "Sign out and erase",
               async () => {
-                if (await actions.confirm(ERASE_QUESTION)) actions.driveOut(true);
+                if (await actions.confirm(ERASE_QUESTION)) actions.cloudOff(true);
               },
               "danger",
             ),
           ),
         ];
-  const running = signing(fleet, view, actions, actions.drive);
+  const running = signing(fleet, view, actions, actions.cloud);
   const body = fleet.signing?.state === "waiting" ? [running] : [running, ...form];
-  return section("Google Drive", ...body);
+  return section("Browser deck", ...body);
 }
 
 /** The ways into a fleet, for a machine that is alone. */
@@ -383,7 +396,7 @@ function pickBlock(fleet, view, actions) {
   const draft = view.pick;
   const order = (body) => actions.pick(body);
   const start = async () => {
-    const begun = await order({ step: "start" });
+    const begun = await order({ step: "start", address: draft.address?.trim() ?? "" });
     draft.error = begun.error;
     if (begun.ok) view.started = begun.reply.startedAtMs;
     actions.changed();
@@ -401,13 +414,13 @@ function pickBlock(fleet, view, actions) {
       ? fieldsForm([["passphrase", `Passphrase of ${one.name}`, "password"]], draft, `Pick up ${one.name}`, take(one))
       : el("p", { text: `${one.name} has no passphrase, so only its machines open it.` }),
   );
-  if (found?.length === 0) forms.push(el("p", { class: "empty", text: "No fleet is kept in that Google Drive." }));
+  if (found?.length === 0) forms.push(el("p", { class: "empty", text: "No fleet is kept there." }));
   const isWaiting = fleet.signing?.state === "waiting";
   return section(
-    "Pick up from Google Drive",
+    "Pick up from Firestore",
     el("p", { class: "muted", text: "For when no other machine of the fleet is on." }),
     running,
-    isWaiting || found ? null : buttonRow(button("Sign in to Google", start)),
+    isWaiting || found ? null : fieldsForm([ADDRESS], draft, "Sign in to Google", start),
     ...forms,
     draft.error ? notice(draft.error, "error") : null,
   );
@@ -418,7 +431,7 @@ export function createFleetPage(actions) {
     note: null,
     started: null,
     code: { value: "", error: "" },
-    drive: {},
+    cloud: {},
     join: {},
     pick: {},
     key: {},
@@ -454,8 +467,8 @@ export function createFleetPage(actions) {
         serversBlock(fleet, view, actions),
         isAlone ? joinBlock(view, actions) : null,
         // Both sign in to the same Google by the same flow; picking up ends with the fleets it found.
-        isAlone && !fleet.drive ? pickBlock(fleet, view, actions) : null,
-        driveBlock(fleet, view, actions),
+        isAlone && !fleet.cloud ? pickBlock(fleet, view, actions) : null,
+        cloudBlock(fleet, view, actions),
         isAlone ? null : buttonRow(leave),
       );
     },

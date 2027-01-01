@@ -14,7 +14,7 @@ use crate::fleet::members::Member;
 use crate::wire::made::Head;
 
 impl Sealed {
-    /// As it goes through a pipe, or lies in Drive, with the fields of `beside`.
+    /// As it goes through a pipe, or lies in Firestore, with the fields of `beside`.
     #[must_use]
     pub fn to_text(&self, mut beside: Value) -> Value {
         if let Some(fields) = beside.as_object_mut() {

@@ -1,4 +1,4 @@
-//! Picking a fleet up from the owner's Google Drive when none of its machines is on.
+//! Picking a fleet up from the owner's Firestore when none of its machines is on.
 
 use std::sync::Arc;
 
@@ -6,13 +6,13 @@ use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use super::calls::text;
-use super::drive::{away, cancel, no_step, paste};
+use super::cloud::{away, cancel, no_step, opened, paste};
 use super::gate::tell_decks;
 use super::join::others;
 use super::offsite::said;
 use super::{Links, pool};
-use crate::accounts::google_drive;
-use crate::fleet::google::SignIn;
+use crate::accounts::google_sign_in;
+use crate::fleet::cloud::account::{Place, SignIn};
 use crate::fleet::keys::Keys;
 use crate::fleet::offsite::{Offsite, There, fleets};
 use crate::fleet::recovery;
@@ -58,7 +58,7 @@ fn chosen(there: &[There]) -> Result<(Sealed, String), ApiError> {
 }
 
 impl Links {
-    /// `POST fleet/pick`: `start`, whose sign-in ends with the fleets that are there; `code`,
+    /// `POST fleet/pick`: `start` with the `address` of a browser deck, whose sign-in ends with the fleets that are there; `code`,
     /// `cancel`; `take` with a `fleet` and its `passphrase`.
     pub(super) async fn about_picking(
         self: &Arc<Self>,
@@ -72,7 +72,7 @@ impl Links {
             return Err(ApiError::conflict(why).with_hint("Leave it first: cdeck fleet leave"));
         }
         match text(body, "step") {
-            Some("start") => Ok(self.begins_picking()),
+            Some("start") => self.begins_picking(body),
             Some("code") => paste(body),
             Some("cancel") => Ok(cancel()),
             Some("take") => self.picks(router, body).await,
@@ -80,26 +80,33 @@ impl Links {
         }
     }
 
-    fn begins_picking(self: &Arc<Self>) -> Value {
+    fn begins_picking(self: &Arc<Self>, body: &Value) -> Reply {
+        let address = text(body, "address").map(ToOwned::to_owned);
+        let address = address
+            .ok_or_else(|| ApiError::invalid("Name the address of your browser deck with it."))?;
         let (links, handle) = (Arc::clone(self), Handle::current());
-        let then = move |is: SignIn| {
-            let drive = links.drive_of(is.clone())?;
-            let all = handle.block_on(fleets(&drive));
-            let all = all.map_err(|fault| said(&fault))?;
-            links.folder().picking = Some(is);
+        let then = move |place: Place, proof: &str| {
+            let (cloud, all) = handle
+                .block_on(async {
+                    let cloud = opened(place, proof).await?;
+                    let all = fleets(&cloud).await?;
+                    Ok((cloud, all))
+                })
+                .map_err(|fault| said(&fault))?;
+            links.folder().picking = Some(cloud.account.sign_in().clone());
             let all: Vec<Value> = newest(&all).into_iter().map(listed).collect();
             Ok(json!({ "ok": true, "fleets": all }))
         };
-        google_drive::start(&self.home, &self.env, then)
+        Ok(google_sign_in::start(address, then))
     }
 
     /// The sign-in that this was begun with, and its folder of the fleet that `body` names.
     fn picking(&self, body: &Value) -> Result<(SignIn, Offsite), ApiError> {
         let is = self.folder().picking.clone();
         let is = is.ok_or_else(|| ApiError::conflict("Sign in to Google first."))?;
-        let drive = self.drive_of(is.clone()).map_err(ApiError::internal)?;
         let fleet = text(body, "fleet").unwrap_or_default().to_owned();
-        Ok((is, Offsite { drive, fleet }))
+        let offsite = Offsite::of(is.clone(), fleet).map_err(|fault| away(&fault))?;
+        Ok((is, offsite))
     }
 
     async fn picks(self: &Arc<Self>, router: &Arc<Router>, body: &Value) -> Reply {

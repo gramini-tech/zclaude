@@ -20,7 +20,7 @@ use crate::router::server::Router;
 const LOOK: Duration = Duration::from_secs(60);
 /// The hundredths of a token's life at which it is renewed, by the leader and by any other.
 const HALF: i64 = 50;
-const QUARTER: i64 = 25;
+pub(super) const QUARTER: i64 = 25;
 
 /// One renewal at a time of each login.
 #[derive(Default)]
@@ -132,10 +132,10 @@ impl Links {
     async fn renewed_at(&self, at: At, held: Login) -> Done {
         // A sign-in to Google that has ended serves no machine: it is as if there were no folder.
         let offsite = self.offsite();
-        let offsite = offsite.filter(|offsite| !offsite.drive.google.has_ended());
+        let offsite = offsite.filter(|offsite| !offsite.cloud.account.has_ended());
         match (offsite, &held.claim) {
-            (Some(offsite), Some(_)) => claim::renew(&World { at, offsite }, &held).await,
-            (Some(offsite), None) if self.leads() => at.gives_it_a_claim(&offsite, held).await,
+            (Some(offsite), Some(_)) => World::of(at, offsite).renewed(held).await,
+            (Some(_), None) if self.leads() => at.gives_it_a_claim(held).await,
             (None, _) if self.leads() => at.alone(held).await,
             // The leader has to go first.
             _ => Done::Later,
@@ -156,7 +156,7 @@ impl Links {
             let at = At::of(self, router, &kept, (&key, &held))?;
             let offsite = Arc::clone(&offsite);
             Some(async move {
-                let done = claim::file(&World { at, offsite }, &held).await;
+                let done = claim::file(&World::of(at, offsite), &held).await;
                 done.ok().and(held.came_by)
             })
         });

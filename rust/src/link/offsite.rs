@@ -1,4 +1,4 @@
-//! The leader keeps the fleet's store in the owner's Google Drive, so that a machine which is
+//! The leader keeps the fleet's store in the owner's Firestore, so that a machine which is
 //! alone finds what the others did, and a fleet can be picked up when all its machines are off.
 
 use std::sync::{Arc, PoisonError};
@@ -10,8 +10,8 @@ use tokio::time::Instant;
 use super::inbox::Known;
 use super::share::Kept;
 use super::{Links, pool};
+use crate::fleet::cloud::account::{Fault, SignIn};
 use crate::fleet::entries::{Entries, Kind};
-use crate::fleet::google::{Fault, SignIn};
 use crate::fleet::offsite::{Offsite, There};
 use crate::fleet::store::{Sealed, Trouble, version};
 use crate::model::time::now_ms;
@@ -50,17 +50,16 @@ impl Links {
     /// The fleet's folder, where the owner signed in to Google.
     pub(super) fn offsite(&self) -> Option<Arc<Offsite>> {
         let kept = self.kept()?;
-        let sign_in: SignIn = kept.held.entries.get(&Kind::Google.alone())?;
+        let sign_in: SignIn = kept.held.entries.get(&Kind::Cloud.alone())?;
         let fleet = kept.held.head.fleet.clone();
         let is_same =
-            |is: &Arc<Offsite>| *is.drive.google.sign_in() == sign_in && is.fleet == fleet;
+            |is: &Arc<Offsite>| *is.cloud.account.sign_in() == sign_in && is.fleet == fleet;
         let known = self.folder().is.clone().filter(is_same);
         known.or_else(|| self.opened(sign_in, fleet))
     }
 
     fn opened(&self, sign_in: SignIn, fleet: String) -> Option<Arc<Offsite>> {
-        let drive = self.drive_of(sign_in).ok()?;
-        let is = Arc::new(Offsite { drive, fleet });
+        let is = Arc::new(Offsite::of(sign_in, fleet).ok()?);
         *self.folder() = Folder {
             is: Some(Arc::clone(&is)),
             ..Folder::default()
@@ -79,13 +78,14 @@ impl Links {
 
     /// Say why the folder does not serve, or that it does again.
     pub(super) fn folder_says(&self, fault: Option<String>) {
-        let mut folder = self.folder();
-        if folder.fault != fault {
-            if let Some(why) = &fault {
-                tracing::warn!(%why, "the fleet's folder in Google Drive");
-            }
-            folder.fault = fault;
+        if self.folder().fault == fault {
+            return;
         }
+        if let Some(why) = &fault {
+            tracing::warn!(%why, "the fleet's store in Firestore");
+        }
+        self.folder().fault = fault;
+        self.tells_of_the_copy();
     }
 
     /// As long as this machine leads, bring each new version of the store there.
@@ -193,5 +193,5 @@ pub(super) async fn looked_into(kept: &Arc<Kept>, there: &[There]) -> Result<Ent
         Ok::<_, Trouble>(all)
     });
     let all = all.await;
-    all.map_err(|why| format!("the fleet's store in Google Drive is not taken: {why}"))
+    all.map_err(|why| format!("the fleet's store in Firestore is not taken: {why}"))
 }

@@ -38,7 +38,7 @@
           <a href="#uses">What it's for</a>
           <a href="#router">Routing</a>
           <a href="#performance">Performance</a>
-          <a href="#sync">Sync</a>
+          <a href="#fleet">Fleet</a>
           <a href="#commands">Commands</a>
           <a href="#limits">Limits</a>
           <a href="#faq">FAQ</a>
@@ -260,24 +260,20 @@ cdeck router route opus work         # the hard turns stay on Claude</code></pre
         </p>
       </section>
 
-      <section class="wrap usage" id="sync" aria-labelledby="sync-title">
-        <h2 id="sync-title">The same profiles on every machine</h2>
+      <section class="wrap usage" id="fleet" aria-labelledby="fleet-title">
+        <h2 id="fleet-title">The same accounts on every machine</h2>
         <p>
-          Turn on sync and every profile, with its credential, the router's table, your active account and your folder
-          pins, is the same on each of your machines and stays the same as you change any of it on any of them. Sign in
-          with Google once per machine. The first machine sets a recovery passphrase; every other one joins when a
-          machine already syncing approves it, after you compare a six-digit code shown on both screens.
+          Your machines form a fleet with a name. Accounts and their sign-ins, keys, MCP servers, the router's table and
+          Claude Code's own settings, rules and memory are the same on each of them, seconds after you change any of it.
+          A machine joins with one yes on another, after both show the same six digits.
         </p>
-        <pre class="code"><code>cdeck sync on          # on the first machine: sign in, set a recovery passphrase
-cdeck sync on          # on the next one: it shows a code and waits
-cdeck sync approve     # on a machine already syncing: same code, then allow it</code></pre>
+        <pre class="code"><code>cdeck fleet home                     # on each machine: join the fleet of that name, or begin it
+cdeck fleet sign-in                  # sign in to each account once, for all of them
+cdeck fleet cloud deck.example.com   # keep a sealed copy in your own Firestore</code></pre>
         <p>
-          Claude Code's own settings, rules, instructions and auto-memory travel the same way; transcripts stay on their
-          machine. Everything is encrypted on your machine before it reaches a private folder in your own Google Drive,
-          under a key that only your machines hold. Gramini runs no server for sync and never receives any of it.
-          Machine names, public keys and join requests sit in that folder unencrypted; they open nothing.
-          <code>cdeck sync off</code> stops it on this machine, <code>--forget</code> also removes its journal and
-          <code>--erase</code> deletes the whole vault. Details: <code>cdeck help sync</code>.
+          Machines talk to each other directly. A copy outside them exists only where you turn that on, in a Google
+          project of your own, and is sealed before it leaves the machine. No server of anybody else is involved.
+          Details: <code>cdeck help fleet</code>.
         </p>
       </section>
 
@@ -497,8 +493,8 @@ cdeck sync approve     # on a machine already syncing: same code, then allow it<
                 <td>Check every profile and this shell.</td>
               </tr>
               <tr>
-                <td><code>cdeck sync on</code></td>
-                <td>Sign in with Google; the first machine sets a recovery passphrase, the rest are approved by it.</td>
+                <td><code>cdeck fleet home</code></td>
+                <td>Join the fleet of that name, or begin it; the accounts are then the same on every machine.</td>
               </tr>
               <tr>
                 <td><code>cdeck -- --help</code></td>
@@ -595,13 +591,11 @@ cdeck sync approve     # on a machine already syncing: same code, then allow it<
         </details>
 
         <details>
-          <summary>What does sync store, and who can read it?</summary>
+          <summary>What does a fleet keep, and who can read it?</summary>
           <p>
-            Your profiles, Z.ai keys, the router table, the active account and folder pins, encrypted on your machine
-            (AES-256-GCM) and kept in a private folder in your own Google Drive. Only your machines hold the key: each
-            has its own device key, a joining machine receives the vault key sealed to it when you approve the join, and
-            the recovery passphrase you set once opens a wrapped copy. Gramini runs no server for sync and never
-            receives any of it.
+            Accounts, sign-ins, keys, the router's table and folder pins, in one file on each machine that is sealed to
+            the keys of your machines. With a browser deck a sealed copy lies in your own Firestore, where Google can read
+            the fleet's name, sizes and times. A passphrase that you choose opens it when no machine is left.
           </p>
         </details>
 

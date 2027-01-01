@@ -253,14 +253,14 @@ function createActions(api, store, confirm, open) {
     keepServer: (body) => form(() => api.post("/fleet/server", body), ["fleet"]),
     /** One step of the sign-in to an MCP server. */
     serverLogin: (body) => form(() => api.post("/mcp/login", body), ["fleet"]),
-    /** One step of the fleet's sign-in to Google Drive, and of picking a fleet up from there. */
-    drive: (body) => form(() => api.post("/fleet/drive", body), ["fleet"]),
+    /** One step of the fleet's sign-in to its browser deck, and of picking a fleet up from there. */
+    cloud: (body) => form(() => api.post("/fleet/cloud", body), ["fleet"]),
     pick: (body) => form(() => api.post("/fleet/pick", body), store.pageKeys()),
-    driveOut: (erase) =>
+    cloudOff: (erase) =>
       write(
-        () => api.post("/fleet/drive", { step: "out", erase }),
+        () => api.post("/fleet/cloud", { step: "out", erase }),
         ["fleet"],
-        () => (erase ? "Signed out of Google; what the fleet had there is erased." : "Signed out of Google."),
+        () => (erase ? "Signed out; what the fleet had in Firestore is erased." : "Signed out."),
       ),
     checkUpdates: async () => {
       await store.reload(["selfCheck"]);

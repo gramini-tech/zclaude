@@ -8,3 +8,5 @@ __pycache__/
 /ui/apps/*/out/
 /ui/apps/*/next-env.d.ts
 *.tsbuildinfo
+
+/ui/apps/relay/*-debug.log

@@ -84,7 +84,7 @@ Each phone and browser is told by itself, so one with quiet hours does not keep 
 
 A picture that you put into a message, and a file or a plan that an agent shows you, is kept under the hash of its content in `~/.cdeck/fleet/inbox/piles` on the machine where it was
 said. Another machine fetches it from one that has it when you open it, and before it hands your message to a session, so the model sees the picture itself. If no machine
-that has it is up, it comes out of Google Drive; without Drive the message waits. What arrives is checked against its hash.
+that has it is up, it comes out of Firestore; without that the message waits. What arrives is checked against its hash.
 
 ## Where it lies
 
@@ -93,13 +93,13 @@ number of lines says what it lacks. A machine that was off asks for the rest whe
 
 A machine that enters another fleet deletes the books of the machines of the last one.
 
-**In your Google Drive**, where the fleet has one (`cdeck fleet drive`), lies all of it, sealed to the fleet's machines. The machine that leads brings what is new: the first word at once, then at
+**In your Firestore**, where the fleet has one (`cdeck fleet cloud`), lies all of it, sealed to the fleet's machines. The machine that leads brings what is new: the first word at once, then at
 most every 30 seconds. Lines lie in files of up to 4 MB, small ones become one as more is said, and a larger picture or file takes several. A list for each month says what is where. When you pick the
 fleet up on a new machine (`cdeck fleet pick`), the chat comes with it, and pictures when you open them. What you remove is taken out there with the next round, with each picture that no other post shows.
 A file that is lost there is brought again: the leader compares what is there once a day, and whenever it begins to lead.
 
 **What a machine lets go.** Nothing that was said is deleted by itself. Once an hour a machine takes out the cards of past months that newer ones stand for, and files that no post shows and that are older than a
-day. If the chat takes more than 2 GB of a machine's disk, its oldest pictures and files go from there, but only those that lie in Drive as well. `cdeck fleet` names how much it takes.
+day. If the chat takes more than 2 GB of a machine's disk, its oldest pictures and files go from there, but only those that lie in Firestore as well. `cdeck fleet` names how much it takes.
 
 ## Calls
 

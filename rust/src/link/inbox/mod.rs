@@ -7,7 +7,7 @@
 //! | [`handing`] | from the person's posts to the sessions here |
 //! | [`later`] | what is said to a session whose machine does not answer |
 //! | [`here`] | whether the person is at a screen |
-//! | [`keeping`] | what lies of it in Google Drive |
+//! | [`keeping`] | what lies of it in Firestore |
 //! | [`tidying`] | what this machine lets go |
 //! | [`passing`] | between two machines |
 //! | [`files`] | pictures and files, from where they are to where they are opened |

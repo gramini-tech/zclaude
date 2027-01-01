@@ -37,8 +37,8 @@ fn has_a_key(server: &Entry) -> bool {
 impl Entries {
     /// The secrets, each with what tells it from the ones before and after it.
     fn secrets(&self) -> impl Iterator<Item = (&Key, [i64; 2])> {
-        use Kind::{ApiKey, Google, Login, McpLogin, McpServer, Recovery, Var, YearToken};
-        let secret = [ApiKey, Google, Login, McpLogin, Recovery, Var, YearToken];
+        use Kind::{ApiKey, Cloud, Login, McpLogin, McpServer, Recovery, Var, YearToken};
+        let secret = [ApiKey, Cloud, Login, McpLogin, Recovery, Var, YearToken];
         let all = self.0.iter().filter(move |(key, entry)| {
             secret.contains(&key.kind) || (key.kind == McpServer && has_a_key(entry))
         });

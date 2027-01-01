@@ -1,5 +1,5 @@
 //! What this machine need not keep of the chat. Nothing that was said goes: cards that newer ones
-//! stand for, files that no post shows, and the oldest pictures as long as they lie in Drive.
+//! stand for, files that no post shows, and the oldest pictures as long as they lie in Firestore.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;

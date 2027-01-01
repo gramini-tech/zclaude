@@ -11,7 +11,7 @@
 //! | [`search`] | what was said somewhere |
 //! | [`is`], [`books`] | whose folder it is, and all its books |
 //! | [`chat`] | all books and conversations of this machine's copy |
-//! | [`offsite`] | what lies of it in the owner's Google Drive |
+//! | [`offsite`] | what lies of it in the owner's Firestore |
 //! | [`tidy`] | what this machine need not keep |
 //! | [`exchange`], [`looks`] | what another machine gets of it, and what a surface shows |
 

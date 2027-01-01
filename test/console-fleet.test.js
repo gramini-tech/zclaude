@@ -1,5 +1,5 @@
-// The Fleet page against a fake daemon: joining, letting a machine in, rules, removal and Google
-// Drive, each by what it asks first and what it sends.
+// The Fleet page against a fake daemon: joining, letting a machine in, rules, removal and the
+// browser deck, each by what it asks first and what it sends.
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -30,7 +30,7 @@ function fleetOf(world, fleet = {}, machines = [DESK, SHED]) {
     me: "m-1",
     machines: machines.length,
     knocks: [],
-    drive: null,
+    cloud: null,
     has_passphrase: false,
     ...fleet,
   };
@@ -150,37 +150,39 @@ test("a rule for a machine is written in place, and kept in the form when the da
 
 test("taking a machine out asks first, and then for a new sign-in to Google with another passphrase", async () => {
   const world = daemon();
-  fleetOf(world, { drive: { email: "me@example.com", kept_ms: NOW, fault: null }, has_passphrase: true });
+  fleetOf(world, { cloud: { email: "me@example.com", kept_ms: NOW, fault: null }, has_passphrase: true });
   const { main, questions } = await opened(world);
   assert.match(read(main), /Google account me@example\.com/u);
   await press(main, "Remove");
   assert.deepEqual(questions, [removeQuestion("shed")]);
   assert.deepEqual(sent(world)[0], ["POST fleet/remove", { name: "m-2" }]);
-  world.answers["POST fleet/drive"] = { state: "waiting", startedAtMs: 5 };
+  world.answers["POST fleet/cloud"] = { state: "waiting", startedAtMs: 5 };
   await fill(main, "Sign in to Google", "four plain words here");
   assert.deepEqual(sent(world)[1], [
-    "POST fleet/drive",
+    "POST fleet/cloud",
     { step: "start", passphrase: "four plain words here", anew: true },
   ]);
 });
 
 test("a sign-in to Google that has ended is made again without another passphrase", async () => {
   const world = daemon();
-  const drive = { email: "me@example.com", kept_ms: NOW, fault: "the sign-in to Google has ended", has_ended: true };
-  fleetOf(world, { drive, has_passphrase: true });
+  const cloud = { email: "me@example.com", kept_ms: NOW, fault: "the sign-in to Google has ended", has_ended: true };
+  fleetOf(world, { cloud, has_passphrase: true });
   const { main } = await opened(world);
-  assert.match(read(main), /Nothing new is kept in the Google Drive of me@example\.com: the sign-in to Google has ended\./u);
-  world.answers["POST fleet/drive"] = { state: "waiting", startedAtMs: 5 };
+  assert.match(read(main), /Nothing new is kept in Firestore for me@example\.com: the sign-in to Google has ended\./u);
+  world.answers["POST fleet/cloud"] = { state: "waiting", startedAtMs: 5 };
   await fill(main, "Sign in to Google");
-  assert.deepEqual(sent(world), [["POST fleet/drive", { step: "start" }]]);
+  assert.deepEqual(sent(world), [["POST fleet/cloud", { step: "start" }]]);
 });
 
 test("Google is signed in to with the page's link, a pasted code, or not at all; signing out can erase", async () => {
   const world = daemon();
   fleetOf(world);
   const { app, main, questions } = await opened(world);
-  world.answers["POST fleet/drive"] = { state: "waiting", startedAtMs: 5 };
-  await fill(main, "Sign in to Google", "four plain words here");
+  world.answers["POST fleet/cloud"] = { state: "waiting", startedAtMs: 5 };
+  await fill(main, "Sign in to Google", "deck.example.com", "four plain words here");
+  const start = { step: "start", address: "deck.example.com", passphrase: "four plain words here" };
+  assert.deepEqual(sent(world), [["POST fleet/cloud", start]]);
   world.answers.fleet.signing = { state: "waiting", url: "https://accounts.example/x", startedAtMs: 5, result: null };
   await app.store.handle({ kind: "fleet" });
   const link = main.byTag("a").find((one) => one.getAttribute("href") === "https://accounts.example/x");
@@ -195,15 +197,15 @@ test("Google is signed in to with the page's link, a pasted code, or not at all;
   await app.store.handle({ kind: "fleet" });
   assert.match(read(main), /that Google account was not chosen\. Choose it again\./u);
 
-  Object.assign(world.answers.fleet, { signing: null, drive: { email: "me@example.com", kept_ms: null, fault: "full" } });
+  Object.assign(world.answers.fleet, { signing: null, cloud: { email: "me@example.com", kept_ms: null, fault: "full" } });
   await app.store.handle({ kind: "fleet" });
   assert.match(read(main), /Not kept there: full\./u);
   await press(main, "Sign out");
   await press(main, "Sign out and erase");
   assert.deepEqual(questions, [ERASE_QUESTION]);
   assert.deepEqual(sent(world).slice(1), [
-    ["POST fleet/drive", { step: "out", erase: false }],
-    ["POST fleet/drive", { step: "out", erase: true }],
+    ["POST fleet/cloud", { step: "out", erase: false }],
+    ["POST fleet/cloud", { step: "out", erase: true }],
   ]);
 });
 
@@ -212,8 +214,8 @@ test("a machine alone picks a fleet up from Google with its passphrase, and says
   fleetOf(world, { name: "" }, [DESK]);
   const { app, main } = await opened(world);
   world.answers["POST fleet/pick"] = { state: "waiting", startedAtMs: 9 };
-  await press(main, "Sign in to Google");
-  assert.deepEqual(sent(world), [["POST fleet/pick", { step: "start" }]]);
+  await fill(main, "Sign in to Google", "deck.example.com");
+  assert.deepEqual(sent(world), [["POST fleet/pick", { step: "start", address: "deck.example.com" }]]);
   const fleets = [
     { id: "f-9", name: "home", can_be_picked: true },
     { id: "f-8", name: "old", can_be_picked: false },

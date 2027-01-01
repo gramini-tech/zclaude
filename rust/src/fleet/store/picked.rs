@@ -25,7 +25,7 @@ fn read(theirs: &Sealed, by: &Keys) -> Done<Entries> {
 
 impl Store {
     /// The next version of `theirs` with what is in `others`, which two leaders left of the same
-    /// fleet, once this machine let itself in with `by`. It has `google` for a sign-in there.
+    /// fleet, once this machine let itself in with `by`. It has `sign_in` for that place.
     /// Nothing changes here until it is joined, which it can be once it lies where `theirs` did.
     ///
     /// # Errors
@@ -36,7 +36,7 @@ impl Store {
         theirs: &Sealed,
         others: &[Sealed],
         by: &Keys,
-        google: Value,
+        sign_in: Value,
     ) -> Done<Sealed> {
         let mut entries = read(theirs, by)?;
         // One that is sealed with an older passphrase has nothing that the newest has not.
@@ -48,7 +48,7 @@ impl Store {
         let me = serde_json::to_value(me.ok_or(Trouble::Stranger)?).ok();
         let now = now_ms();
         entries.put(Kind::Member.of(&*self.keys.id), me, &self.keys.id, now);
-        entries.put(Kind::Google.alone(), Some(google), &self.keys.id, now);
+        entries.put(Kind::Cloud.alone(), Some(sign_in), &self.keys.id, now);
         let head = Head {
             term: theirs.head.term + 1,
             version: theirs.head.version + 1,

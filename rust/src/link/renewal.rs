@@ -1,20 +1,25 @@
-//! One login of the fleet that this machine renews: with the claims in Google Drive, by which its
+//! One login of the fleet that this machine renews: with the claims in Firestore, by which its
 //! machines agree on who does it, or as the leader alone.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
 use super::offsite::looked_into;
+use super::renew::QUARTER;
 use super::share::Kept;
 use super::{Links, pool};
 use crate::accounts::company::Lineage;
 use crate::fleet::age;
-use crate::fleet::claim::{Answer, Away, Came, Claim, Company, Done, Drive, Found, Machine};
+use crate::fleet::claim::{
+    self, Answer, Away, Came, Claim, Company, Done, Found, Machine, Shelf, share_left,
+};
+use crate::fleet::cloud::account::Fault;
+use crate::fleet::cloud::{For, fresh};
 use crate::fleet::entries::{Key, Login};
-use crate::fleet::google::Fault;
 use crate::fleet::logins;
 use crate::fleet::members::Member;
 use crate::fleet::offsite::Offsite;
@@ -70,7 +75,7 @@ impl At {
         self.links.read_again(&self.router).await;
     }
 
-    /// Without a folder in Drive there are no claims: the leader renews, and nobody beside it.
+    /// Without a folder in Firestore there are no claims: the leader renews, and nobody beside it.
     pub(super) async fn alone(&self, held: Login) -> Done {
         if self.lineage.reach().await.is_err() {
             return Done::Later;
@@ -106,13 +111,10 @@ impl At {
 
     /// The login is from before the folder. The file for its renewal is agreed on first, and
     /// counts once it is in the store there.
-    pub(super) async fn gives_it_a_claim(&self, offsite: &Offsite, held: Login) -> Done {
-        match offsite.fresh().await {
-            Ok(claim) => {
-                let claim = Some(claim);
-                self.keep(Login { claim, ..held }).await;
-            }
-            Err(fault) => self.links.folder_says(Some(fault.to_string())),
+    pub(super) async fn gives_it_a_claim(&self, held: Login) -> Done {
+        if let Ok(claim) = fresh(For::Claim) {
+            let claim = Some(claim);
+            self.keep(Login { claim, ..held }).await;
         }
         Done::Later
     }
@@ -120,28 +122,58 @@ impl At {
 
 /// The same, with the folder by which the machines agree.
 pub(super) struct World {
-    pub(super) at: At,
-    pub(super) offsite: Arc<Offsite>,
+    at: At,
+    offsite: Arc<Offsite>,
+    /// Whether the last answer of Firestore was one by which the machines cannot agree at all.
+    is_of_no_use: AtomicBool,
 }
 
 impl World {
+    pub(super) const fn of(at: At, offsite: Arc<Offsite>) -> Self {
+        let is_of_no_use = AtomicBool::new(false);
+        Self {
+            at,
+            offsite,
+            is_of_no_use,
+        }
+    }
+
     fn heard<T>(&self, answer: Result<T, Fault>) -> Result<T, Away> {
-        let fault = answer.as_ref().err().map(ToString::to_string);
-        self.at.links.folder_says(fault);
+        let fault = answer.as_ref().err();
+        let is_of_no_use = fault.is_some_and(Fault::is_for_all);
+        self.is_of_no_use.store(is_of_no_use, Ordering::Relaxed);
+        self.at.links.folder_says(fault.map(ToString::to_string));
         answer.map_err(|_| Away)
+    }
+
+    /// Renew by the claims. Where Firestore answers and lets no machine agree with another, the leader goes
+    /// on without them before the login ends, unless another machine in reach has a later one. It waits
+    /// when nothing answers, and when this machine alone is refused: then the others may be at it.
+    pub(super) async fn renewed(self, held: Login) -> Done {
+        let done = claim::renew(&self, &held).await;
+        let is_last = share_left(&held, now_ms()) <= QUARTER;
+        let is_cut = self.is_of_no_use.load(Ordering::Relaxed) && self.at.links.leads();
+        if done != Done::Later || !is_last || !is_cut {
+            return done;
+        }
+        match self.ask("").await.filter(|theirs| theirs.is_after(&held)) {
+            Some(newer) => Done::Newer(newer),
+            None => self.at.alone(held).await,
+        }
     }
 }
 
-impl Drive for World {
+impl Shelf for World {
     async fn look(&self) -> Result<Option<Login>, Away> {
         let there = self.heard(self.offsite.stores().await)?;
         let At {
             links, kept, key, ..
         } = &self.at;
-        let entries = looked_into(kept, &there).await.map_err(|why| {
-            links.folder_says(Some(why));
-            Away
-        })?;
+        if there.is_empty() && links.leads() {
+            links.look_there_again();
+        }
+        let entries = looked_into(kept, &there).await.map_err(Fault::Odd);
+        let entries = self.heard(entries)?;
         // Until the leader has brought it there, the others may not know of the claim.
         let there: Login = entries.get(key).ok_or(Away)?;
         let there = after(there, self.at.sign_in);
@@ -153,8 +185,8 @@ impl Drive for World {
         is_agreed.then_some(None).ok_or(Away)
     }
 
-    async fn fresh(&self) -> Result<[String; 2], Away> {
-        let name = self.heard(self.offsite.fresh().await)?;
+    fn fresh(&self) -> Result<[String; 2], Away> {
+        let name = self.heard(fresh(For::Claim))?;
         let attempt = cipher::random::<16>().map_err(|_| Away)?;
         Ok([name, hex(&attempt)])
     }

@@ -8,7 +8,6 @@ use serde_json::Value;
 use super::claude::{self, Claude};
 use super::exchange::Issued;
 use super::http::{self, CALL, Reply, Request};
-use super::pkce;
 use super::{Fault, Refresh, Row, Urls};
 
 /// `OpenAI`'s token-sharing scope: a sign-in that ends without it is not a `ChatGPT` login.
@@ -160,7 +159,7 @@ fn id_claims(row: &Row, issued: &Issued, nonce: &str) -> Result<Value, Fault> {
             "{label} did not return an ID token. Sign in again."
         ))
     })?;
-    let claims = pkce::jwt_payload(id_token).ok_or_else(|| {
+    let claims = crate::model::jwt::payload(id_token).ok_or_else(|| {
         Fault::Later(format!("{label} returned an ID token that cannot be read."))
     })?;
     let is_ours = claims.get("nonce").and_then(Value::as_str) == Some(nonce);

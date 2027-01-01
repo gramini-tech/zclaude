@@ -20,7 +20,7 @@ const STAYS: [Kind; 8] = [
     Kind::Gone,
     Kind::Note,
     Kind::Files,
-    Kind::Google,
+    Kind::Cloud,
     Kind::Recovery,
     Kind::Seal,
 ];

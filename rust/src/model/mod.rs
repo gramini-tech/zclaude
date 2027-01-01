@@ -17,6 +17,7 @@ pub mod folder;
 pub mod hook_files;
 pub mod js;
 pub mod jsonc;
+pub mod jwt;
 pub mod kept;
 pub mod keychain;
 pub mod kill_switch;

@@ -85,16 +85,6 @@ fn left() -> (Scratch, Kept) {
         &json!({ "mcpServers": { "a": { "url": "https://a.example/mcp" }, "b": { "command": "b" } } })
             .to_string(),
     );
-    put(
-        &at("sync/google-oauth.json"),
-        &json!({ "fetchedAt": 1, "config": { "client_id": "c", "client_secret": "s",
-            "auth_uri": "https://a.example", "token_uri": "https://t.example" } })
-        .to_string(),
-    );
-    put(
-        &at("sync/state.json"),
-        &json!({ "email": "me@example.com" }).to_string(),
-    );
     let server = format!("mcp:{}", servers::kept_at("https://a.example/mcp").name);
     let kept = Kept::default()
         .with("cdeck", "oauth:grok", &grant("a-grok"))
@@ -103,11 +93,6 @@ fn left() -> (Scratch, Kept) {
             "cdeck",
             &server,
             &json!({ "accessToken": "a-server", "expiresAtMs": 88 }),
-        )
-        .with(
-            "cdeck-sync-google",
-            &credential_account(&scratch.env),
-            &json!("r-google"),
         );
     (scratch, kept)
 }
@@ -126,7 +111,6 @@ fn what_a_machine_kept_by_itself_comes_into_the_store_once() {
         let value: Value = held.entries.get(key).unwrap_or_default();
         value.pointer(at).cloned().unwrap_or_default()
     };
-    let google = Kind::Google.alone();
     let server = servers::kept_at("https://a.example/mcp");
     let expected = [
         (
@@ -142,8 +126,6 @@ fn what_a_machine_kept_by_itself_comes_into_the_store_once() {
         ),
         (Kind::ApiKey.of("typed"), "/email", json!("me@example.com")),
         (server, "/until_ms", json!(88)),
-        (google.clone(), "/refreshToken", json!("r-google")),
-        (google, "/client/client_id", json!("c")),
     ];
     for (key, at, value) in &expected {
         assert_eq!(is(key, at), *value, "{key} {at}");

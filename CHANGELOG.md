@@ -32,7 +32,7 @@ The program, its folder, its variables, its services and its extension are calle
 - A long session opens in half the time: what did not change in its state is no longer worked out again after every event.
 - The questions of a session that has ended are off every list: nobody could answer them any more, and they had stood there as waiting for you.
 - **`cdeck sync` is gone**; `cdeck fleet` does its work, and the console and VS Code have the fleet in its place, with who asks to join, what each machine is for, and
-  Google Drive. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
+  its sign-in to Firestore. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
 - `cdeck fleet` names who renewed each login, when, and for how long it is good, and which machine has another cdeck. `cdeck self doctor` says whether the disk under those logins is
   encrypted, whether each account's folder goes by the fleet's login, and whether the other machines are in reach.
 - `cdeck stats` counts what your main agents wrote to each other and how the work ended that they handed over; for one session it adds what that one started here.
@@ -51,8 +51,8 @@ The program, its folder, its variables, its services and its extension are calle
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
 - What another program changes in an account while the daemon takes over the fleet's news reaches the other machines too. Before, such a change or
   removal could stay on that one machine for good.
-- Every machine and the doctor say when nothing new is kept in Google Drive, and how to cure it. Before, only the machine that leads did.
-- `cdeck fleet drive` keeps the fleet in your Google Drive, sealed, and `cdeck fleet pick` brings it back on a new machine when all others are off.
+- Every machine and the doctor say when nothing new is kept in Firestore, and how to cure it. Before, only the machine that leads did.
+- `cdeck fleet cloud <address>` keeps the fleet in the Firestore of your browser deck, sealed, and `cdeck fleet pick <address>` brings it back on a new machine when all others are off.
 - **A lead of Native can command its children, without asking their model**: run a shell command there, set tier, effort or mode, fold the
   window with a summary of the lead's, rewind, end. The command passes the child's own checks, and what came of it is the answer.
 - **Main agents of your machines work together.** One of Native sees the others of the fleet and what each machine has free, writes to them, and starts a new
@@ -65,8 +65,8 @@ The program, its folder, its variables, its services and its extension are calle
   session, on every machine of the fleet, with what is unread and what waits for you. Write to Native during a long build and it answers at once, beside the build, with how far that is. A status that you asked for stands under your question, however much the agent has
   done since. What you write or answer for a session on a machine that is off arrives once that is back, from the terminal, the console, a phone or VS Code. Nothing of it leaves the fleet. An agent can show you pictures and
   files there, keep a card up to date, and put a plan before you: you comment on passages and send it back with all of them at once, and each comment shows what became of it. A question
-  names the reason for its recommendation, and an agent takes one back that has settled itself. With `cdeck fleet drive` all of
-  it lies sealed in your Google Drive too, and a new machine that picks the fleet up has the whole chat. The screens for it come later;
+  names the reason for its recommendation, and an agent takes one back that has settled itself. With `cdeck fleet cloud` all of
+  it lies sealed in your Firestore too, and a new machine that picks the fleet up has the whole chat. The screens for it come later;
   [docs/inbox.md](docs/inbox.md) has the calls.
 - **A phone rings only when you are not at a screen.** While you type or click in cdeck on any machine, and for a minute after, nothing rings; a question that still waits then does. Each phone can
   have quiet hours, under Settings, "Phones and notices". What you have seen in the inbox since rings no more. An agent that looks at the fleet sees whether you are there.

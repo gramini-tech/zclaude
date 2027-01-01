@@ -38,7 +38,7 @@ impl Turn {
     }
 }
 
-/// Say that the company was not asked. Where Drive does not hear it, the claim is taken over in
+/// Say that the company was not asked. Where Firestore does not hear it, the claim is taken over in
 /// its time.
 pub async fn given_up(world: &impl World, turn: &Turn) -> Done {
     left(world, &turn.name, &turn.claim, Some(Came::GivenUp)).await;

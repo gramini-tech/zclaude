@@ -1,4 +1,4 @@
-//! The shared files in the owner's Google Drive, for a fleet none of whose machines is on: one list,
+//! The shared files in the owner's Firestore, for a fleet none of whose machines is on: one list,
 //! and what is in the files in packs of some megabytes. One request for each of thousands of files
 //! would take hours. Whoever has the fleet's seal opens them.
 
@@ -94,7 +94,7 @@ impl Packs<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not give it, or it is not this fleet's.
+    /// Firestore did not give it, or it is not this fleet's.
     pub async fn there(&self) -> Done<(Vec<String>, There)> {
         let files = self.0.named(Shared::LIST).await?;
         let mut all = There::default();
@@ -103,7 +103,7 @@ impl Packs<'_> {
                 continue;
             };
             let one = serde_json::from_slice(&read);
-            all.merge(one.map_err(|why| format!("the list of files in Google Drive: {why}"))?);
+            all.merge(one.map_err(|why| format!("the list of files in Firestore: {why}"))?);
         }
         Ok((files, all))
     }
@@ -113,7 +113,7 @@ impl Packs<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not take it. What it took is not lost.
+    /// Firestore did not take it. What it took is not lost.
     pub async fn bring(&self, named: &str, stock: &Arc<Stock>) -> Done<Brought> {
         let (from, sha) = (Arc::clone(stock), named.to_owned());
         let Some(list) = pool::blocking(move || from.list(&sha)).await else {
@@ -184,7 +184,7 @@ impl Packs<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not give a pack, or this machine cannot keep it.
+    /// Firestore did not give a pack, or this machine cannot keep it.
     pub async fn fetch(
         &self,
         there: &There,

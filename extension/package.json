@@ -87,7 +87,7 @@
       },
       {
         "command": "cdeck.fleet",
-        "title": "cdeck: Fleet (machines, accounts, joining, Google Drive)"
+        "title": "cdeck: Fleet (machines, accounts, joining, Firestore)"
       },
       {
         "command": "cdeck.cycleMode",

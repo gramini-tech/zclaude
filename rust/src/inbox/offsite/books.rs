@@ -19,7 +19,7 @@ impl Talk<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not give it, or this machine's disk did not take it.
+    /// Firestore did not give it, or this machine's disk did not take it.
     pub async fn take_back(&self, index: &Index, chat: &Arc<Chat>) -> Done<()> {
         let have = chat.lengths();
         let is_new = |part: &Part| have.get(&part.writer()).is_none_or(|n| *n < part.upto);
@@ -41,7 +41,7 @@ impl Talk<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not take it.
+    /// Firestore did not take it.
     pub async fn bring_books(&self, index: &mut Index, chat: &Arc<Chat>) -> Done<()> {
         for (writer, mut from, upto) in index.gaps(&chat.lengths()) {
             while from <= upto {

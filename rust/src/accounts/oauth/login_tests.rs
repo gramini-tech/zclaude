@@ -304,7 +304,7 @@ fn a_google_sign_in_proves_its_key_at_once_and_asks_anew_for_a_lasting_one() {
     // Google wants a nonce of its own in the first refresh, as its guide says.
     let good = |asked: &crate::model::testkit::Seen| {
         let proof = asked.header("dpop").unwrap_or_default().to_owned();
-        let claims = pkce::jwt_payload(&proof).unwrap();
+        let claims = crate::model::jwt::payload(&proof).unwrap();
         if claims.get("nonce").is_none() {
             return Answer::status(400, r#"{"error":"use_dpop_nonce"}"#)
                 .with_header("dpop-nonce", "n-1");

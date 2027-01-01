@@ -12,7 +12,6 @@ use super::store::{ApiKey, patch_state, read_state};
 use super::support;
 use crate::fleet::entries::{self, Key, Kind, NEVER};
 use crate::fleet::store::Store;
-use crate::model::credentials::credential_account;
 use crate::model::env::Env;
 use crate::model::keychain::{self, Keychain, OwnItem};
 use crate::model::paths::Home;
@@ -150,25 +149,6 @@ fn of_server<K: Keychain>(old: &Old<'_, K>, url: &str) -> Found {
     Ok(grant.map(|grant| (key, signed_in(grant))))
 }
 
-/// The sign-in to Google Drive that sync had, with the program it was given to.
-fn google<K: Keychain>(old: &Old<'_, K>) -> Found {
-    let at = old.home.root().join("sync");
-    let in_store = old.item("cdeck-sync-google", &credential_account(old.env))?;
-    let of_file = json_of(&at.join("secrets.json")).unwrap_or_default();
-    let refresh_token = in_store.unwrap_or_else(|| text(&of_file, "google"));
-    let client = json_of(&at.join("google-oauth.json"));
-    let client = client.and_then(|mut kept| Some(kept.get_mut("config")?.take()));
-    let Some(client) = client.filter(|_| !refresh_token.is_empty()) else {
-        return Ok(None);
-    };
-    let state = json_of(&at.join("state.json")).unwrap_or_default();
-    let value = json!({
-        "refreshToken": refresh_token,
-        "client": client,
-        "email": text(&state, "email"),
-    });
-    Ok(Some((Kind::Google.alone(), value)))
-}
 /// An entry of the store, where there is something for it.
 type Found = Result<Option<(Key, Value)>, String>;
 
@@ -204,7 +184,7 @@ pub fn take_over(home: &Home, env: &Env, kc: &impl Keychain) -> Result<(), Strin
         .map(|p| of_profile(&old, &registry, p));
     let servers = addresses(home);
     let of_servers = servers.iter().map(|url| of_server(&old, url));
-    let found = of_profiles.chain(of_servers).chain([google(&old)]);
+    let found = of_profiles.chain(of_servers);
     let found: Vec<_> = found.collect::<Result<_, _>>()?;
     let fleet = Store::of(home).map_err(|why| why.to_string())?;
     let taken = fleet.change(|entries| {

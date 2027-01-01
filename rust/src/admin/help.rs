@@ -359,14 +359,15 @@ const FLEET: &str = r"Share one set of accounts among your machines
                                   signs in to GitHub with that one. Native hides the value from the
                                   model; Claude Code and other agents run commands themselves, so one
                                   that prints it shows it. `key remove <NAME>`, `key list`
-  cdeck fleet drive             keep the fleet in your Google Drive, sealed: the machine that leads
-                                  does it, and any machine can then renew a login. You sign in to
-                                  Google and choose a passphrase
-  cdeck fleet drive anew        end that sign-in everywhere and make another, with a new passphrase:
-                                  after a machine was taken out that others could now use
-  cdeck fleet drive out         sign the fleet out of it; --erase removes it from there too
-  cdeck fleet pick [<name>]     take a fleet up from Google Drive, with its passphrase, when none of
-                                  its machines is on
+  cdeck fleet cloud <address>   sign the fleet in at your browser deck. The machine that leads then keeps
+                                  the fleet in Firestore, sealed, and any machine can renew a login.
+                                  You sign in to Google and choose a passphrase
+  cdeck fleet cloud anew        sign in once more and end every sign-in before it, with a new
+                                  passphrase: after a machine was taken out that others could now use
+  cdeck fleet cloud off         take every machine off it; --erase removes the fleet from Firestore too
+  cdeck fleet pick <address> [<name>]
+                                  take a fleet up from there, with its passphrase, when none of its
+                                  machines is on
   cdeck fleet leave             out of the fleet, with a new key (--yes); the accounts that came
                                   from it go from this machine
 
@@ -382,7 +383,7 @@ const FLEET: &str = r"Share one set of accounts among your machines
   gave Claude Code comes onto the list once.
 
   A sign-in is made once, on any machine, and one of them renews it. All of it lies on each machine
-  sealed to the keys of the fleet's machines, and in Google Drive only if you say so:
+  sealed to the keys of the fleet's machines, and in your own Firestore only if you say so:
   https://gramini.com/privacy/zclaude
 ";
 

@@ -68,4 +68,4 @@ members, and nothing else is: harnesses, tools, surfaces and drivers.
 ## What each machine keeps
 
 Logs and code stay on the machine where the team runs. What the machines share is on each of them: the accounts with their logins and keys, the settings, and the chat between you and your main agents, sealed to the
-machines of the fleet ([fleet.md](fleet.md)). With Google Drive turned on a sealed copy lies there too. Lose a machine, and any other shows the same deck.
+machines of the fleet ([fleet.md](fleet.md)). With a browser deck a sealed copy lies in its Firestore too. Lose a machine, and any other shows the same deck.

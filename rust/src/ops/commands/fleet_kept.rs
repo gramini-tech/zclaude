@@ -1,4 +1,4 @@
-//! What `cdeck fleet` says of what the fleet keeps: the files of Claude Code, the copy in Google Drive,
+//! What `cdeck fleet` says of what the fleet keeps: the files of Claude Code, the copy in Firestore,
 //! and what is known outside it.
 
 use serde_json::Value;
@@ -32,21 +32,21 @@ fn of_inbox(fleet: &Value) -> Option<String> {
     (much > 0).then(|| format!("The inbox takes {much} MB on this machine."))
 }
 
-/// How it stands with the copy in Google Drive.
-fn of_drive(fleet: &Value) -> Vec<String> {
-    let Some(drive) = fleet.get("drive").filter(|drive| drive.is_object()) else {
+/// How it stands with the copy in Firestore.
+fn of_cloud(fleet: &Value) -> Vec<String> {
+    let Some(cloud) = fleet.get("cloud").filter(|cloud| cloud.is_object()) else {
         return Vec::new();
     };
-    let of = format!("the Google Drive of {}", text(drive, "email"));
-    let fault = text(drive, "fault");
-    let says = match (fault, drive.get("kept_ms").and_then(Value::as_i64)) {
+    let of = format!("Firestore for {}", text(cloud, "email"));
+    let fault = text(cloud, "fault");
+    let says = match (fault, cloud.get("kept_ms").and_then(Value::as_i64)) {
         ("", Some(_)) => format!("Kept in {of}."),
         ("", None) => format!("Nobody has said yet whether it is kept in {of}."),
         _ => format!("Not kept in {of}: {fault}."),
     };
-    let has_ended = drive.get("has_ended") == Some(&Value::Bool(true));
+    let has_ended = cloud.get("has_ended") == Some(&Value::Bool(true));
     let cure =
-        has_ended.then(|| "Sign in to Google again, once for all: cdeck fleet drive".to_owned());
+        has_ended.then(|| "Sign in to Google again, once for all: cdeck fleet cloud".to_owned());
     std::iter::once(says).chain(cure).collect()
 }
 
@@ -84,7 +84,7 @@ fn outside(fleet: &Value) -> Option<String> {
 pub(super) fn kept(fleet: &Value) -> Vec<String> {
     let mut says = held(fleet);
     says.extend(of_inbox(fleet));
-    says.extend(of_drive(fleet));
+    says.extend(of_cloud(fleet));
     says.extend(outside(fleet));
     says
 }
@@ -96,19 +96,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_copy_in_google_drive_is_called_kept_only_when_somebody_said_so() {
+    fn the_copy_in_firestore_is_called_kept_only_when_somebody_said_so() {
         let of = |kept_ms: Value, fault: Value, has_ended: bool| {
-            let drive = json!({ "email": "me@example.com", "kept_ms": kept_ms, "fault": fault, "has_ended": has_ended });
-            of_drive(&json!({ "drive": drive })).join(" ")
+            let cloud = json!({ "email": "me@example.com", "kept_ms": kept_ms, "fault": fault, "has_ended": has_ended });
+            of_cloud(&json!({ "cloud": cloud })).join(" ")
         };
         assert!(of(json!(5), Value::Null, false).starts_with("Kept in"));
         assert!(of(Value::Null, Value::Null, false).starts_with("Nobody has said"));
         let ended = of(json!(5), json!("it has ended"), true);
         assert!(
-            ended.starts_with("Not kept in") && ended.contains("cdeck fleet drive"),
+            ended.starts_with("Not kept in") && ended.contains("cdeck fleet cloud"),
             "{ended}"
         );
-        assert!(!of(json!(5), json!("it is full"), false).contains("cdeck fleet drive"));
-        assert_eq!(of_drive(&json!({ "drive": null })), Vec::<String>::new());
+        assert!(!of(json!(5), json!("it is full"), false).contains("cdeck fleet cloud"));
+        assert_eq!(of_cloud(&json!({ "cloud": null })), Vec::<String>::new());
     }
 }

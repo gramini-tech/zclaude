@@ -45,7 +45,7 @@ struct Scene {
     dice: Dice,
     pcs: Vec<Pc>,
     files: BTreeMap<String, (Claim, i64)>,
-    drive: Login,
+    shelf: Login,
     /// By sign-in: how many tokens the company gave, of which it takes the last one.
     given: BTreeMap<i64, i64>,
     names: i64,
@@ -122,7 +122,7 @@ impl Game {
             seed,
             pcs,
             files: BTreeMap::new(),
-            drive: first,
+            shelf: first,
             given: [(1, 0)].into(),
             names: 1,
             lost: BTreeSet::new(),
@@ -151,7 +151,7 @@ impl Scene {
         json!([sign_in, self.given[&sign_in]])
     }
 
-    /// Whether Drive has it: whoever asks there finds it.
+    /// Whether Firestore has it: whoever asks there finds it.
     fn is_known(&self, token: &Value) -> bool {
         let in_file = |(claim, _): &(Claim, i64)| match &claim.came {
             Came::Login { sealed, .. } => {
@@ -159,7 +159,7 @@ impl Scene {
             }
             _ => false,
         };
-        self.drive.grant == *token || self.files.values().any(in_file)
+        self.shelf.grant == *token || self.files.values().any(in_file)
     }
 
     /// Whether the login after this one's was sealed before it was let in, and nobody who can open
@@ -187,10 +187,10 @@ impl Scene {
         let of = self.files.iter();
         let open: Vec<_> = of.map(|(n, c)| format!("\n {n} {c:?}")).collect();
         format!(
-            "seed {}, given {:?}, drive has {:?}{pcs}\n  {}",
+            "seed {}, given {:?}, shelf has {:?}{pcs}\n  {}",
             self.seed,
             self.given,
-            self.drive,
+            self.shelf,
             open.concat()
         )
     }
@@ -274,8 +274,8 @@ impl At {
         }
     }
 
-    /// One call to Drive: slow, unanswered though it was done, or not reached.
-    async fn drive<T>(&self, call: impl FnOnce(&mut Scene) -> T) -> Result<T, Away> {
+    /// One call to Firestore: slow, unanswered though it was done, or not reached.
+    async fn shelf<T>(&self, call: impl FnOnce(&mut Scene) -> T) -> Result<T, Away> {
         self.passes().await;
         let done = {
             let mut scene = self.game.scene();
@@ -294,17 +294,15 @@ impl At {
     }
 }
 
-impl Drive for At {
+impl Shelf for At {
     async fn look(&self) -> Result<Option<Login>, Away> {
-        self.drive(|scene| Some(scene.drive.clone())).await
+        self.shelf(|scene| Some(scene.shelf.clone())).await
     }
 
-    async fn fresh(&self) -> Result<[String; 2], Away> {
-        let next = |scene: &mut Scene| {
-            scene.names += 1;
-            [format!("f{}", scene.names), format!("a{}", scene.names)]
-        };
-        self.drive(next).await
+    fn fresh(&self) -> Result<[String; 2], Away> {
+        let mut scene = self.game.scene();
+        scene.names += 1;
+        Ok([format!("f{}", scene.names), format!("a{}", scene.names)])
     }
 
     async fn make(&self, name: &str, claim: &Claim) -> Result<bool, Away> {
@@ -316,12 +314,12 @@ impl Drive for At {
             }
             is_new
         };
-        self.drive(make).await
+        self.shelf(make).await
     }
 
     async fn read(&self, name: &str) -> Result<Option<Found>, Away> {
         let read = |scene: &mut Scene| scene.files.get(name).cloned();
-        let found = self.drive(read).await?;
+        let found = self.shelf(read).await?;
         let now = self.game.time();
         Ok(found.map(|(claim, at)| Found {
             claim,
@@ -335,7 +333,7 @@ impl Drive for At {
                 let made = scene.files[name].1;
                 scene.files.insert(name.to_owned(), (claim.clone(), made));
             };
-            if self.drive(write).await.is_ok() {
+            if self.shelf(write).await.is_ok() {
                 return Ok(());
             }
         }
@@ -488,7 +486,7 @@ impl At {
         all.first() == Some(&self.pc)
     }
 
-    /// The leader keeps the store in Drive.
+    /// The leader keeps the store in Firestore.
     async fn uploads(&self) {
         let Ok(Some(there)) = self.look().await else {
             return;
@@ -496,11 +494,11 @@ impl At {
         self.keep(&there).await;
         let mine = self.has();
         let put = |scene: &mut Scene| {
-            if mine.is_after(&scene.drive) {
-                scene.drive = mine.clone();
+            if mine.is_after(&scene.shelf) {
+                scene.shelf = mine.clone();
             }
         };
-        let _ = self.drive(put).await;
+        let _ = self.shelf(put).await;
     }
 }
 

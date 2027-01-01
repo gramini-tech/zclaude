@@ -2,7 +2,8 @@
 
 use serde_json::{Value, json};
 
-use super::{connect, fleet_drive, is_wanted, text};
+use super::fleet_cloud::Wanted;
+use super::{connect, fleet_cloud, is_wanted, text};
 use crate::model::api::Client;
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -40,7 +41,7 @@ pub fn remove(parsed: &Parsed, env: &Env, name: &str) -> Outcome {
     );
     if client
         .get("fleet")?
-        .get("drive")
+        .get("cloud")
         .is_some_and(Value::is_object)
     {
         return ends_its_google(parsed, &client);
@@ -48,14 +49,16 @@ pub fn remove(parsed: &Parsed, env: &Env, name: &str) -> Outcome {
     Ok(exit::OK)
 }
 
-/// It could still reach the fleet's folder with the sign-in that it has.
+/// It could still reach the fleet's store with the sign-in that it has.
 fn ends_its_google(parsed: &Parsed, client: &Client) -> Outcome {
     if cli::interactive() {
         cli::info(
-            "It also has the fleet's sign-in to Google Drive, so that ends and you make another.",
+            "It also has the fleet's sign-in to your browser deck. Sign in once more: that ends every older one.",
         );
-        return fleet_drive::keep(parsed, client, true);
+        return fleet_cloud::keep(parsed, client, Wanted::TheOnly, None);
     }
-    cli::warn("It also has the fleet's sign-in to Google Drive. End that: cdeck fleet drive anew");
+    cli::warn(
+        "It also has the fleet's sign-in to your browser deck. End that: cdeck fleet cloud anew",
+    );
     Ok(exit::OK)
 }

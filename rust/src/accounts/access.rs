@@ -196,12 +196,12 @@ impl Keeper<'_> {
     ///
     /// The store was not written.
     pub fn sign_out(&self, profile: &Profile) -> Result<bool, String> {
-        if let Ok(Some((_, login))) = logins::load(self.home, &profile.name) {
-            revoke(&login);
-        }
+        let held = logins::load(self.home, &profile.name);
+        let held = held.into_iter().flatten();
+        held.for_each(|(_, login)| revoke(&login));
         Tokens::shared().forget(&self.held_as(profile));
-        let store = Store::of(self.home).map_err(|why| why.to_string())?;
-        let gone = store.change(|_| LETS_IN.map(|kind| (kind.of(&*profile.name), None)).to_vec());
+        let all = LETS_IN.map(|kind| (kind.of(&*profile.name), None));
+        let gone = Store::of(self.home).and_then(|store| store.change(|_| all.to_vec()));
         gone.map_err(|why| why.to_string())
     }
 
@@ -217,7 +217,7 @@ impl Keeper<'_> {
             let moved = kinds.flat_map(|kind| entries.moved(&kind.of(from), &kind.of(to)));
             moved.collect()
         });
-        moved.map(|_| ()).map_err(|why| why.to_string())
+        moved.map(drop).map_err(|why| why.to_string())
     }
 
     /// The login of the account `name`, with a token good for a while yet.

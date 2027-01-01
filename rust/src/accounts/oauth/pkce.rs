@@ -3,7 +3,6 @@
 
 use base64::Engine as _;
 use getrandom::fill;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::Fault;
@@ -90,17 +89,6 @@ pub fn same(a: &str, b: &str) -> bool {
     crate::model::keychain::same_secret(a.as_bytes(), b.as_bytes())
 }
 
-/// A JWT's payload as JSON, read without checking its signature: the token came from the
-/// company's own endpoint over TLS, and this crate has no JOSE verifier (see `dpop`).
-#[must_use]
-pub fn jwt_payload(token: &str) -> Option<Value> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,18 +146,5 @@ mod tests {
         assert!(same("abc", "abc"));
         assert!(!same("abc", "abd"));
         assert!(!same("abc", ""));
-    }
-
-    #[test]
-    fn a_jwt_payload_is_read_and_a_token_without_one_is_none() {
-        // header.payload.signature with the payload {"chatgpt_account_id":"acc-1"}.
-        let token = format!(
-            "{}.{}.sig",
-            base64url(b"{\"alg\":\"RS256\"}"),
-            base64url(b"{\"chatgpt_account_id\":\"acc-1\"}")
-        );
-        assert_eq!(jwt_payload(&token).unwrap()["chatgpt_account_id"], "acc-1");
-        assert_eq!(jwt_payload("two-parts"), None);
-        assert_eq!(jwt_payload("a.!!!.c"), None);
     }
 }

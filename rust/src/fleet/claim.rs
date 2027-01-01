@@ -1,6 +1,6 @@
 //! Which machine may renew a login. Every machine has the refresh token, so that each can go on
 //! alone; but the company takes it once, and answers a second use by signing everybody out. So the
-//! machines agree beforehand on a file in the owner's Google Drive, and Drive lets exactly one of
+//! machines agree beforehand on a file in the owner's Firestore, and Firestore lets exactly one of
 //! them make it. Whoever makes the file renews, and leaves the new login in it for the others.
 //!
 //! What may go wrong in between goes by these rules:
@@ -29,7 +29,7 @@ const LAST: i64 = 10;
 /// night leaves a claim that was given up each time.
 const MOST: usize = 256;
 
-/// Drive, or the company, cannot be reached.
+/// Shelf, or the company, cannot be reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Away;
 
@@ -57,7 +57,7 @@ pub enum Came {
     Refused(String),
 }
 
-/// A claim as it lies in Drive, and how long ago it was made, by Drive's clock.
+/// A claim as it lies in Firestore, and how long ago it was made, by Shelf's clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub claim: Claim,
@@ -78,12 +78,12 @@ pub enum Answer {
     Unclear,
 }
 
-/// The store of the fleet in Drive, and the files of the claims.
-pub trait Drive: Sync {
+/// The store of the fleet in Firestore, and the files of the claims.
+pub trait Shelf: Sync {
     /// The login as the store has it, where that is later than this machine's.
     fn look(&self) -> impl Future<Output = Result<Option<Login>, Away>> + Send;
     /// The name of a file that nobody has made yet, and a word that no other attempt has.
-    fn fresh(&self) -> impl Future<Output = Result<[String; 2], Away>> + Send;
+    fn fresh(&self) -> Result<[String; 2], Away>;
     /// Make the file `name`; `false` where it is there already.
     fn make(&self, name: &str, claim: &Claim) -> impl Future<Output = Result<bool, Away>> + Send;
     /// `None`: nobody has made it.
@@ -119,16 +119,16 @@ pub trait Machine: Sync {
 }
 
 /// Everything around a renewal.
-pub trait World: Drive + Company + Machine {}
+pub trait World: Shelf + Company + Machine {}
 
-impl<W: Drive + Company + Machine> World for W {}
+impl<W: Shelf + Company + Machine> World for W {}
 
 /// How an attempt ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Done {
     /// There is a later login, and it is kept here.
     Newer(Login),
-    /// Another machine is at it, or Drive or the company is not reached: again in a while.
+    /// Another machine is at it, or Shelf or the company is not reached: again in a while.
     Later,
     /// It needs a new sign-in.
     Ended(String),
@@ -193,7 +193,7 @@ async fn claimed(
 ) -> Result<Done, Away> {
     // Before the claim: who cannot reach the company has nothing to claim.
     let line = world.reach().await?;
-    let [next, attempt] = world.fresh().await?;
+    let [next, attempt] = world.fresh()?;
     let claim = Claim {
         by: world.me().to_owned(),
         attempt,
@@ -265,7 +265,7 @@ pub fn share_left(login: &Login, now: i64) -> i64 {
     (left * 100 / life.max(1)).clamp(0, 100) as i64
 }
 
-/// Leave in the file what came of the claim. Where Drive is not reached, the machine that has the
+/// Leave in the file what came of the claim. Where Shelf is not reached, the machine that has the
 /// login still tells the others.
 pub(super) async fn left(world: &impl World, name: &str, claim: &Claim, came: Option<Came>) {
     let Some(came) = came else {
@@ -285,7 +285,7 @@ pub(super) async fn refused(world: &impl World, held: &Login, why: String) -> Do
 }
 
 /// Write into its file a login that this machine has and whose file is still empty: it ended, or
-/// Drive did, in between.
+/// Firestore did, in between.
 pub async fn file(world: &impl World, held: &Login) -> Result<(), Away> {
     let Some(name) = &held.came_by else {
         return Ok(());

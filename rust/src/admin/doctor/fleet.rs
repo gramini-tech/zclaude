@@ -174,12 +174,12 @@ fn machines(daemon: Option<&dyn Api>, os: &str) -> Option<Value> {
 /// Whether the fleet could be picked up if all its machines were off or lost.
 fn copy(daemon: Option<&dyn Api>) -> Option<Value> {
     let told = daemon?.get("fleet").ok()?;
-    let why = told.pointer("/drive/fault")?.as_str()?;
-    let has_ended = told.pointer("/drive/has_ended") == Some(&Value::Bool(true));
+    let why = told.pointer("/cloud/fault")?.as_str()?;
+    let has_ended = told.pointer("/cloud/has_ended") == Some(&Value::Bool(true));
     let cure =
-        has_ended.then_some("Sign in to Google again, once for all machines: cdeck fleet drive");
+        has_ended.then_some("Sign in to Google again, once for all machines: cdeck fleet cloud");
     let detail = format!("nothing new is kept there: {why}");
-    Some(check("google drive", "warn", detail, cure))
+    Some(check("firestore", "warn", detail, cure))
 }
 
 pub fn all(home: &Home, probe: &Probe<'_>) -> Vec<Value> {
@@ -242,14 +242,14 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_in_google_drive_that_is_not_kept_is_told_with_its_cure() {
-        let seen = |drive: Value| {
-            let api = move |_: &str, _: &str, _: Option<&Value>| Ok(json!({ "drive": drive }));
+    fn a_copy_in_firestore_that_is_not_kept_is_told_with_its_cure() {
+        let seen = |cloud: Value| {
+            let api = move |_: &str, _: &str, _: Option<&Value>| Ok(json!({ "cloud": cloud }));
             copy(Some(&api))
         };
         let ended = seen(json!({ "fault": "the sign-in has ended", "has_ended": true })).unwrap();
         assert_eq!(ended["status"], "warn");
-        assert!(ended["hint"].as_str().unwrap().contains("fleet drive"));
+        assert!(ended["hint"].as_str().unwrap().contains("fleet cloud"));
         let full = seen(json!({ "fault": "it is full", "has_ended": false })).unwrap();
         assert!(full["detail"].as_str().unwrap().contains("full") && full["hint"].is_null());
         assert!(seen(json!({ "fault": null })).is_none() && seen(Value::Null).is_none());

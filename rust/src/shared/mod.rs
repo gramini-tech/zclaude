@@ -13,7 +13,7 @@
 //! | [`merge`] | one version made of two |
 //! | [`beside`] | the version that lost |
 //! | [`stock`] | contents by their hash |
-//! | [`packs`] | all of it in Google Drive |
+//! | [`packs`] | all of it in Firestore |
 //! | [`known`] | what this machine agreed on, and what came here from the fleet |
 //! | [`steps`], [`give`], [`both`] | doing it |
 //! | [`watch`] | that something was edited |
@@ -92,7 +92,7 @@ fn folder(home: &Home) -> PathBuf {
 /// Whether anybody else has the files, or is to have them.
 #[must_use]
 pub fn is_in_common(entries: &Entries) -> bool {
-    entries.members().len() > 1 || entries.0.contains_key(&Kind::Google.alone())
+    entries.members().len() > 1 || entries.0.contains_key(&Kind::Cloud.alone())
 }
 
 /// The list that the store names, by its hash.
@@ -105,7 +105,7 @@ pub fn named(entries: &Entries) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Named {
     ByTheStore,
-    /// No machine that is on has that one. This one, by its hash, is what Google Drive has, or
+    /// No machine that is on has that one. This one, by its hash, is what Firestore has, or
     /// there is none; once a machine with the other comes back, they become one.
     Instead(Option<String>),
 }

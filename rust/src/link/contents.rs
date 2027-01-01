@@ -1,4 +1,4 @@
-//! Getting what is in the shared files: from the machines that have it, and from Google Drive.
+//! Getting what is in the shared files: from the machines that have it, and from Firestore.
 
 use std::sync::Arc;
 
@@ -23,14 +23,16 @@ use crate::wire::over::MOST;
 pub(super) const READERS: usize = 8;
 
 impl Links {
-    /// Put `wants` into `stock`: how many there were, and the list that Google Drive has, where that
+    /// Put `wants` into `stock`: how many there were, and the list that Firestore has, where that
     /// was asked.
     pub(super) async fn gets(&self, wants: &[Want], stock: &Arc<Stock>) -> (usize, Option<String>) {
         let found = self.fetched(wants, stock).await;
         if found > 0 {
             return (found, None);
         }
-        self.out_of_drive(wants, stock).await.unwrap_or_default()
+        self.out_of_firestore(wants, stock)
+            .await
+            .unwrap_or_default()
     }
 
     /// Lay into `stock` what the other machines have of `wants`; how many that were.
@@ -91,9 +93,9 @@ impl Links {
         self.sealed(offsite).map(Packs)
     }
 
-    /// Lay into `stock` what Google Drive has of `wants`: how many, and the list that is there, by its
+    /// Lay into `stock` what Firestore has of `wants`: how many, and the list that is there, by its
     /// hash. `None`: there is nothing to ask, or no answer.
-    async fn out_of_drive(
+    async fn out_of_firestore(
         &self,
         wants: &[Want],
         stock: &Arc<Stock>,
@@ -114,7 +116,7 @@ impl Links {
             .ok()
     }
 
-    /// The leader's part: all of it in Google Drive, for a fleet that is picked up there.
+    /// The leader's part: all of it in Firestore, for a fleet that is picked up there.
     pub(super) async fn brings_files(&self, offsite: &Offsite) -> Result<(), String> {
         let named = shared::named(&self.kept_or()?.held.entries);
         let Some(named) = named.filter(|named| self.folder().files.as_ref() != Some(named)) else {
@@ -144,7 +146,7 @@ impl Links {
     }
 }
 
-/// Put the list that is in Google Drive into `stock`; its hash.
+/// Put the list that is in Firestore into `stock`; its hash.
 async fn kept_list(there: There, stock: &Arc<Stock>) -> Result<String, String> {
     let stock = Arc::clone(stock);
     let kept = pool::blocking(move || stock.keep(&there.list.sealed().1)).await;

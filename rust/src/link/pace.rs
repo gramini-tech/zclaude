@@ -26,7 +26,7 @@ pub struct Pace {
     pub gap: Duration,
     /// How long a leader may be silent.
     pub silent: Duration,
-    /// How long new versions of the store are gathered before one goes to Drive.
+    /// How long new versions of the store are gathered before one goes to Firestore.
     pub gather: Duration,
     /// How long nobody has edited a shared file before it goes to the others.
     pub quiet: Duration,

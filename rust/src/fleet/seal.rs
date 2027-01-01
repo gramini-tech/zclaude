@@ -1,4 +1,4 @@
-//! The key of what the fleet has in Drive beside its store. It stands in the store, so a machine
+//! The key of what the fleet has in Firestore beside its store. It stands in the store, so a machine
 //! that comes later opens what was put there before; and once a machine was taken out, all that is
 //! new is sealed to another one.
 

@@ -1,5 +1,5 @@
 src/accounts/access.rs Keeper<'_>: nom = 34.0
-src/accounts/access.rs Keeper<'_>: wmc = 58.0
+src/accounts/access.rs Keeper<'_>: wmc = 57.0
 src/accounts/api.rs SRP_MODULE lines = 570.0
 src/accounts/api.rs VIOLATION logic + calls  in change_share
 src/accounts/api.rs VIOLATION logic + calls  in rename

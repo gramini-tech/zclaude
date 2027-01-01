@@ -1,13 +1,14 @@
-//! Files of the fleet in its folder in Google Drive that only its machines can open.
+//! Files of the fleet in its folder in Firestore that only its machines can open.
 
-use super::google::Fault;
+use super::cloud::account::Fault;
+use super::cloud::{For, fresh};
 use super::offsite::{Offsite, Shared};
 use super::seal::Seal;
 use crate::model::pool;
 
 type Done<T> = Result<T, String>;
 
-/// How much goes into one file. Drive takes up to 5 MB in one request that need not go on after a cut.
+/// How much goes into one file: what is cut for it then goes in one request.
 pub const FULL: u64 = 4 << 20;
 
 fn said(fault: &Fault) -> String {
@@ -24,23 +25,19 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not name them.
+    /// Firestore did not name them.
     pub async fn named(&self, what: Shared) -> Done<Vec<String>> {
-        let name = self.offsite.called(what);
-        self.offsite
-            .drive
-            .named(&name)
-            .await
-            .map_err(|fault| said(&fault))
+        let named = self.offsite.cloud.named(what.0).await;
+        named.map_err(|fault| said(&fault))
     }
 
     /// How long ago `file` was made; `None`: it is not there.
     ///
     /// # Errors
     ///
-    /// Drive did not say.
+    /// Firestore did not say.
     pub async fn age_ms(&self, file: &str) -> Done<Option<i64>> {
-        let age = self.offsite.drive.age_ms(file).await;
+        let age = self.offsite.cloud.age_ms(file).await;
         age.map_err(|fault| said(&fault))
     }
 
@@ -48,11 +45,11 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not give it, or it does not open.
+    /// Firestore did not give it, or it does not open.
     pub async fn read(&self, file: &str) -> Done<Option<Vec<u8>>> {
         let Some(read) = self
             .offsite
-            .drive
+            .cloud
             .read(file)
             .await
             .map_err(|fault| said(&fault))?
@@ -61,8 +58,8 @@ impl SealedFiles<'_> {
         };
         let seal = self.seal.clone();
         let opened = pool::blocking(move || seal.open(&read)).await;
-        let opened = opened
-            .map_err(|why| format!("a file of the fleet in Google Drive does not open: {why}"));
+        let opened =
+            opened.map_err(|why| format!("a file of the fleet in Firestore does not open: {why}"));
         opened.map(Some)
     }
 
@@ -76,12 +73,11 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not take it.
+    /// Firestore did not take it.
     pub async fn make(&self, what: Shared, plain: Vec<u8>) -> Done<String> {
         let closed = self.closed(plain).await?;
-        let file = self.offsite.fresh().await.map_err(|fault| said(&fault))?;
-        let name = self.offsite.called(what);
-        let made = self.offsite.drive.make(&file, &name, &closed);
+        let file = fresh(For::File).map_err(|fault| said(&fault))?;
+        let made = self.offsite.cloud.make(&file, what.0, &closed);
         made.await.map_err(|fault| said(&fault))?;
         Ok(file)
     }
@@ -90,10 +86,10 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Drive did not take it; what was before still is there.
+    /// Firestore did not take it; what was before still is there.
     pub async fn write(&self, file: &str, plain: Vec<u8>) -> Done<()> {
         let closed = self.closed(plain).await?;
-        let written = self.offsite.drive.write(file, closed).await;
+        let written = self.offsite.cloud.write(file, closed).await;
         written.map_err(|fault| said(&fault))
     }
 
@@ -103,7 +99,7 @@ impl SealedFiles<'_> {
     pub async fn remove(&self, files: &[String]) -> Done<()> {
         for file in files {
             self.offsite
-                .drive
+                .cloud
                 .remove(file)
                 .await
                 .map_err(|fault| said(&fault))?;

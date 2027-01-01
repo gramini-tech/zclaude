@@ -58,12 +58,12 @@ fn with_flows<T>(work: impl FnOnce(&mut HashMap<String, Flow>) -> T) -> T {
 pub(crate) const SERVER: &str = "mcp:";
 
 /// The fleet's sign-in to Google.
-pub const DRIVE: &str = "fleet:google";
+pub const GOOGLE: &str = "fleet:google";
 
 /// The kind of news that a sign-in of `name` is, and whose.
 fn of_whom(name: &str) -> (&'static str, &str) {
     match name.strip_prefix(SERVER) {
-        _ if name == DRIVE => ("fleet", name),
+        _ if name == GOOGLE => ("fleet", name),
         Some(server) => ("mcp", server),
         None => ("profiles", name),
     }

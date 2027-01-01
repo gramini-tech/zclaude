@@ -1,13 +1,16 @@
-//! A fleet with a folder in Google Drive: its logins are renewed by one machine at a time, and it is
+//! A fleet with its store in Firestore: its logins are renewed by one machine at a time, and it is
 //! picked up from there when none of its machines is on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 use super::inbox::{is_answered, post};
 use super::machines::{Joined, QUICK, bring_in, edits, is_up, reads};
+use crate::accounts::oauth::pkce::base64url;
 use crate::fleet::entries::{Key, Kind, Login};
 use crate::fleet::logins::newer;
 use crate::model::pool;
@@ -15,33 +18,73 @@ use crate::model::testkit::{Answer, Seen, http_server};
 use crate::model::time::now_ms;
 use crate::router::tests::deck_contract::model;
 
+/// Whether Firestore serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Serves {
+    #[default]
+    Well,
+    /// Nobody is signed in any more.
+    Nobody,
+    /// The free amount of the day is used up.
+    NoMore,
+}
+
 /// Google, and the company of an account, which ends a login whose token comes twice.
 #[derive(Default)]
 struct World {
-    /// Name and what is in it, by the file's id.
-    files: BTreeMap<String, (String, Vec<u8>)>,
-    ids: u32,
+    /// The documents by their path, each as it was written.
+    documents: BTreeMap<String, Value>,
+    sign_ins: u64,
     used: BTreeSet<String>,
     twice: bool,
-    /// Nobody is signed in to Google any more.
-    is_over: bool,
+    serves: Serves,
 }
 
+const ROOT: &str = "projects/p/databases/(default)/documents";
+
+impl World {
+    /// The name and the bytes of every file.
+    fn files(&self) -> Vec<(&str, Vec<u8>)> {
+        let all = self.documents.iter();
+        let heads = all.filter(|(path, _)| path.contains("/files/") && !path.contains("/parts/"));
+        let bytes = |of: &Value| {
+            let bytes = of["bytes"]["bytesValue"].as_str().unwrap_or_default();
+            STANDARD.decode(bytes).unwrap()
+        };
+        heads
+            .map(|(path, head)| {
+                let parts = self.documents.iter();
+                let parts = parts.filter(|(of, _)| of.starts_with(&format!("{path}/parts/")));
+                let parts = parts.flat_map(|(_, part)| bytes(part));
+                let name = head["name"]["stringValue"].as_str().unwrap();
+                (name, bytes(head).into_iter().chain(parts).collect())
+            })
+            .collect()
+    }
+
+    /// Whether the sign-in that is the `n`th still counts.
+    fn counts(&self, n: u64) -> bool {
+        let since = self.documents.get(&format!("{ROOT}/people/u"));
+        let since = since.map_or("0", |is| is["since"]["integerValue"].as_str().unwrap());
+        n >= since.parse().unwrap()
+    }
+}
+
+fn refusal(status: u16, what: &str, why: &str) -> Answer {
+    let said = json!({ "error": { "status": what, "message": why } });
+    Answer::status(status, &said.to_string())
+}
+
+fn document(path: &str, fields: &Value) -> Value {
+    json!({ "name": path, "fields": fields, "createTime": "2020-01-01T00:00:00.123456Z" })
+}
+
+/// A new token of the company for an old one.
 fn token(world: &mut World, seen: &Seen) -> Answer {
     if seen.form("grant_type").as_deref() == Some("authorization_code") {
-        let scope = "openid email https://www.googleapis.com/auth/drive.appdata";
-        return Answer::ok(&json!({ "access_token": "g", "expires_in": 3600,
-            "refresh_token": "g-lasting", "scope": scope }));
+        return Answer::ok(&json!({ "access_token": "g", "expires_in": 3600, "id_token": "me" }));
     }
-    let given = seen.form("refresh_token").unwrap();
-    if given == "g-lasting" && world.is_over {
-        let why = r#"{"error":"invalid_grant","error_description":"Bad Request"}"#;
-        return Answer::status(400, why);
-    }
-    if given == "g-lasting" {
-        return Answer::ok(&json!({ "access_token": "g", "expires_in": 3600 }));
-    }
-    if !world.used.insert(given) {
+    if !world.used.insert(seen.form("refresh_token").unwrap()) {
         world.twice = true;
         return Answer::status(400, r#"{"error":"invalid_grant"}"#);
     }
@@ -52,100 +95,149 @@ fn token(world: &mut World, seen: &Seen) -> Answer {
     )
 }
 
-/// What Drive makes of an upload: what is said of the file, and the file.
-fn uploaded(seen: &Seen) -> (Value, Vec<u8>) {
-    let mark = seen.header("content-type").unwrap().split_once("boundary=");
-    let end = format!("\r\n--{}", mark.unwrap().1);
-    let after = |bytes: &[u8], part: &[u8]| {
-        let mut windows = bytes.windows(part.len());
-        let at = windows.position(|window| window == part).unwrap();
-        (bytes[..at].to_vec(), bytes[at + part.len()..].to_vec())
-    };
-    let (_, rest) = after(&seen.bytes, b"\r\n\r\n");
-    let (about, rest) = after(&rest, end.as_bytes());
-    let (_, rest) = after(&rest, b"\r\n\r\n");
-    let (file, _) = after(&rest, end.as_bytes());
-    (serde_json::from_slice(&about).unwrap(), file)
+fn signs_in(world: &mut World) -> Answer {
+    world.sign_ins += 1;
+    let n = world.sign_ins;
+    let says = base64url(json!({ "auth_time": n }).to_string().as_bytes());
+    Answer::ok(&json!({ "localId": "u", "email": "me@example.com",
+        "idToken": format!("x.{says}.x"), "refreshToken": format!("lasting-{n}") }))
 }
 
-/// A new file, unless there is one of its name.
-fn made(world: &mut World, seen: &Seen) -> Answer {
-    let (about, text) = uploaded(seen);
-    let part = |of: &str| about[of].as_str().unwrap().to_owned();
-    if world.files.contains_key(&part("id")) {
-        return Answer::status(409, "{}");
+fn commit(world: &mut World, seen: &Seen) -> Answer {
+    let asked: Value = serde_json::from_slice(&seen.bytes).unwrap();
+    let writes = asked["writes"].as_array().unwrap();
+    for write in writes {
+        let is_there = write["update"]["name"]
+            .as_str()
+            .map(|path| world.documents.contains_key(path));
+        match (write["currentDocument"]["exists"].as_bool(), is_there) {
+            (Some(false), Some(true)) => return refusal(409, "ALREADY_EXISTS", "it is there"),
+            (Some(true), Some(false)) => return refusal(404, "NOT_FOUND", "it is not there"),
+            _ => {}
+        }
     }
-    world.files.insert(part("id"), (part("name"), text));
+    for write in writes {
+        if let Some(path) = write["delete"].as_str() {
+            assert!(!path.contains("/files/claim-"), "the rules refuse that");
+            world.documents.remove(path);
+            continue;
+        }
+        let path = write["update"]["name"].as_str().unwrap().to_owned();
+        let mut fields = write["update"]["fields"].clone();
+        if write["updateMask"].is_object() {
+            fields["name"] = world.documents[&path]["name"].clone();
+        }
+        world.documents.insert(path, fields);
+    }
     Answer::ok(&json!({}))
 }
 
-fn listed(world: &World, seen: &Seen) -> Answer {
-    let asked = seen.query("q").unwrap();
-    let is = |(_, (name, _)): &(&String, &(String, Vec<u8>))| asked.contains(&**name);
-    let found = world.files.iter().filter(is);
-    let found: Vec<Value> = found.map(|(id, _)| json!({ "id": id })).collect();
-    Answer::ok(&json!({ "files": found }))
+/// The documents that lie right under `folder`.
+fn under(world: &World, folder: &str, is_wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let start = format!("{folder}/");
+    let is_in = |path: &str| {
+        path.strip_prefix(&start)
+            .is_some_and(|rest| !rest.contains('/'))
+    };
+    let all = world.documents.iter();
+    let all = all.filter(|(path, fields)| is_in(path) && is_wanted(fields));
+    all.map(|(path, fields)| document(path, fields)).collect()
 }
 
-fn drive(world: &mut World, seen: &Seen) -> Answer {
-    let id = seen.path().rsplit('/').next().unwrap().to_owned();
-    match (&*seen.method, &*id) {
-        ("GET", "generateIds") => {
-            world.ids += 1;
-            Answer::ok(&json!({ "ids": [format!("file-{}", world.ids)] }))
-        }
-        ("POST", _) => made(world, seen),
-        ("GET", "files") => listed(world, seen),
-        ("PATCH", _) => {
-            world.files.get_mut(&id).unwrap().1.clone_from(&seen.bytes);
-            Answer::ok(&json!({}))
-        }
-        ("GET", _) if seen.query("alt").is_some() => {
-            let file = world.files.get(&id);
-            file.map_or_else(
-                || Answer::status(404, "{}"),
-                |file| Answer::bytes(200, file.1.clone()),
-            )
-        }
-        ("DELETE", _) => {
-            world.files.remove(&id);
-            Answer::ok(&json!({}))
-        }
-        ("GET", _) if !world.files.contains_key(&id) => Answer::status(404, "{}"),
-        ("GET", _) => Answer::ok(&json!({ "createdTime": "2020-01-01T00:00:00.000Z" })),
-        other => unreachable!("{other:?}"),
+fn firestore(world: &mut World, seen: &Seen) -> Answer {
+    let by = seen
+        .header("authorization")
+        .unwrap()
+        .strip_prefix("Bearer t-");
+    if !world.counts(by.unwrap().parse().unwrap()) {
+        return refusal(
+            403,
+            "PERMISSION_DENIED",
+            "Missing or insufficient permissions.",
+        );
     }
+    if world.serves == Serves::NoMore {
+        return refusal(429, "RESOURCE_EXHAUSTED", "Quota exceeded.");
+    }
+    let path = seen.path().strip_prefix("/v1/").unwrap();
+    if path.ends_with(":commit") {
+        return commit(world, seen);
+    }
+    if let Some(folder) = path.strip_suffix(":runQuery") {
+        let asked: Value = serde_json::from_slice(&seen.bytes).unwrap();
+        let name = &asked["structuredQuery"]["where"]["fieldFilter"]["value"];
+        let found = under(world, &format!("{folder}/files"), |fields| {
+            fields["name"] == *name
+        });
+        let rows = found.into_iter().map(|one| json!({ "document": one }));
+        return Answer::ok(&json!(rows.collect::<Vec<_>>()));
+    }
+    if path.ends_with("/fleets") {
+        return Answer::ok(&json!({ "documents": under(world, path, |_| true) }));
+    }
+    let found = world.documents.get(path);
+    found.map_or_else(
+        || refusal(404, "NOT_FOUND", "it is not there"),
+        |fields| Answer::ok(&document(path, fields)),
+    )
 }
 
 fn answers(world: &Mutex<World>, seen: &Seen) -> Answer {
     let world = &mut *world.lock().unwrap();
     let base = format!("http://{}", seen.header("host").unwrap());
     match seen.path() {
-        "/program" => Answer::ok(&json!({
-            "client_id": "c", "client_secret": "s", "auth_uri": format!("{base}/ask"),
-            "token_uri": format!("{base}/token"),
+        "/cdeck.json" => Answer::ok(&json!({
+            "project": "p", "apiKey": "k",
+            "client": { "client_id": "c", "client_secret": "s", "auth_uri": format!("{base}/ask"),
+                "token_uri": format!("{base}/token") },
+            "servers": { "store": base, "accounts": base, "tokens": base },
         })),
         "/token" if seen.method == "HEAD" => Answer::status(405, ""),
         "/token" => token(world, seen),
-        _ if world.is_over => Answer::status(401, "{}"),
-        _ => drive(world, seen),
+        "/v1/accounts:signInWithIdp" => signs_in(world),
+        "/v1/token" if world.serves == Serves::Nobody => refusal(400, "", "TOKEN_EXPIRED"),
+        "/v1/token" => {
+            let lasting = seen.form("refresh_token").unwrap();
+            let n = lasting.strip_prefix("lasting-").unwrap();
+            Answer::ok(&json!({ "id_token": format!("t-{n}"), "expires_in": "3600" }))
+        }
+        _ if world.serves == Serves::Nobody => Answer::status(401, "{}"),
+        _ => firestore(world, seen),
     }
 }
 
-/// One of the machines, which knows this Google and no other.
-async fn machine(base: &str) -> Joined {
-    let program = format!("{base}/program");
-    let more = [
-        ("CDECK_GOOGLE_API", base),
-        ("CDECK_GOOGLE_CLIENT_URL", &program),
-    ];
-    let machine = Joined::with(model(), (true, QUICK), &more).await;
+async fn machine() -> Joined {
+    let machine = Joined::with(model(), (true, QUICK), &[]).await;
     machine.fleet(|is| is["leader"].is_string()).await;
     machine
 }
 
+/// Sign the fleet of `at` in at the browser deck at `base`.
+async fn keeps(at: &Joined, base: &str, is_anew: bool) {
+    let start = json!({ "step": "start", "address": base, "passphrase": WORDS, "anew": is_anew });
+    sign_in(at, "cloud", start).await;
+}
+
+const WORDS: &str = "correct horse battery";
+
+/// Google, and two machines of one fleet that know of each other.
+async fn two() -> (Arc<Mutex<World>>, String, [Joined; 2]) {
+    let world = Arc::new(Mutex::new(World::default()));
+    let of = Arc::clone(&world);
+    let (base, _) = http_server(move |seen| answers(&of, seen));
+    let (a, b) = tokio::join!(machine(), machine());
+    bring_in(&a, &b).await;
+    a.sees(&b.id(), is_up).await;
+    b.sees(&a.id(), is_up).await;
+    (world, base, [a, b])
+}
+
+/// A daemon has one sign-in to Google at a time, and all machines of these tests are in one program.
+static ONE_SIGNS_IN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Do what a person does in the browser, for the sign-in that `what` begins.
 async fn sign_in(at: &Joined, what: &str, body: Value) -> Value {
+    let _one = ONE_SIGNS_IN.lock().await;
     let (status, begun) = at.order(what, body).await;
     assert_eq!(status, 200, "{begun}");
     let shown = at.fleet(|is| is["signing"]["url"].is_string()).await;
@@ -166,14 +258,15 @@ async fn sign_in(at: &Joined, what: &str, body: Value) -> Value {
     result
 }
 
-/// A new machine that picks up the fleet in Drive, which `words` open and nothing else.
-async fn picks_up(base: &str, words: &str) -> Joined {
-    let new = machine(base).await;
-    let there = sign_in(&new, "pick", json!({ "step": "start" })).await;
+/// A new machine that picks up the fleet in Firestore, which its passphrase opens and nothing else.
+async fn picks_up(base: &str) -> Joined {
+    let new = machine().await;
+    let start = json!({ "step": "start", "address": base });
+    let there = sign_in(&new, "pick", start).await;
     let fleet = there["fleets"][0]["id"].clone();
     let take = |words: &str| json!({ "step": "take", "fleet": fleet, "passphrase": words });
     assert_eq!(new.order("pick", take("another passphrase")).await.0, 400);
-    let (status, taken) = new.order("pick", take(words)).await;
+    let (status, taken) = new.order("pick", take(WORDS)).await;
     assert_eq!(status, 200, "{taken}");
     new
 }
@@ -210,18 +303,12 @@ async fn asked_for(at: &Joined, key: &Key, held: &Login) -> Login {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_from_google() {
-    let world = Arc::new(Mutex::new(World::default()));
-    let of = Arc::clone(&world);
-    let (base, _) = http_server(move |seen| answers(&of, seen));
-    let (a, b) = tokio::join!(machine(&base), machine(&base));
-    bring_in(&a, &b).await;
-    a.sees(&b.id(), is_up).await;
-    b.sees(&a.id(), is_up).await;
-
-    let words = "correct horse battery";
-    let short = json!({ "step": "start", "passphrase": "short" });
-    assert_eq!(a.order("drive", short).await.0, 400);
-    sign_in(&a, "drive", json!({ "step": "start", "passphrase": words })).await;
+    let (world, base, [a, b]) = two().await;
+    let short = json!({ "step": "start", "address": base, "passphrase": "short" });
+    assert_eq!(a.order("cloud", short).await.0, 400);
+    let nowhere = json!({ "step": "start", "passphrase": WORDS });
+    assert_eq!(a.order("cloud", nowhere).await.0, 400);
+    keeps(&a, &base, false).await;
 
     let held = due_at(&base);
     let key = Kind::Login.of("grok");
@@ -230,12 +317,7 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
     edits(&b, "history.jsonl", "of this machine");
     edits(&a, "CLAUDE.md", "Be brief.");
     reads(&b, "CLAUDE.md", Some("Be brief.")).await;
-    let kept = |world: &World| {
-        world
-            .files
-            .values()
-            .any(|(name, _)| name.starts_with("cdeck-files"))
-    };
+    let kept = |world: &World| world.files().iter().any(|(name, _)| *name == "files");
     while !kept(&world.lock().unwrap()) {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
@@ -257,16 +339,16 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
     );
 
     // Cut off from the other one, and its token refused: it renews by itself.
-    a.fleet(|is| is["drive"]["kept_ms"].is_i64()).await;
+    a.fleet(|is| is["cloud"]["kept_ms"].is_i64()).await;
     tokio::join!(a.relay.cut(), b.relay.cut());
     let second = asked_for(&b, &key, &first).await;
     assert_eq!(second.renewed, 2);
-    // The other one does not try the token that is used up: it finds the new login in Drive.
+    // The other one does not try the token that is used up: it finds the new login there.
     assert_eq!(asked_for(&a, &key, &first).await.grant, second.grant);
-    b.fleet(|is| is["drive"]["fault"].is_null()).await;
+    b.fleet(|is| is["cloud"]["fault"].is_null()).await;
 
     // A new machine, and neither of them is there.
-    let c = picks_up(&base, words).await;
+    let c = picks_up(&base).await;
     edits(&c, "history.jsonl", "of this machine");
     reads(&c, "CLAUDE.md", Some("Be brief.")).await;
     let third = asked_for(&c, &key, &login_at(&c, &key)).await;
@@ -274,7 +356,7 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
     c.fleet(|is| is["machines"] == 3 && is["leader"] == json!(c.id()))
         .await;
 
-    // The first ones find in Drive who it is, and talk to it.
+    // The first ones find in Firestore who it is, and talk to it.
     tokio::join!(a.relay.mend(), b.relay.mend());
     a.links().look_there_again();
     a.sees(&c.id(), is_up).await;
@@ -282,57 +364,114 @@ async fn one_machine_at_a_time_renews_a_login_and_a_new_one_picks_the_fleet_up_f
 
     let world = world.lock().unwrap();
     assert!(!world.twice, "no token was ever sent twice");
-    let stores = world
-        .files
-        .values()
-        .filter(|(name, _)| name == "cdeck-fleet");
-    assert_eq!(stores.count(), 1);
-    let is_open = |(_, file): &(String, Vec<u8>)| {
+    let files = world.files();
+    assert_eq!(files.iter().filter(|(name, _)| *name == "store").count(), 1);
+    let is_open = |(_, file): &(&str, Vec<u8>)| {
         let text = String::from_utf8_lossy(file);
         ["a-1", "r-1", "Be brief"]
             .iter()
             .any(|one| text.contains(one))
     };
-    assert!(!world.files.values().any(is_open), "all of it is sealed");
+    assert!(!files.iter().any(is_open), "all of it is sealed");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_sign_in_to_google_that_has_ended_keeps_no_login_from_being_renewed() {
-    let world = Arc::new(Mutex::new(World::default()));
-    let of = Arc::clone(&world);
-    let (base, _) = http_server(move |seen| answers(&of, seen));
-    let (a, b) = tokio::join!(machine(&base), machine(&base));
-    bring_in(&a, &b).await;
-    let start = json!({ "step": "start", "passphrase": "correct horse battery" });
-    sign_in(&a, "drive", start).await;
-    for at in [&a, &b] {
-        at.fleet(|is| is["drive"]["kept_ms"].is_i64()).await;
-    }
-
-    world.lock().unwrap().is_over = true;
-    let key = Kind::Login.of("grok");
-    a.write(key.clone(), json!(due_at(&base)));
+/// Look on `at` which logins are due, until `key` was renewed `times`.
+async fn renews(at: &Joined, key: &Key, times: u64) {
     let renewed = async {
-        while login_at(&a, &key).renewed == 0 {
-            a.links().renew_the_due(&a.router_arc()).await;
+        while login_at(at, key).renewed < times {
+            at.links().renew_the_due(&at.router_arc()).await;
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     };
     let limit = std::time::Duration::from_secs(20);
-    tokio::time::timeout(limit, renewed).await.unwrap();
+    tokio::time::timeout(limit, renewed).await.expect("in time");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_used_up_day_stops_no_renewal_and_a_machine_that_was_shut_out_never_renews_alone() {
+    let (world, base, [a, b]) = two().await;
+    keeps(&a, &base, false).await;
+    let first = world.lock().unwrap().sign_ins;
+    for at in [&a, &b] {
+        at.fleet(|is| is["cloud"]["kept_ms"].is_i64()).await;
+    }
+    let (leader, other) = if a.links().leads() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    let (paid, late) = (Kind::Login.of("grok"), Kind::Login.of("later"));
+    leader.write(paid.clone(), json!(due_at(&base)));
+    other.has(&paid).await;
+
+    world.lock().unwrap().serves = Serves::NoMore;
+    for _ in 0..5 {
+        other.links().renew_the_due(&other.router_arc()).await;
+    }
+    assert_eq!(login_at(other, &paid).renewed, 0, "only the leader may");
+    renews(leader, &paid, 1).await;
+    let is = leader.fleet(|is| is["cloud"]["fault"].is_string()).await;
+    let fault = is["cloud"]["fault"].as_str().unwrap();
+    assert!(fault.contains("takes no more"), "{fault}");
+    assert_eq!(is["cloud"]["has_ended"], false);
+    world.lock().unwrap().serves = Serves::Well;
+    leader.links().look_there_again();
+    leader.fleet(|is| is["cloud"]["fault"].is_null()).await;
+
+    // One of them is out of reach while the fleet signs in anew and ends all sign-ins before.
+    let login = |of: &str| {
+        let mut login = due_at(&base);
+        login.grant["refreshToken"] = json!(of);
+        login.claim = Some(crate::fleet::cloud::fresh(crate::fleet::cloud::For::Claim).unwrap());
+        login
+    };
+    leader.write(late.clone(), json!(login("r-late")));
+    other.has(&late).await;
+    tokio::join!(leader.relay.cut(), other.relay.cut());
+    other.fleet(|is| is["leader"] == json!(other.id())).await;
+    keeps(leader, &base, true).await;
+    assert!(!world.lock().unwrap().counts(first));
+    for _ in 0..20 {
+        other.links().renew_the_due(&other.router_arc()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(login_at(other, &late).renewed, 0, "the others may be at it");
+    let is = other.fleet(|is| is["cloud"]["fault"].is_string()).await;
+    assert!(
+        is["cloud"]["fault"]
+            .as_str()
+            .unwrap()
+            .contains("does not count")
+    );
+    renews(leader, &late, 1).await;
+    assert!(!world.lock().unwrap().twice);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_to_google_that_has_ended_keeps_no_login_from_being_renewed() {
+    let (world, base, [a, b]) = two().await;
+    keeps(&a, &base, false).await;
+    for at in [&a, &b] {
+        at.fleet(|is| is["cloud"]["kept_ms"].is_i64()).await;
+    }
+
+    world.lock().unwrap().serves = Serves::Nobody;
+    let key = Kind::Login.of("grok");
+    a.write(key.clone(), json!(due_at(&base)));
+    renews(&a, &key, 1).await;
     // The one that only has it told says the same.
     for at in [&a, &b] {
-        let is = at.fleet(|is| is["drive"]["has_ended"] == true).await;
-        let fault = is["drive"]["fault"].as_str().unwrap();
+        let is = at.fleet(|is| is["cloud"]["has_ended"] == true).await;
+        let fault = is["cloud"]["fault"].as_str().unwrap();
         assert!(fault.contains("has ended"), "{fault}");
     }
-    world.lock().unwrap().is_over = false;
+    world.lock().unwrap().serves = Serves::Well;
     a.links().look_there_again();
-    let is_well = |is: &Value| is["drive"]["has_ended"] == false && is["drive"]["fault"].is_null();
+    let is_well = |is: &Value| is["cloud"]["has_ended"] == false && is["cloud"]["fault"].is_null();
     b.fleet(is_well).await;
 }
 
-/// Wait until all that is said on `at` lies in Drive.
+/// Wait until all that is said on `at` lies in Firestore.
 async fn brings_its_talk(at: &Joined) {
     let brought = async {
         while !at.links().has_brought_talk() {
@@ -348,9 +487,8 @@ async fn a_new_machine_finds_the_whole_chat_in_google_when_all_others_are_off() 
     let world = Arc::new(Mutex::new(World::default()));
     let of = Arc::clone(&world);
     let (base, _) = http_server(move |seen| answers(&of, seen));
-    let a = machine(&base).await;
-    let words = "correct horse battery";
-    sign_in(&a, "drive", json!({ "step": "start", "passphrase": words })).await;
+    let a = machine().await;
+    keeps(&a, &base, false).await;
     a.machine.open("t1", "native").await;
     let picture = |of: &str| [b"\x89PNG\r\n\x1a\n", of.as_bytes()].concat();
     let shows = async |id: &str, picture: Vec<u8>| {
@@ -375,7 +513,7 @@ async fn a_new_machine_finds_the_whole_chat_in_google_when_all_others_are_off() 
     a.talk("t1", is_answered("p1")).await;
     let secret = shows("p2", picture("a secret")).await;
     brings_its_talk(&a).await;
-    let before = world.lock().unwrap().files.len();
+    let before = world.lock().unwrap().files().len();
 
     // What is removed goes there as well, with the picture that nothing else shows.
     let removed = a.writes("t1/p2/remove", json!({ "id": "r1" })).await;
@@ -387,13 +525,13 @@ async fn a_new_machine_finds_the_whole_chat_in_google_when_all_others_are_off() 
     a.talk("t1", is_answered("p3")).await;
     brings_its_talk(&a).await;
     assert!(
-        world.lock().unwrap().files.len() <= before,
+        world.lock().unwrap().files().len() <= before,
         "small files become one"
     );
     let talk = a.talk("t1", |talk| post(talk, "p3").is_object()).await;
     a.relay.cut().await;
 
-    let c = picks_up(&base, words).await;
+    let c = picks_up(&base).await;
     // One file after the other.
     c.talk("t1", |theirs| theirs["posts"] == talk["posts"])
         .await;
@@ -403,9 +541,9 @@ async fn a_new_machine_finds_the_whole_chat_in_google_when_all_others_are_off() 
         let book = std::fs::read_to_string(book).unwrap();
         assert!(!book.contains(&secret), "{book}");
     }
-    let is_open = |(_, file): &(String, Vec<u8>)| {
+    let is_open = |(_, file): &(&str, Vec<u8>)| {
         let text = String::from_utf8_lossy(file);
         text.contains("And now?") || text.contains("large")
     };
-    assert!(!world.lock().unwrap().files.values().any(is_open));
+    assert!(!world.lock().unwrap().files().iter().any(is_open));
 }
