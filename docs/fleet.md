@@ -90,6 +90,9 @@ minute has gone since; the new login, with the id for the renewal after it, is s
 made waits for its result, and goes on with a second id that stands in it only when a tenth of the token's life is left and the claim is
 10 minutes old by Google's clock. `cdeck account logout` ends a login on every machine. A machine that was taken out makes every login it knew due at once.
 
+The sign-in itself ends about four weeks after the person made it, whatever is renewed; the company says when. `cdeck fleet` shows it, and from four days before
+(`ends_soon` in `rust/src/accounts/probe.rs`) VS Code asks for a new one and `cdeck fleet sign-in` counts the account among those that need it.
+
 The leader asks at half of a token's life, any other machine when only a quarter is left. So none of them is needed for the others to go on. Without Drive the leader alone renews; if
 the network then falls in two halves and both renew, that account needs one new sign-in. `fleet/claim_tests.rs` plays five machines that sleep, crash, are cut off or copied, against a
 company that signs everybody out at a second use.

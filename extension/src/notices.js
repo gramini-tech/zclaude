@@ -7,6 +7,7 @@ const vscode = require("vscode");
 const { DEFAULT_LOGIN, signInAlarms, signInNeed } = require("./accounts.js");
 const { change } = require("./calls.js");
 const { tell } = require("./host.js");
+const { clock } = require("./usage.js");
 
 /** The last move across organizations this window has seen; the first read only sets it. */
 let movesSeen = null;
@@ -38,23 +39,30 @@ const askedSignIns = new Set();
  * Say that an account needs signing in again, once for each time it does: which account, what is
  * wrong and who to sign in as, with the button that does it. Without this the first sign of a dead
  * login was Claude Code's own sign-in page, which names no account (owner, 23 Dec: signed in to the
- * wrong one). Only the window in front speaks.
+ * wrong one). A sign-in that ends within days is said before it does. Only the window in front speaks.
  */
 async function askSignIns({ entries, chosen }, signIn) {
   const alarms = signInAlarms(entries, chosen?.account ?? DEFAULT_LOGIN);
-  const needs = alarms.map((entry) => ({ entry, need: signInNeed(entry) }));
-  const keyOf = ({ entry, need }) => `${entry.name}: ${need.what}`;
+  const needs = alarms.map((entry) => {
+    const { what, as } = signInNeed(entry);
+    return { entry, what: what.toLowerCase(), as };
+  });
+  for (const entry of entries) {
+    if (signInNeed(entry) || !entry.loginEndsSoon) continue;
+    needs.push({ entry, what: `its sign-in ends ${clock(entry.loginEndsAt)}`, as: entry.boundTo });
+  }
+  const keyOf = ({ entry, what }) => `${entry.name}: ${what}`;
   const now = new Set(needs.map(keyOf));
   for (const key of askedSignIns) if (!now.has(key)) askedSignIns.delete(key);
   if (!vscode.window.state?.focused) return;
   for (const one of needs) {
     if (askedSignIns.has(keyOf(one))) continue;
     askedSignIns.add(keyOf(one));
-    const { entry, need } = one;
+    const { entry, what, as } = one;
     const builtin = entry.name === DEFAULT_LOGIN;
     const who = builtin ? "Your default login" : `"${entry.name}"`;
-    const how = `${need.as ? `Sign in as ${need.as}` : "Sign in again"}${builtin ? ", with /login in Claude Code" : ""}.`;
-    const text = `${who} needs you: ${need.what.toLowerCase()}. ${how}`;
+    const how = `${as ? `Sign in as ${as}` : "Sign in again"}${builtin ? ", with /login in Claude Code" : ""}.`;
+    const text = `${who} needs you: ${what}. ${how}`;
     const answer = await vscode.window.showWarningMessage(text, ...(builtin ? [] : ["Sign in"]));
     if (answer === "Sign in") signIn(entry.name);
   }

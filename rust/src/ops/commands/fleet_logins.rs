@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::fleet::rows;
 use super::text;
+use crate::accounts::probe::ends_soon;
 use crate::model::time::{now_ms, span};
 
 pub(super) fn label_of(machines: &[Value], id: &str) -> String {
@@ -49,7 +50,19 @@ fn of_login(login: &Value, machines: &[Value], now: i64) -> String {
         };
         format!(", {is} {}", ago(until))
     });
-    format!("{name}: {how}{since} by {by}{good}")
+    let ends = at("ends_ms").map_or_else(String::new, |ends| end_of_sign_in(ends, now));
+    format!("{name}: {how}{since} by {by}{good}{ends}")
+}
+
+/// When the person has to sign in again, which no renewal puts off.
+fn end_of_sign_in(ends: i64, now: i64) -> String {
+    let left = span(u64::try_from(ends - now).unwrap_or_default());
+    let to_do = if ends_soon(ends, now) {
+        "; sign in again before that: cdeck fleet sign-in"
+    } else {
+        ""
+    };
+    format!(". The sign-in ends in {left}{to_do}")
 }
 
 /// The machines that differ, and each login.
@@ -80,6 +93,17 @@ mod tests {
             at_ten(&login),
             "work: renewed 3 h ago by b-room, good for 5 h"
         );
+        login["ends_ms"] = json!((10 + 20 * 24) * HOUR);
+        assert_eq!(
+            at_ten(&login),
+            "work: renewed 3 h ago by b-room, good for 5 h. The sign-in ends in 20 days"
+        );
+        login["ends_ms"] = json!((10 + 23) * HOUR);
+        assert!(
+            at_ten(&login)
+                .ends_with("ends in 23 h; sign in again before that: cdeck fleet sign-in")
+        );
+        login["ends_ms"] = Value::Null;
         login["until_ms"] = Value::Null;
         login["renewed"] = json!(0);
         assert_eq!(at_ten(&login), "work: signed in 3 h ago by b-room");

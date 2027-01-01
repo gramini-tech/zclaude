@@ -35,7 +35,8 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
     Ok(worst)
 }
 
-/// The accounts of the fleet that are called so; without a name those that need a sign-in, or all.
+/// The accounts of the fleet that are called so; without a name those that need a sign-in now or
+/// within days, or all.
 fn meant<'a>(
     accounts: &'a [Value],
     named: &[String],
@@ -52,7 +53,10 @@ fn meant<'a>(
     if !named.is_empty() {
         return named.iter().map(called).collect();
     }
-    let needs = |account: &&Value| all || account.get("signIn").is_some_and(|why| !why.is_null());
+    let needs = |account: &&Value| {
+        let is_out = account.get("signIn").is_some_and(|why| !why.is_null());
+        all || is_out || account.get("loginEndsSoon") == Some(&Value::Bool(true))
+    };
     Ok(ours.into_iter().filter(needs).collect())
 }
 
@@ -63,11 +67,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn those_that_are_signed_out_are_meant_or_those_that_are_named() {
+    fn those_that_are_signed_out_or_soon_will_be_are_meant_or_those_that_are_named() {
         let accounts = [
             json!({ "name": "claude", "builtin": true, "signIn": { "why": "signedOut" } }),
             json!({ "name": "work", "signIn": { "why": "signedOut" } }),
-            json!({ "name": "home", "signIn": null }),
+            json!({ "name": "home", "signIn": null, "loginEndsSoon": false }),
+            json!({ "name": "den", "signIn": null, "loginEndsSoon": true }),
         ];
         let of = |named: &[&str], all| {
             let named: Vec<String> = named.iter().map(|name| (*name).to_owned()).collect();
@@ -79,8 +84,8 @@ mod tests {
                     .collect::<Vec<_>>(),
             )
         };
-        assert_eq!(of(&[], false).unwrap(), ["work"]);
-        assert_eq!(of(&[], true).unwrap(), ["work", "home"]);
+        assert_eq!(of(&[], false).unwrap(), ["work", "den"]);
+        assert_eq!(of(&[], true).unwrap(), ["work", "home", "den"]);
         assert_eq!(of(&["home"], false).unwrap(), ["home"]);
         // The default login is not the fleet's to renew.
         assert!(of(&["claude"], false).is_err());

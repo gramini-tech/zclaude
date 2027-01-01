@@ -492,6 +492,19 @@ describe("asking for a sign-in", () => {
     assert.equal(editor.warnings.length, 2, "repaired, then dead again: said again");
   });
 
+  it("says before a sign-in ends that it has to be made again", async () => {
+    vscode.window.state.focused = true;
+    const ends = Date.now() + 2 * 24 * HOUR;
+    const soon = { name: "den", signIn: null, boundTo: "me@example.test", loginEndsAt: ends, loginEndsSoon: true };
+    await ask([{ ...soon, loginEndsSoon: false }]);
+    assert.deepEqual(editor.warnings, []);
+    await ask([soon]);
+    await ask([soon]);
+    assert.equal(editor.warnings.length, 1);
+    const text = `"den" needs you: its sign-in ends ${clock(ends)}. Sign in as me@example.test.`;
+    assert.equal(editor.warnings[0].text, text);
+  });
+
   it("asks for a login that never had an account only where new sessions start on it", async () => {
     vscode.window.state.focused = true;
     const never = { name: "later", signIn: { why: "signedOut", as: null } };

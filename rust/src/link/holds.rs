@@ -43,7 +43,7 @@ pub(super) fn logins(entries: &Entries) -> Value {
         json!({
             "name": name, "by": entry.map(|entry| &entry.by), "from_ms": login.from_ms,
             "until_ms": (login.until_ms != NEVER).then_some(login.until_ms),
-            "renewed": login.renewed, "ended": login.ended,
+            "renewed": login.renewed, "ended": login.ended, "ends_ms": login.grant.get("endsAtMs"),
         })
     });
     all.collect()
@@ -140,12 +140,12 @@ mod tests {
         let web = json!({ "url": "https://a.example/mcp?v=1", "headers": headers });
         put(Kind::McpServer, "web", web);
         put(Kind::McpServer, "known", json!({ "kit": "known" }));
-        let login = |until_ms: i64| json!({ "grant": "invented-secret", "until_ms": until_ms, "from_ms": 5, "sign_in": 1, "renewed": 2 });
+        let login = |until_ms: i64| json!({ "grant": { "accessToken": "invented-secret", "endsAtMs": 90 }, "until_ms": until_ms, "from_ms": 5, "sign_in": 1, "renewed": 2 });
         put(Kind::Login, "work", login(9));
         put(Kind::Login, "always", login(NEVER));
         let held = logins(&entries);
         assert!(!held.to_string().contains("invented-secret"));
-        let row = json!({ "name": "work", "by": "m", "from_ms": 5, "until_ms": 9, "renewed": 2, "ended": null });
+        let row = json!({ "name": "work", "by": "m", "from_ms": 5, "until_ms": 9, "renewed": 2, "ended": null, "ends_ms": 90 });
         assert_eq!((&held[1], &held[0]["until_ms"]), (&row, &Value::Null));
         assert_eq!(keys(&entries), json!(["MAPS_KEY"]));
         let said = servers(&entries);

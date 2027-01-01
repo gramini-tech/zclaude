@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::model::env::Env;
 use crate::model::paths::{Home, claude_credential_service};
 use crate::model::registry::Profile;
+use crate::model::time::now_ms;
 use crate::providers::AuthKind;
 
 use crate::accounts::identity::{Identity, describe_identity};
@@ -106,6 +107,16 @@ pub enum SignedIn {
     Unknown(&'static str),
 }
 
+/// How long before a sign-in ends its person is told. Anthropic's may end up to three days before the
+/// day that it names, and no renewal puts that off.
+const SOON_MS: i64 = 4 * 86_400_000;
+
+/// Whether a sign-in that ends at `at` is made again now rather than later.
+#[must_use]
+pub const fn ends_soon(at: i64, now: i64) -> bool {
+    at - now < SOON_MS
+}
+
 /// Everything one read of a profile says about its login.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Probe {
@@ -131,6 +142,12 @@ impl Probe {
             is_ended: false,
             ends_at_ms: None,
         }
+    }
+
+    /// Whether the person should sign in again now, before it ends.
+    #[must_use]
+    pub fn ends_soon(&self) -> bool {
+        self.ends_at_ms.is_some_and(|at| ends_soon(at, now_ms()))
     }
 }
 

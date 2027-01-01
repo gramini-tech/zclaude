@@ -7,6 +7,9 @@ The program, its folder, its variables, its services and its extension are calle
 - **Fleets.** Your machines form a fleet with a name: `cdeck fleet home` on each, one yes on a machine that is in it, and six digits that both show. `cdeck fleet add <host>`
   does it over ssh. The deck over all machines rests on that now and needs no sync vault: machines that shared one have to join a fleet once. `cdeck fleet note` tells
   every main agent what it has to know about a machine. `cdeck machines remove` takes a machine out of the fleet.
+- **You are told before a sign-in ends.** Anthropic ends one about four weeks after you made it, and nothing that renews its token puts that off. VS Code says so four days ahead,
+  `cdeck fleet` shows how long each has left, and `cdeck fleet sign-in` goes through those that are about to end as well. A code from Anthropic's page that it does not know in the
+  first moment is given twice more; the sign-in had ended there.
 - **API keys and cdeck's own sign-ins are given once for the whole fleet.** They are in the fleet's sealed store, no longer in the Keychain or in files of each
   profile, and `cdeck account logout` ends one on every machine. What you have is taken over at the first start; the old items stay where they are. Any machine can
   renew a sign-in, and never two with the same token.
@@ -712,6 +715,10 @@ setting or a login.
 - Measured on an Apple-silicon MacBook Pro: +0.038 ms to the first byte (median), 8.8 MB resident idle, 6.6 ms to
   start ([docs/performance.md](docs/performance.md)).
 - The installer downloads the release binary and checks it against `SHA256SUMS`; Node is no longer needed.
+
+## VS Code extension 0.22.1
+
+- It says four days ahead that an account's sign-in ends, with the button that makes a new one.
 
 ## VS Code extension 0.22.0
 

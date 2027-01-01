@@ -231,8 +231,7 @@ pub fn lock_view(profile: &Profile, probe: &Probe) -> Value {
 /// A profile's summary: one object per row, for `account list --json` and the API.
 #[must_use]
 pub fn summary(row: &Row, shared: &Shared) -> Value {
-    let profile = &row.profile;
-    let probe = &row.probe;
+    let (profile, probe) = (&row.profile, &row.probe);
     let mut out = json!({
         "name": profile.name,
         "provider": profile.provider,
@@ -246,6 +245,7 @@ pub fn summary(row: &Row, shared: &Shared) -> Value {
         "sameAccountAs": shared.get(&profile.name).cloned().unwrap_or_default(),
         "boundTo": is_for(profile),
         "loginEndsAt": probe.ends_at_ms,
+        "loginEndsSoon": probe.ends_soon(),
         "roles": crate::model::roles::to_value(&profile.roles),
         "locked": lock_view(profile, probe),
         "signIn": facts_of(profile, probe).sign_in(is_for(profile).as_deref()),
