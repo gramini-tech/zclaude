@@ -26,6 +26,14 @@ pub(super) enum Tells {
     Nothing,
 }
 
+impl Tells {
+    fn say(self, words: &str) {
+        if self == Self::Words {
+            cli::out(words);
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub(super) enum End {
     Turn(TurnEnd),
@@ -104,7 +112,9 @@ impl Watch {
                 self.end = Some(End::Turn(how));
             }
             Body::Replied { parts, .. } => self.reply(&parts),
-            Body::Shown { blocks, .. } if self.tells == Tells::Words => cli::out(&say_all(&blocks)),
+            Body::Shown { blocks, .. } => self.tells.say(&say_all(&blocks)),
+            // What it says in the middle of its work, such as how far it is.
+            Body::Rang(word) => self.tells.say(&word.say()),
             Body::Asked(ask) => self.asked(ask),
             Body::Answered { ask, .. } => self.open.retain(|(id, _)| *id != ask),
             Body::Ran { how, shown, .. } if self.steps && how != RunEnd::Ok => warn_of(&shown),
@@ -147,10 +157,8 @@ impl Watch {
 
     fn reply(&mut self, parts: &[Part]) {
         let texts = words(parts);
-        if self.tells == Tells::Words {
-            for text in &texts {
-                cli::out(text);
-            }
+        for text in &texts {
+            self.tells.say(text);
         }
         if !texts.is_empty() {
             self.last = texts.concat();
