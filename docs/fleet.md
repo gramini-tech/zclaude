@@ -101,6 +101,9 @@ Claude Code gets the token of the moment and nothing that renews it. A `/login` 
 The leader keeps one copy of the store, gathering changes for 30 seconds. It is also sealed to a key
 that only the passphrase opens (scrypt), by which a machine that picks the fleet up lets itself in; it then replaces the copy with one that it can open.
 
+Only the leader writes there, so only it knows how the copy stands. It tells the others, and every machine shows the same: kept, or why not. A
+sign-in to Google can end, and then nothing new is kept there until you sign in once more (`cdeck fleet drive`); the fleet itself goes on.
+
 The shared files and the [inbox](inbox.md) lie there as well, sealed to a key that stands in the store; once a machine was taken out, what is new is sealed to another key.
 
 ## Taking a machine out

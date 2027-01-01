@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::{Probe, check};
 use crate::accounts::copies::{Way, way_of};
 use crate::fleet::store;
+use crate::model::api::Api;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
 use crate::model::route_table::is_in_wsl;
@@ -153,7 +154,7 @@ fn logins(home: &Home) -> Value {
 }
 
 /// Whether the other machines are in reach.
-fn machines(daemon: Option<&dyn crate::model::api::Api>, os: &str) -> Option<Value> {
+fn machines(daemon: Option<&dyn Api>, os: &str) -> Option<Value> {
     let told = daemon?.get("machines").ok()?;
     let is = |row: &Value, key: &str| row.get(key) == Some(&Value::Bool(true));
     let rows = told.get("machines")?.as_array()?;
@@ -170,10 +171,24 @@ fn machines(daemon: Option<&dyn crate::model::api::Api>, os: &str) -> Option<Val
     Some(check("fleet", status, detail, is_alone.then_some(hint)))
 }
 
+/// Whether the fleet could be picked up if all its machines were off or lost.
+fn copy(daemon: Option<&dyn Api>) -> Option<Value> {
+    let told = daemon?.get("fleet").ok()?;
+    let why = told.pointer("/drive/fault")?.as_str()?;
+    let has_ended = told.pointer("/drive/has_ended") == Some(&Value::Bool(true));
+    let cure =
+        has_ended.then_some("Sign in to Google again, once for all machines: cdeck fleet drive");
+    let detail = format!("nothing new is kept there: {why}");
+    Some(check("google drive", "warn", detail, cure))
+}
+
 pub fn all(home: &Home, probe: &Probe<'_>) -> Vec<Value> {
     let os = std::env::consts::OS;
     let sure = [secrets(home), disk(home, probe.run, os), logins(home)];
-    sure.into_iter().chain(machines(probe.daemon, os)).collect()
+    let asked = machines(probe.daemon, os)
+        .into_iter()
+        .chain(copy(probe.daemon));
+    sure.into_iter().chain(asked).collect()
 }
 
 #[cfg(test)]
@@ -224,6 +239,20 @@ mod tests {
         for os in ["macos", "linux", "windows", "freebsd"] {
             assert_eq!(of(os, &[]), Disk::Unknown, "{os}");
         }
+    }
+
+    #[test]
+    fn a_copy_in_google_drive_that_is_not_kept_is_told_with_its_cure() {
+        let seen = |drive: Value| {
+            let api = move |_: &str, _: &str, _: Option<&Value>| Ok(json!({ "drive": drive }));
+            copy(Some(&api))
+        };
+        let ended = seen(json!({ "fault": "the sign-in has ended", "has_ended": true })).unwrap();
+        assert_eq!(ended["status"], "warn");
+        assert!(ended["hint"].as_str().unwrap().contains("fleet drive"));
+        let full = seen(json!({ "fault": "it is full", "has_ended": false })).unwrap();
+        assert!(full["detail"].as_str().unwrap().contains("full") && full["hint"].is_null());
+        assert!(seen(json!({ "fault": null })).is_none() && seen(Value::Null).is_none());
     }
 
     #[test]

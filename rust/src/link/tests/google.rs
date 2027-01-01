@@ -301,10 +301,13 @@ async fn a_sign_in_to_google_that_has_ended_keeps_no_login_from_being_renewed() 
     let world = Arc::new(Mutex::new(World::default()));
     let of = Arc::clone(&world);
     let (base, _) = http_server(move |seen| answers(&of, seen));
-    let a = machine(&base).await;
+    let (a, b) = tokio::join!(machine(&base), machine(&base));
+    bring_in(&a, &b).await;
     let start = json!({ "step": "start", "passphrase": "correct horse battery" });
     sign_in(&a, "drive", start).await;
-    a.fleet(|is| is["drive"]["kept_ms"].is_i64()).await;
+    for at in [&a, &b] {
+        at.fleet(|is| is["drive"]["kept_ms"].is_i64()).await;
+    }
 
     world.lock().unwrap().is_over = true;
     let key = Kind::Login.of("grok");
@@ -317,9 +320,16 @@ async fn a_sign_in_to_google_that_has_ended_keeps_no_login_from_being_renewed() 
     };
     let limit = std::time::Duration::from_secs(20);
     tokio::time::timeout(limit, renewed).await.unwrap();
-    let is = a.fleet(|is| is["drive"]["fault"].is_string()).await;
-    let fault = is["drive"]["fault"].as_str().unwrap();
-    assert!(fault.contains("has ended"), "{fault}");
+    // The one that only has it told says the same.
+    for at in [&a, &b] {
+        let is = at.fleet(|is| is["drive"]["has_ended"] == true).await;
+        let fault = is["drive"]["fault"].as_str().unwrap();
+        assert!(fault.contains("has ended"), "{fault}");
+    }
+    world.lock().unwrap().is_over = false;
+    a.links().look_there_again();
+    let is_well = |is: &Value| is["drive"]["has_ended"] == false && is["drive"]["fault"].is_null();
+    b.fleet(is_well).await;
 }
 
 /// Wait until all that is said on `at` lies in Drive.

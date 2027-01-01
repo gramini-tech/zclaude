@@ -4,7 +4,6 @@
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -24,10 +23,10 @@ const AGAIN: Duration = Duration::from_secs(60);
 /// What this machine knows of the folder.
 #[derive(Default)]
 pub(super) struct Folder {
-    is: Option<Arc<Offsite>>,
+    pub(super) is: Option<Arc<Offsite>>,
     /// The version that was put there, and when.
-    kept: Option<((u64, u64), i64)>,
-    fault: Option<String>,
+    pub(super) kept: Option<((u64, u64), i64)>,
+    pub(super) fault: Option<String>,
     /// The list of shared files that was put there with all that is in it.
     pub(super) files: Option<String>,
     /// Which file has what of the chat.
@@ -37,16 +36,9 @@ pub(super) struct Folder {
 }
 
 impl Folder {
-    /// For the people at a deck.
-    pub(super) fn said(&self) -> Value {
-        let Some(is) = &self.is else {
-            return Value::Null;
-        };
-        json!({
-            "email": is.drive.google.sign_in().email,
-            "kept_ms": self.kept.map(|(_, at)| at),
-            "fault": self.fault,
-        })
+    /// Whether this version lies there and nothing is wrong. Only a new try shows that a fault is over.
+    fn is_well_with(&self, now: (u64, u64)) -> bool {
+        self.fault.is_none() && self.kept.is_some_and(|(version, _)| version == now)
     }
 }
 
@@ -104,6 +96,7 @@ impl Links {
             let said = said_more(self.inbox().map(|chat| chat.grew()));
             let since = Instant::now();
             self.brings(&router).await;
+            self.tells_of_the_copy();
             tokio::select! {
                 // The first change goes at once, for it may be a new machine; others come in groups.
                 _ = renewed.changed() => tokio::time::sleep_until(since + self.pace.gather).await,
@@ -140,8 +133,7 @@ impl Links {
         router: &Arc<Router>,
     ) -> Result<(), String> {
         let kept = self.kept_or()?;
-        let was = self.folder().kept.map(|(version, _)| version);
-        if was == Some(version(&kept.held.head)) {
+        if self.folder().is_well_with(version(&kept.held.head)) {
             return Ok(());
         }
         let (there, theirs) = read(offsite, &kept).await?;

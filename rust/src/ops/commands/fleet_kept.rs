@@ -39,11 +39,15 @@ fn of_drive(fleet: &Value) -> Vec<String> {
     };
     let of = format!("the Google Drive of {}", text(drive, "email"));
     let fault = text(drive, "fault");
-    if fault.is_empty() {
-        vec![format!("Kept in {of}.")]
-    } else {
-        vec![format!("Not kept in {of}: {fault}.")]
-    }
+    let says = match (fault, drive.get("kept_ms").and_then(Value::as_i64)) {
+        ("", Some(_)) => format!("Kept in {of}."),
+        ("", None) => format!("Nobody has said yet whether it is kept in {of}."),
+        _ => format!("Not kept in {of}: {fault}."),
+    };
+    let has_ended = drive.get("has_ended") == Some(&Value::Bool(true));
+    let cure =
+        has_ended.then(|| "Sign in to Google again, once for all: cdeck fleet drive".to_owned());
+    std::iter::once(says).chain(cure).collect()
 }
 
 /// What every session finds on every machine.
@@ -83,4 +87,28 @@ pub(super) fn kept(fleet: &Value) -> Vec<String> {
     says.extend(of_drive(fleet));
     says.extend(outside(fleet));
     says
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_copy_in_google_drive_is_called_kept_only_when_somebody_said_so() {
+        let of = |kept_ms: Value, fault: Value, has_ended: bool| {
+            let drive = json!({ "email": "me@example.com", "kept_ms": kept_ms, "fault": fault, "has_ended": has_ended });
+            of_drive(&json!({ "drive": drive })).join(" ")
+        };
+        assert!(of(json!(5), Value::Null, false).starts_with("Kept in"));
+        assert!(of(Value::Null, Value::Null, false).starts_with("Nobody has said"));
+        let ended = of(json!(5), json!("it has ended"), true);
+        assert!(
+            ended.starts_with("Not kept in") && ended.contains("cdeck fleet drive"),
+            "{ended}"
+        );
+        assert!(!of(json!(5), json!("it is full"), false).contains("cdeck fleet drive"));
+        assert_eq!(of_drive(&json!({ "drive": null })), Vec::<String>::new());
+    }
 }

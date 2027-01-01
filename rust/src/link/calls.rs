@@ -112,7 +112,7 @@ impl Links {
                     ("machines", json!(kept.book.peers.len() + 1)),
                     ("waiting", json!(kept.held.waiting.0.len())),
                     ("knocks", json!(self.knocking())),
-                    ("drive", self.folder().said()),
+                    ("drive", json!(self.copy())),
                     ("inbox_bytes", json!(self.inbox_bytes())),
                     ("signing", json!(login_flow::view(login_flow::DRIVE))),
                     (

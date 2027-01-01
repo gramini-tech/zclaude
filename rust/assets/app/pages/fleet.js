@@ -317,13 +317,16 @@ function driveBlock(fleet, view, actions) {
   };
   const asks = draft.anew || !fleet.has_passphrase;
   const words = [["passphrase", "Passphrase that opens the fleet when no machine is left", "password"]];
+  const hasEnded = drive?.has_ended && !draft.anew;
   const why = draft.anew
     ? "The sign-in that the fleet has now ends, so that a machine which was taken out can do nothing there. Choose another passphrase with it."
     : "The machine that leads keeps the fleet there, sealed, so that a new machine can pick it up when all others are off. Nobody can reset the passphrase: keep it well.";
   const form =
-    !drive || draft.anew
+    !drive || draft.anew || hasEnded
       ? [
-          el("p", { class: "muted", text: why }),
+          hasEnded
+            ? notice(`Nothing new is kept in the Google Drive of ${drive.email}: ${drive.fault}.`, "error")
+            : el("p", { class: "muted", text: why }),
           fieldsForm(asks ? words : [], draft, "Sign in to Google", start),
           draft.error ? notice(draft.error, "error") : null,
         ]

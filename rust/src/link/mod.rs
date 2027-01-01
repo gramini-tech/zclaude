@@ -11,6 +11,7 @@
 //! | [`knocks`] | who asks at any of them, and the answer |
 //! | [`renew`], [`renewal`] | the logins, renewed for everybody by one machine |
 //! | [`drive`], [`offsite`], [`pick`] | the sign-in to Google Drive, the store there, and a fleet picked up from it |
+//! | [`copy`] | how the copy there stands, said by the machine that keeps it |
 //! | [`leave`] | a machine that goes, or was taken out |
 //! | [`calls`] | the daemon's calls about the fleet |
 //! | [`key`], [`tls`] | who is at the other end |
@@ -34,6 +35,7 @@
 pub mod book;
 mod calls;
 mod contents;
+mod copy;
 pub mod dial;
 mod door;
 mod drive;

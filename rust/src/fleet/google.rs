@@ -116,7 +116,8 @@ impl Google {
         &self.is
     }
 
-    /// Whether Google said that nobody is signed in with it any more: that holds for every machine.
+    /// Whether Google said that nobody is signed in with it any more, and took no token since: that
+    /// holds for every machine.
     #[must_use]
     pub fn has_ended(&self) -> bool {
         self.has_ended.load(Ordering::Relaxed)
@@ -172,11 +173,14 @@ impl Google {
     ) -> Done<Response> {
         let token = self.token(None).await?;
         let send = |token: &str| asked(&self.http).bearer_auth(token).send();
-        let answer = send(&token).await.map_err(away)?;
-        if answer.status() != StatusCode::UNAUTHORIZED {
-            return Ok(answer);
+        let mut answer = send(&token).await.map_err(away)?;
+        if answer.status() == StatusCode::UNAUTHORIZED {
+            let newer = self.token(Some(&token)).await?;
+            answer = send(&newer).await.map_err(away)?;
         }
-        let newer = self.token(Some(&token)).await?;
-        send(&newer).await.map_err(away)
+        if answer.status() != StatusCode::UNAUTHORIZED {
+            self.has_ended.store(false, Ordering::Relaxed);
+        }
+        Ok(answer)
     }
 }

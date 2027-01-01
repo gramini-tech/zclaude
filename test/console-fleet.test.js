@@ -164,6 +164,17 @@ test("taking a machine out asks first, and then for a new sign-in to Google with
   ]);
 });
 
+test("a sign-in to Google that has ended is made again without another passphrase", async () => {
+  const world = daemon();
+  const drive = { email: "me@example.com", kept_ms: NOW, fault: "the sign-in to Google has ended", has_ended: true };
+  fleetOf(world, { drive, has_passphrase: true });
+  const { main } = await opened(world);
+  assert.match(read(main), /Nothing new is kept in the Google Drive of me@example\.com: the sign-in to Google has ended\./u);
+  world.answers["POST fleet/drive"] = { state: "waiting", startedAtMs: 5 };
+  await fill(main, "Sign in to Google");
+  assert.deepEqual(sent(world), [["POST fleet/drive", { step: "start" }]]);
+});
+
 test("Google is signed in to with the page's link, a pasted code, or not at all; signing out can erase", async () => {
   const world = daemon();
   fleetOf(world);
