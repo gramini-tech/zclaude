@@ -10,6 +10,17 @@ path = "rust/target"
 gib = 10
 clean = ["cargo", "clean", "--manifest-path", "rust/Cargo.toml"]
 
+# The browser deck: its packages, and what its build leaves.
+[[build]]
+path = "ui/node_modules"
+gib = 1.5
+clean = ["rm", "-rf", "ui/node_modules"]
+
+[[build]]
+path = "ui/apps/deck/.next"
+gib = 0.5
+clean = ["rm", "-rf", "ui/apps/deck/.next"]
+
 # Binaries to go back to: the current one and three before it.
 [[keep]]
 glob = "tmp/cutover/cdeck-*"

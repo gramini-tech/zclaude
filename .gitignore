@@ -2,3 +2,9 @@
 /tmp/
 /rust/target/
 __pycache__/
+/ui/node_modules/
+/ui/**/node_modules/
+/ui/apps/*/.next/
+/ui/apps/*/out/
+/ui/apps/*/next-env.d.ts
+*.tsbuildinfo

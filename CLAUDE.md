@@ -10,7 +10,7 @@ that it serves.
 - The fleet shares its logins; a refresh token is used only by the machine that holds its claim (docs/fleet.md). Never write another program's
   credential store beyond the token of the moment in a cdeck profile.
 - Ask what a harness, tool, surface or driver can do, never which one it is.
-- Nothing here needs Node. The extension's and the console's JavaScript is checked and tested with what VS Code
+- Nothing that runs needs Node. `ui/`, the browser deck, is built with it, by `sh scripts/ui.sh check|build`. The extension's and the console's JavaScript is checked and tested with what VS Code
   carries (`sh scripts/vscode-js.sh check|test`).
 - The commit hook (`git config core.hooksPath .githooks`) holds the static rules.
   Tests run once, by impact, when a batch is finished.

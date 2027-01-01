@@ -12,7 +12,14 @@ fi
 if printf '%s\n' "$staged" | grep -qE '\.sh$|^\.githooks/|^install$'; then
   sh scripts/lint-shell.sh
 fi
-# Nothing here needs Node.
+# The browser deck. Who has never built it has nothing to check it with.
+if printf '%s\n' "$staged" | grep -qE '^ui/|^scripts/ui\.sh$' && [ -d ui/node_modules ]; then
+  sh scripts/ui.sh check
+fi
+# Nothing that runs needs Node.
+if printf '%s\n' "$staged" | grep -qxF scripts/no-node.sh; then
+  sh scripts/no-node.sh --self-test
+fi
 sh scripts/no-node.sh
 # Nothing that an agent leaves behind.
 sh scripts/slop.sh staged
