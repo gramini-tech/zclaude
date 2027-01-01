@@ -52,6 +52,12 @@ impl<'a> Known<'a> {
             .unwrap_or(false)
     }
 
+    /// The questions of the session that nobody has answered.
+    pub fn unanswered(&self) -> Vec<String> {
+        let unanswered = |room: &Room| room.unanswered(&self.session);
+        self.chat.room(&self.room, unanswered).unwrap_or_default()
+    }
+
     pub fn has_begun(&self) -> bool {
         let has = self.chat.room(&self.room, |room| room.has(&self.session));
         has.unwrap_or(false)

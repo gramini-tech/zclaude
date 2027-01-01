@@ -146,6 +146,15 @@ impl Voice {
                 let by = self.by(by, *assumed);
                 vec![self.answered(event, (ask, value), by, *assumed, known)]
             }
+            Body::Closed => {
+                let why = Some("The session has ended.");
+                let open = known.unanswered().into_iter().enumerate();
+                open.map(|(n, id)| Post {
+                    id: PostId::of_part(&self.opened.id, event.seq, n),
+                    ..self.withdrawn(event, id, why)
+                })
+                .collect()
+            }
             _ => Vec::new(),
         }
     }

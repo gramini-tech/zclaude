@@ -33,6 +33,7 @@ agent asks it. Those are no part of the inbox.
 | the same with a `plan` | the plan as it is at that moment, with its version. The next version stands under the first |
 | what `became` of your comments on a plan | done, or not and why, under each comment |
 | a question that the agent takes back, since it has found out | that it is withdrawn, and why |
+| the session ends | that its open questions are withdrawn: nobody can take an answer any more |
 | a rewind | which posts the session does not know any more |
 
 You do not wait for the end of a long step. When a call has run for 10 seconds and you write something, Native answers at once beside it, from the conversation as it stands and with what runs in

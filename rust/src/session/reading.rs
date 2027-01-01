@@ -21,8 +21,11 @@ pub const CHILD: &str = "child.";
 pub const TITLE: &str = "title";
 
 mod aside;
+mod asks;
 use aside::Aside;
 pub use aside::{HELPERS, ROOM};
+use asks::Asks;
+pub use asks::{Assumed, Open};
 
 /// Something read from a session, one event at a time.
 pub trait Reading: Default {
@@ -105,30 +108,6 @@ impl State {
     }
 }
 
-/// An ask that nobody has answered, and since when it waits.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Open {
-    #[serde(flatten)]
-    pub ask: Ask,
-    pub at_ms: u64,
-    /// What led to it in plain words, for a surface that draws no blocks.
-    pub words: String,
-}
-
-impl std::ops::Deref for Open {
-    type Target = Ask;
-    fn deref(&self) -> &Ask {
-        &self.ask
-    }
-}
-
-/// What the team chose without you: the ask, and its own answer to it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Assumed {
-    pub ask: Ask,
-    pub value: serde_json::Value,
-}
-
 /// A session at a glance: what its card on the deck shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Now {
@@ -197,9 +176,7 @@ pub struct Glance {
     /// The event of the last thing said.
     said_at: u64,
     running: BTreeMap<CallId, String>,
-    asks: BTreeMap<AskId, Open>,
-    order: Vec<AskId>,
-    assumed: Vec<Assumed>,
+    asks: Asks,
     account: Account,
     aside: Aside,
     rang: Option<Rang>,
@@ -305,7 +282,7 @@ impl Glance {
 
     #[must_use]
     pub fn ask(&self, id: &AskId) -> Option<&Ask> {
-        self.asks.get(id).map(|open| &open.ask)
+        self.asks.get(id)
     }
 
     #[must_use]
@@ -325,19 +302,6 @@ impl Glance {
         &self.woken
     }
 
-    fn answered(&mut self, id: &AskId, value: &serde_json::Value, assumed: bool) {
-        let open = self.asks.remove(id).map(|open| open.ask);
-        self.order.retain(|o| o != id);
-        let before = self.assumed.iter().position(|a| a.ask.id == *id);
-        let before = before.map(|at| self.assumed.remove(at).ask);
-        if assumed && let Some(ask) = open.or(before) {
-            self.assumed.push(Assumed {
-                ask,
-                value: value.clone(),
-            });
-        }
-    }
-
     /// The sessions that this one has started.
     #[must_use]
     pub const fn children(&self) -> &BTreeMap<SessionId, Child> {
@@ -354,11 +318,7 @@ impl Glance {
         if self.closed {
             return State::Closed;
         }
-        if self
-            .asks
-            .values()
-            .any(|a| a.stops == super::ask::Stops::All)
-        {
+        if self.asks.stop_all() {
             return State::Waiting;
         }
         if self.folding || !self.said.is_empty() {
@@ -388,6 +348,7 @@ impl Reading for Glance {
         self.at_ms = event.at_ms;
         self.account.take(event);
         self.aside.take(event);
+        self.asks.take(event);
         self.rang = Rang::of(event).or_else(|| self.rang.take());
         if let Some(title) = title_in(&event.body) {
             self.title = title;
@@ -418,22 +379,6 @@ impl Reading for Glance {
             Body::Ran { call, .. } => {
                 self.running.remove(call);
             }
-            Body::Asked(ask) => {
-                let open = Open {
-                    ask: ask.clone(),
-                    at_ms: event.at_ms,
-                    words: say_all(&ask.why),
-                };
-                if self.asks.insert(ask.id.clone(), open).is_none() {
-                    self.order.push(ask.id.clone());
-                }
-            }
-            Body::Answered {
-                ask,
-                value,
-                assumed,
-                ..
-            } => self.answered(ask, value, *assumed),
             Body::Later(later) => {
                 self.laters.insert(later.id.clone(), later.clone());
             }
@@ -461,11 +406,7 @@ impl Reading for Glance {
         Now {
             state: self.state(),
             title: self.title.clone(),
-            asks: self
-                .order
-                .iter()
-                .filter_map(|id| self.asks.get(id).cloned())
-                .collect(),
+            asks: self.asks.open.clone(),
             open: items().filter(|i| i.is_open()).count(),
             closed: items().filter(|i| i.stage == Stage::Verified).count(),
             urgent: items().filter(is_urgent).count(),
@@ -473,7 +414,7 @@ impl Reading for Glance {
             late: items().filter(late).count(),
             item: self.list.in_hand().map(|i| i.text().to_owned()),
             status: self.list.in_hand().and_then(super::list::Item::latest),
-            assumed: self.assumed.clone(),
+            assumed: self.asks.assumed.clone(),
             last: title_of(&self.account.text()),
             room: self.aside.room,
             rang: self.rang.clone(),
@@ -679,6 +620,15 @@ mod tests {
         assert_eq!((now.asks.len(), now.assumed.len()), (0, 1));
         // Overturned: it is your answer now.
         assert_eq!(log.push(answered("a", false)).assumed, vec![]);
+    }
+
+    #[test]
+    fn a_session_that_has_ended_asks_nothing() {
+        let mut log = Log(vec![]);
+        log.push(said("p", "go"));
+        assert_eq!(log.push(asked("a", Stops::All)).asks.len(), 1);
+        let now = log.push(Body::Closed);
+        assert_eq!((now.state, now.asks), (State::Closed, vec![]));
     }
 
     #[test]

@@ -72,8 +72,12 @@ fn a_log_told_in_any_pieces_keeps_the_rules_and_gives_the_same_screen() {
     assert_eq!(words(&whole, "s.6"), "built\na.rs: new file, +3 -0\nexit 2");
     let state = whole.state();
     assert_eq!(state["set"]["mode"], "plan");
+    assert_eq!(state["now"]["asks"], serde_json::json!([]), "it has ended");
+    let (_, before) = events.split_last().unwrap();
+    let before = screen(told(before, before.len()));
     assert_eq!(
-        state["now"]["asks"][0]["id"], "a2",
+        before.state()["now"]["asks"][0]["id"],
+        "a2",
         "its answer was taken back"
     );
 }

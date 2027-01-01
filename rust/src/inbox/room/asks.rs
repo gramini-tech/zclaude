@@ -9,6 +9,7 @@ use crate::agui::OURS;
 use crate::agui::event::Interrupt;
 use crate::inbox::post::{Post, PostId, What};
 use crate::session::ask::Ask;
+use crate::session::ids::SessionId;
 
 /// How a question stands that was asked in a post.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -139,6 +140,17 @@ impl Room {
         let mut open: Vec<Open> = open.collect();
         open.sort_by_key(|open| open.at_ms);
         open
+    }
+
+    /// The questions of `session` among them.
+    #[must_use]
+    pub fn unanswered(&self, session: &SessionId) -> Vec<String> {
+        let is_of = |post: &PostId| {
+            let stands = self.lines.get(post).and_then(|line| line.stands.as_ref());
+            stands.is_some_and(|stands| stands.session == *session)
+        };
+        let open = self.open().into_iter().filter(|open| is_of(&open.post));
+        open.map(|open| open.id).collect()
     }
 
     pub(super) fn question(&mut self, id: &str) -> &mut Question {

@@ -65,7 +65,7 @@ impl Voice {
                 return None;
             };
             let how = one.how.clone();
-            let id = PostId(format!("{}#{}.{n}", self.opened.id, event.seq));
+            let id = PostId::of_part(&self.opened.id, event.seq, n);
             let version = now.unwrap_or(version);
             let what = What::Became { of, version, how };
             Some(self.post_as(id, event, self.agent(), what))

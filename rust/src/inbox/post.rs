@@ -38,6 +38,12 @@ impl PostId {
     pub fn of_event(session: &SessionId, seq: u64) -> Self {
         Self(format!("{session}#{seq}"))
     }
+
+    /// That of the `n`th thing that event `seq` says.
+    #[must_use]
+    pub fn of_part(session: &SessionId, seq: u64, n: usize) -> Self {
+        Self(format!("{session}#{seq}.{n}"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1249,10 +1249,9 @@ src/session/log.rs VIOLATION logic + calls  in read
 src/session/log.rs VIOLATION logic + calls  in read_file
 src/session/log.rs Writer::attach: nexits = 8.0
 src/session/log.rs ends: nexits = 7.0
-src/session/reading.rs Glance: nom = 23.0
-src/session/reading.rs Glance::take: abc = 49.2
-src/session/reading.rs Glance::take: cyclomatic = 20.0
-src/session/reading.rs Glance::take: halstead.effort = 104501.5
+src/session/reading.rs Glance::take: abc = 41.7
+src/session/reading.rs Glance::take: cyclomatic = 17.0
+src/session/reading.rs Glance::take: halstead.effort = 82117.1
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Live: layer import rule

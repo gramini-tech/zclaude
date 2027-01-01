@@ -93,6 +93,34 @@ fn a_question_that_nobody_needs_answered_any_more_is_withdrawn_with_the_reason()
 }
 
 #[test]
+fn a_session_that_ends_leaves_no_question_of_its_own_open() {
+    let mut told = Told::new();
+    told.says("p1", "Start the server");
+    told.asks("q1");
+    told.asks("q2");
+    let child = Opened {
+        root: "s1".into(),
+        parent: Some("s1".into()),
+        ..opened("c1")
+    };
+    let of_child = Scribe::of(child, Some("tests".into()), String::new());
+    let lead = std::mem::replace(&mut told.scribe, of_child);
+    told.asks("q3");
+    told.scribe = lead;
+    assert_eq!(told.logs(Body::Closed).len(), 2);
+    let why = "The session has ended.".to_owned();
+    for id in ["ask.q1", "ask.q2"] {
+        let settled = Some(Settled::Withdrawn { why: why.clone() });
+        assert_eq!(told.about(id).question, settled);
+    }
+    let open = told.head()["open"].clone();
+    assert_eq!(
+        (open.as_array().unwrap().len(), &open[0]["id"]),
+        (1, &json!("q3"))
+    );
+}
+
+#[test]
 fn a_plan_is_commented_on_goes_back_as_a_whole_and_its_next_version_stands_under_it() {
     let mut told = Told::new();
     told.says("p1", "Plan it");
