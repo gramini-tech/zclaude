@@ -1,10 +1,9 @@
 //! A session's log told in AG-UI, event by event. The same log always gives the same messages,
 //! wherever a reader begins and however it was cut; only the runs they stand in may be cut otherwise.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::event::{Event as Told, Interrupt, Kind, Object, Outcome, RunFinished};
-use super::patch;
 use super::{OURS, words};
 use crate::harness::Delta;
 use crate::session::ask::{Ask, Want, form};
@@ -33,8 +32,7 @@ pub struct Teller {
     now: Standing,
     talk: Talk,
     agents: Agents,
-    /// The state as it was told last.
-    state: Value,
+    state: state::Told,
     stream: Stream,
 }
 
@@ -45,7 +43,7 @@ impl Teller {
             now: Standing::default(),
             talk: Talk::default(),
             agents: Agents::default(),
-            state: json!({}),
+            state: state::Told::default(),
             stream: Stream::of(session),
         }
     }
@@ -101,10 +99,8 @@ impl Teller {
     }
 
     fn tell_state(&mut self) {
-        let now = self.now.state();
-        let delta = patch::between(&self.state, &now);
+        let delta = self.state.changes(&self.now);
         if !delta.is_empty() {
-            self.state = now;
             self.stream.say(Kind::StateDelta { delta });
         }
     }

@@ -1,9 +1,6 @@
 //! Where a session stands after the events that were told: what it is and does, what it is set to,
 //! what the model has not read yet and what a rewind took back.
 
-use serde_json::{Value, json};
-
-use super::state;
 use crate::session::event::{Author, Body, Event};
 use crate::session::ids::ItemId;
 use crate::session::options::Chosen;
@@ -12,9 +9,9 @@ use crate::session::reading::{Glance, Reading as _, live};
 #[derive(Debug, Default)]
 pub(super) struct Standing {
     pub(super) glance: Glance,
-    chosen: Chosen,
-    held: Held,
-    undone: Vec<(u64, u64)>,
+    pub(super) chosen: Chosen,
+    pub(super) held: Held,
+    pub(super) undone: Vec<(u64, u64)>,
 }
 
 impl Standing {
@@ -39,17 +36,6 @@ impl Standing {
             self.chosen.take(event);
         }
     }
-
-    pub(super) fn state(&self) -> Value {
-        let mut state = state::of(&self.glance, &self.chosen);
-        if let Some(fields) = state.as_object_mut() {
-            let turn = !self.glance.unanswered().is_empty();
-            fields.insert("turn".to_owned(), turn.into());
-            fields.insert("held".to_owned(), json!(self.held.names()));
-            fields.insert("undone".to_owned(), json!(self.undone));
-        }
-        state
-    }
 }
 
 /// The stretches of `events` that are not among those that `still` count, each by the numbers of
@@ -72,7 +58,7 @@ fn gone(events: &[Event], still: &[&Event]) -> Vec<(u64, u64)> {
 
 /// What a person said while the model was at work and it has not read, each with its event.
 #[derive(Debug, Default)]
-struct Held(Vec<(u64, ItemId)>);
+pub(super) struct Held(Vec<(u64, ItemId)>);
 
 impl Held {
     /// Whether the event changed it.
@@ -92,7 +78,7 @@ impl Held {
         before != self.0.len()
     }
 
-    fn names(&self) -> Vec<&ItemId> {
+    pub(super) fn names(&self) -> Vec<&ItemId> {
         self.0.iter().map(|(_, id)| id).collect()
     }
 }

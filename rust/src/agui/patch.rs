@@ -14,11 +14,12 @@ pub enum Operation {
     Test { path: String, value: Value },
 }
 
-/// What turns `before` into `after`: fields of objects, and what lists have more or less at the end.
+/// What turns `before` into `after`, which stand at `path`: fields of objects, and what lists have
+/// more or less at the end.
 #[must_use]
-pub fn between(before: &Value, after: &Value) -> Vec<Operation> {
+pub fn between(path: &str, before: &Value, after: &Value) -> Vec<Operation> {
     let mut out = Vec::new();
-    differ("", before, after, &mut out);
+    differ(path, before, after, &mut out);
     out
 }
 
@@ -48,7 +49,8 @@ fn fields_differ(path: &str, old: &Fields, new: &Fields, out: &mut Vec<Operation
     let both = new
         .iter()
         .filter_map(|(key, value)| Some((key, old.get(key)?, value)));
-    for (key, was, value) in both {
+    // Most of a state stays as it is, and the name of a place costs more than the look at it.
+    for (key, was, value) in both.filter(|(_, was, value)| was != value) {
         differ(&format!("{path}/{}", part(key)), was, value, out);
     }
     let come = new.iter().filter(|(key, _)| !old.contains_key(*key));
@@ -59,7 +61,8 @@ fn fields_differ(path: &str, old: &Fields, new: &Fields, out: &mut Vec<Operation
 }
 
 fn lists_differ(path: &str, old: &[Value], new: &[Value], out: &mut Vec<Operation>) {
-    for (at, (was, value)) in old.iter().zip(new).enumerate() {
+    let both = old.iter().zip(new).enumerate();
+    for (at, (was, value)) in both.filter(|(_, (was, value))| was != value) {
         differ(&format!("{path}/{at}"), was, value, out);
     }
     // From the end, so that no index moves under the next one.

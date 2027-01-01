@@ -1,6 +1,6 @@
 //! What is told, in runs: one begins with the first thing said where none is open.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::agui::OURS;
 use crate::agui::event::{Event as Told, Kind, Object, RunStarted, VERSION};
@@ -82,13 +82,17 @@ impl Stream {
 
     /// Say something with the event that it is, and what else is known of it.
     pub(super) fn mark(&mut self, kind: Kind, ours: Value) {
-        let mut marks = json!({ "seq": self.seq, "at_ms": self.at_ms });
-        if let (Some(marks), Value::Object(more)) = (marks.as_object_mut(), ours) {
-            marks.extend(more.into_iter().filter(|(_, value)| !value.is_null()));
-        }
+        let more = match ours {
+            Value::Object(ours) => ours,
+            _ => Object::new(),
+        };
+        let mut marks = Object::with_capacity(2 + more.len());
+        marks.insert("seq".to_owned(), self.seq.into());
+        marks.insert("at_ms".to_owned(), self.at_ms.into());
+        marks.extend(more.into_iter().filter(|(_, value)| !value.is_null()));
         self.say(Told {
             timestamp: Some(self.at_ms),
-            metadata: Some(Object::from_iter([(OURS.to_owned(), marks)])),
+            metadata: Some(Object::from_iter([(OURS.to_owned(), marks.into())])),
             ..kind.into()
         });
     }

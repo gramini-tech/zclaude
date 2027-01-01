@@ -201,7 +201,7 @@ fn a_patch_makes_the_one_value_of_the_other() {
     ];
     for before in &values {
         for after in &values {
-            let patch = between(before, after);
+            let patch = between("", before, after);
             assert_eq!(patch.is_empty(), before == after);
             assert_eq!(applied(before, &patch).as_ref(), Ok(after));
         }

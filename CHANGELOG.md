@@ -25,6 +25,7 @@ The program, its folder, its variables, its services and its extension are calle
 - On a Mac, starting a session no longer signs out a window that is open on the same account. Claude Code deletes the file with the login when it notes the sign-in of an MCP server,
   so the login now lies in that profile's Keychain item too, and the MCP sign-ins made in a window are no longer lost when a login is renewed.
 - The answer of a Claude Code session to the agent that gave it work arrives with its words. It had come back empty.
+- A long session opens in half the time: what did not change in its state is no longer worked out again after every event.
 - The questions of a session that has ended are off every list: nobody could answer them any more, and they had stood there as waiting for you.
 - **`cdeck sync` is gone**; `cdeck fleet` does its work, and the console and VS Code have the fleet in its place, with who asks to join, what each machine is for, and
   Google Drive. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
