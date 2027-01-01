@@ -7,6 +7,7 @@ use http::header::HOST;
 use super::Router;
 use crate::router::sessions::http::ticket_of;
 use crate::session::ids::SessionId;
+use crate::terminal::kept::HOLDERS;
 
 /// Who is at the other end of a connection.
 #[derive(Debug, Clone, Copy)]
@@ -51,7 +52,9 @@ impl Caller {
         };
         let sessions = router.sessions.as_ref();
         let worker = sessions.and_then(|sessions| sessions.holder(ticket_of(headers)?));
-        (is_named || worker.is_some()).then_some(Self {
+        // So has a page no ticket of a terminal's holder, which is looked at where it is answered.
+        let is_a_holder = path.starts_with(HOLDERS);
+        (is_named || worker.is_some() || is_a_holder).then_some(Self {
             is_front,
             is_local: from == Some(true),
             worker,

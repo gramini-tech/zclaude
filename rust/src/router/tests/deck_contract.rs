@@ -5,7 +5,7 @@
 #![cfg(unix)]
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,6 +35,7 @@ use crate::session::order::{Refused, What};
 use crate::session::pile::Piles;
 use crate::session::wired::{Done, asked, outcome_of, packed};
 use crate::session::worker::Dial;
+use crate::terminal::kept::Terminals;
 use crate::wire::made::{Look, NewChild, down, up};
 
 pub const TOKEN: &str = "zcr_test-token-0123456789abcdef";
@@ -113,6 +114,44 @@ impl App for Areas {
     }
 }
 
+/// A folder with work in it, and the home of a daemon beside that.
+fn place() -> (tempfile::TempDir, Home) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("work")).unwrap();
+    std::fs::write(dir.path().join("work/a.txt"), "x").unwrap();
+    let home = Home::at(dir.path().join("cdeck"));
+    (dir, home)
+}
+
+/// What a machine has that knows the model at `url` and no other.
+fn only(url: String) -> Snapshot {
+    Snapshot {
+        local: vec![LocalServer {
+            name: "here".into(),
+            url,
+            model: "m".into(),
+            context_window: Some(100_000),
+            tools: true,
+            serves: crate::model::tiers::Tier::T1,
+        }],
+        ..Snapshot::default()
+    }
+}
+
+/// Its terminals, whose first program is this one again. There are none in these tests on Windows.
+#[cfg(unix)]
+fn terminals(dir: &Path, url: &str) -> Arc<Terminals> {
+    use crate::terminal::testkit::{spawn_here, sudo_in};
+    let spawn = spawn_here(url.to_owned(), sudo_in(dir));
+    Terminals::new(TOKEN.into(), spawn, Box::new(|_| ()))
+}
+
+#[cfg(not(unix))]
+fn terminals(_: &Path, url: &str) -> Arc<Terminals> {
+    let spawn = crate::terminal::kept::spawn_holder(url.to_owned(), "none".into());
+    Terminals::new(TOKEN.into(), spawn, Box::new(|_| ()))
+}
+
 impl Machine {
     pub async fn new() -> Self {
         Self::with(model()).await
@@ -128,10 +167,7 @@ impl Machine {
         model: String,
         links: impl FnOnce(&Home, u16) -> Option<Arc<Links>>,
     ) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("work")).unwrap();
-        std::fs::write(dir.path().join("work/a.txt"), "x").unwrap();
-        let home = Home::at(dir.path().join("cdeck"));
+        let (dir, home) = place();
         let listener = listen::bind(0, listen::Listen::Local).await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let env = Env::from_pairs([
@@ -154,17 +190,8 @@ impl Machine {
         router.control = control;
         router.home = Some(dir.path().join("cdeck"));
         router.sessions = Some(Arc::clone(&sessions));
-        router.routing.lock().unwrap().snapshot = Snapshot {
-            local: vec![LocalServer {
-                name: "here".into(),
-                url: model,
-                model: "m".into(),
-                context_window: Some(100_000),
-                tools: true,
-                serves: crate::model::tiers::Tier::T1,
-            }],
-            ..Snapshot::default()
-        };
+        router.terminals = Some(terminals(dir.path(), &url));
+        router.routing.lock().unwrap().snapshot = only(model);
         router.links = links(
             &Home::at(dir.path().join("cdeck")),
             url.rsplit(':').next().unwrap().parse().unwrap(),

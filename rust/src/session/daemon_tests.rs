@@ -3,6 +3,7 @@ use std::pin::Pin;
 
 use futures_util::StreamExt as _;
 use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
 use serde_json::json;
 use tokio::net::TcpListener;
 use tonic::{Request, Response, Status, Streaming};

@@ -70,8 +70,8 @@ impl Dial {
     }
 }
 
-/// Run `command` to its end, however long that takes, with `dial` on its input.
-pub async fn dialled(command: Command, dial: &Dial) -> std::io::Result<()> {
+/// Run `command` to its end, however long that takes, with whom to `dial` on its input.
+pub async fn dialled(command: Command, dial: &impl Serialize) -> std::io::Result<()> {
     let mut child = tokio::process::Command::from(command)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

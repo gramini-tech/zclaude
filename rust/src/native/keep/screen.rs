@@ -2,64 +2,20 @@
 //! through the pipe is typed.
 
 use std::ffi::OsString;
-use std::io::{Error, Read, Result, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::io::{Read, Result, Write};
+use std::sync::{Mutex, PoisonError};
 use std::thread::{JoinHandle, sleep, spawn};
 use std::time::Duration;
 
-use portable_pty::{Child, CommandBuilder, PtyPair, PtySize, native_pty_system};
+use portable_pty::CommandBuilder;
 
 use super::Kept;
+use super::pty::{Answers, Keyboard, Opened, open, size};
 use crate::native::screen::{COLS, ROWS, blank};
 
 /// How long the last of the output may take to come once the command has ended.
 const REST: Duration = Duration::from_millis(500);
 const LOOK: Duration = Duration::from_millis(20);
-
-/// The terminal's keyboard: the person's side of it types there, and the terminal itself answers what
-/// programs ask it.
-#[derive(Clone)]
-struct Keyboard(Arc<Mutex<Box<dyn Write + Send>>>);
-
-impl Write for Keyboard {
-    fn write(&mut self, bytes: &[u8]) -> Result<usize> {
-        let mut to = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        to.write_all(bytes)?;
-        to.flush().map(|()| bytes.len())
-    }
-
-    fn flush(&mut self) -> Result<()> {
-        Ok(())
-    }
-}
-
-/// What a program has asked the terminal, answered. One that gets no answer waits, or thinks that it
-/// has no terminal.
-#[derive(Default)]
-struct Answers(Vec<u8>);
-
-impl vt100::Callbacks for Answers {
-    fn unhandled_csi(
-        &mut self,
-        screen: &mut vt100::Screen,
-        first: Option<u8>,
-        _: Option<u8>,
-        params: &[&[u16]],
-        what: char,
-    ) {
-        let asked = params.first().and_then(|param| param.first());
-        let answer = match (first, asked, what) {
-            (None, Some(6), 'n') => {
-                let (row, col) = screen.cursor_position();
-                format!("\x1b[{};{}R", row + 1, col + 1)
-            }
-            (None, Some(5), 'n') => "\x1b[0n".to_owned(),
-            (None, _, 'c') => "\x1b[?62;22c".to_owned(),
-            _ => return,
-        };
-        self.0.extend_from_slice(answer.as_bytes());
-    }
-}
 
 /// Start `command` in a terminal, wait for its end, and give its process and its exit code.
 pub(super) fn run(
@@ -67,33 +23,25 @@ pub(super) fn run(
     kept: &Mutex<Kept>,
     out: impl Write + Send + 'static,
 ) -> Result<(u32, i32)> {
-    let PtyPair { master, slave } = opened().map_err(Error::other)?;
-    let keyboard = master.take_writer().map_err(Error::other)?;
-    let keyboard = Keyboard(Arc::new(Mutex::new(keyboard)));
-    let screen = master.try_clone_reader().map_err(Error::other)?;
-    let drawn = draw(screen, keyboard.clone(), out);
-    let mut child = {
+    let Opened {
+        mut child,
+        keyboard,
+        drawn,
+        master,
+    } = {
         // The end of the pipe waits until there is something to end.
         let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let child = slave.spawn_command(here(command)).map_err(Error::other)?;
-        kept.begin(leader(&*child), Some(Box::new(keyboard)));
-        child
+        let opened = open(here(command), size(COLS, ROWS))?;
+        kept.begin(opened.leader(), Some(Box::new(opened.keyboard.clone())));
+        opened
     };
-    // The end of the program is the end of what is read only when nobody else holds its side.
-    drop(slave);
+    let drawn = draw(drawn, keyboard, out);
+    let leader = child.process_id().unwrap_or_default();
     let status = child.wait();
     finish(&drawn);
+    drop(master);
     let code = status?.exit_code();
-    Ok((leader(&*child), i32::try_from(code).unwrap_or(-1)))
-}
-
-fn opened() -> std::result::Result<PtyPair, impl Into<Box<dyn std::error::Error + Send + Sync>>> {
-    native_pty_system().openpty(PtySize {
-        rows: ROWS,
-        cols: COLS,
-        pixel_width: 0,
-        pixel_height: 0,
-    })
+    Ok((leader, i32::try_from(code).unwrap_or(-1)))
 }
 
 /// The command as it is started in this folder.
@@ -101,10 +49,6 @@ fn here(command: &[OsString]) -> CommandBuilder {
     let mut builder = CommandBuilder::from_argv(command.to_vec());
     builder.cwd(std::env::current_dir().unwrap_or_default());
     builder
-}
-
-fn leader(child: &dyn Child) -> u32 {
-    child.process_id().unwrap_or_default()
 }
 
 /// Wait a moment for the last of the output.
@@ -141,6 +85,8 @@ fn draw(
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::native::screen::shown;
 

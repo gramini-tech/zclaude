@@ -81,6 +81,7 @@ mod share;
 pub mod start;
 pub mod tailscale;
 mod team;
+mod terminals;
 pub mod tls;
 mod together;
 mod usage;
@@ -314,6 +315,7 @@ fn there(rest: &str, here: &Uri) -> Result<Uri, http::uri::InvalidUri> {
 fn asked_there(request: Request<Incoming>, uri: Uri) -> Request<Body> {
     let (head, body) = request.into_parts();
     let mut asked = Request::new(body.map_err(std::io::Error::other).boxed_unsync());
+    terminals::tell_who(&uri, &head.extensions, &mut asked);
     *asked.method_mut() = head.method;
     *asked.uri_mut() = uri;
     let names = ["content-type", "range", "last-event-id"].map(HeaderName::from_static);
@@ -334,6 +336,9 @@ fn handed_on(answer: Response<Incoming>) -> Response<Body> {
         http::header::CONTENT_TYPE,
         http::header::CONTENT_LENGTH,
         http::header::CONTENT_RANGE,
+        // A gRPC call that was refused before it began says so here.
+        HeaderName::from_static("grpc-status"),
+        HeaderName::from_static("grpc-message"),
     ] {
         if let Some(value) = head.headers.get(&name) {
             out.headers_mut().insert(name, value.clone());

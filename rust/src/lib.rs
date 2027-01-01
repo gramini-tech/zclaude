@@ -29,6 +29,7 @@ pub mod router;
 pub mod service;
 pub mod session;
 pub mod shared;
+pub mod terminal;
 pub mod ui;
 pub mod wire;
 

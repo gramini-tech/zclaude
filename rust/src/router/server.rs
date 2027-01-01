@@ -35,8 +35,7 @@ use crate::router::headers::{self, Answered};
 use crate::router::ledger::{self, Row, Usage};
 use crate::router::select::{Ask, Penalties, Resolved, Snapshot};
 use crate::router::sse::Tap;
-use crate::session::ids::SessionId;
-use crate::wire::over::is_call;
+use crate::terminal::kept::{HOLDERS, Terminals};
 
 mod body;
 mod caller;
@@ -77,6 +76,8 @@ pub struct Router {
     pub harness: Option<Arc<crate::router::harness::Host>>,
     /// The sessions that run here; `None` where there are none (tests of the router alone).
     pub sessions: Option<Arc<crate::router::sessions::Sessions>>,
+    /// The terminals that are open here; `None` where there are none to be had (tests of the router alone).
+    pub terminals: Option<Arc<Terminals>>,
     /// The other machines; `None` where there are none to be had (tests of the router alone).
     pub links: Option<Arc<crate::link::Links>>,
     pub(crate) client: reqwest::Client,
@@ -125,6 +126,7 @@ impl Router {
             attribution: Arc::default(),
             harness: None,
             sessions: None,
+            terminals: None,
             links: None,
             client,
             started: Instant::now(),
@@ -158,7 +160,7 @@ pub async fn serve(listener: TcpListener, router: Arc<Router>) -> std::io::Resul
 }
 
 /// The one gRPC call of this port.
-const WORK: &str = "/cdeck.Team/Work";
+pub(super) const WORK: &str = "/cdeck.Team/Work";
 /// How long a connection may take to say what it wants.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(70);
 
@@ -229,7 +231,7 @@ fn full(body: impl Into<Bytes>) -> Body {
 }
 
 /// The router's own error envelope (hold.js): compact JSON, `content-type` only.
-fn fail(status: StatusCode, kind: &str, message: &str) -> Response<Body> {
+pub(super) fn fail(status: StatusCode, kind: &str, message: &str) -> Response<Body> {
     let body =
         json!({ "type": "error", "error": { "type": kind, "message": message } }).to_string();
     let mut response = Response::new(full(body));
@@ -438,8 +440,8 @@ async fn handle(
             "this router answers to its loopback address, an IP address or this machine's own name",
         );
     };
-    if path == WORK {
-        return attend(router, worker, request).await;
+    if path == WORK || path.starts_with(HOLDERS) {
+        return crate::router::workers::attend(router, worker, request).await;
     }
     // The control plane is not counted as served.
     if path.starts_with("/__cdeck/") {
@@ -469,24 +471,6 @@ async fn handle(
         );
     }
     relay(router, request, admitted, worker.is_some()).await
-}
-
-/// Hold the line of the worker of a session.
-async fn attend(
-    router: &Router,
-    worker: Option<SessionId>,
-    request: Request<Incoming>,
-) -> Response<Body> {
-    match (&router.sessions, worker) {
-        (Some(sessions), Some(id)) if is_call(&request) => {
-            crate::router::sessions::answer_worker(sessions, id, request).await
-        }
-        _ => fail(
-            StatusCode::UNAUTHORIZED,
-            "authentication_error",
-            "only a session's worker may ask this",
-        ),
-    }
 }
 
 fn healthz(router: &Router) -> Response<Body> {

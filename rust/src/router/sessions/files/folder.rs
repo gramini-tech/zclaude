@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::super::Sessions;
+use super::super::{Sessions, projects};
 use super::shown::Shown;
 use crate::model::api::{ApiError, Reply};
 use crate::model::spelling::real;
@@ -90,6 +90,22 @@ impl Sessions {
     fn root(&self, id: &SessionId) -> Result<Root, ApiError> {
         let (opened, _) = log::ends(&log::dir_of(&self.home, id)?, 0)?;
         Root::of(&opened.cwd)
+    }
+
+    /// The folder for a terminal: the one named, else the session's, else the person's own.
+    pub async fn folder_for(
+        self: &std::sync::Arc<Self>,
+        id: Option<SessionId>,
+        named: Option<String>,
+    ) -> Result<PathBuf, ApiError> {
+        self.beside(move |all| match (named, id) {
+            (None, Some(id)) => all.root(&id).map(|root| root.0),
+            (named, _) => {
+                let named = PathBuf::from(named.as_deref().unwrap_or("~"));
+                projects::folder(&all.env, &named, None)
+            }
+        })
+        .await
     }
 
     /// What lies in the folder `at` of the session's.

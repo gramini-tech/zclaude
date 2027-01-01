@@ -13,4 +13,6 @@ mod machines;
 #[cfg(unix)]
 mod starter;
 #[cfg(unix)]
+mod terminals;
+#[cfg(unix)]
 mod together;

@@ -8,6 +8,7 @@ bytes that the log holds.
 | you and a main agent | HTTP and server-sent events: the [inbox](inbox.md), and the session in AG-UI | messages, questions and their answers, plans, cards, pictures |
 | main agents of a fleet, by their machines | gRPC, `cdeck.Fleet` | orders, new sessions, news, the store, files, the chat |
 | a main agent and its children, by the daemon | gRPC, `cdeck.Team` | tasks for a model, commands for code, and what came of them |
+| you and a [terminal](terminals.md) | gRPC, `cdeck.Deck` from the browser to the daemon and `cdeck.Holder` between the daemon and the terminal | what you type, what is drawn |
 
 Editors that speak ACP keep that protocol ([harness.md](harness.md#in-an-editor-cdeck-acp)); tools come over MCP.
 
@@ -19,6 +20,8 @@ Editors that speak ACP keep that protocol ([harness.md](harness.md#in-an-editor-
 | Service | On | Who may call |
 |---|---|---|
 | `Team` | the daemon's own port on loopback, or its socket in a container | the worker of a session, with a ticket for that session alone |
+| `Holder` | the daemon's own port on loopback | the program that holds a terminal, with a ticket for that terminal alone |
+| `Deck` | the sealed line of a browser | a browser that was let in |
 | `Fleet` | the line between two machines, TLS 1.3 pinned to the keys of both | a machine of the same fleet |
 | `Gate` | a line whose other end has a key that nobody here knows | anybody who wants to know whether a fleet is here, or to be let in |
 

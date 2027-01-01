@@ -1,0 +1,59 @@
+//! Terminals as the daemon opens them, held in the test itself: the first program in each is this test
+//! program again, which then does what `cdeck terminal-run` does, with the `sudo` that the test names.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use super::holder::{Given, holds};
+use super::kept::Spawn;
+use crate::model::env::Env;
+
+/// Answers as `sudo` does, and has no more rights than the test. Its password is `right`.
+const SUDO: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$1" in
+-n) test -e "$here/open" ;;
+-S)
+    read -r typed
+    if [ "$typed" = right ]; then touch "$here/open"; exit 0; fi
+    echo "Sorry, try again." >&2
+    echo "sudo: 1 incorrect password attempt" >&2
+    exit 1
+    ;;
+esac
+"#;
+
+/// A `sudo` of its own in the folder `dir`.
+pub(crate) fn sudo_in(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let at = dir.join("sudo");
+    std::fs::write(&at, SUDO).unwrap();
+    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    at
+}
+
+/// What starts a terminal for the daemon at `daemon`.
+pub(crate) fn spawn_here(daemon: String, sudo: PathBuf) -> Box<Spawn> {
+    Box::new(move |given| {
+        let given = Given {
+            daemon: daemon.clone(),
+            ..given
+        };
+        let of_test = [
+            "--ignored",
+            "--exact",
+            "--nocapture",
+            "terminal::within::tests::be_the_first_program",
+        ];
+        let program = std::env::current_exe().unwrap();
+        let first = std::iter::once(program.into())
+            .chain(of_test.map(OsString::from))
+            .chain([sudo.clone().into()]);
+        let first = first.collect();
+        Box::pin(async move {
+            let env = Env::from_pairs([("SHELL", "/bin/sh")]);
+            let held = holds(given, &env, first).await;
+            held.map_err(std::io::Error::other)
+        })
+    })
+}

@@ -36,6 +36,20 @@ service Gate {
   rpc Knock(stream Knocking) returns (stream Heard);
 }
 
+// A terminal of this machine, for the person who looks at it.
+service Deck {
+  // One call for each page that looks. Its first message says from where on it wants to see.
+  rpc Terminal(stream Typed) returns (stream Drawn);
+}
+
+// The daemon, for the holder of a terminal, which shows its ticket in the header.
+service Holder {
+  // One stream for the life of the holder. The first message says what it holds.
+  rpc Hold(stream Held) returns (stream Told);
+  // Somebody looks: the holder is the other end of their call. The header `viewer` says which one it is.
+  rpc Serve(stream Drawn) returns (stream Typed);
+}
+
 message Up {
   oneof is {
     Fed fed = 1;
@@ -231,4 +245,103 @@ message Heard {
     Chunk store = 2;
     string refused = 3;
   }
+}
+
+message Typed {
+  oneof is {
+    View view = 1;
+    Keys keys = 2;
+    Size size = 3;
+    // Everything before this byte is on the page. No more than a screenful of pieces is under way beyond it.
+    uint64 seen = 4;
+  }
+}
+
+message View {
+  // New for each page that is loaded.
+  string viewer = 1;
+  // The first byte that it lacks.
+  uint64 after = 2;
+  Size size = 3;
+}
+
+message Keys {
+  // How many bytes this viewer typed before these, so that what is sent again counts once.
+  uint64 at = 1;
+  bytes typed = 2;
+}
+
+message Size {
+  uint32 cols = 1;
+  uint32 rows = 2;
+}
+
+message Drawn {
+  // The number of the byte after the last one in this message.
+  uint64 end = 1;
+  bytes drawn = 2;
+  // All of the screen as it stands, in place of what was there.
+  bool anew = 3;
+  // How many bytes of this viewer have been typed.
+  uint64 taken = 4;
+  // The program has ended, with this code.
+  optional int32 ended = 5;
+  // The size of the terminal, where it is another than was said last.
+  Size size = 6;
+}
+
+message Held {
+  oneof is {
+    Facts facts = 1;
+    Done done = 2;
+  }
+}
+
+// What a terminal is, said again whenever it changes.
+message Facts {
+  string folder = 1;
+  // The session whose machine and folder it is for.
+  string session = 2;
+  // What it was opened for; none for a shell of the person's own.
+  string command = 3;
+  // The question that asked for that command.
+  string ask = 4;
+  string by = 5;
+  uint64 since_ms = 6;
+  // The command waits for the password.
+  bool locked = 7;
+  uint32 viewers = 8;
+  // What runs in front.
+  string runs = 9;
+  optional int32 ended = 10;
+  // The last that was drawn, once it has ended.
+  bytes last = 11;
+}
+
+// What came of something that the holder was told.
+message Done {
+  string id = 1;
+  // Why it had no effect.
+  string refused = 2;
+  // What goes on all the same.
+  repeated string still = 3;
+  // `sudo` is locked and wants one.
+  bool needs_password = 4;
+}
+
+message Told {
+  oneof is {
+    // Serve the viewer with this number.
+    uint64 serve = 1;
+    Unlock unlock = 2;
+    // End all that runs in it. Carries the id of the answer.
+    string hang_up = 3;
+    // The end was heard.
+    bool heard = 4;
+  }
+}
+
+message Unlock {
+  string id = 1;
+  string password = 2;
 }

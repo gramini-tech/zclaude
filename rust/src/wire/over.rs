@@ -12,7 +12,9 @@ use http_body_util::combinators::UnsyncBoxBody;
 use hyper::body::Incoming;
 use hyper::client::conn::http2::SendRequest;
 use hyper::{client, server};
-use hyper_util::rt::{TokioExecutor, TokioTimer};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
 use tonic::codegen::Service;
 
 /// The body of an answer, and of a request that is sent.
@@ -49,6 +51,28 @@ pub fn server() -> server::conn::http2::Builder<TokioExecutor> {
 /// A line on which calls are made.
 #[derive(Clone)]
 pub struct Over(pub SendRequest<Body>);
+
+/// The asking end of a line over `stream`.
+pub async fn shaken<S>(stream: S) -> Result<Over, String>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let shaken = client().handshake(TokioIo::new(stream)).await;
+    let (send, connection) = shaken.map_err(|error| error.to_string())?;
+    // It ends with the last who asks on it.
+    tokio::spawn(connection);
+    Ok(Over(send))
+}
+
+/// The same to the daemon at `base`, an address of this machine.
+pub async fn reached(base: &str) -> Result<Over, String> {
+    let base: http::Uri = base.parse().map_err(|_| "that is no address")?;
+    let (host, port) = base.host().zip(base.port_u16()).ok_or("it has no port")?;
+    let stream = TcpStream::connect((host, port)).await;
+    let stream = stream.map_err(|error| error.to_string())?;
+    let _ = stream.set_nodelay(true);
+    shaken(stream).await
+}
 
 impl Service<Request<tonic::body::Body>> for Over {
     type Response = Response<Incoming>;

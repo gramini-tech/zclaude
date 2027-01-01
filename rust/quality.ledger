@@ -463,7 +463,6 @@ src/launch/run.rs run_claude: nargs = 6.0
 src/launch/run.rs run_hosted: nargs = 6.0
 src/launch/setup.rs command: halstead.effort = 50573.8
 src/launch/setup.rs command: nexits = 7.0
-src/launch/shims.rs TQ_UNTESTED forward_as_shim  in forward_as_shim
 src/launch/shims.rs VIOLATION logic + calls  in Shim::command
 src/launch/shims.rs terminal_script: abc = 42.1
 src/launch/shims/windows.rs ARCHITECTURE layer launch ↛ admin via crate::admin::layout::binary_name: layer import rule
@@ -491,17 +490,14 @@ src/link/start.rs Links::start: nexits = 6.0
 src/link/start.rs SRP_STRUCTURAL SLM  in Links::open_here
 src/link/start.rs VIOLATION logic + calls  in Line::call
 src/link/tls.rs SRP_STRUCT Pinned: LCOM4=2
-src/main.rs SRP_MODULE lines = 347.0
-src/main.rs TQ_UNTESTED process_of_ours  in process_of_ours
-src/main.rs TQ_UNTESTED run_command  in run_command
+src/main.rs SRP_MODULE lines = 314.0
 src/main.rs VIOLATION logic + calls  in serve
-src/main.rs main: abc = 68.9
-src/main.rs main: cognitive = 19.0
-src/main.rs main: cyclomatic = 20.0
-src/main.rs main: halstead.effort = 182888.6
-src/main.rs main: nexits = 10.0
-src/main.rs run: abc = 78.8
-src/main.rs run: halstead.effort = 142357.7
+src/main.rs main: abc = 48.8
+src/main.rs main: cyclomatic = 16.0
+src/main.rs main: halstead.effort = 126134.2
+src/main.rs main: nexits = 6.0
+src/main.rs run: abc = 70.3
+src/main.rs run: halstead.effort = 121793.3
 src/main.rs run: nexits = 7.0
 src/main.rs run_command: cyclomatic = 19.0
 src/mcp/register.rs VIOLATION logic + calls  in command
@@ -736,7 +732,6 @@ src/native/window.rs Window::request_with: halstead.effort = 118121.3
 src/native/window.rs Window::take: abc = 43.7
 src/native/window.rs Window::take: cognitive = 16.0
 src/native/window.rs Window::take: halstead.effort = 79093.7
-src/native/z.rs TQ_UNTESTED is_meant  in is_meant
 src/ops/choice.rs VIOLATION logic + calls  in pin
 src/ops/choice.rs VIOLATION logic + calls  in require_account
 src/ops/choice.rs VIOLATION logic + calls  in set_active
@@ -1048,9 +1043,9 @@ src/router/select.rs Picker<'_>::model_targets: halstead.effort = 75575.7
 src/router/select.rs Picker<'_>::place_by_role: halstead.effort = 86117.1
 src/router/select.rs SRP_STRUCT ModelAccount: LCOM4=2
 src/router/select.rs SRP_STRUCT Penalties: LCOM4=2
-src/router/server.rs <file>: loc.ploc = 1246.0
-src/router/server.rs <file>: loc.sloc = 1440.0
-src/router/server.rs SRP_MODULE lines = 1246.0
+src/router/server.rs <file>: loc.ploc = 1231.0
+src/router/server.rs <file>: loc.sloc = 1424.0
+src/router/server.rs SRP_MODULE lines = 1231.0
 src/router/server.rs VIOLATION logic + calls  in commit
 src/router/server.rs api: halstead.effort = 55262.7
 src/router/server.rs commit: abc = 57.4
@@ -1105,8 +1100,8 @@ src/router/tests/command_check.rs fake_claude::<anon@L45>: abc = 67.0
 src/router/tests/command_check.rs fake_claude::<anon@L45>: halstead.effort = 86861.1
 src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
 src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::keeper: layer import rule
-src/router/tests/deck_contract.rs Machine::linked: abc = 63.6
-src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 93120.3
+src/router/tests/deck_contract.rs Machine::linked: abc = 55.0
+src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 73197.2
 src/router/tests/goldens_node.rs row_from: abc = 44.2
 src/router/tests/helpers_route.rs REPEATED_MATCH (unknown)
 src/router/tests/phone.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule

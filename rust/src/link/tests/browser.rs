@@ -33,7 +33,7 @@ const SAYS: u8 = 2;
 type Ends = Arc<Mutex<HashMap<Vec<u8>, mpsc::UnboundedSender<Message>>>>;
 
 /// What the relay does, in a few lines: it writes who a message is from over whom it is for.
-struct Post {
+pub(super) struct Post {
     ends: Ends,
     address: String,
     /// How often the machines asked that every browser signs in again.
@@ -79,7 +79,7 @@ impl Post {
     }
 
     /// Hold a line to the machine `other` as the browser `own`.
-    async fn browser(&self, other: &[u8; 32], own: &Pair) -> Browser {
+    pub(super) async fn browser(&self, other: &[u8; 32], own: &Pair) -> Browser {
         let address: [u8; 32] = crate::model::cipher::random().unwrap();
         let (to_me, mut comes) = mpsc::unbounded_channel();
         self.ends.lock().unwrap().insert(address.to_vec(), to_me);
@@ -210,16 +210,16 @@ fn signs_in(at: &Joined, post: &Post) {
     signs_in_at(at, place);
 }
 
-fn key_of(at: &Joined) -> [u8; 32] {
+pub(super) fn key_of(at: &Joined) -> [u8; 32] {
     public_of(at.store().keys.line.raw().unwrap())
 }
 
-fn own() -> Pair {
+pub(super) fn own() -> Pair {
     Pair::of(crate::model::cipher::random().unwrap()).unwrap()
 }
 
 /// Try `digits` of `step` on the line of `page` with the machine that has the key `other`.
-async fn tries(page: &mut Browser, other: &[u8; 32], step: u64, digits: &str) -> Value {
+pub(super) async fn tries(page: &mut Browser, other: &[u8; 32], step: u64, digits: &str) -> Value {
     let about = [&other[..], &step.to_be_bytes()].concat();
     let name = page.line.name;
     let given = Given {
@@ -274,7 +274,7 @@ async fn with_a_code() -> (Joined, Code) {
 }
 
 /// The same, and it is at the relay.
-async fn deck() -> (Post, Joined, Code) {
+pub(super) async fn deck() -> (Post, Joined, Code) {
     let (post, (at, code)) = tokio::join!(Post::opened(), with_a_code());
     signs_in(&at, &post);
     at.fleet(|is| is["relay"]["up"] == true).await;

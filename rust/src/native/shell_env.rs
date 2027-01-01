@@ -123,13 +123,13 @@ pub fn whole_held(env: &Env) -> Vec<(OsString, OsString)> {
 }
 
 /// This process's variables, without those of a session that it was started from.
-fn own() -> Vec<(OsString, OsString)> {
+pub(crate) fn own() -> Vec<(OsString, OsString)> {
     std::env::vars_os()
         .filter(|(name, _)| !is_of_a_session(name))
         .collect()
 }
 
-fn shell_of(env: &Env) -> String {
+pub(crate) fn shell_of(env: &Env) -> String {
     env.get("SHELL").unwrap_or("/bin/sh").to_owned()
 }
 

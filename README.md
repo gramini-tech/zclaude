@@ -953,7 +953,7 @@ changed and `cdeck house undo <id>` takes it back; `house = false` in `.cdeck/pr
 **Any front end can lead a session** that speaks [AG-UI](https://docs.ag-ui.com), the open protocol between agents and what shows them: give it the address `/__cdeck/api/sessions/<id>/ag-ui` and the daemon's token.
 [More](docs/harness.md#ag-ui).
 
-[docs/harness.md](docs/harness.md) describes a session's log and the API; [docs/wire.md](docs/wire.md) says what goes over which protocol; [docs/deck.md](docs/deck.md) says where this
+[docs/harness.md](docs/harness.md) describes a session's log and the API; [docs/wire.md](docs/wire.md) says what goes over which protocol; [docs/terminals.md](docs/terminals.md) how you get a shell on any machine; [docs/deck.md](docs/deck.md) says where this
 is going.
 
 ### On a phone

@@ -10,9 +10,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::stream::{self, Stream};
-use hyper_util::rt::TokioIo;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::journal::Journal;
@@ -113,33 +110,17 @@ fn joined(
     stream::select(says, feeds)
 }
 
-async fn shaken<S>(stream: S) -> Result<Over, String>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
-    let shaken = over::client().handshake(TokioIo::new(stream)).await;
-    let (send, connection) = shaken.map_err(|error| error.to_string())?;
-    // It ends with the last who asks on it.
-    tokio::spawn(connection);
-    Ok(Over(send))
-}
-
 async fn reached(dial: &Dial) -> Result<Over, String> {
-    if let Some(socket) = &dial.socket {
-        return by_socket(socket).await;
+    match &dial.socket {
+        Some(socket) => by_socket(socket).await,
+        None => over::reached(&dial.daemon).await,
     }
-    let base: http::Uri = dial.daemon.parse().map_err(|_| "that is no address")?;
-    let (host, port) = base.host().zip(base.port_u16()).ok_or("it has no port")?;
-    let stream = TcpStream::connect((host, port)).await;
-    let stream = stream.map_err(|error| error.to_string())?;
-    let _ = stream.set_nodelay(true);
-    shaken(stream).await
 }
 
 #[cfg(unix)]
 async fn by_socket(socket: &Path) -> Result<Over, String> {
     let stream = tokio::net::UnixStream::connect(socket).await;
-    shaken(stream.map_err(|error| error.to_string())?).await
+    over::shaken(stream.map_err(|error| error.to_string())?).await
 }
 
 #[cfg(not(unix))]

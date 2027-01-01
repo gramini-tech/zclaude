@@ -1,0 +1,53 @@
+//! The lines of the holders that the daemon has now: which terminals there are, and how each is.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, watch};
+
+use crate::wire::made::{Facts, Told, told};
+
+pub(super) struct Lines {
+    pub held: watch::Sender<BTreeMap<String, Line>>,
+    /// Told whenever a terminal comes, goes or is another than before.
+    changed: Box<dyn Fn(Value) + Send + Sync>,
+}
+
+/// The line of one holder.
+pub(super) struct Line {
+    pub number: u64,
+    pub says: mpsc::UnboundedSender<Told>,
+    pub facts: Facts,
+}
+
+impl Lines {
+    pub(super) fn new(changed: Box<dyn Fn(Value) + Send + Sync>) -> Self {
+        Self {
+            held: watch::Sender::default(),
+            changed,
+        }
+    }
+
+    /// Say something to the holder of `id`. `None`: there is none.
+    pub(super) fn tells(&self, id: &str, is: told::Is) -> Option<()> {
+        let held = self.held.borrow();
+        held.get(id)?.says.send(Told { is: Some(is) }).ok()
+    }
+
+    /// The terminal `id` is as its `line` says.
+    pub(super) fn stands(&self, id: &str, line: Line) {
+        self.held.send_modify(|held| {
+            held.insert(id.to_owned(), line);
+        });
+        (self.changed)(json!({ "kind": "terminal", "id": id }));
+    }
+
+    /// The line `number` of `id` is over. The terminal is there again when its holder has dialled anew.
+    pub(super) fn loses(&self, id: &str, number: u64) {
+        self.held.send_if_modified(|held| {
+            let was_its = held.get(id).is_some_and(|line| line.number == number);
+            was_its.then(|| held.remove(id)).is_some()
+        });
+        (self.changed)(json!({ "kind": "terminal", "id": id }));
+    }
+}

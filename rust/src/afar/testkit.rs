@@ -113,10 +113,15 @@ impl Browser {
             .is_ok()
     }
 
+    /// The number of the next call.
+    pub const fn next(&mut self) -> u32 {
+        self.last += 1;
+        self.last
+    }
+
     /// A call with a JSON body and its answer, whole.
     pub async fn call(&mut self, method: &str, path: &str, body: &Value) -> (u16, Value) {
-        self.last += 1;
-        let (stream, has_body) = (self.last, !body.is_null());
+        let (stream, has_body) = (self.next(), !body.is_null());
         let asked = What::Ask(Ask {
             method: method.to_owned(),
             path: format!("/__cdeck/api/{path}"),

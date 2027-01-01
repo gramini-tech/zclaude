@@ -22,6 +22,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+pub mod pty;
 mod screen;
 
 /// How long what is asked to end may take before it is made to.

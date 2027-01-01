@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
+use cdeck::admin::programs;
 use cdeck::model::api::{Call, Ctx, Reply};
 use cdeck::model::cli::{self, CliError, Outcome, Parsed};
 use cdeck::model::env::Env;
@@ -19,7 +20,6 @@ use cdeck::model::router_state::{self, RouterState};
 use cdeck::router::listen::{self, Listen};
 use cdeck::router::machine::Machine;
 use cdeck::router::server::{self, Router};
-use cdeck::router::sessions::{self, Sessions};
 
 fn main() -> std::process::ExitCode {
     // On Windows a `claude.exe` or `claude-vscode-wrapper.exe` in the shim directory is this
@@ -39,23 +39,8 @@ fn main() -> std::process::ExitCode {
     let verb = argv.first().map(String::as_str);
     let daemon = matches!(verb, Some("router"))
         && matches!(argv.get(1).map(String::as_str), Some("serve" | "snapshot"));
-    if verb == Some("host") {
-        return cdeck::host::main(argv.get(1..).unwrap_or_default());
-    }
-    // What Claude Code runs at each event of a session that is on the deck.
-    if verb == Some("hook") {
-        return cdeck::harness::seat::hook();
-    }
-    if verb == Some("keep") {
-        return cdeck::native::keep::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
-    }
-    #[cfg(unix)]
-    if verb == Some(cdeck::session::container::roots::VERB) {
-        let rest: Vec<_> = std::env::args_os().skip(2).collect();
-        return cdeck::session::container::roots::main(&rest);
-    }
-    if verb == Some("fence") {
-        return cdeck::native::fence::main(&std::env::args_os().skip(2).collect::<Vec<_>>());
+    if let Some(code) = programs::run(&argv) {
+        return code;
     }
     let env = Env::process();
     cdeck::clock::take_up(&env);
@@ -128,6 +113,9 @@ fn process_of_ours(argv: &[String], env: &Env) -> Option<std::process::ExitCode>
         }
         [first, run, root] if first == "house" && run == "--run" => {
             Box::new(move || cdeck::house::start::main(std::path::Path::new(root), env))
+        }
+        [first] if first == cdeck::terminal::holder::VERB => {
+            Box::new(move || cdeck::terminal::holder::main(env))
         }
         _ => return None,
     };
@@ -260,24 +248,6 @@ fn control_of(home: &Home, machine: &Arc<Machine>) -> Arc<cdeck::router::control
     control
 }
 
-/// The sessions of this machine: their workers are this program too, and dial this daemon.
-fn sessions_of(home: &Home, router: &Router, port: u16) -> Result<Arc<Sessions>> {
-    let feed = Arc::clone(&router.control);
-    let program = std::env::current_exe().context("could not find this program")?;
-    let daemon = format!("http://127.0.0.1:{port}");
-    let sessions = Arc::new(Sessions::new(
-        home.clone(),
-        Env::process(),
-        router.token.clone(),
-        sessions::spawn_worker(daemon.clone(), program.clone()),
-        Box::new(move |event| feed.events.emit(event)),
-    ));
-    let (home, for_house) = (home.clone(), Arc::clone(&sessions));
-    cdeck::clock::begin(&home, &Env::process(), cdeck::clock::Keeper::Daemon);
-    tokio::spawn(cdeck::house::start::keep(home, daemon, program, for_house));
-    Ok(sessions)
-}
-
 /// For workers in containers, where a container can reach a socket of this machine.
 #[cfg(target_os = "linux")]
 async fn serve_containers(socket: std::path::PathBuf, router: Arc<Router>) {
@@ -334,13 +304,7 @@ async fn run(home: Home, table: &RouteTable, port: u16, fleet: Option<String>) -
     ));
     router.logins = Arc::<Machine>::clone(&machine);
     router.control = control_of(&home, &machine);
-    let sessions = sessions_of(&home, &router, bound)?;
-    router.harness = Some(Arc::new(cdeck::router::harness::Host::new(
-        home.clone(),
-        std::env::current_dir().unwrap_or_default(),
-        Arc::clone(&sessions),
-    )));
-    router.sessions = Some(sessions);
+    programs::start_with(&home, &mut router, bound)?;
     let state = RouterState {
         pid: std::process::id(),
         port: bound,

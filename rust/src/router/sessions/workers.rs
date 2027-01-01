@@ -12,6 +12,7 @@ use serde_json::json;
 use super::line::Starts;
 use super::{Line, Sessions, Spawn, locked};
 use crate::harness::Place;
+use crate::model::again::again;
 use crate::model::pool::blocking;
 use crate::session::event::{Fault, TurnEnd};
 use crate::session::ids::SessionId;
@@ -101,15 +102,8 @@ impl Sessions {
 
     /// Let in whoever is next, until nobody waits.
     pub(super) async fn stay_at_the_door(self: Arc<Self>) {
-        let mut pause = SOON;
-        loop {
-            tokio::time::sleep(pause).await;
-            pause = match self.beside(Self::mind_the_door).await {
-                None => return,
-                Some(true) => SOON,
-                Some(false) => (pause * 2).min(AT_THE_DOOR),
-            };
-        }
+        tokio::time::sleep(SOON).await;
+        again(SOON, AT_THE_DOOR, || self.beside(Self::mind_the_door)).await;
     }
 
     /// Nothing starts for this session: say so in its log, and to whoever waits.

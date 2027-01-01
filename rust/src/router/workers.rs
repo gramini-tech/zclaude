@@ -4,17 +4,49 @@
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+use http::header::AUTHORIZATION;
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::json;
 
 use super::control::send;
-use super::server::{Body, Router, api, json_body, said};
+use super::server::{Body, Router, WORK, api, fail, json_body, said};
 use super::sessions::Sessions;
 use super::sessions::http::{Asked, answer as about_a_session};
 use crate::session::ids::SessionId;
+use crate::terminal::kept::answers_a_holder;
+use crate::wire::over::is_call;
 
 const WORKERS: &str = "only that session's worker may ask this";
+
+/// Hold the line of a program that shows a ticket: the worker of a session, or the holder of a terminal.
+pub(super) async fn attend(
+    router: &Router,
+    worker: Option<SessionId>,
+    request: Request<Incoming>,
+) -> Response<Body> {
+    let answer = match (&router.sessions, worker) {
+        (Some(sessions), Some(id)) if is_call(&request) && request.uri().path() == WORK => {
+            Some(super::sessions::answer_worker(sessions, id, request).await)
+        }
+        _ => holds(router, request).await,
+    };
+    answer.unwrap_or_else(|| {
+        fail(
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "this takes the ticket of a session's worker or of a terminal's holder",
+        )
+    })
+}
+
+/// Hold the line of a terminal's holder, or one on which somebody looks at it.
+async fn holds(router: &Router, request: Request<Incoming>) -> Option<Response<Body>> {
+    let given = request.headers().get(AUTHORIZATION)?;
+    let given = given.to_str().ok()?.strip_prefix("Bearer ")?.to_owned();
+    let all = router.terminals.as_ref()?;
+    answers_a_holder(all, &given, request).await
+}
 
 /// What a request asks about the sessions here, if it does.
 pub fn about<'a>(

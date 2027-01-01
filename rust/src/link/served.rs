@@ -10,6 +10,7 @@ use hyper::body::Incoming;
 use super::Links;
 use super::door::Door;
 use super::enter::ENTERS;
+use super::terminals::{AREA, hear_who, is_about};
 use crate::model::api::ApiError;
 use crate::router::server::{Body, Router, api, json_body, said};
 use crate::router::sessions::http::{Asked, answer as about_sessions};
@@ -34,6 +35,7 @@ impl Links {
             },
             (_, "fleet", _) => self.about_the_fleet(router, rest, request).await,
             (_, "inbox", _) => self.about_the_inbox(rest, request).await,
+            (_, AREA, _) => self.about_terminals(router, rest, request).await,
             (_, "browsers", _) => self.about_browsers(router, rest, request).await,
             (_, "at", Some((machine, rest))) => {
                 let machine = crate::model::js::decode_uri_component(machine);
@@ -49,12 +51,22 @@ pub async fn answer(
     router: &Arc<Router>,
     links: &Arc<Links>,
     fleet: Option<FleetServer<Door>>,
-    request: Request<Incoming>,
+    mut request: Request<Incoming>,
 ) -> Response<Body> {
+    let path = request.uri().path().to_owned();
+    if fleet.is_some() {
+        hear_who(&mut request);
+    }
+    let terminals = path
+        .strip_prefix("/__cdeck/api/")
+        .filter(|rest| is_about(rest));
+    if let Some(rest) = terminals {
+        let (_, rest) = rest.split_once('/').unwrap_or_default();
+        return links.about_terminals(router, rest, request).await;
+    }
     if let Some(fleet) = fleet.filter(|_| is_call(&request)) {
         return answered(fleet, request).await;
     }
-    let path = request.uri().path().to_owned();
     if let Some(sessions) = &router.sessions
         && let Some(asked) = Asked::of(request.method(), &path)
         && asked.worker_of().is_none()
