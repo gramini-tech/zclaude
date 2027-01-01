@@ -31,12 +31,15 @@ impl Links {
         }
         let out = move |entries: &Entries| {
             let gone = entries.taken_out(&label_there);
-            vec![(Kind::Gone.of(id), Some(gone))]
+            // It had the key of the six digits too: the owner makes another one.
+            vec![(Kind::Gone.of(id), Some(gone)), (Kind::Code.alone(), None)]
         };
+        let had_code = self.has_code();
         let done = self.with_store(router, move |store| store.change(out));
         let done = done.await;
         done.map_err(ApiError::internal)?;
-        Ok(json!({ "removed": label }))
+        self.signs_browsers_out().await;
+        Ok(json!({ "removed": label, "had_code": had_code }))
     }
 
     /// Go out of the fleet: the others are told, and this machine has a fleet and a key of its own

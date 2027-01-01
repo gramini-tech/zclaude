@@ -51,27 +51,34 @@ pub fn begin(mut router: Router, home: &Home, fleet: Option<String>) -> Arc<Rout
     router
 }
 
+/// `does` goes on for as long as what comes of this is held.
+fn on<F: Future<Output = ()> + Send + 'static>(
+    links: &Arc<Links>,
+    router: &Arc<Router>,
+    does: impl FnOnce(Arc<Links>, Arc<Router>) -> F,
+) -> Task {
+    Task(tokio::spawn(does(Arc::clone(links), Arc::clone(router))))
+}
+
 /// Everything that goes on beside the lines, for as long as it is held.
-fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 12] {
-    let of = || (Arc::clone(links), Arc::clone(router));
-    let (told, shared, called) = (of(), of(), of());
-    let (renews, offsite, files, usage) = (of(), of(), of(), of());
-    let (letters, inbox) = (of(), of());
+fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 13] {
     [
-        tokio::spawn(told.0.tell_of_itself(told.1)),
-        tokio::spawn(shared.0.share(shared.1)),
-        tokio::spawn(Arc::clone(links).choose()),
-        tokio::spawn(Arc::clone(links).dial_after_sleep()),
-        tokio::spawn(called.0.answer_calls(called.1)),
-        tokio::spawn(renews.0.renew_logins(renews.1)),
-        tokio::spawn(offsite.0.keep_offsite(offsite.1)),
-        tokio::spawn(files.0.keep_files(files.1)),
-        tokio::spawn(usage.0.tell_usage(usage.1)),
-        tokio::spawn(letters.0.carry_letters(letters.1)),
-        tokio::spawn(inbox.0.keeps_the_inbox(inbox.1)),
-        tokio::spawn(take_over(links.home.clone(), links.env.clone())),
+        on(links, router, Links::tell_of_itself),
+        on(links, router, Links::share),
+        on(links, router, |links, _| links.choose()),
+        on(links, router, |links, _| links.dial_after_sleep()),
+        on(links, router, Links::answer_calls),
+        on(links, router, Links::renew_logins),
+        on(links, router, Links::keep_offsite),
+        on(links, router, Links::keep_files),
+        on(links, router, Links::tell_usage),
+        on(links, router, Links::carry_letters),
+        on(links, router, Links::keeps_the_inbox),
+        on(links, router, Links::keeps_the_relay),
+        on(links, router, |links, _| {
+            take_over(links.home.clone(), links.env.clone())
+        }),
     ]
-    .map(Task)
 }
 
 /// Keep the lines of `router` until the task is dropped.

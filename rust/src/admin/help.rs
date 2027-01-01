@@ -33,7 +33,7 @@ Route requests across accounts and models                          cdeck help ro
   cdeck open [--print|--lan]    the management console in a browser
 
 Share one set of accounts among your machines                      cdeck help fleet
-  cdeck fleet [<name>] | add|accept|refuse|remove|leave|note|drive|pick ...
+  cdeck fleet [<name>] | add|accept|refuse|remove|leave|note|cloud|code|pick ...
 
 Connect cdeck to this machine                                    cdeck help setup
   cdeck setup [shims|editor|services|mcp|wsl] [--remove]
@@ -365,6 +365,11 @@ const FLEET: &str = r"Share one set of accounts among your machines
   cdeck fleet cloud anew        sign in once more and end every sign-in before it, with a new
                                   passphrase: after a machine was taken out that others could now use
   cdeck fleet cloud off         take every machine off it; --erase removes the fleet from Firestore too
+  cdeck fleet code              the key for your authenticator, as a picture and as text: with the six
+                                  digits that it shows, a browser that was never here is let in.
+                                  `code new` replaces it; `code open` lets new browsers in again after
+                                  five wrong tries
+  cdeck fleet browsers          the browsers that were let in; `browsers remove <name>` puts one out
   cdeck fleet pick <address> [<name>]
                                   take a fleet up from there, with its passphrase, when none of its
                                   machines is on

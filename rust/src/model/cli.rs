@@ -266,6 +266,7 @@ impl From<ApiError> for CliError {
     fn from(error: ApiError) -> Self {
         let code = match error.kind {
             ErrorKind::Invalid | ErrorKind::NotFound | ErrorKind::Conflict => exit::USAGE,
+            ErrorKind::Unknown | ErrorKind::Forbidden => exit::AUTH,
             ErrorKind::Upstream => exit::NETWORK,
             ErrorKind::Internal => exit::INTERNAL,
         };

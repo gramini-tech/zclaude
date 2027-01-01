@@ -8,6 +8,7 @@ import {
   acceptQuestion,
   ERASE_QUESTION,
   leaveQuestion,
+  putOutQuestion,
   removeKeyQuestion,
   removeQuestion,
   removeServerQuestion,
@@ -206,6 +207,36 @@ test("Google is signed in to with the page's link, a pasted code, or not at all;
   assert.deepEqual(sent(world).slice(1), [
     ["POST fleet/cloud", { step: "out", erase: false }],
     ["POST fleet/cloud", { step: "out", erase: true }],
+  ]);
+});
+
+test("a key for codes counts once its digits were typed; a browser is put out after a question", async () => {
+  const world = daemon();
+  const browsers = { browsers: [], has_code: false, closed_until_ms: null };
+  const cloud = { email: "me@example.com", kept_ms: NOW, fault: null };
+  fleetOf(world, { cloud, has_passphrase: true, browsers, relay: { up: true, since_ms: NOW, fault: null } });
+  const { app, main, questions } = await opened(world);
+  assert.match(read(main), /No browser can be let in before/u);
+  world.answers["POST fleet/code"] = { key: "ABCD", svg: "<svg/>", text: "", link: "" };
+  await press(main, "Make the key for codes");
+  assert.match(main.byTag("img")[0].getAttribute("src"), /^data:image\/svg\+xml,%3Csvg/u);
+  browsers.has_code = true;
+  await fill(main, "Keep this key", "123456");
+  assert.doesNotMatch(read(main), /ABCD/u);
+
+  browsers.browsers.push({ id: "aa", called: "Safari on iPhone", since_ms: NOW, until_ms: null });
+  browsers.closed_until_ms = NOW + 60_000;
+  await app.store.handle({ kind: "fleet" });
+  assert.match(read(main), /Five wrong codes/u);
+  await press(main, "Let new browsers in again");
+  world.answers["POST browsers/remove"] = { removed: "Safari on iPhone" };
+  await press(main, "Put out");
+  assert.deepEqual(questions, [putOutQuestion("Safari on iPhone")]);
+  assert.deepEqual(sent(world), [
+    ["POST fleet/code", {}],
+    ["POST fleet/code", { key: "ABCD", code: "123456" }],
+    ["POST browsers/open", {}],
+    ["POST browsers/remove", { browser: "aa" }],
   ]);
 });
 

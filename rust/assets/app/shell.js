@@ -262,6 +262,20 @@ function createActions(api, store, confirm, open) {
         ["fleet"],
         () => (erase ? "Signed out; what the fleet had in Firestore is erased." : "Signed out."),
       ),
+    /** The key for codes: made without a body, kept once `{key, code}` shows that the authenticator has it. */
+    fleetCode: (body = {}) => form(() => api.post("/fleet/code", body), ["fleet"]),
+    openBrowsers: () =>
+      write(
+        () => api.post("/browsers/open", {}),
+        ["fleet"],
+        () => "New browsers can be let in again.",
+      ),
+    removeBrowser: (browser) =>
+      write(
+        () => api.post("/browsers/remove", { browser: browser.id }),
+        ["fleet"],
+        (done) => `${done.removed} is out.`,
+      ),
     checkUpdates: async () => {
       await store.reload(["selfCheck"]);
       store.report("Asked the release feed.");

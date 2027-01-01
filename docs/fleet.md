@@ -130,10 +130,32 @@ Only the leader writes there, so only it knows how the copy stands. It tells the
 
 The shared files and the [inbox](inbox.md) lie there as well, sealed to a key that stands in the store; once a machine was taken out, what is new is sealed to another key.
 
+## A browser
+
+The [browser deck](hosting.md) reaches the fleet through a relay, a small program at Cloudflare to which every machine holds a socket, outwards, so none needs an open port. It passes packets between
+the machines and browsers of one Google account, writes who each one is from, and can read none. Each socket ends after an hour and is dialled again, which also puts out whoever may not come in any more.
+
+On it, a browser opens a line to one machine with Noise (`IK_25519_AESGCM_SHA256`), to the key that it knows for that machine and to no other. The line carries HTTP as it is, in pieces that
+take turns: an answer that streams, a gRPC call and a large file go over it at once, and none holds the others up. What a browser may call is the table in `rust/src/link/page.rs`.
+
+A browser makes its own key, which no script can read out, and the fleet's store names those that were let in. To be let in it shows that its person has the six digits of
+the authenticator app (TOTP). It never says them: both sides prove that they know them with CPace, so a false machine, or somebody in between, learns nothing and has one guess each time
+that they are typed. The machine that leads counts the tries for the whole fleet, and digits that were used once let nobody else in. The machine then gives the browser the keys of all
+machines.
+
+Two machines that cannot dial each other use the same relay, with their usual line inside. They go back to the direct way when that line ends.
+
+| What | Where |
+|---|---|
+| the line and the relay's client in Rust | `rust/src/afar/` |
+| the same for the browser | `ui/packages/line/` |
+| the relay | `ui/apps/relay/` |
+| letting a browser in | `rust/src/link/enter.rs`, `rust/src/fleet/code.rs` |
+
 ## Taking a machine out
 
-Its lines are cut and its key is refused for good. You sign in to Google anew, and the time of that sign-in becomes `since`: Firestore refuses every older one, and the lost machine cannot make a new one; the logins that it knew are renewed at once, which ends its copies; and
-you choose another passphrase. What it has read it still knows, so `cdeck fleet` names the API keys that you have to replace.
+Its lines are cut and its key is refused for good. You sign in to Google anew, and the time of that sign-in becomes `since`: Firestore refuses every older one, and the lost machine cannot make a new one, and the relay goes by the same time; the logins that it knew are renewed at once, which ends its copies;
+you choose another passphrase, and your authenticator gets another key. Browsers that were let in stay, after one more sign-in at Google. What it has read it still knows, so `cdeck fleet` names the API keys that you have to replace.
 
 ## What is on the disk
 

@@ -94,6 +94,23 @@ pub fn mac(key: &[u8], text: &[u8]) -> Vec<u8> {
     hmac::sign(&key, text).as_ref().to_vec()
 }
 
+/// HMAC with SHA-1, which the six digits of an authenticator are made with.
+#[must_use]
+pub fn mac_1(key: &[u8], text: &[u8]) -> Vec<u8> {
+    use aws_lc_rs::hmac;
+    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key);
+    hmac::sign(&key, text).as_ref().to_vec()
+}
+
+/// HMAC with SHA-512.
+#[must_use]
+pub fn mac_512(key: &[u8], text: &[u8]) -> [u8; 64] {
+    use aws_lc_rs::hmac;
+    let key = hmac::Key::new(hmac::HMAC_SHA512, key);
+    let made = hmac::sign(&key, text);
+    made.as_ref().try_into().unwrap_or([0; 64])
+}
+
 /// Whether two texts are the same, in a time that tells nothing of where they differ.
 #[must_use]
 pub fn is_same(one: &[u8], other: &[u8]) -> bool {
@@ -131,6 +148,12 @@ pub fn ed25519_public(seed: &[u8; 32]) -> Option<Vec<u8>> {
 }
 
 /// `text`, signed with the Ed25519 key that `seed` makes.
+/// The 32 bytes of such a key, out of its DER.
+#[must_use]
+pub fn ed25519_raw(der: &[u8]) -> Option<&[u8; 32]> {
+    der.strip_prefix(&ED25519)?.try_into().ok()
+}
+
 #[must_use]
 pub fn ed25519_sign(seed: &[u8; 32], text: &[u8]) -> Option<Vec<u8>> {
     Some(ed25519(seed)?.sign(text).as_ref().to_vec())

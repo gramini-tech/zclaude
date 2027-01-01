@@ -70,7 +70,7 @@ impl Line {
         }
     }
 
-    fn show(&self) {
+    pub(super) fn show(&self) {
         self.came.store(true, Ordering::SeqCst);
         self.moved.notify_one();
     }

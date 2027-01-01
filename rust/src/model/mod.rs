@@ -7,6 +7,8 @@ pub mod cipher;
 pub mod cli;
 pub mod collate;
 pub mod credentials;
+#[cfg(test)]
+pub mod dice;
 pub mod disk;
 pub mod door;
 pub mod editors;

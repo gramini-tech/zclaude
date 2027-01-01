@@ -9,7 +9,7 @@ use serde_json::json;
 use tokio::time::{Instant, sleep};
 
 use super::*;
-use crate::fleet::dice::Dice;
+use crate::model::dice::Dice;
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;

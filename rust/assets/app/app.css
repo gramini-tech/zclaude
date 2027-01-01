@@ -370,6 +370,11 @@ a.file {
   white-space: pre-wrap;
 }
 
+.qr {
+  width: 220px;
+  background: #fff;
+}
+
 .field {
   display: flex;
   flex-direction: column;

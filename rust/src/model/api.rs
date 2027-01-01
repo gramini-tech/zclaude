@@ -107,6 +107,10 @@ pub enum ErrorKind {
     NotFound,
     /// The call is malformed or names an impossible change (400).
     Invalid,
+    /// Who asks has not shown who they are (401).
+    Unknown,
+    /// Who asks may not do that (403).
+    Forbidden,
     /// The change collides with the machine's state (409).
     Conflict,
     /// A login, key or the network refused (502).
@@ -121,6 +125,8 @@ impl ErrorKind {
         match self {
             Self::NotFound => 404,
             Self::Invalid => 400,
+            Self::Unknown => 401,
+            Self::Forbidden => 403,
             Self::Conflict => 409,
             Self::Upstream => 502,
             Self::Internal => 500,

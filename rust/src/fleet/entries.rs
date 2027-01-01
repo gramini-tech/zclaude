@@ -43,11 +43,15 @@ pub enum Kind {
     Recovery,
     /// What opens the files and the chat in Firestore: a new one from each removal of a machine on.
     Seal,
+    /// What makes the six digits that let a browser in.
+    Code,
+    /// A browser that was let in, by its public key.
+    Browser,
     /// Of a later version than this one: kept and passed on.
     Unknown,
 }
 
-const NAMED: [(Kind, &str); 18] = [
+const NAMED: [(Kind, &str); 20] = [
     (Kind::Name, "name"),
     (Kind::Member, "member"),
     (Kind::Gone, "gone"),
@@ -66,6 +70,8 @@ const NAMED: [(Kind, &str); 18] = [
     (Kind::Cloud, "cloud"),
     (Kind::Recovery, "recovery"),
     (Kind::Seal, "seal"),
+    (Kind::Code, "code"),
+    (Kind::Browser, "browser"),
 ];
 
 /// `login/work`, or `router` of which there is one.

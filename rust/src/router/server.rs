@@ -252,14 +252,6 @@ pub(crate) fn said(reply: crate::model::api::Reply) -> Response<Body> {
     }
 }
 
-/// An admitted call that may be for another machine.
-async fn beyond(router: &Arc<Router>, request: Request<Incoming>, path: &str) -> Response<Body> {
-    match &router.links {
-        Some(links) => links.called(router, request, path).await,
-        None => api(router, request, path).await,
-    }
-}
-
 /// One admitted call of the API: `events` is the change feed as server-sent
 /// events; anything else goes to the app's areas, off the async runtime.
 pub(crate) async fn api(router: &Router, request: Request<Incoming>, path: &str) -> Response<Body> {
@@ -417,10 +409,7 @@ async fn control(
     {
         return crate::phone::answer(router, &who, request, rest, is_front).await;
     }
-    if let Some((sessions, asked)) = crate::router::workers::about(router, &request, path) {
-        return crate::router::sessions::http::answer(sessions, asked, request).await;
-    }
-    return beyond(router, request, path).await;
+    return crate::router::workers::called(router, request, path).await;
 }
 
 /// One request. A loopback peer is this machine and is treated as before; a peer

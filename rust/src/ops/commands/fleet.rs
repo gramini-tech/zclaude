@@ -4,16 +4,33 @@
 use serde_json::{Value, json};
 
 use super::{
-    connect, fleet_add, fleet_cloud, fleet_join, fleet_keys, fleet_out, fleet_show, fleet_sign_in,
-    fleet_there, text,
+    connect, fleet_add, fleet_browsers, fleet_cloud, fleet_code, fleet_join, fleet_keys, fleet_out,
+    fleet_show, fleet_sign_in, fleet_there, text,
 };
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 
 /// Words after `fleet` that are orders, so no fleet can be called so.
-const WAYS: &str = "cdeck fleet [<name> [--at <machine>] | add <ssh host> | accept | refuse | remove <machine> | leave | note <machine> \"...\" [--shared] | cloud [<address> | anew | off [--erase]] | pick <address> [<name>] | sign-in [<account> ...] [--all] | key set|remove <NAME> | key list]";
+const WAYS: &str = "cdeck fleet [<name> [--at <machine>] | add <ssh host> | accept | refuse | remove <machine> | leave | note <machine> \"...\" [--shared] | cloud [<address> | anew | off [--erase]] | code [new | open] | browsers [remove <name>] | pick <address> [<name>] | sign-in [<account> ...] [--all] | key set|remove <NAME> | key list]";
+
+type Order = fn(&Parsed, &Env) -> Outcome;
+
+/// What each order that reads its own words is done by.
+const ORDERS: [(&str, Order); 6] = [
+    ("browsers", fleet_browsers::run),
+    ("cloud", fleet_cloud::cloud),
+    ("code", fleet_code::run),
+    ("key", fleet_keys::run),
+    ("pick", fleet_cloud::pick),
+    ("sign-in", fleet_sign_in::run),
+];
 
 pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
+    let order = ORDERS.iter().find(|(name, _)| parsed.arg(0) == Some(name));
+    order.map_or_else(|| own(parsed, env), |(_, run)| run(parsed, env))
+}
+
+fn own(parsed: &Parsed, env: &Env) -> Outcome {
     match (parsed.arg(0), parsed.arg(1)) {
         (None, _) => fleet_show::run(parsed, env),
         (Some("add"), Some(host)) => fleet_add::run(host, env),
@@ -22,10 +39,6 @@ pub fn run(parsed: &Parsed, env: &Env) -> Outcome {
         (Some("remove"), Some(name)) => fleet_out::remove(parsed, env, name),
         (Some("leave"), None) => fleet_out::leave(parsed, env),
         (Some("note"), Some(machine)) => note(parsed, env, machine),
-        (Some("cloud"), _) => fleet_cloud::cloud(parsed, env),
-        (Some("pick"), _) => fleet_cloud::pick(parsed, env),
-        (Some("sign-in"), _) => fleet_sign_in::run(parsed, env),
-        (Some("key"), _) => fleet_keys::run(parsed, env),
         (Some("take"), None) => fleet_there::take(env),
         (Some("add" | "remove" | "leave" | "note" | "take"), _) => {
             Err(CliError::usage("That is not a way to use it.").with_hint(WAYS))

@@ -9,10 +9,12 @@ use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use rustls::server::Acceptor;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector, client, server};
 
 use super::Links;
+use super::book::Peer;
 use super::key::Public;
 use super::line::Line;
 use super::tls::{self, Way};
@@ -22,24 +24,45 @@ use crate::wire::over::{self, MOST, Over};
 
 const HANDSHAKE: Duration = Duration::from_secs(8);
 
-/// A line to one address, if who answers there has the right key and speaks this version.
-async fn reach(
-    to: (String, u16),
+/// What a line between two machines runs on: a socket of its own, or the way through the relay.
+pub trait Carries: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Carries for T {}
+type Carrier = Box<dyn Carries>;
+
+/// A line on `stream`, if who answers there has the right key and speaks this version.
+async fn shakes(
+    stream: Carrier,
     config: Arc<ClientConfig>,
     way: Way,
-) -> Result<client::TlsStream<TcpStream>, String> {
-    let reached = tokio::time::timeout(HANDSHAKE, async {
-        let stream = TcpStream::connect(to).await?;
-        stream.set_nodelay(true)?;
-        let name = ServerName::try_from("cdeck.invalid").map_err(std::io::Error::other)?;
-        TlsConnector::from(config).connect(name, stream).await
-    });
-    let reached = reached.await.map_err(|_| "no answer in time".to_owned())?;
-    let stream = reached.map_err(|error| error.to_string())?;
+) -> Result<client::TlsStream<Carrier>, String> {
+    let name = ServerName::try_from("cdeck.invalid").map_err(|error| error.to_string())?;
+    let shaken = TlsConnector::from(config).connect(name, stream).await;
+    let stream = shaken.map_err(|error| error.to_string())?;
     let is_ours = Way::of(stream.get_ref().1.alpn_protocol()) == Some(way);
     is_ours
         .then_some(stream)
         .ok_or_else(|| "it speaks another version".to_owned())
+}
+
+async fn in_time<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    let done = tokio::time::timeout(HANDSHAKE, work).await;
+    done.unwrap_or_else(|_| Err("no answer in time".to_owned()))
+}
+
+/// A line to one address.
+async fn reach(
+    to: (String, u16),
+    config: Arc<ClientConfig>,
+    way: Way,
+) -> Result<client::TlsStream<Carrier>, String> {
+    in_time(async {
+        let stream = TcpStream::connect(to).await;
+        let stream = stream.map_err(|error| error.to_string())?;
+        // It is slower without, and works.
+        let _ = stream.set_nodelay(true);
+        shakes(Box::new(stream), config, way).await
+    })
+    .await
 }
 
 /// The key that the other side proved to have.
@@ -49,13 +72,27 @@ fn key_of(session: &rustls::CommonState) -> Option<Public> {
 }
 
 impl Links {
-    /// A line to it, over whichever of its addresses answers first with its key.
+    /// A line to it, over whichever of its addresses answers first with its key, or else through the
+    /// relay.
     pub(super) async fn dial(
         &self,
         line: &Line,
         way: Way,
-    ) -> Result<client::TlsStream<TcpStream>, String> {
+    ) -> Result<client::TlsStream<Carrier>, String> {
         let peer = line.peer();
+        match self.dial_it(&peer, way).await {
+            Ok(stream) => Ok(stream),
+            Err(why) => match self.through_the_relay(&peer).await {
+                Some(stream) => {
+                    let config = self.config_for(Some(peer.key().clone()), way)?;
+                    in_time(shakes(Box::new(stream), config, way)).await
+                }
+                None => Err(why),
+            },
+        }
+    }
+
+    async fn dial_it(&self, peer: &Peer, way: Way) -> Result<client::TlsStream<Carrier>, String> {
         if peer.is.addresses.is_empty() {
             return Err("it listens to itself alone, so it has to dial this machine".to_owned());
         }
@@ -64,15 +101,19 @@ impl Links {
             .await
     }
 
+    fn config_for(&self, theirs: Option<Public>, way: Way) -> Result<Arc<ClientConfig>, String> {
+        let kept = self.kept().ok_or("this machine has no key")?;
+        tls::dialling(&kept.own, theirs, way).map_err(|error| error.to_string())
+    }
+
     async fn first_of(
         &self,
         addresses: &[String],
         port: u16,
         theirs: Option<Public>,
         way: Way,
-    ) -> Result<client::TlsStream<TcpStream>, String> {
-        let kept = self.kept().ok_or("this machine has no key")?;
-        let config = tls::dialling(&kept.own, theirs, way).map_err(|e| e.to_string())?;
+    ) -> Result<client::TlsStream<Carrier>, String> {
+        let config = self.config_for(theirs, way)?;
         let to = |address: &String| reach((address.clone(), port), Arc::clone(&config), way);
         let mut tries: FuturesUnordered<_> = addresses.iter().map(to).collect();
         let mut why = String::new();
@@ -106,7 +147,7 @@ impl Links {
     }
 
     /// Another machine dialled this one.
-    pub async fn accept(self: &Arc<Self>, stream: TcpStream, router: &Arc<Router>) {
+    pub async fn accept<S: Carries + 'static>(self: &Arc<Self>, stream: S, router: &Arc<Router>) {
         match tokio::time::timeout(HANDSHAKE, self.greeted(stream)).await {
             Ok(Ok(Some((stream, way, key)))) => self.lets_in(stream, way, key, router).await,
             Ok(Err(error)) => tracing::info!(%error, "a line was refused"),
@@ -115,10 +156,10 @@ impl Links {
     }
 
     /// The handshake: a machine that knocks may have any key, every other one has to be known.
-    async fn greeted(
+    async fn greeted<S: Carries>(
         &self,
-        stream: TcpStream,
-    ) -> std::io::Result<Option<(server::TlsStream<TcpStream>, Way, Public)>> {
+        stream: S,
+    ) -> std::io::Result<Option<(server::TlsStream<S>, Way, Public)>> {
         let Some(kept) = self.kept() else {
             return Ok(None);
         };
@@ -136,9 +177,9 @@ impl Links {
         Ok(both.map(|(way, key)| (stream, way, key)))
     }
 
-    async fn lets_in(
+    async fn lets_in<S: Carries + 'static>(
         self: &Arc<Self>,
-        stream: server::TlsStream<TcpStream>,
+        stream: server::TlsStream<S>,
         way: Way,
         key: Public,
         router: &Arc<Router>,

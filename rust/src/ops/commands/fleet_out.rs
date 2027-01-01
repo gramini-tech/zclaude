@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::fleet_cloud::Wanted;
-use super::{connect, fleet_cloud, is_wanted, text};
+use super::{connect, fleet_cloud, fleet_code, is_wanted, text};
 use crate::model::api::Client;
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -39,18 +39,19 @@ pub fn remove(parsed: &Parsed, env: &Env, name: &str) -> Outcome {
         "What it has read it still knows. The fleet renews its logins now, which ends the ones it \
          has; `cdeck fleet` names the keys that you have to replace.",
     );
-    if client
-        .get("fleet")?
-        .get("cloud")
-        .is_some_and(Value::is_object)
-    {
-        return ends_its_google(parsed, &client);
+    ends_its_google(parsed, &client)?;
+    if done.get("had_code") == Some(&Value::Bool(true)) {
+        return fleet_code::replaces(&client);
     }
     Ok(exit::OK)
 }
 
 /// It could still reach the fleet's store with the sign-in that it has.
 fn ends_its_google(parsed: &Parsed, client: &Client) -> Outcome {
+    let fleet = client.get("fleet")?;
+    if !fleet.get("cloud").is_some_and(Value::is_object) {
+        return Ok(exit::OK);
+    }
     if cli::interactive() {
         cli::info(
             "It also has the fleet's sign-in to your browser deck. Sign in once more: that ends every older one.",

@@ -32,7 +32,7 @@ const fn low(number: u32) -> u8 {
 }
 
 /// Groups of `from` bits as groups of `to` bits. `None` where what is left over is no filling.
-fn regroup(values: &[u8], from: u32, to: u32, fill: bool) -> Option<Vec<u8>> {
+pub(super) fn regroup(values: &[u8], from: u32, to: u32, fill: bool) -> Option<Vec<u8>> {
     let (mut held, mut bits, mut out) = (0_u32, 0, Vec::new());
     for value in values {
         held = (held << from | u32::from(*value)) & 0xfff;

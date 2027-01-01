@@ -1,5 +1,7 @@
 //! Numbers for tests that look random and are the same in every run.
 
+#![allow(clippy::missing_panics_doc)]
+
 pub struct Dice(pub u64);
 
 impl Dice {

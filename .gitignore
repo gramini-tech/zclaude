@@ -10,3 +10,5 @@ __pycache__/
 *.tsbuildinfo
 
 /ui/apps/relay/*-debug.log
+/ui/apps/relay/.wrangler/
+/ui/deploy.json

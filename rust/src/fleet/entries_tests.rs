@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::fleet::dice::Dice;
+use crate::model::dice::Dice;
 
 const DAY: i64 = 86_400_000;
 

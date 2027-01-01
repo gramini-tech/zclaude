@@ -9,6 +9,7 @@ use hyper::body::Incoming;
 
 use super::Links;
 use super::door::Door;
+use super::enter::ENTERS;
 use crate::model::api::ApiError;
 use crate::router::server::{Body, Router, api, json_body, said};
 use crate::router::sessions::http::{Asked, answer as about_sessions};
@@ -33,6 +34,7 @@ impl Links {
             },
             (_, "fleet", _) => self.about_the_fleet(router, rest, request).await,
             (_, "inbox", _) => self.about_the_inbox(rest, request).await,
+            (_, "browsers", _) => self.about_browsers(router, rest, request).await,
             (_, "at", Some((machine, rest))) => {
                 let machine = crate::model::js::decode_uri_component(machine);
                 self.pass(router, &machine, rest, request).await
@@ -45,7 +47,7 @@ impl Links {
 /// What another machine may ask of this one. `fleet`: what answers its calls; `None` where a page of this machine named it itself.
 pub async fn answer(
     router: &Arc<Router>,
-    links: &Links,
+    links: &Arc<Links>,
     fleet: Option<FleetServer<Door>>,
     request: Request<Incoming>,
 ) -> Response<Body> {
@@ -63,6 +65,7 @@ pub async fn answer(
         && request.method() == Method::POST
     {
         return match json_body(request).await {
+            Ok(body) if rest == ENTERS => said(links.counts_for(router, body).await),
             Ok(body) => said(links.answered_from_afar(rest, &body)),
             Err(refused) => refused,
         };

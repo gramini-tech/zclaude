@@ -873,6 +873,8 @@ cdeck fleet remove lab                   # cuts a lost machine off; cdeck fleet 
 cdeck fleet key set GH_TOKEN             # a key for the commands of every session; also remove, list
 cdeck fleet cloud deck.example.com       # sign in at your browser deck; the fleet lies in your Firestore, sealed
 cdeck fleet pick deck.example.com        # on a new machine, when none of the others is on
+cdeck fleet code                         # the key for your authenticator app: its digits let a new browser in
+cdeck fleet browsers                     # the browsers that were let in; also remove <name>
 ```
 
 The name is called out on the local network, then the neighbours on Tailscale are asked; `--at <host>` names a machine

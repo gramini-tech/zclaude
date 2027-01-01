@@ -61,6 +61,12 @@ impl Public {
     pub fn der(&self) -> &[u8] {
         &self.0
     }
+
+    /// The key alone. `None`: it is of another kind than the keys of machines.
+    #[must_use]
+    pub fn raw(&self) -> Option<&[u8; 32]> {
+        cipher::ed25519_raw(&self.0)
+    }
 }
 
 impl Serialize for Public {

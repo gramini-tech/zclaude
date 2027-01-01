@@ -21,6 +21,9 @@ export const removeQuestion = (label) =>
 export const ERASE_QUESTION =
   "Sign out of Google and erase what the fleet has there? With all machines off, nothing can be picked up again.";
 
+export const putOutQuestion = (called) =>
+  `Put ${called} out? Its line is cut now, and it needs a code to come in again.`;
+
 /** The machines that ask to be let in: on top of the pages that lead sessions, and of this one. */
 export function knocks(fleet, actions) {
   const rows = (fleet?.knocks ?? []).map((knock) =>
@@ -369,6 +372,68 @@ function cloudBlock(fleet, view, actions) {
   return section("Browser deck", ...body);
 }
 
+/** Whether this machine can be reached from the browser deck. */
+function relayText({ up, since_ms: since, fault }, now) {
+  if (up) return `reached since ${agoText(since, now)}`;
+  return fault ? `not reached: ${fault}` : "not reached yet";
+}
+
+/** The key for codes, until the authenticator has shown that it holds it. */
+function newCode(view, actions) {
+  const { made } = view.digits;
+  const shows = async () => {
+    const kept = await actions.fleetCode({ key: made.key, code: view.digits.typed?.trim() ?? "" });
+    view.digits = kept.ok ? {} : { made, error: kept.error };
+    actions.changed();
+  };
+  return [
+    el("p", { text: "Read it with an authenticator, then type the six digits that it shows." }),
+    el("img", { class: "qr", alt: "The key as a picture", src: `data:image/svg+xml,${encodeURIComponent(made.svg)}` }),
+    el("p", {}, "Or type this key: ", el("code", { text: made.key })),
+    notice(
+      'Google Authenticator copies its keys into your Google account unless you choose "Use Authenticator without an account". Whoever took that account would then have your digits too.',
+    ),
+    fieldsForm([["typed", "The six digits that it shows now"]], view.digits, "Keep this key", shows),
+  ];
+}
+
+/** Who was let in at the browser deck, and the key that lets others in. */
+function browsersBlock(fleet, view, actions, now) {
+  const { browsers, has_code: hasCode, closed_until_ms: closed } = fleet.browsers ?? {};
+  const makes = async () => {
+    const made = await actions.fleetCode();
+    view.digits = made.ok ? { made: made.reply } : { error: made.error };
+    actions.changed();
+  };
+  const rows = (browsers ?? []).map((one) => [
+    one.called,
+    agoText(one.since_ms, now),
+    one.until_ms ? `a foreign computer, until ${dateTime(one.until_ms)}` : "",
+    button("Put out", async () => {
+      if (await actions.confirm(putOutQuestion(one.called))) actions.removeBrowser(one);
+    }),
+  ]);
+  const code = view.digits.made
+    ? newCode(view, actions)
+    : [
+        hasCode ? null : el("p", { text: "No browser can be let in before your authenticator has the key for its codes." }),
+        buttonRow(
+          button(hasCode ? "Make another key for codes" : "Make the key for codes", makes, hasCode ? "" : "primary"),
+          closed ? button("Let new browsers in again", () => actions.openBrowsers()) : null,
+        ),
+      ];
+  return section(
+    "Browsers",
+    facts([["This machine", relayText(fleet.relay ?? {}, now)]]),
+    closed ? notice(`Five wrong codes were typed. No new browser comes in until ${dateTime(closed)}.`, "error") : null,
+    rows.length > 0
+      ? table(["Browser", "Let in", "", ""], rows)
+      : el("p", { class: "empty", text: "No browser was let in." }),
+    ...code,
+    view.digits.error ? notice(view.digits.error, "error") : null,
+  );
+}
+
 /** The ways into a fleet, for a machine that is alone. */
 function joinBlock(view, actions) {
   const draft = view.join;
@@ -432,6 +497,7 @@ export function createFleetPage(actions) {
     started: null,
     code: { value: "", error: "" },
     cloud: {},
+    digits: {},
     join: {},
     pick: {},
     key: {},
@@ -469,6 +535,7 @@ export function createFleetPage(actions) {
         // Both sign in to the same Google by the same flow; picking up ends with the fleets it found.
         isAlone && !fleet.cloud ? pickBlock(fleet, view, actions) : null,
         cloudBlock(fleet, view, actions),
+        fleet.cloud ? browsersBlock(fleet, view, actions, now) : null,
         isAlone ? null : buttonRow(leave),
       );
     },

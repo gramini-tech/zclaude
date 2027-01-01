@@ -7,6 +7,9 @@ The program, its folder, its variables, its services and its extension are calle
 - **Fleets.** Your machines form a fleet with a name: `cdeck fleet home` on each, one yes on a machine that is in it, and six digits that both show. `cdeck fleet add <host>`
   does it over ssh. The deck over all machines rests on that now and needs no sync vault: machines that shared one have to join a fleet once. `cdeck fleet note` tells
   every main agent what it has to know about a machine. `cdeck machines remove` takes a machine out of the fleet.
+- **Your fleet can be reached from a browser away from home.** You host a [relay of your own](docs/hosting.md) at Cloudflare and sign in there with Google; a browser that was never
+  there gives the six digits of your authenticator app once (`cdeck fleet code`), and `cdeck fleet browsers` lists those that were let in and puts one out. What goes through is sealed between
+  the browser and your machine. Machines that cannot reach each other use the same way.
 - **You are told before a sign-in ends.** Anthropic ends one about four weeks after you made it, and nothing that renews its token puts that off. VS Code says so four days ahead,
   `cdeck fleet` shows how long each has left, and `cdeck fleet sign-in` goes through those that are about to end as well. A code from Anthropic's page that it does not know in the
   first moment is given twice more; the sign-in had ended there.

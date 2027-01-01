@@ -41,10 +41,8 @@ pub(super) enum Carried {
 impl Carried {
     fn of(error: ApiError) -> Self {
         match error.kind {
-            ErrorKind::NotFound | ErrorKind::Invalid | ErrorKind::Conflict => {
-                Self::Refused(error.message)
-            }
             ErrorKind::Upstream | ErrorKind::Internal => Self::Waits(error.message),
+            _ => Self::Refused(error.message),
         }
     }
 }

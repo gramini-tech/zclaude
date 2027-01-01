@@ -25,7 +25,7 @@ pub mod snapshot;
 pub mod sse;
 pub mod terminate;
 pub mod translated;
-mod workers;
+pub(crate) mod workers;
 
 #[cfg(test)]
 pub(crate) mod tests;
