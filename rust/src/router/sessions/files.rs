@@ -8,6 +8,11 @@ use ignore::{DirEntry, WalkBuilder, WalkState};
 use serde_json::json;
 
 mod fit;
+mod folder;
+pub(super) mod shown;
+#[cfg(test)]
+mod testkit;
+mod tree;
 
 use self::fit::best;
 use super::{Sessions, locked};

@@ -2,11 +2,12 @@
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Request, Response, StatusCode, header};
-use http_body_util::{BodyExt as _, Full, Limited, StreamBody};
-use hyper::body::{Frame, Incoming};
+use http_body_util::{BodyExt as _, Full, Limited};
+use hyper::body::Incoming;
 use serde_json::json;
 
 use super::http::{off, text};
+use super::streamed::{Streamed, only_as};
 use crate::model::api::{ApiError, Reply};
 use crate::native::tools::look::kind_of;
 use crate::router::server::{Body, said};
@@ -118,71 +119,19 @@ pub async fn opened(piles: Piles, pile: PileId, request: &Request<Incoming>) -> 
     off(read).await.unwrap_or_else(|error| said(Err(error)))
 }
 
-/// A pile that is read as it is taken: what it grows by meanwhile is asked for by its range.
-#[derive(Clone)]
-struct Taken {
-    piles: Piles,
-    pile: PileId,
-    len: u64,
-}
-
-/// A piece, and where the next one begins.
-type Piece = (Frame<Bytes>, u64);
-
-fn framed(at: u64, bytes: Vec<u8>) -> std::io::Result<Piece> {
-    let next = at + bytes.len() as u64;
-    let piece = (next > at).then(|| (Frame::data(Bytes::from(bytes)), next));
-    piece.ok_or_else(|| std::io::Error::other("the output became shorter"))
-}
-
-impl Taken {
-    /// `None`: that was all.
-    fn read(&self, at: u64) -> Result<Option<Vec<u8>>, ApiError> {
-        let left = usize::try_from(self.len - at).unwrap_or(usize::MAX);
-        let max = left.min(super::PILE_PIECE);
-        let read = || {
-            let read = self.piles.read(&self.pile, at, max);
-            read.map_err(|_| no_pile(&self.pile))
-        };
-        (at < self.len).then(read).transpose()
-    }
-
-    async fn piece(self, at: u64) -> std::io::Result<Option<Piece>> {
-        let bytes = off(move || self.read(at)).await;
-        let bytes = bytes.map_err(|error| std::io::Error::other(error.message))?;
-        bytes.map(|bytes| framed(at, bytes)).transpose()
-    }
-}
+/// Whatever a command printed is shown as text and never run as a page.
+const BYTES: &str = "application/octet-stream";
 
 async fn whole(piles: Piles, pile: PileId) -> Response<Body> {
     let known = move || {
         let len = piles.len(&pile).map_err(|_| no_pile(&pile))?;
-        Ok(Taken { piles, pile, len })
+        Ok(Streamed::new(len, move |at, max| {
+            let bytes = piles.read(&pile, at, max);
+            bytes.map_err(|_| no_pile(&pile))
+        }))
     };
-    let taken = match off(known).await {
-        Ok(taken) => taken,
-        Err(error) => return said(Err(error)),
-    };
-    let len = HeaderValue::from(taken.len);
-    let pieces = futures_util::stream::try_unfold(0, move |at| taken.clone().piece(at));
-    let mut response = Response::new(StreamBody::new(pieces).boxed_unsync());
-    let headers = response.headers_mut();
-    headers.insert(header::CONTENT_LENGTH, len);
-    as_bytes(headers);
-    response
-}
-
-/// Whatever a command printed is shown as text and never run as a page.
-fn as_bytes(headers: &mut HeaderMap) {
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let taken = off(known).await;
+    taken.map_or_else(|error| said(Err(error)), |taken| taken.answer(BYTES))
 }
 
 /// Which part of a pile it is, as the header says it, and whether it is all of it.
@@ -206,7 +155,7 @@ fn piece(from: u64, bytes: Vec<u8>, len: u64) -> Response<Body> {
     let mut response = Response::new(bytes.boxed_unsync());
     *response.status_mut() = status;
     let headers = response.headers_mut();
-    as_bytes(headers);
+    only_as(headers, BYTES);
     let shown = HeaderValue::from_str(&shown);
     headers.extend(shown.map(|shown| (header::CONTENT_RANGE, shown)));
     response

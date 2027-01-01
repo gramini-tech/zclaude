@@ -25,6 +25,7 @@ mod schedule;
 pub mod shelf;
 mod shown;
 pub mod starter;
+mod streamed;
 #[cfg(test)]
 pub mod testkit;
 mod ui;

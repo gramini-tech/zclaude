@@ -19,6 +19,8 @@ pub(super) fn looked_up(sessions: &Arc<Sessions>, asked: Asked, query: Option<&s
         Asked::Show(id) => sessions.show(&id),
         Asked::Commands(id) => sessions.commands(&id),
         Asked::Files(id) => sessions.files(&id, &text(query, "like").unwrap_or_default()),
+        Asked::Tree(id) => sessions.tree(&id, &text(query, "at").unwrap_or_default()),
+        Asked::Changed(id) => sessions.changed(&id),
         Asked::List(id) => sessions.list(&id, text(query, "item").as_deref()),
         Asked::Messages(id) => {
             sessions.messages(&id, number(query, "after"), number(query, "upto"))

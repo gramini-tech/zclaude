@@ -29,6 +29,12 @@ pub enum Asked {
     Commands(SessionId),
     /// The files of its folder that a few letters may mean.
     Files(SessionId),
+    /// What lies in one of its folders.
+    Tree(SessionId),
+    /// A file of its folder.
+    File(SessionId),
+    /// What in its folder differs from the last commit.
+    Changed(SessionId),
     /// Its list, or one item of it.
     List(SessionId),
     /// Where work goes that it gives to a child.
@@ -67,6 +73,9 @@ impl Asked {
             "messages" => Self::Messages(id),
             "commands" => Self::Commands(id),
             "files" => Self::Files(id),
+            "tree" => Self::Tree(id),
+            "file" => Self::File(id),
+            "changed" => Self::Changed(id),
             "list" => Self::List(id),
             "places" => Self::Places(id),
             _ => return None,
@@ -96,6 +105,8 @@ impl Asked {
                 | Self::Show(_)
                 | Self::Commands(_)
                 | Self::Files(_)
+                | Self::Tree(_)
+                | Self::Changed(_)
                 | Self::List(_)
                 | Self::Messages(_)
                 | Self::Places(_)

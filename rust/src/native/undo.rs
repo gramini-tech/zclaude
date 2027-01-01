@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::changed::{Against, Git};
 use super::files::{self, Stamp};
 use super::gate::act::real;
 use super::tools::shown_path;
@@ -94,24 +95,16 @@ impl Undo {
 
     fn read(&self, cwd: &Path, piles: &Piles) -> Option<State> {
         let root = top(cwd)?;
-        let args = [
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "-uall",
-            "--no-renames",
-        ];
-        let (head, listed) = parse(&String::from_utf8_lossy(&git(&root, &args, SLOW)?));
+        let Against { head, files } = Against::read(&root, SLOW)?;
         let mut left = KEPT_ALL;
-        let changed = listed
+        let changed = files
             .into_iter()
-            .map(|(path, tracked)| {
+            .map(|(path, git)| {
                 let at = root.join(&path);
                 let stamp = Stamp::of(&at);
                 let was = self.keep(&at, stamp, piles, &mut left);
                 let one = One {
-                    tracked,
+                    tracked: git != Git::New,
                     stamp,
                     was,
                 };
@@ -216,45 +209,6 @@ impl Undo {
         }
         touched
     }
-}
-
-/// The last commit, and each path git reports with whether a commit has it.
-fn parse(status: &str) -> (String, BTreeMap<String, bool>) {
-    let mut head = String::new();
-    let mut paths = BTreeMap::new();
-    for line in status.split('\0') {
-        let mut words = line.splitn(2, ' ');
-        let (kind, rest) = (
-            words.next().unwrap_or_default(),
-            words.next().unwrap_or_default(),
-        );
-        // How many fields stand before the path.
-        let fields = match kind {
-            "#" => {
-                if let Some(oid) = rest.strip_prefix("branch.oid ") {
-                    oid.clone_into(&mut head);
-                }
-                continue;
-            }
-            "1" => 7,
-            "u" => 9,
-            "?" => {
-                paths.entry(rest.to_owned()).or_insert(false);
-                continue;
-            }
-            _ => continue,
-        };
-        let is_submodule = rest
-            .split(' ')
-            .nth(1)
-            .is_some_and(|sub| sub.starts_with('S'));
-        if let Some(path) = rest.splitn(fields + 1, ' ').nth(fields)
-            && !is_submodule
-        {
-            paths.insert(path.to_owned(), true);
-        }
-    }
-    (head, paths)
 }
 
 /// What a file was, and where that is kept.

@@ -77,6 +77,7 @@ pub async fn answer(
             events(sessions.view(&id, after).await)
         }
         Asked::Run(id) => led(sessions, &id, request).await,
+        Asked::File(id) => file(sessions, id, &request).await,
         Asked::Pile(id, pile) => match sessions.piles(&id) {
             Ok(piles) => opened(piles, pile, &request).await,
             Err(error) => said(Err(error)),
@@ -86,6 +87,24 @@ pub async fn answer(
             Err(refused) => refused,
         },
     }
+}
+
+/// A file of the session's folder. Whoever holds it as it is gets no second copy.
+async fn file(
+    sessions: &Arc<Sessions>,
+    id: SessionId,
+    request: &Request<Incoming>,
+) -> Response<Body> {
+    let query = request.uri().query();
+    let at = text(query, "at").unwrap_or_default();
+    let of_head = text(query, "then").is_some_and(|then| then == "head");
+    let held = named(request.headers(), "if-none-match").map(ToOwned::to_owned);
+    let sessions = Arc::clone(sessions);
+    let shown = off(move || sessions.file(&id, &at, of_head)).await;
+    shown.map_or_else(
+        |error| said(Err(error)),
+        |shown| shown.answer(held.as_deref()),
+    )
 }
 
 /// How far a front end is: a browser that reconnects by itself says so in a header.
