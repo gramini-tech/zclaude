@@ -1,24 +1,21 @@
 //! What Claude Code finds in an account's folder: the token that the fleet goes by, without the
 //! refresh token, so that it can neither renew the fleet's sign-in nor end it. A login that a
 //! person made in a window (`/login`) lasts as long as the window and never goes to the fleet.
-
-use std::path::{Path, PathBuf};
+//! Where it lies in the folder is for [`super::places`].
 
 use serde_json::{Value, json};
 
 use super::identity::{block_in, describe_identity, write_identity_block};
 use super::oauth::login::Login;
 use super::oauth::store as logins;
-use super::own_logins::{claude_of, own_login};
+use super::own_logins::claude_of;
 use super::paths::config_file_in;
-use super::probe::forget_credential;
-use crate::fleet::entries;
+use super::places::{LOGIN, Places, Reached, credentials_in};
 use crate::model::env::Env;
 use crate::model::keychain::Keychain;
 use crate::model::lock::{Lock, Policy};
 use crate::model::paths::Home;
 use crate::model::registry::{Profile, Registry};
-use crate::model::store::write_text_atomic;
 
 /// What an account's folder holds now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,9 +34,10 @@ pub enum Laid {
 /// How closely a folder is looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    /// A file that is as it should be is enough.
+    /// The daemon's, again and again: a file that says all is as it should be is enough.
     Quick,
-    /// On a Mac, `/login` keeps what it made in the Keychain, which Claude Code reads first.
+    /// Before a Claude Code starts: on a Mac the Keychain is asked too, where `/login` keeps what
+    /// it made.
     Close,
 }
 
@@ -51,11 +49,19 @@ pub struct Folders<'a, K> {
 }
 
 impl<K: Keychain> Folders<'_, K> {
+    pub(super) fn places<'b>(&'b self, dir: &'b str) -> Places<'b, K> {
+        Places {
+            dir,
+            env: self.env,
+            kc: self.kc,
+        }
+    }
+
     /// Lay the fleet's token for `profile` in its folder.
     ///
     /// # Errors
     ///
-    /// The fleet's store does not open, or the folder was not written; what was there stays.
+    /// The fleet's store does not open, or a place was not written; what was there stays.
     pub fn lay(
         &self,
         profile: &Profile,
@@ -65,23 +71,22 @@ impl<K: Keychain> Folders<'_, K> {
         let Some(dir) = profile.dir() else {
             return Ok(Laid::Nothing);
         };
-        let kept = logins::load(self.home, &profile.name)?;
-        let is_good = |kept: &(entries::Login, _)| kept.0.ended.is_none();
-        let login = kept.filter(is_good).map(|(_, login)| login);
-        let wanted = login.as_ref().and_then(for_claude_code);
-        let there = std::fs::read_to_string(credentials_in(dir)).ok();
-        if look == Look::Quick && wanted.is_some() && there == wanted {
+        let wanted = self.wanted(&profile.name)?;
+        let places = self.places(dir);
+        let is_there = |wanted: &Wanted| look == Look::Quick && places.have(&wanted.login);
+        if wanted.as_ref().is_some_and(is_there) {
             return Ok(Laid::Fleets);
         }
-        let has_its_own = own_login(self.env, self.kc, dir)?.is_some();
+        let has_its_own = places.has_its_own().map_err(|why| why.to_string())?;
         match wanted {
             None if has_its_own => Ok(Laid::Own),
-            None => clear(dir, there.is_some()),
+            // The account is signed in to nowhere: neither is its folder.
+            None => places.lay(None).map(|_| Laid::Nothing),
             Some(_) if has_its_own && (self.is_left(&profile.name) || is_in_use(&profile.name)) => {
                 Ok(Laid::InUse)
             }
             Some(wanted) => {
-                self.write(dir, &wanted, login.as_ref())?;
+                self.write(&places, &wanted, look)?;
                 let instead = if has_its_own {
                     Laid::InPlaceOfItsOwn
                 } else {
@@ -110,12 +115,22 @@ impl<K: Keychain> Folders<'_, K> {
         (not.chain(left.err()).collect(), waits)
     }
 
-    fn write(&self, dir: &str, wanted: &str, login: Option<&Login>) -> Result<(), String> {
-        // The file first: between the two, Claude Code reads the login that it had.
-        write_text_atomic(&credentials_in(dir), wanted, 0o600).map_err(|why| why.to_string())?;
-        forget_credential(dir, self.env, self.kc);
-        let identity = login.and_then(|login| login.claude.as_ref());
-        identity.map_or(Ok(()), |claude| self.name(dir, &claude.identity))
+    /// What the folder of `name` should hold; `None` while the fleet has no good login for it.
+    fn wanted(&self, name: &str) -> Result<Option<Wanted>, String> {
+        let kept = logins::load(self.home, name)?;
+        let good = kept.filter(|(entry, _)| entry.ended.is_none());
+        Ok(good.and_then(|(_, login)| for_claude_code(login)))
+    }
+
+    fn write(&self, places: &Places<'_, K>, wanted: &Wanted, look: Look) -> Result<(), String> {
+        let reached = places.lay(Some(&wanted.login))?;
+        self.name(places.dir, &wanted.identity)?;
+        // A Claude Code started from here is shut out as well and reads the file. Windows that the
+        // daemon keeps signed in may not be.
+        if (reached, look) == (Reached::File, Look::Quick) {
+            return Err("the Keychain is shut, so open windows may have to sign in again".into());
+        }
+        Ok(())
     }
 
     /// Say in Claude Code's own file whose account it is, where that names another.
@@ -131,14 +146,6 @@ impl<K: Keychain> Folders<'_, K> {
             .map_err(|why| why.to_string())?;
         write_identity_block(dir, Some(identity)).map_err(|why| why.to_string())
     }
-}
-
-/// The account is signed in to nowhere: neither is its folder.
-fn clear(dir: &str, has_file: bool) -> Result<Laid, String> {
-    if has_file {
-        std::fs::remove_file(credentials_in(dir)).map_err(|why| why.to_string())?;
-    }
-    Ok(Laid::Nothing)
 }
 
 /// What to tell the person whose session starts, where that is not the usual.
@@ -157,23 +164,29 @@ pub fn words(laid: Laid, name: &str) -> Option<String> {
     }
 }
 
-pub(super) fn credentials_in(dir: &str) -> PathBuf {
-    Path::new(dir).join(".credentials.json")
+/// What an account's folder should hold.
+struct Wanted {
+    /// The login as Claude Code keeps one, without what renews it.
+    login: Value,
+    /// Whose it is.
+    identity: Value,
 }
 
-/// The login as Claude Code keeps one, without what renews it.
-fn for_claude_code(login: &Login) -> Option<String> {
-    let claude = login.claude.as_ref()?;
+fn for_claude_code(login: Login) -> Option<Wanted> {
+    let claude = login.claude?;
     let scopes = login.scope.as_deref().unwrap_or_default();
     let scopes: Vec<_> = scopes.split_whitespace().collect();
-    let text = json!({ "claudeAiOauth": {
+    let login = json!({
         "accessToken": login.access_token,
         "expiresAt": login.expires_at_ms,
         "scopes": scopes,
         "subscriptionType": claude.subscription_type,
         "rateLimitTier": claude.rate_limit_tier,
-    }});
-    Some(text.to_string())
+    });
+    Some(Wanted {
+        login,
+        identity: claude.identity,
+    })
 }
 
 /// By what Claude Code lets itself in with an account's folder, as the folder alone tells.
@@ -192,7 +205,7 @@ pub enum Way {
 pub fn way_of(dir: &str, now_ms: i64) -> Option<Way> {
     let text = std::fs::read_to_string(credentials_in(dir)).ok()?;
     let held: Value = serde_json::from_str(&text).ok()?;
-    let login = held.get("claudeAiOauth")?;
+    let login = held.get(LOGIN)?;
     let is_own = login
         .get("refreshToken")
         .is_some_and(|token| !token.is_null());

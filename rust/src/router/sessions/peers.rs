@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::{Given, Sessions, Settled, letters, shelf};
+use crate::harness::{Harness, seen};
 use crate::model::api::ApiError;
 use crate::model::store::write_atomic;
 use crate::native::team::peer::{self, Reply};
@@ -74,9 +75,11 @@ impl Sessions {
         if asked_at <= answered.upto {
             return Ok(None);
         }
-        let events = log::read(&self.home, &opened.id, 0)?;
+        let events = seen::read(&self.home, &self.env, &opened.id)?;
         let events: Vec<&Event> = live(&events);
-        let reply = peer::reply(opened, &events, answered.upto);
+        let harness = crate::harness::find(&opened.harness);
+        let logs_its_work = harness.is_some_and(Harness::logs_its_work);
+        let reply = peer::reply(opened, &events, answered.upto, logs_its_work);
         let reply = reply.filter(|reply| reply.seq > answered.told);
         Ok(reply.map(|reply| (answered, reply)))
     }

@@ -70,7 +70,7 @@ an entry that says so. A version is taken from whichever machine has it, if one 
 that led themselves lose nothing when they meet.
 
 It opens without cdeck: `age -d -i ~/.cdeck/keys/private ~/.cdeck/fleet/store.age`. No system store (Keychain, Credential Manager, Secret Service) holds
-anything of cdeck's, so a command over ssh finds what one at the screen does.
+anything that renews a login, so a command over ssh finds what one at the screen does.
 
 ### What a machine makes of it
 
@@ -95,6 +95,11 @@ the network then falls in two halves and both renew, that account needs one new 
 company that signs everybody out at a second use.
 
 Claude Code gets the token of the moment and nothing that renews it. A `/login` inside a window lasts as long as the window and never reaches the fleet.
+
+On a Mac that token lies in two places for each profile: in the Keychain item that Claude Code would make for the folder, which it reads first, and in
+the folder's `.credentials.json`, which it reads where the Keychain is shut, as over ssh. With the file alone, a Claude Code that had to note
+the sign-in of an MCP server moved everything into the Keychain and deleted the file, and a window open on the same profile said "Not logged in" for half a minute. cdeck
+changes the login in both and leaves what Claude Code keeps beside it, such as those sign-ins. The code is `rust/src/accounts/places.rs`.
 
 ## In Google Drive
 

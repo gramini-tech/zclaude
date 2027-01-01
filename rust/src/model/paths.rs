@@ -241,6 +241,17 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
+/// The bytes that `digits` stand for; `None` where they are no hexadecimal digits in pairs.
+#[must_use]
+pub fn unhex(digits: &str) -> Option<Vec<u8>> {
+    let pairs = digits.as_bytes().chunks(2).map(|pair| {
+        let pair = std::str::from_utf8(pair).ok()?;
+        let is_one = pair.len() == 2 && pair.bytes().all(|digit| digit.is_ascii_hexdigit());
+        is_one.then(|| u8::from_str_radix(pair, 16).ok())?
+    });
+    pairs.collect()
+}
+
 /// The files only cdeck writes at the top of its home (and `router/token` one
 /// level down): one of them marks a directory as its.
 const OWN_FILES: [&str; 8] = [

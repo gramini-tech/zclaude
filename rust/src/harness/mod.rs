@@ -81,6 +81,12 @@ pub trait Harness: Send + Sync {
         false
     }
 
+    /// Whether the log of its sessions names each command that it ran and each file that it changed.
+    /// Of another one nothing is claimed about either.
+    fn logs_its_work(&self) -> bool {
+        false
+    }
+
     /// Whether it signs in by itself: it works on logins of its own and never on an account of
     /// ours.
     fn signs_in(&self) -> bool {

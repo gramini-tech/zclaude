@@ -33,15 +33,17 @@ impl Desk {
     }
 
     fn lay(&self, look: Look, is_in_use: &dyn Fn(&str) -> bool) -> Laid {
+        self.try_to_lay(look, is_in_use).unwrap()
+    }
+
+    fn try_to_lay(&self, look: Look, is_in_use: &dyn Fn(&str) -> bool) -> Result<Laid, String> {
         let folders = Folders {
             home: &self.scratch.home,
             env: &self.scratch.env,
             kc: &self.kc,
         };
         let registry = support::registry(&self.scratch.home);
-        folders
-            .lay(registry.get("work").unwrap(), look, is_in_use)
-            .unwrap()
+        folders.lay(registry.get("work").unwrap(), look, is_in_use)
     }
 
     fn login(&self) -> Option<Value> {
@@ -146,35 +148,24 @@ fn a_folder_tells_by_which_login_claude_code_goes() {
     assert_eq!(way_of(&desk.dir, i64::MAX), Some(Way::Ended));
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn a_login_made_in_a_window_is_taken_out_of_the_keychain_at_the_next_start() {
-    let mut desk = Desk::new();
-    let home = desk.scratch.path("home");
-    desk.scratch.env = Env::from_pairs([("HOME", home.to_str().unwrap()), ("USER", "me")]);
+fn what_claude_code_keeps_beside_the_login_stays() {
+    let desk = Desk::new();
     desk.sign_in("t-1");
+    let noted = json!({ "mcpOAuth": { "docs": "signed-in" } });
+    put(&credentials_in(&desk.dir), &noted.to_string());
     desk.lay(Look::Quick, NOBODY);
-    let item = crate::model::paths::claude_credential_service(Some(&desk.dir));
-    let account = crate::model::credentials::credential_account(&desk.scratch.env);
-    desk.kc.write(&item, &account, &own_text("mine")).unwrap();
-    let before = desk.kc.calls().len();
-    assert_eq!(desk.lay(Look::Quick, NOBODY), Laid::Fleets);
-    assert_eq!(
-        desk.kc.calls().len(),
-        before,
-        "a quick look asks no Keychain"
-    );
-    assert_eq!(desk.lay(Look::Close, SOMEBODY), Laid::InUse);
-    assert_eq!(desk.lay(Look::Close, NOBODY), Laid::InPlaceOfItsOwn);
-    assert_eq!(desk.kc.read(&item, &account).unwrap(), None);
-    *desk.kc.shut_out.lock().unwrap() = true;
-    let folders = Folders {
-        home: &desk.scratch.home,
-        env: &desk.scratch.env,
-        kc: &desk.kc,
-    };
-    assert!(
-        own_login(folders.env, folders.kc, &desk.dir).is_err(),
-        "shut is not empty"
-    );
+    desk.sign_in("t-2");
+    desk.lay(Look::Quick, NOBODY);
+    assert_eq!(desk.token(), "t-2");
+    let key = crate::fleet::entries::Kind::Login.of("work");
+    let store = crate::fleet::store::Store::of(&desk.scratch.home).unwrap();
+    store.change(|_| vec![(key, None)]).unwrap();
+    assert_eq!(desk.lay(Look::Quick, NOBODY), Laid::Nothing);
+    let left = std::fs::read_to_string(credentials_in(&desk.dir)).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&left).unwrap(), noted);
 }
+
+#[cfg(target_os = "macos")]
+#[path = "copies_keychain_tests.rs"]
+mod keychain;

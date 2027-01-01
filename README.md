@@ -1446,8 +1446,9 @@ profile in needs a browser and so a terminal.
   that file has all of them, so encrypt the disk of each machine.
 - The `cdeck` key on your Z.ai account is durable: `cdeck account logout` and `cdeck account remove` take it off your machines, so
   revoke the key itself at https://z.ai/manage-apikey/apikey-list.
-- In each profile's folder cdeck puts a file of Claude Code's own form (0600) with the token of the moment, which lapses after some hours, and nothing that could renew it.
-- Uninstalling removes the profiles with those files, and on macOS the Keychain item that Claude Code may have made for one. `--keep-config` keeps them. Your default login is never touched.
+- In each profile's folder cdeck puts a file of Claude Code's own form (0600) with the token of the moment, which lapses after some hours, and nothing that could renew it. On
+  macOS it puts the same token into that profile's own Keychain item, where Claude Code looks first.
+- Uninstalling removes the profiles with those files, and on macOS their Keychain items. `--keep-config` keeps them. Your default login is never touched.
 - The key travels only to `api.z.ai`, `zcode.z.ai` and `chat.z.ai`. No telemetry.
 - **Routing Anthropic traffic carries an account risk** that no setting removes: Anthropic's terms
   restrict third parties intermediating subscription credentials. See

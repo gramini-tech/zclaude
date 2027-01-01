@@ -3,7 +3,7 @@
 use super::*;
 use crate::harness::Models;
 use crate::harness::desk::{Call, GONE};
-use crate::harness::seen::Seen;
+use crate::harness::seen;
 use crate::session::ask::allow;
 use crate::session::daemon::Daemon;
 use crate::session::event::Author;
@@ -65,14 +65,9 @@ impl World {
 
     /// The events as whoever watches the session gets them.
     fn read(&self) -> Vec<Event> {
-        let events = log::read(&self.home, &"s".into(), 0).unwrap();
-        let Body::Opened(opened) = events[0].body.clone() else {
-            panic!("opened")
-        };
         let person = self.dir.path().to_str().unwrap();
         let env = Env::from_pairs([("HOME", person)]);
-        let mut seen = Seen::of(opened, self.home.clone(), env);
-        events.into_iter().map(|event| seen.event(event)).collect()
+        seen::read(&self.home, &env, &"s".into()).unwrap()
     }
 }
 

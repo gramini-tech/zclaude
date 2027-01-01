@@ -101,6 +101,10 @@ impl Harness for Native {
         })
     }
 
+    fn logs_its_work(&self) -> bool {
+        true
+    }
+
     fn can(&self, _: Place) -> Can {
         Can {
             steer: Steer::AtNextTool,

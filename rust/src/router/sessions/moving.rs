@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{Given, Sessions};
-use crate::harness::seen::Seen;
+use crate::harness::seen;
 use crate::harness::{self, Place};
 use crate::model::api::{ApiError, Reply};
 use crate::session::block::Block;
@@ -90,11 +90,8 @@ impl Sessions {
 
     /// Who a session is, and all of its events with nothing pointing elsewhere.
     fn whole(&self, id: &SessionId) -> Result<(Opened, Vec<Event>), ApiError> {
-        let events = log::read(&self.home, id, 0)?;
-        let (opened, _) = log::ends(&log::dir_of(&self.home, id)?, 0)?;
-        let mut seen = Seen::of(opened.clone(), self.home.clone(), self.env.clone());
-        let events = events.into_iter().map(|event| seen.event(event)).collect();
-        Ok((opened, events))
+        let events = seen::read(&self.home, &self.env, id)?;
+        Ok((self.opened(id)?, events))
     }
 
     /// What opens the new session. Refused before anything is stopped when it could not work.

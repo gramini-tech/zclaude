@@ -5,7 +5,7 @@ use std::io::{BufWriter, Write as _};
 use serde_json::{Value, json};
 
 use super::{connect, home, is_wanted, session_at, session_of, text};
-use crate::harness::seen::Seen;
+use crate::harness::seen;
 use crate::model::api::Client;
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -111,13 +111,11 @@ fn remove(parsed: &Parsed, client: &Client, id: &SessionId) -> Outcome {
 fn export(env: &Env, id: &SessionId) -> Outcome {
     let home = home(env)?;
     let wrong = |error: log::LogError| CliError::internal(error.to_string());
-    let events = log::read(&home, id, 0).map_err(wrong)?;
-    let (opened, _) = log::ends(&log::dir_of(&home, id).map_err(wrong)?, 0).map_err(wrong)?;
-    let mut seen = Seen::of(opened, home, env.clone());
+    let events = seen::read(&home, env, id).map_err(wrong)?;
     let mut out = BufWriter::new(std::io::stdout().lock());
     for event in events {
-        let line = serde_json::to_string(&seen.event(event))
-            .map_err(|error| CliError::internal(error.to_string()))?;
+        let line =
+            serde_json::to_string(&event).map_err(|error| CliError::internal(error.to_string()))?;
         // Whoever reads may have enough before the end.
         if writeln!(out, "{line}").is_err() {
             break;

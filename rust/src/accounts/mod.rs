@@ -45,6 +45,7 @@ pub mod oauth;
 mod oauth_flow;
 pub mod own_logins;
 pub mod paths;
+mod places;
 pub mod probe;
 pub mod record;
 pub mod roles;

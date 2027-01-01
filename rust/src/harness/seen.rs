@@ -8,6 +8,8 @@ use super::Harness;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::event::{Body, Event, Opened};
+use crate::session::ids::SessionId;
+use crate::session::log::{self, LogError};
 
 /// What every pointing line of a log holds.
 const SEEN: &[u8] = b"\"event\":\"seen\"";
@@ -18,6 +20,16 @@ pub struct Seen {
     opened: Opened,
     home: Home,
     env: Env,
+}
+
+/// Every event of a session, with what it points to in its place.
+pub fn read(home: &Home, env: &Env, id: &SessionId) -> Result<Vec<Event>, LogError> {
+    let events = log::read(home, id, 0)?;
+    let Some(Body::Opened(opened)) = events.first().map(|event| &event.body) else {
+        return Ok(events);
+    };
+    let mut seen = Seen::of(opened.clone(), home.clone(), env.clone());
+    Ok(events.into_iter().map(|event| seen.event(event)).collect())
 }
 
 impl Seen {

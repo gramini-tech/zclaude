@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::copies::{Folders, credentials_in};
+use super::copies::Folders;
 use super::identity::block_in;
 use super::oauth::claude;
 use super::oauth_flow::keep_alone;
@@ -14,10 +14,8 @@ use crate::fleet::age;
 use crate::fleet::entries::Kind;
 use crate::fleet::keys::Keys;
 use crate::fleet::store::Store;
-use crate::model::credentials::{credential_account, default_login, parse_login};
-use crate::model::env::Env;
-use crate::model::keychain::{self, Keychain, OwnItem};
-use crate::model::paths::claude_credential_service;
+use crate::model::credentials::{default_login, parse_login};
+use crate::model::keychain::Keychain;
 use crate::model::registry::{Profile, Registry};
 use crate::model::store::write_private;
 use crate::providers::ProviderId;
@@ -40,31 +38,6 @@ pub(super) fn claude_of(registry: &Registry) -> impl Iterator<Item = &Profile> {
 
 fn said(why: impl std::fmt::Display) -> String {
     why.to_string()
-}
-
-/// The login that the folder `dir` has by itself: one that can be renewed.
-///
-/// # Errors
-///
-/// The Keychain shuts this program out.
-pub(super) fn own_login(
-    env: &Env,
-    kc: &impl Keychain,
-    dir: &str,
-) -> Result<Option<String>, String> {
-    let is_whole = |text: &String| parse_login(text).is_some_and(|l| l.refresh_token.is_some());
-    let kept = in_keychain(env, kc, dir)?.filter(is_whole);
-    let in_file = || std::fs::read_to_string(credentials_in(dir)).ok();
-    Ok(kept.or_else(|| in_file().filter(is_whole)))
-}
-
-fn in_keychain(env: &Env, kc: &impl Keychain, dir: &str) -> Result<Option<String>, String> {
-    if !keychain::claude_uses_keychain(env) {
-        return Ok(None);
-    }
-    let service = claude_credential_service(Some(dir));
-    let item = OwnItem::new(&service).map_err(said)?;
-    keychain::read(kc, &item, &credential_account(env)).map_err(said)
 }
 
 impl<K: Keychain> Folders<'_, K> {
@@ -110,7 +83,7 @@ impl<K: Keychain> Folders<'_, K> {
     /// Whether nothing is left to do for `profile`.
     fn take(&self, profile: &Profile, is_in_use: &dyn Fn(&str) -> bool) -> Result<bool, String> {
         let dir = profile.dir().unwrap_or_default();
-        let Some(own) = own_login(self.env, self.kc, dir)? else {
+        let Some(own) = self.places(dir).own_login().map_err(said)? else {
             return Ok(true);
         };
         if is_in_use(&profile.name) {

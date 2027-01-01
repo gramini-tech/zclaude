@@ -58,9 +58,10 @@ fn still(runs: usize) -> String {
 }
 
 /// The answer of a session to those that asked after event `after`. `None` while it is at work, a
-/// child of it is, or it is to be woken once more.
+/// child of it is, or it is to be woken once more. What it did is told beside its words where its
+/// log holds that.
 #[must_use]
-pub fn reply(opened: &Opened, events: &[&Event], after: u64) -> Option<Reply> {
+pub fn reply(opened: &Opened, events: &[&Event], after: u64, logs_its_work: bool) -> Option<Reply> {
     let to = Some(askers(events, after)).filter(|to| !to.is_empty())?;
     let glance = Some(Glance::of(events.iter().copied())).filter(|glance| !goes_on(glance))?;
     let Turn {
@@ -70,12 +71,14 @@ pub fn reply(opened: &Opened, events: &[&Event], after: u64) -> Option<Reply> {
     } = Turn::last(&glance, events)?;
     let runs = in_background(events).len();
     let still = still(runs);
-    let did = did(turn, None, glance.list(), &[], &opened.cwd);
+    let did = logs_its_work.then(|| did(turn, None, glance.list(), &[], &opened.cwd));
+    let shown = [Some(ended("It", how)), did];
+    let shown: Vec<String> = shown.into_iter().flatten().collect();
     let said = words(turn, how, None, &opened.cwd);
     let left = undecided(&glance);
     Some(Reply {
         seq,
-        ended: format!("{} {did}{still}", ended("It", how)),
+        ended: format!("{}{still}", shown.join(" ")),
         content: said.into_iter().chain(left).map(Block::text).collect(),
         is_last: is_over(how, runs),
         to,
@@ -119,7 +122,7 @@ mod tests {
         let mut log = Log::new();
         let read = |log: &Log, after| {
             let events: Vec<&Event> = log.events.iter().collect();
-            reply(&opened, &events, after)
+            reply(&opened, &events, after, true)
         };
         asks(&mut log, peer("a", false));
         asks(&mut log, peer("a", true));
@@ -170,7 +173,7 @@ mod tests {
             }));
             ends(&mut log, TurnEnd::Done);
             let events: Vec<&Event> = log.events.iter().collect();
-            assert_eq!(reply(&opened, &events, 0).is_some(), is_told);
+            assert_eq!(reply(&opened, &events, 0, true).is_some(), is_told);
         }
     }
 }

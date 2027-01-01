@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::machines::{Joined, is_up, two};
+#[cfg(unix)]
+use crate::harness::testkit::program;
 use crate::router::sessions::letters;
 use crate::router::tests::deck_contract::TOKEN;
 
@@ -271,4 +273,36 @@ async fn nobody_writes_in_the_name_of_another_or_to_who_is_not_there() {
         assert!(said["error"].as_str().unwrap().contains(why), "{said}");
     }
     assert_eq!(a.heard("t2").len(), 0);
+}
+
+/// Another harness keeps the words of its sessions in a record of its own.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_answer_of_a_session_whose_words_lie_in_another_record_comes_whole() {
+    let (a, b) = two(true).await;
+    let there = b.id();
+    a.sees(&there, is_up).await;
+    b.sees(&a.id(), is_up).await;
+    a.machine.open("t1", "native").await;
+    program(b.machine.dir.path(), &b.machine.work(), "t2");
+    b.machine.open("t2", "claude-code").await;
+    a.knows(&there, "t2").await;
+    let tell = json!({ "tell": { "to": format!("{there}/t2"), "text": "early", "reply": true } });
+    let (status, said) = a.fleet_tool("t1", tell).await;
+    assert_eq!(status, 200, "{said}");
+    let asked = b.machine.read("t2", 0, |e| e["event"] == "asked").await;
+    let order = json!({ "id": "o", "at": "page", "do": "answer",
+        "ask": asked.last().unwrap()["id"], "value": { "allow": 0 } });
+    let (status, why) = b
+        .machine
+        .call("POST", "sessions/t2/orders", TOKEN, &order)
+        .await;
+    assert_eq!(status, 200, "{why}");
+    let answer = a.hears_within("t1", 1).await.remove(0).1;
+    assert!(answer.ends_with("one file"), "{answer}");
+    assert!(answer.contains("It has answered."), "{answer}");
+    assert!(
+        !answer.contains("Its log shows"),
+        "its log holds neither: {answer}"
+    );
 }

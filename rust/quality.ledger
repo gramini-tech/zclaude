@@ -759,7 +759,7 @@ src/ops/commands/machines.rs line: halstead.effort = 50359.4
 src/ops/commands/mod.rs VIOLATION logic + calls  in session_of
 src/ops/commands/moving.rs VIOLATION logic + calls  in run
 src/ops/commands/moving.rs run: nexits = 6.0
-src/ops/commands/one_session.rs SRP_MODULE lines = 116.0
+src/ops/commands/one_session.rs SRP_MODULE lines = 114.0
 src/ops/commands/one_session.rs run: nexits = 9.0
 src/ops/commands/run.rs run: abc = 43.1
 src/ops/commands/run.rs run: nexits = 7.0
