@@ -961,7 +961,15 @@ that session, as if you had said yes to it; without it a run in a project that n
 
 ## On the terminal
 
-`cdeck attach <session>` shows any session of the daemon, and `cdeck <account> --on native` opens one and shows it.
+`cdeck resume` puts up the main sessions of every machine, those of this folder first and the others by their last
+sign of life; what you type narrows the list, and Enter goes in. `cdeck resume parser` goes straight to the session whose
+work begins with that word or whose id does, and `den/parser` to the one on that machine; a name that fits several says
+which. `/resume` inside a session is the same list and the same names, over the same machines. A session that ended
+is taken up again from its log. One whose machine is off is listed with how long it has been away. A Claude Code
+window that is open can be watched and written to; a closed one goes on in Claude Code itself, in its folder and on its
+account: on this machine it is started, for another one the two lines to type there are printed, and `--plain` shows it
+here all the same. `cdeck <account> --on native` opens a new session and shows it.
+
 What is finished is printed once into the terminal's own history; under it stand the question, the running work, the
 line you type in and the account. The screen keeps nothing of its own: it reads `events` from the start and sends
 orders, so it can be left and opened again, twice at once and on a session that another surface leads. `--plain`, a

@@ -11,6 +11,7 @@
 pub mod account;
 pub mod ask;
 pub mod block;
+pub mod called;
 pub mod container;
 pub mod copy;
 pub mod daemon;

@@ -1,38 +1,14 @@
-//! What a person picks from a list that the screen puts up: a session, a prompt to go back to, a
-//! model.
+//! What a person picks from a list that the screen puts up: a prompt to go back to, a model.
 
 use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::{Deck, Out, Purpose, Team, own_ask, picker};
+use super::{Deck, Out, Purpose, own_ask, picker};
 use crate::session::ask::FieldKind;
 use crate::session::order::What;
 
 impl Deck {
-    pub(super) fn resume(&mut self, now: Instant) {
-        // One in which nothing was said is nothing to go back to. This folder's come first.
-        let others = (self.teams.iter())
-            .filter(|t| t.root == t.id && t.id != self.id.as_str() && !t.title.is_empty());
-        let cwd = self.view.opened().map(|o| o.cwd.clone());
-        let is_here = |t: &Team| cwd.as_deref() == Some(std::path::Path::new(&t.cwd));
-        let (here, elsewhere): (Vec<&Team>, Vec<&Team>) = others.partition(|t| is_here(t));
-        let mut options: Vec<(String, String)> = here
-            .iter()
-            .map(|t| (t.id.clone(), format!("{} · {}", t.title, t.state)))
-            .collect();
-        options.extend(elsewhere.iter().map(|t| {
-            let words = format!("{} · {} · {}", t.title, t.state, t.cwd);
-            (t.id.clone(), words)
-        }));
-        if options.is_empty() {
-            self.say_notice("There is no other session on this machine.", now);
-            return;
-        }
-        let panel = picker("Which session?", options, None);
-        self.put_up(Purpose::Resume, panel, now);
-    }
-
     pub(super) fn rewind(&mut self, now: Instant) {
         let why = match self.can.get("rewind").and_then(Value::as_str) {
             Some("talk_and_files" | "talk") if self.view.working() => {

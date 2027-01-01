@@ -81,6 +81,12 @@ pub trait Harness: Send + Sync {
         false
     }
 
+    /// The words behind `cdeck` with which one of its sessions goes on in that screen, for one that
+    /// has it.
+    fn goes_on_there(&self, _opened: &Opened) -> Option<Vec<String>> {
+        None
+    }
+
     /// Whether the log of its sessions names each command that it ran and each file that it changed.
     /// Of another one nothing is claimed about either.
     fn logs_its_work(&self) -> bool {

@@ -42,7 +42,7 @@ pub fn fork(at: &At, name: &str) -> Result<Vec<Block>, String> {
     };
     let id = copied(at, &title, None)?;
     let said = format!(
-        "Copied as \"{title}\". This session stays as it is; the copy goes on when you write in it (`cdeck attach {id}`). Both work on the same files."
+        "Copied as \"{title}\". This session stays as it is; the copy goes on when you write in it (`cdeck resume {id}`). Both work on the same files."
     );
     Ok(vec![Block::text(said), link("the copy", title, id)])
 }
@@ -60,7 +60,7 @@ pub fn cd(at: &At, name: &str) -> Result<Vec<Block>, String> {
     let title = at.cx.journal.now().title;
     let id = copied(at, &title, Some(&folder))?;
     let said = format!(
-        "The conversation goes on in {} when you write in the session below (`cdeck attach {id}`). This one stays as it is.",
+        "The conversation goes on in {} when you write in the session below (`cdeck resume {id}`). This one stays as it is.",
         folder.display()
     );
     Ok(vec![

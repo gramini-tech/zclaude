@@ -10,6 +10,8 @@ The program, its folder, its variables, its services and its extension are calle
 - **Your fleet can be reached from a browser away from home.** You host a [relay of your own](docs/hosting.md) at Cloudflare and sign in there with Google; a browser that was never
   there gives the six digits of your authenticator app once (`cdeck fleet code`), and `cdeck fleet browsers` lists those that were let in and puts one out. What goes through is sealed between
   the browser and your machine. Machines that cannot reach each other use the same way.
+- **`cdeck resume` goes into any session of any machine.** It lists them all, this folder's first, and narrows the list as you type; `cdeck resume parser` goes
+  straight to the one that works on that. `/resume` inside a session does the same, where it had known the sessions of its own machine only. It takes the place of `cdeck attach`.
 - **You are told before a sign-in ends.** Anthropic ends one about four weeks after you made it, and nothing that renews its token puts that off. VS Code says so four days ahead,
   `cdeck fleet` shows how long each has left, and `cdeck fleet sign-in` goes through those that are about to end as well. A code from Anthropic's page that it does not know in the
   first moment is given twice more; the sign-in had ended there.
@@ -78,7 +80,7 @@ The program, its folder, its variables, its services and its extension are calle
 - A message of yours in a group shows that it was read. It had stood there as unread for good.
 - **A phone rings only when you are not at a screen.** While you type or click in cdeck on any machine, and for a minute after, nothing rings; a question that still waits then does. Each phone can
   have quiet hours, under Settings, "Phones and notices". What you have seen in the inbox since rings no more. An agent that looks at the fleet sees whether you are there.
-- `cdeck attach` to a session of another machine shows every event. It had lost some where the answer came in pieces.
+- A session of another machine shows every event on your terminal. It had lost some where the answer came in pieces.
 - A session's worker and the daemon speak over one gRPC stream, where the worker had asked again and again. After a break
   both go on where they were. Sessions that run during the update end after their step and go on from their log.
 - After an update, running sessions go on with the new program by themselves, between two steps and with none done twice. They had kept the old one until they were idle.

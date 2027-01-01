@@ -12,8 +12,6 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use names::Member;
-
 use super::calls::{now, one};
 use crate::agui::event::Role;
 use crate::inbox::channels::Channel;
@@ -24,6 +22,7 @@ use crate::link::{Links, roster};
 use crate::model::api::{ApiError, Reply};
 use crate::model::pool;
 use crate::session::block::Block;
+use crate::session::called::Called;
 use crate::session::ids::{ItemId, SessionId};
 
 /// The longest id that a surface may give.
@@ -213,7 +212,7 @@ impl Given {
 }
 
 /// The posts that `body` makes, the one that it is about first. `all`: every main agent that is there.
-fn made(chat: &Chat, written: Written, body: Value, all: &[Member]) -> Result<Vec<Post>, ApiError> {
+fn made(chat: &Chat, written: Written, body: Value, all: &[Called]) -> Result<Vec<Post>, ApiError> {
     let given = Given::deserialize(body).map_err(|error| wrong(&error.to_string()))?;
     let post = match written {
         Written::About(of, Says::Review) => return given.review(chat, &of),
@@ -227,11 +226,11 @@ fn made(chat: &Chat, written: Written, body: Value, all: &[Member]) -> Result<Ve
 
 impl Links {
     /// Every main agent of the fleet that has not ended.
-    fn mains(&self) -> Vec<Member> {
+    fn mains(&self) -> Vec<Called> {
         let machines = roster::of(&self.machines());
         let mains = machines.iter().flat_map(|machine| machine.is.mains());
         let open = mains.filter(|one| one.now.state != "closed");
-        open.map(|one| Member::of(one.opened.id.clone(), &one.now.title))
+        open.map(|one| Called::of(one.opened.id.clone(), &one.now.title))
             .collect()
     }
 

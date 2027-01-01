@@ -10,6 +10,7 @@ mod commands;
 pub mod compose;
 mod drawn;
 mod offer;
+mod resume;
 mod rows;
 pub mod run;
 mod told;
@@ -84,7 +85,8 @@ pub enum Out {
     },
     /// `POST sessions`, then go to it.
     Open(Value),
-    Switch(SessionId),
+    /// Go to the session of this name on any machine; without one, to the one that is picked.
+    Resume(String),
     /// Fetch an output of the session, by its number.
     Show(PileId),
     /// What can be called up in the session.
@@ -103,8 +105,6 @@ pub enum Out {
 struct Team {
     id: String,
     root: String,
-    cwd: String,
-    title: String,
     state: String,
     /// The account that answered it last.
     account: String,
@@ -123,8 +123,6 @@ impl Team {
         (!id.is_empty()).then(|| Self {
             id,
             root: text("/opened/root"),
-            cwd: text("/opened/cwd"),
-            title: text("/now/title"),
             state: text("/now/state"),
             account: text("/account"),
             asks: row
@@ -141,7 +139,6 @@ impl Team {
 /// What the screen itself asks, with the same panel as a session's asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Purpose {
-    Resume,
     Rewind,
     Confirm(u64),
     PutBack(u64),
@@ -640,7 +637,6 @@ impl Deck {
     fn chosen(&mut self, purpose: Purpose, value: &Value, now: Instant) -> Vec<Out> {
         let picked = value.get("v").and_then(Value::as_str).unwrap_or_default();
         match purpose {
-            Purpose::Resume => vec![Out::Switch(SessionId::from(picked))],
             Purpose::Rewind => {
                 if let Ok(seq) = picked.parse() {
                     self.confirm_rewind(seq, now);

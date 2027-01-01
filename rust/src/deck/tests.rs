@@ -624,29 +624,11 @@ fn a_name_is_picked_from_a_list_and_a_command_of_ones_own_is_an_order() {
 }
 
 #[test]
-fn resume_and_settings_are_pickers() {
+fn resume_asks_for_any_session_and_settings_are_a_picker() {
     let mut feed = Feed::new(plain());
-    feed.deck.msg(
-        Msg::Teams(json!({"teams":[
-            {"opened": {"id":"empty","root":"empty","cwd":"/w"},
-             "now": {"title":"","state":"idle","asks":[]}},
-            {"opened": {"id":"other","root":"other","cwd":"/x"},
-             "now": {"title":"fix it","state":"idle","asks":[]}},
-            {"opened": {"id":"near","root":"near","cwd":"/w"},
-             "now": {"title":"add it","state":"idle","asks":[]}},
-        ]})),
-        feed.now,
-    );
-    feed.type_text("/resume\r");
-    let live = feed.live();
-    assert!(
-        live.contains("1 add it - idle\n") || live.contains("1 add it · idle\n"),
-        "{live}"
-    );
-    assert!(live.contains("fix it") && live.contains("/x"), "{live}");
-    assert!(!live.contains("no prompt"), "{live}");
-    feed.wait();
-    assert_eq!(feed.type_text("2"), [Out::Switch("other".into())]);
+    assert_eq!(feed.type_text("/resume\r"), [Out::Resume(String::new())]);
+    let named = Out::Resume("lab/parser".to_owned());
+    assert_eq!(feed.type_text("/resume lab/parser\r"), [named]);
     feed.type_text("/model\r");
     assert!(feed.live().contains("Nothing to choose"), "{}", feed.live());
     feed.deck.msg(

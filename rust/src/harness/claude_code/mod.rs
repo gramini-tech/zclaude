@@ -109,6 +109,13 @@ impl Harness for ClaudeCode {
         true
     }
 
+    fn goes_on_there(&self, opened: &Opened) -> Option<Vec<String>> {
+        let uuid = uuid_of(opened.id.as_str());
+        let account = opened.profile.as_deref().unwrap_or("claude");
+        let words = [account, "--on", self.id(), "--resume", &uuid];
+        Some(words.map(str::to_owned).to_vec())
+    }
+
     /// Typed in a window, a model or an effort would become the person's own default.
     fn options(&self, at: Place) -> Vec<Field> {
         match at {

@@ -39,10 +39,11 @@ pub(super) enum Back {
     Nothing,
 }
 
-/// Calls in order, until the screen is gone.
+/// Calls in order. What was sent before the screen went to another session still goes out.
 pub(super) fn worker(dial: &Dial, jobs: &Receiver<Job>, back: &Sender<Back>) {
-    jobs.iter()
-        .all(|job| back.send(answered(dial, job, back)).is_ok());
+    for job in jobs {
+        let _ = back.send(answered(dial, job, back));
+    }
 }
 
 /// What comes of a call.

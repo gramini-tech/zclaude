@@ -221,6 +221,18 @@ async fn a_stop_ends_the_turn_and_an_end_says_why() {
 }
 
 #[test]
+fn a_session_goes_on_in_claude_code_s_own_window_on_its_account() {
+    let mut opened = Opened::here("s".into(), "claude-code", "/w".into());
+    let uuid = uuid_of("s");
+    let words = |opened: &Opened| ClaudeCode.goes_on_there(opened).unwrap().join(" ");
+    let expected = format!("claude --on claude-code --resume {uuid}");
+    assert_eq!(words(&opened), expected);
+    opened.profile = Some("work".into());
+    let expected = format!("work --on claude-code --resume {uuid}");
+    assert_eq!(words(&opened), expected);
+}
+
+#[test]
 fn a_name_there_is_a_version_4_uuid_and_always_the_same() {
     let uuid = uuid_of("s");
     assert_eq!(uuid, uuid_of("s"));

@@ -152,7 +152,7 @@ fn run_command(parsed: &Parsed, env: &Env) -> Outcome {
         | "fleet" | "run" | "box" | "move" | "house" | "remember" | "rules" | "slop" => {
             cdeck::ops::command(parsed, env)
         }
-        "attach" => cdeck::deck::run::attach(parsed, env),
+        "resume" => cdeck::deck::run::resume(parsed, env),
         "acp" => cdeck::acp::command(parsed, env),
         "setup" if parsed.arg(0) == Some("shims") => cdeck::launch::command(parsed, env),
         "setup" if cdeck::mcp::is_asked(parsed) => cdeck::mcp::command(parsed, env),

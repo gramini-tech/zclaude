@@ -12,7 +12,7 @@ use crate::session::fleet::{self, Needs};
 /// A machine; whatever it has not said is unknown.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct Machine {
+pub(crate) struct Machine {
     pub id: String,
     pub label: String,
     pub me: bool,
@@ -25,7 +25,7 @@ pub(super) struct Machine {
 /// What the person says of a machine to whoever wants to use it.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct Note {
+pub(crate) struct Note {
     pub text: String,
     /// Others use it too.
     pub shared: bool,
@@ -33,7 +33,7 @@ pub(super) struct Note {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct Is {
+pub(crate) struct Is {
     pub api: Option<u32>,
     pub os: String,
     pub arch: String,
@@ -52,14 +52,14 @@ pub(super) struct Is {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub(super) struct Session {
+pub(crate) struct Session {
     pub opened: Opened,
     pub now: Now,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct Now {
+pub(crate) struct Now {
     pub state: String,
     pub title: String,
     pub item: Option<String>,
@@ -68,12 +68,12 @@ pub(super) struct Now {
 }
 
 impl Session {
-    pub(super) fn is_at_work(&self) -> bool {
+    pub(crate) fn is_at_work(&self) -> bool {
         ["working", "waiting", "queued"].contains(&self.now.state.as_str())
     }
 
     /// What it asked for, for as long as it is at work.
-    pub(super) fn holds(&self) -> Option<&Needs> {
+    pub(crate) fn holds(&self) -> Option<&Needs> {
         let begun = self.opened.begun.as_ref().filter(|_| self.is_at_work());
         begun.map(|begun| &begun.needs)
     }
@@ -81,21 +81,21 @@ impl Session {
 
 impl Is {
     /// The main agents there; a child is nobody's to write to but its lead's.
-    pub(super) fn mains(&self) -> impl Iterator<Item = &Session> {
+    pub(crate) fn mains(&self) -> impl Iterator<Item = &Session> {
         let teams = self.teams.iter();
         teams.filter(|session| session.opened.parent.is_none())
     }
 }
 
 impl Machine {
-    pub(super) fn name_of(&self, session: &Session) -> String {
+    pub(crate) fn name_of(&self, session: &Session) -> String {
         fleet::name_of(&self.label, session.opened.id.as_str())
     }
 }
 
 /// The machines of `all`, as `Links::machines` gives them. A row that cannot be read is left out: it
 /// is of another version.
-pub(super) fn of(all: &Value) -> Vec<Machine> {
+pub(crate) fn of(all: &Value) -> Vec<Machine> {
     let rows = all.get("machines").and_then(Value::as_array);
     let read = |row: &Value| match Machine::deserialize(row) {
         Ok(machine) => Some(machine),

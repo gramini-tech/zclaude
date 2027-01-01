@@ -762,11 +762,11 @@ cdeck run --continue "..."               # ... in the session that you had last 
 cdeck run --schema form.json "..."       # ... with an answer that a program can read; --result tells session, end and time too
 cdeck run --allow "Bash(make *)" "..."   # ... with a leave for this once; --deny, --role, --say, --mcp and --turns bound it as well
 cdeck sessions                           # what is open, and the ids; the start of an id is enough
-cdeck attach 3f2a                        # see a session and talk to it here; Ctrl-C twice leaves it at work
+cdeck resume                             # pick a session of any machine and go into it; Ctrl-C twice leaves it at work
 cdeck move 3f2a --as personal            # another account or harness goes on with its work
 cdeck run --at lab "..."                 # ... on another of your machines; "--at any" takes the one with the most room
 cdeck machines                           # your other machines: reached or not, their room, what waits there
-cdeck attach lab/3f2a                    # a session of another machine, on this terminal
+cdeck resume lab/parser                  # straight into one: by its first words or the start of its id, its machine in front
 cdeck open                               # the deck in a browser
 cdeck acp                                # what an editor starts (Zed, JetBrains): cdeck setup editor --acp
 ```

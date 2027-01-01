@@ -74,7 +74,7 @@ mod placing;
 mod relayed;
 mod renew;
 mod renewal;
-mod roster;
+pub(crate) mod roster;
 pub mod served;
 pub mod settle;
 mod share;

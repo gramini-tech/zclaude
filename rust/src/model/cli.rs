@@ -24,7 +24,7 @@ pub mod exit {
 
 /// Commands that collect their subcommands and names as `args` (cli.js `COMMAND_GROUPS`).
 const COMMAND_GROUPS: [&str; 21] = [
-    "sessions", "attach", "account", "router", "setup", "self", "use", "pin", "help", "mode",
+    "sessions", "resume", "account", "router", "setup", "self", "use", "pin", "help", "mode",
     "open", "move", "house", "remember", "rules", "stats", "acp", "box", "machines", "slop",
     "fleet",
 ];
@@ -445,12 +445,12 @@ mod tests {
     }
 
     #[test]
-    fn a_session_to_attach_to_is_named_and_shown_plainly_on_request() {
-        let argv = ["attach", "cd4f", "--plain"].map(str::to_owned);
+    fn a_session_to_resume_is_named_and_shown_plainly_on_request() {
+        let argv = ["resume", "cd4f", "--plain"].map(str::to_owned);
         let parsed = parse(&argv).unwrap();
         assert_eq!(
             (parsed.command.as_str(), parsed.arg(0)),
-            ("attach", Some("cd4f"))
+            ("resume", Some("cd4f"))
         );
         assert!(parsed.flag("plain"));
     }

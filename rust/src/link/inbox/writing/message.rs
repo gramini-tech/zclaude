@@ -1,6 +1,6 @@
 //! What the person says in a conversation or a channel, and where it goes.
 
-use super::names::{self, Member};
+use super::names;
 use super::{Given, wrong};
 use crate::agui::event::Role;
 use crate::inbox::channels::Channel;
@@ -8,6 +8,7 @@ use crate::inbox::chat::Chat;
 use crate::inbox::post::{Post, RoomId, What};
 use crate::inbox::scribe::message;
 use crate::model::api::ApiError;
+use crate::session::called::Called;
 use crate::session::reading::title_of;
 
 impl Given {
@@ -42,7 +43,7 @@ impl Given {
         mut self,
         chat: &Chat,
         room: RoomId,
-        all: &[Member],
+        all: &[Called],
     ) -> Result<Post, ApiError> {
         let room = self.goes_to(chat, room)?;
         let takes_notes = Channel::of(&room).is_some_and(Channel::takes_notes);

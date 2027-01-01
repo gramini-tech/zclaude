@@ -11,7 +11,7 @@ Start Claude Code                                                  cdeck help st
 
 Give a prompt to a session of its own                              cdeck help run
   cdeck run "<prompt>"          the answer on standard output; the session can be gone on with
-  cdeck attach <session>        see it and talk to it in this terminal
+  cdeck resume [<session>]      go into a session of any machine, picked or named
   cdeck move <session>          its work goes on, on another harness or account
   cdeck remember|rules|house    what this project has taught, kept for the next session
   cdeck slop [<commit>]         what is not clean in a change: code, comments, tests and texts
@@ -138,13 +138,18 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   image = "..." or file = "<Containerfile>", gpu, usb and network (true
                                   or false), devices = ["/dev/..."], memory = "32g" and cpus = 8
 
-  cdeck attach [<machine>/]<session> [--plain]
-                                the session on this terminal, also one of another machine: all
+  cdeck resume [[<machine>/]<session>] [--plain]
+                                a session on this terminal, on whichever machine it works. Without a
+                                  name it is picked from all of them, this folder's first; typing
+                                  narrows the list. The name is the first words of what it works on
+                                  (`parser-tests`), or the first letters of its id. You see all
                                   that was said and done, and what it does now. Enter says something, also in the middle of a turn;
                                   Esc twice stops it; 1 to 9 answer a question; Ctrl-] is the
                                   account menu. /show 12 prints the whole of output #12, and
-                                  /help lists the rest. Leaving it with Ctrl-C twice leaves the
-                                  session at work. --plain writes lines only, for a screen reader
+                                  /help lists the rest. /resume goes to another session. Leaving it
+                                  with Ctrl-C twice leaves the session at work. --plain writes
+                                  lines only, for a screen reader. A Claude Code window that was
+                                  closed goes on in Claude Code itself
 
   cdeck acp [--on <harness>] [--account <name>] [--tier T]
                                 sessions inside an editor that speaks the Agent Client Protocol,
@@ -286,7 +291,7 @@ const USAGE: &str = r"See usage and what is running
   cdeck sessions [--json]       the sessions of every machine, and every Claude Code running here:
                                   what each is on, and whether it is working or idle. One of
                                   another machine is named <machine>/<id>, here and in
-                                  `cdeck attach`, `move`, `stats`, `sessions stop` and `rm`
+                                  `cdeck resume`, `move`, `stats`, `sessions stop` and `rm`
   cdeck sessions stop <id>      end a session (--all: every one that runs); its history stays
   cdeck sessions rm <id>        remove a session's history and those of its children (--yes)
   cdeck sessions export <id>    its events as lines of JSON
@@ -502,7 +507,7 @@ fn topic_of(word: &str) -> &str {
     match word {
         "use" | "pin" => "switch",
         "sessions" | "machines" => "usage",
-        "attach" | "acp" | "move" | "box" | "house" | "remember" | "rules" | "slop" => "run",
+        "resume" | "acp" | "move" | "box" | "house" | "remember" | "rules" | "slop" => "run",
         "launch" => "start",
         "open" => "router",
         other => other,

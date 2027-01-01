@@ -14,6 +14,7 @@ pub mod keys;
 pub mod markdown;
 pub mod menu;
 pub mod notice;
+pub mod pick;
 pub mod prompt;
 pub mod screen;
 pub mod select;

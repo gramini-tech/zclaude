@@ -1,26 +1,28 @@
 //! The terminal side of the screen: the frames, and the threads that talk to the daemon. The
 //! screen's state is `Deck`; nothing here knows what a session holds.
 
+mod driving;
 mod following;
+mod there;
 mod typed;
 
+use driving::drive;
 use following::following;
+use there::There;
 
 use std::io::{BufRead as _, IsTerminal as _, Write};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
 use super::calls::{Back, Job, worker};
-use super::compose::{Decoder, Input};
+use super::resume::Way;
 use super::{Deck, Msg, Out};
-use crate::host::keys::{self as host_keys, Piece};
-use crate::host::live::{self, Live};
-use crate::host::menu::{Menu, Picked};
+use crate::host::live;
 use crate::model::api::{ApiError, Client};
-use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
+use crate::model::cli::{CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::block::Block;
@@ -28,8 +30,8 @@ use crate::session::ids::SessionId;
 use crate::session::talk::Talk;
 use crate::ui::ansi::{CURSOR_HIDE, CURSOR_SHOW, cursor_to, cursor_up, width};
 use crate::ui::blocks::Look;
-use crate::ui::prompt::{Io, Terminal};
-use crate::ui::terminal::{self, Colour};
+use crate::ui::prompt::Terminal;
+use crate::ui::terminal::Colour;
 use crate::ui::theme::Theme;
 
 /// How long the daemon may take to start.
@@ -131,27 +133,23 @@ fn account(home: Home, back: Sender<Back>) {
 /// The screen and everything that feeds it.
 struct Screen {
     deck: Deck,
-    dial: Dial,
+    there: There,
     home: Home,
-    /// The machine it works on, when that is another one.
-    machine: Option<String>,
     events: Receiver<Msg>,
     jobs: Sender<Job>,
     back: Receiver<Back>,
     to_back: Sender<Back>,
     /// When the daemon was last told that somebody is here.
     used: Option<Instant>,
+    /// The name of a session that the person wants to go to.
+    wanted: Option<String>,
+    /// That session, once it is reached: this screen ends and one on it follows.
+    next: Option<There>,
 }
 
 impl Screen {
-    fn new(
-        dial: Dial,
-        home: Home,
-        machine: Option<String>,
-        id: SessionId,
-        look: Look,
-        colour: Colour,
-    ) -> Self {
+    fn new(there: There, home: Home, look: Look, colour: Colour) -> Self {
+        let (dial, id) = (Arc::clone(&there.dial), there.way.id.clone());
         let (jobs, job_rx) = channel();
         let (to_back, back) = channel();
         {
@@ -175,19 +173,20 @@ impl Screen {
         Self {
             events: following(&dial, &id),
             deck: Deck::new(id, look, colour),
-            dial,
+            there,
             home,
-            machine,
             jobs,
             back,
             to_back,
             used: None,
+            wanted: None,
+            next: None,
         }
     }
 
     fn switch(&mut self, id: SessionId) {
         let (look, colour) = (self.deck.look(), self.deck.colour);
-        self.events = following(&self.dial, &id);
+        self.events = following(&self.there.dial, &id);
         let old = std::mem::replace(&mut self.deck, Deck::new(id, look, colour));
         self.deck.live = old.live;
         self.deck.teams = old.teams;
@@ -230,8 +229,8 @@ impl Screen {
                     of: self.deck.id().clone(),
                     like,
                 },
-                Out::Switch(id) => {
-                    self.switch(id);
+                Out::Resume(name) => {
+                    self.wanted = Some(name);
                     continue;
                 }
                 Out::Raw(bytes) => {
@@ -250,262 +249,145 @@ impl Screen {
         false
     }
 
+    /// The last line: where the person goes, or how they come back.
     fn farewell(&self) -> String {
-        let on = self.machine.as_ref();
-        let on = on.map_or_else(String::new, |machine| format!("{machine}/"));
-        format!(
-            "The session goes on. Back to it: cdeck attach {on}{}",
-            self.deck.id()
+        let name = |way: &Way, id: &SessionId| match &way.machine {
+            Some(machine) => format!("{machine}/{id}"),
+            None => id.to_string(),
+        };
+        self.next.as_ref().map_or_else(
+            || {
+                let here = name(&self.there.way, self.deck.id());
+                format!("The session goes on. Back to it: cdeck resume {here}")
+            },
+            |next| {
+                let rule = self.deck.look().mark("──", "--");
+                format!("{rule} session {}", name(&next.way, &next.way.id))
+            },
         )
     }
 }
 
-/// The host's account menu, on a screen of its own.
-struct OpenMenu(Menu);
-
-impl OpenMenu {
-    fn draw(&mut self, screen: &Screen, out: &mut dyn Write) -> std::io::Result<()> {
-        let away = Live::AWAY;
-        let live = screen.deck.account().unwrap_or(&away);
-        let look = screen.deck.look();
-        let drawn = self.0.draw(
-            live,
-            screen.deck.profile(),
-            look.theme,
-            look.width + 1,
-            live::now(),
-        );
-        out.write_all(drawn.as_bytes())?;
-        out.flush()
-    }
-
-    /// Whether the menu stays open after what was typed.
-    fn feed(&mut self, typed: &str, screen: &mut Screen, out: &mut dyn Write) -> bool {
-        let mut paste = false;
-        let (pieces, _) = host_keys::scan(typed.as_bytes(), &mut paste);
-        if pieces.iter().any(|p| matches!(p, Piece::Key(_))) {
-            return false;
-        }
-        let live = screen.deck.account().unwrap_or(&Live::AWAY).clone();
-        let look = screen.deck.look();
-        let profile = screen.deck.profile().to_owned();
-        let (picked, _) = self.0.feed(
-            typed.as_bytes(),
-            &live,
-            &profile,
-            look.theme,
-            look.width + 1,
-        );
-        match picked {
-            Picked::Nothing => true,
-            Picked::Redraw => self.draw(screen, out).is_ok(),
-            Picked::Close => false,
-            Picked::Say(text) => {
-                screen.deck.say_notice(text, Instant::now());
-                false
-            }
-            Picked::Run(action) => {
-                let back = screen.to_back.clone();
-                action.run_off_thread(screen.home.clone(), move |text| {
-                    let _ = back.send(Back::Msg(Msg::Notice(text)));
-                });
-                false
-            }
-        }
-    }
-}
-
-const MENU_SCREEN: &str = "\u{1b}[?1049h";
-const MENU_OFF: &str = "\u{1b}[?1049l";
-const PASTE_ON: &str = "\u{1b}[?2004h";
-const PASTE_OFF: &str = "\u{1b}[?2004l";
-
-/// SIGTERM and SIGHUP: leave as usual, so that the terminal is left as it was found.
-fn told_to_go() -> Arc<std::sync::atomic::AtomicBool> {
-    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    #[cfg(unix)]
-    for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGHUP] {
-        let _ = signal_hook::flag::register(signal, Arc::clone(&flag));
-    }
-    flag
-}
-
-/// Stop as Ctrl-Z stops any program, and take the terminal back on return.
-fn suspend() {
-    #[cfg(unix)]
-    {
-        let _ = crossterm::terminal::disable_raw_mode();
-        let _ = nix::sys::signal::raise(nix::sys::signal::Signal::SIGTSTP);
-        if let Ok(raw) = terminal::RawMode::for_prompt() {
-            // The mode is put back by the guard that the whole screen holds.
-            std::mem::forget(raw);
-        }
-    }
-}
-
-/// The look for the terminal's size now.
-fn look_now(theme: Theme, ascii: bool) -> (Look, usize) {
-    let (columns, rows) = terminal::size();
-    // The last column stays empty, so that no line wraps by itself.
-    let mut look = Look::new(theme, usize::from(columns).saturating_sub(1));
-    look.ascii = ascii;
-    (look, usize::from(rows))
-}
-
-fn drive(screen: &mut Screen, io: &mut Io<'_>) -> std::io::Result<()> {
-    let going = told_to_go();
-    let (theme, ascii) = (screen.deck.look().theme, screen.deck.look().ascii);
-    let mut decoder = Decoder::default();
-    let mut painter = Painter::default();
-    let mut menu: Option<OpenMenu> = None;
-    io.out.write_all(PASTE_ON.as_bytes())?;
-    let mut leave = false;
-    while !leave && !going.load(std::sync::atomic::Ordering::SeqCst) {
-        let (typed, now) = screen.typed(io);
-        if typed.as_deref() == Some("") {
-            break;
-        }
-        let inputs = match (&mut menu, typed) {
-            (Some(open), Some(typed)) => {
-                if !open.feed(&typed, screen, io.out) {
-                    menu = None;
-                    io.out.write_all(MENU_OFF.as_bytes())?;
-                }
-                Vec::new()
-            }
-            (Some(_), None) => Vec::new(),
-            (None, Some(typed)) => decoder.feed(&typed),
-            (None, None) => decoder.idle(),
-        };
-        let mut raw = String::new();
-        for input in inputs {
-            if input == Input::Suspend {
-                painter.wipe(io.out, &[])?;
-                io.out.write_all(PASTE_OFF.as_bytes())?;
-                io.out.flush()?;
-                suspend();
-                io.out.write_all(PASTE_ON.as_bytes())?;
-                continue;
-            }
-            let outs = screen.deck.input(input, now);
-            if outs.contains(&Out::Menu) && menu.is_none() {
-                let consented = screen.deck.account().is_some_and(|l| l.routing);
-                let mut open = OpenMenu(Menu::new(false, consented));
-                io.out.write_all(MENU_SCREEN.as_bytes())?;
-                open.draw(screen, io.out)?;
-                menu = Some(open);
-            }
-            leave |= screen.act(outs, &mut raw);
-        }
-        io.out.write_all(raw.as_bytes())?;
-        // The painter writes nothing when nothing moved, and leaving the menu is no move of its.
-        io.out.flush()?;
-        let (look, height) = look_now(theme, ascii);
-        screen.deck.resize(look);
-        if menu.is_none() {
-            let finished = screen.deck.drain();
-            let now_ms = live::now();
-            let (rows, cursor) = screen.deck.screen(height, now, now_ms);
-            painter.paint(io.out, &finished, rows, cursor, look.width + 1)?;
-        }
-    }
-    if menu.is_some() {
-        io.out.write_all(MENU_OFF.as_bytes())?;
-    }
-    let finished = screen.deck.drain();
-    painter.wipe(io.out, &finished)?;
-    write!(io.out, "{PASTE_OFF}{CURSOR_SHOW}{}\r\n", screen.farewell())?;
-    io.out.flush()
-}
-
 /// Plain mode: lines only, typed lines in the terminal's own editing, for a screen reader and
 /// for a terminal that moves no cursor.
-fn plain(screen: &mut Screen) -> std::io::Result<()> {
-    let (tx, typed) = channel();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            let Ok(line) = line else { break };
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
+fn plain(screen: &mut Screen, typed: &Receiver<String>) -> std::io::Result<()> {
     let mut out = std::io::stdout();
     let mut asked = Vec::new();
     loop {
         let line = match typed.recv_timeout(TICK) {
-            Ok(line) => Some(line),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => break,
+            line => line.ok(),
         };
-        let now = Instant::now();
-        screen.receive(now);
-        if let Some(line) = line {
-            let outs = screen.line(&line, now);
-            let mut raw = String::new();
-            let leave = screen.act(outs, &mut raw);
-            out.write_all(raw.as_bytes())?;
-            if leave {
-                break;
-            }
+        screen.receive(Instant::now());
+        if line.map_or(Ok(false), |line| takes_line(screen, &line, &mut out))? {
+            break;
         }
-        for line in screen.deck.drain() {
+        for line in told(screen, &mut asked) {
             writeln!(out, "{line}")?;
-        }
-        let question = screen.deck.question();
-        if question != asked {
-            for line in &question {
-                writeln!(out, "{line}")?;
-            }
-            asked = question;
         }
         out.flush()?;
     }
     writeln!(out, "{}", screen.farewell())
 }
 
-/// The screen on session `id`, of `machine` when that is another one. Leaving it never ends the
-/// session.
-fn screen(env: &Env, machine: Option<&str>, id: SessionId, ask_plain: bool) -> Outcome {
+/// Whether to leave after a typed line.
+fn takes_line(screen: &mut Screen, line: &str, out: &mut dyn Write) -> std::io::Result<bool> {
+    let outs = screen.line(line, Instant::now());
+    let mut raw = String::new();
+    let leaves = screen.act(outs, &mut raw);
+    out.write_all(raw.as_bytes())?;
+    Ok(screen.goes(None)? || leaves)
+}
+
+/// What is new to be read, with the open question once.
+fn told(screen: &mut Screen, asked: &mut Vec<String>) -> Vec<String> {
+    let mut lines = screen.deck.drain();
+    let question = screen.deck.question();
+    if question != *asked {
+        lines.extend_from_slice(&question);
+        *asked = question;
+    }
+    lines
+}
+
+/// What is typed, line by line: read by one thread for all sessions that are gone to.
+fn lines() -> Receiver<String> {
+    let (tx, typed) = channel();
+    std::thread::spawn(move || {
+        let lines = std::io::stdin().lock().lines();
+        lines
+            .map_while(Result::ok)
+            .all(|line| tx.send(line).is_ok());
+    });
+    typed
+}
+
+/// How sessions are shown on this terminal.
+struct Seat<'a> {
+    env: &'a Env,
+    home: Home,
+    look: Look,
+    colour: Colour,
+    /// What is typed, where only lines can be shown.
+    lines: Option<Receiver<String>>,
+}
+
+impl<'a> Seat<'a> {
+    fn of(env: &'a Env, home: Home, ask_plain: bool) -> Self {
+        let lines_only = ask_plain
+            || env.pick("CDECK_PLAIN").is_some()
+            || env.get("TERM") == Some("dumb")
+            || !is_terminal();
+        let (theme, colour) = if lines_only {
+            (Theme::plain(), Colour::None)
+        } else {
+            (Theme::detect(env, true), Colour::for_terminal(env, true))
+        };
+        let columns = crate::model::view::columns(env).saturating_sub(1);
+        Self {
+            env,
+            home,
+            look: Look::new(theme, columns),
+            colour,
+            lines: lines_only.then(lines),
+        }
+    }
+
+    /// The screen on that session, and the one that the person goes to from it. Leaving it never
+    /// ends the session.
+    fn show(&self, there: There) -> Result<Option<There>, CliError> {
+        let mut screen = Screen::new(there, self.home.clone(), self.look, self.colour);
+        let done = match &self.lines {
+            Some(lines) => plain(&mut screen, lines),
+            None => Terminal::detect(self.env).with_io(|io| drive(&mut screen, io)),
+        };
+        done.map_err(|e| CliError::internal(format!("The terminal could not be written: {e}")))?;
+        Ok(screen.next)
+    }
+
+    /// One session after the other, for as long as the person goes on to another.
+    fn sit(&self, way: Way) -> Outcome {
+        let mut next = Some(There::reach(&self.home, way)?);
+        while let Some(there) = next {
+            let window = there.window().filter(|_| self.lines.is_none());
+            if let Some(words) = window {
+                return there.goes_on_in_its_own(&words);
+            }
+            next = self.show(there)?;
+        }
+        Ok(exit::OK)
+    }
+}
+
+fn is_terminal() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+/// Where cdeck lives, with its daemon at work.
+fn home_of(env: &Env) -> Result<Home, CliError> {
     let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
     let _ = crate::launch::ensure_router(&home, env, START);
-    let dial: Dial = {
-        let (home, machine) = (home.clone(), machine.map(str::to_owned));
-        Arc::new(move || {
-            let client = Client::connect(&home)?;
-            Ok(match &machine {
-                Some(machine) => client.on(machine),
-                None => client,
-            })
-        })
-    };
-    // A session that is not there is said at once, not on a screen.
-    dial()?.get(&format!("sessions/{id}"))?;
-    let lines_only = ask_plain
-        || env.pick("CDECK_PLAIN").is_some()
-        || env.get("TERM") == Some("dumb")
-        || !std::io::stdin().is_terminal()
-        || !std::io::stdout().is_terminal();
-    let theme = if lines_only {
-        Theme::plain()
-    } else {
-        Theme::detect(env, true)
-    };
-    let colour = if lines_only {
-        Colour::None
-    } else {
-        Colour::for_terminal(env, true)
-    };
-    let columns = crate::model::view::columns(env).saturating_sub(1);
-    let look = Look::new(theme, columns);
-    let mut screen = Screen::new(dial, home, machine.map(str::to_owned), id, look, colour);
-    let done = if lines_only {
-        plain(&mut screen)
-    } else {
-        Terminal::detect(env).with_io(|io| drive(&mut screen, io))
-    };
-    done.map_err(|e| CliError::internal(format!("The terminal could not be written: {e}")))?;
-    Ok(exit::OK)
+    Ok(home)
 }
 
 /// What a new session on the screen is opened with.
@@ -522,8 +404,7 @@ pub struct Start {
 
 /// Open a session in this folder and show it.
 pub fn open(env: &Env, start: &Start) -> Outcome {
-    let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
-    let _ = crate::launch::ensure_router(&home, env, START);
+    let home = home_of(env)?;
     let cwd = std::env::current_dir()?;
     let talk = Talk::open(
         &home,
@@ -535,20 +416,19 @@ pub fn open(env: &Env, start: &Start) -> Outcome {
     if let Some(prompt) = &start.prompt {
         talk.say(&[Block::text(prompt)])?;
     }
-    screen(env, None, talk.id, start.plain)
+    let way = Way {
+        machine: None,
+        id: talk.id,
+    };
+    Seat::of(env, home, start.plain).sit(way)
 }
 
-/// `cdeck attach [<machine>/]<id> [--plain]`.
-pub fn attach(parsed: &Parsed, env: &Env) -> Outcome {
-    let Some(word) = parsed.arg(0) else {
-        cli::info("`cdeck sessions` lists the sessions of every machine.");
-        return Err(CliError::usage("Which session? cdeck attach <id>"));
-    };
-    let home = Home::from_env(env).map_err(|e| CliError::internal(e.to_string()))?;
-    let _ = crate::launch::ensure_router(&home, env, START);
-    let machine = word.split_once('/').map(|(machine, _)| machine.trim());
-    let (_, id) = crate::ops::session_at(Client::connect(&home)?, word)?;
-    screen(env, machine, id, parsed.flag("plain"))
+/// `cdeck resume [[<machine>/]<name or id>] [--plain]`.
+pub fn resume(parsed: &Parsed, env: &Env) -> Outcome {
+    let home = home_of(env)?;
+    let way = there::asked_for(&home, parsed.arg(0), env)?;
+    let seat = |way| Seat::of(env, home, parsed.flag("plain")).sit(way);
+    way.map_or(Ok(exit::INTERRUPTED), seat)
 }
 
 #[cfg(test)]

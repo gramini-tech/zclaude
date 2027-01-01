@@ -29,10 +29,7 @@ impl Deck {
                 Vec::new()
             }
             "/new" | "/clear" => self.new_session(now),
-            "/resume" | "/continue" => {
-                self.resume(now);
-                Vec::new()
-            }
+            "/resume" | "/continue" => vec![Out::Resume(rest.into())],
             "/rewind" | "/undo" | "/checkpoint" => {
                 self.rewind(now);
                 Vec::new()

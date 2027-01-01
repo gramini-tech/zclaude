@@ -206,21 +206,11 @@ src/deck/compose.rs Table::decide: halstead.effort = 58837.3
 src/deck/drawn.rs Deck::footer: halstead.effort = 69827.7
 src/deck/drawn.rs Deck::screen: abc = 52.7
 src/deck/drawn.rs Deck::screen: halstead.effort = 116802.3
-src/deck/mod.rs <file>: loc.ploc = 678.0
+src/deck/mod.rs <file>: loc.ploc = 673.0
 src/deck/mod.rs Deck: nom = 62.0
-src/deck/mod.rs Deck: wmc = 168.0
-src/deck/mod.rs Deck::chosen: halstead.effort = 52821.0
+src/deck/mod.rs Deck: wmc = 167.0
 src/deck/mod.rs SRP_STRUCT Deck: LCOM4=1
 src/deck/mod.rs VIOLATION logic + calls  in Deck::answer
-src/deck/run.rs SRP_MODULE lines = 482.0
-src/deck/run.rs Screen::new: nargs = 6.0
-src/deck/run.rs VIOLATION logic + calls  in drive
-src/deck/run.rs drive: abc = 72.1
-src/deck/run.rs drive: cognitive = 21.0
-src/deck/run.rs drive: halstead.effort = 162067.6
-src/deck/run.rs drive: nexits = 14.0
-src/deck/run.rs plain: halstead.effort = 50381.0
-src/deck/run.rs screen: halstead.effort = 53391.3
 src/deck/view.rs VIOLATION logic + calls  in View::take
 src/deck/view.rs View: wmc = 49.0
 src/former/adopt.rs ARCHITECTURE layer former ↛ admin via crate::admin::editor::Editors: layer import rule
