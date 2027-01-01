@@ -452,7 +452,7 @@ Heavy commands of Native (whole test suites, builds of everything, and what `hea
 
 ### Main agents of a fleet
 
-Every main agent has `who`, `tell` and `start` (`rust/assets/fleet.json`), whatever its harness. Native finds them as `fleet` with `more`. Claude Code, in a window or
+Every main agent has `who`, `tell`, `note`, `recall` and `start` (`rust/assets/fleet.json`), whatever its harness. Native finds them as `fleet` with `more`. Claude Code, in a window or
 without one, and agents over ACP get them from a server of tools, `cdeck-fleet`, which cdeck names to them for that one start; their own settings and lists of
 servers stay as they are. That server is `cdeck mcp fleet`. It passes each call to the process that keeps the session's log, at the address in `CDECK_SEAT`,
 and from there on all harnesses go the same way: `POST sessions/{id}/fleet` to the daemon, with the session's ticket, and words back. A child does not have it: only its lead speaks with others. No model is woken by news,
@@ -460,7 +460,8 @@ and an agent that uses none of it pays for one sentence in the text of `more`.
 
 With its first request it is told which other machines there are: system, cores, memory, graphics cards and the person's rule for each, and that work for
 another one goes to a main agent there and not over ssh. A machine that joins, leaves or changes is told later; what is free at the moment is not, `who` has
-it. The worker asks its daemon for this at most every 10 minutes. Without other machines nothing is said.
+it. With that come the titles in `#memory` and what the person said in `#all` ([inbox.md](inbox.md#channels)); what is new there or was taken back is told with a later
+request. The worker asks its daemon for all this at most every 20 seconds while it works, and every 10 minutes where the daemon does not answer.
 
 `who` shows each machine with what is free on it now, the person's rule for it, and its main agents with their item in hand and last sign of life. An
 agent is called by its machine and the first 8 letters of its session's id.
@@ -674,8 +675,8 @@ works, and a later change of the file does not alter it. The line of `tell` goes
 ### Words to you
 
 `ask` with `tell`, and `fleet` with `tell` to `owner`, are the same thing: a word that you find in the [inbox](inbox.md), whatever else the agent does afterwards. Beside `files` it can carry
-`answers` (the message of yours that it answers), `quotes` (passages with where they stand), `card` (a name: the next word with it takes its place, such as a table that fills), `plan` (a
-document for your review) and `became` (what it did with your comments on the last version). A card does not ring your phone.
+`answers` (the message of yours that it answers), `quotes` (passages with where they stand), `card` (a name: the next word with it takes its place, such as a table that fills), `paper` (a
+document for your review, and as `kind` whether it is a plan, a report, a document or a text) and `became` (what it did with your comments on the last version). A card does not ring your phone.
 
 A question says why the recommended answer is the recommended one (`because`). An agent that finds the answer by itself takes its question back with `withdraw`, and the inbox shows why.
 

@@ -3,19 +3,20 @@
 use std::io;
 
 use super::{Handed, first_line, telling};
+use crate::inbox::channels::Channel;
 use crate::inbox::chat::Chat;
 use crate::inbox::post::{Post, PostId, Quote, RoomId, Source, What};
 use crate::inbox::room::Room;
 use crate::session::block::Block;
 use crate::session::ids::SessionId;
 
-/// Said ahead of what the person makes of a plan.
-const LOOKED: &str = "(`fleet.tell` to `owner` takes the next version as `plan`, and in `became` what became of each comment, by the letters before it.)";
+/// Said ahead of what the person makes of a paper.
+const LOOKED: &str = "(`fleet.tell` to `owner` takes the next version as `paper`, and in `became` what became of each comment, by the letters before it.)";
 
 fn named(source: &Source) -> String {
     match source {
         Source::Post { .. } => "what was said".to_owned(),
-        Source::Draft { .. } => "your plan".to_owned(),
+        Source::Draft { .. } => "your paper".to_owned(),
         Source::File { path } => format!("`{path}`"),
         Source::Diff { path } => format!("the change of `{path}`"),
         Source::Output { name } => format!("the output of `{name}`"),
@@ -59,7 +60,8 @@ impl<'a> Reader<'a> {
         }
         let listener = self.room(|room| room.listener(&self.id)).flatten();
         // The conversation of a session that has not begun yet is called like it.
-        let named = (!self.id.is_group()).then(|| SessionId(self.id.0.clone()));
+        let is_of_one = !self.id.is_group() && Channel::of(&self.id).is_none();
+        let named = is_of_one.then(|| SessionId(self.id.0.clone()));
         listener.or(named).into_iter().collect()
     }
 
@@ -76,11 +78,14 @@ impl<'a> Reader<'a> {
             let title = title.as_deref().unwrap_or("a group");
             said.push(format!("In \"{title}\", where several of you are:"));
         }
+        if let Some(channel) = Channel::of(&self.id) {
+            said.push(format!("In the channel #{}:", channel.name()));
+        }
         if let Some(thread) = &post.thread
             && let Some(first) = self.chat.one(thread)?
         {
             said.push(format!("In reply to \"{}\":", first_line(&first.say())));
-            if matches!(first.what, What::Plan { .. }) {
+            if matches!(first.what, What::Paper { .. }) {
                 said.push(LOOKED.to_owned());
             }
         }

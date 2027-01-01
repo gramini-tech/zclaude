@@ -9,7 +9,7 @@ use crate::session::word::Answers;
 async fn a_word_to_the_owner_stays_in_the_session_and_reads_what_it_names() {
     let (_dir, cx) = testkit::cx();
     std::fs::write(cx.cwd.join("plan.md"), "# Faster start\n").unwrap();
-    let input = json!({ "to": "owner", "text": "Ready.", "plan": "plan.md", "answers": true });
+    let input = json!({ "to": "owner", "text": "Ready.", "paper": "plan.md", "answers": true });
     let acts = acts(TELL, &input, &cx.cwd);
     assert_eq!((acts.len(), &acts[0]), (2, &Act::read("plan.md", &cx.cwd)));
     Speaker::from(&cx).says(TELL, &input).await.unwrap();
@@ -17,7 +17,7 @@ async fn a_word_to_the_owner_stays_in_the_session_and_reads_what_it_names() {
     let Body::Rang(word) = &events.last().unwrap().body else {
         panic!("nothing was said");
     };
-    assert!(word.answers == Answers::Read && word.plan.is_some());
+    assert!(word.answers == Answers::Read && word.paper.is_some());
     let both = json!({ "to": ["owner", "den/t1"], "text": "Hello" });
     let why = Speaker::from(&cx).says(TELL, &both).await.unwrap_err();
     assert!(why.contains("by themselves"), "{why}");
@@ -66,8 +66,8 @@ async fn no_login_and_no_key_goes_along_with_a_word() {
 }
 
 #[test]
-fn it_has_three_calls() {
+fn it_offers_the_calls_of_a_main_agent() {
     let tools: Vec<String> = card().tools.into_iter().map(|tool| tool.name).collect();
-    assert_eq!(tools, ["who", "tell", "start"]);
+    assert_eq!(tools, ["who", "tell", "note", "recall", "start"]);
     assert!(offers("start") && !offers("stop"));
 }

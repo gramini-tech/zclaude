@@ -158,6 +158,13 @@ kinds! {
         true,
         "each claim with what proves it, and the thing as its reader gets it, in each language, with no placeholder left open",
     ),
+    Writing: row(
+        "writing",
+        "a text that is read for itself: an article, a story, a talk, a letter",
+        (Role::Documentation, Tier::T2, None),
+        true,
+        "it says what was asked, in the voice that was agreed, and every passage the user commented on was looked at",
+    ),
     Benchmarking: row(
         "benchmarking",
         "a number, to compare or decide",
@@ -235,6 +242,7 @@ impl Kind {
                 self,
                 Self::Product
                     | Self::Marketing
+                    | Self::Writing
                     | Self::Benchmarking
                     | Self::Analysis
                     | Self::Data
@@ -311,6 +319,7 @@ mod tests {
             [
                 Kind::Product,
                 Kind::Marketing,
+                Kind::Writing,
                 Kind::Benchmarking,
                 Kind::Analysis,
                 Kind::Data,

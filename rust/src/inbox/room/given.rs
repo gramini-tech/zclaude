@@ -2,12 +2,15 @@
 
 use super::asks::{Answer, Question};
 use super::{Rank, Room};
+use crate::inbox::channels::Channel;
 use crate::inbox::post::{Post, PostId, What};
+use crate::session::ids::SessionId;
 
 /// Something of the person's that a session has to hear of.
 #[derive(Debug, Clone)]
 pub(super) enum Given {
-    Words,
+    /// For those that it names, where it names some.
+    Words(Vec<SessionId>),
     Answer {
         interrupt_id: String,
         say: String,
@@ -47,7 +50,8 @@ impl Room {
     #[must_use]
     pub fn waiting(&self) -> Vec<(u64, PostId)> {
         let waits = |(_, id): &Rank, given: &Given| match given {
-            Given::Words | Given::Sign => !self.is_taken(id),
+            Given::Words(to) if !to.is_empty() => to.iter().any(|one| !self.is_taken_by(id, one)),
+            Given::Words(_) | Given::Sign => !self.is_taken(id),
             Given::Edited(of) => self.is_taken(of) && !self.is_taken(id),
             Given::Answer { interrupt_id, say } => {
                 let question = self.questions.get(interrupt_id);
@@ -75,7 +79,11 @@ impl Room {
         let given = match &post.what {
             // It goes along when the person has looked through all of it.
             What::Message { .. } if post.comments_on().is_some() => return,
-            What::Message { .. } => Given::Words,
+            // What is said to all goes along with the next request of each.
+            What::Message { .. } if post.to.is_empty() && Channel::of(&post.room).is_some() => {
+                return;
+            }
+            What::Message { .. } => Given::Words(post.to.clone()),
             What::Resume {
                 interrupt_id, say, ..
             } => Given::Answer {

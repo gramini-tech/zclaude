@@ -61,7 +61,9 @@ impl Scribe {
     fn tells(&mut self, event: &Event, known: &Known<'_>) -> Vec<Post> {
         match &event.body {
             Body::Said { id, by, content } => self.said(event, (id, by, content), known),
-            Body::Shown { id, asked, blocks } => self.voice.shown(event, id, asked, blocks),
+            Body::Shown { id, asked, blocks } => {
+                self.voice.shown(event, (id, asked, blocks), known)
+            }
             Body::Replied { parts, upto, .. } => self.replied(event, (parts, *upto), known),
             Body::Ended { said, how } => self.turn.ends(&self.voice, event, (said, how), known),
             Body::Rewound { to, .. } => self.rewound(event, *to),
@@ -153,8 +155,7 @@ impl Scribe {
     ) -> Vec<Post> {
         let mut posts: Vec<Post> = self.begins(event, content, known).into_iter().collect();
         if let Some(post) = told_by(id.as_str()) {
-            let taken = What::Taken { of: post.clone() };
-            posts.push(self.voice.post(event, By::Harness, taken));
+            posts.push(self.voice.taken(event, &post, known));
             self.turn.hears(post, event.seq);
             return posts;
         }
@@ -162,10 +163,8 @@ impl Scribe {
         let is_yours = matches!(by, Author::Owner { .. }) && !id.is_answer();
         if is_yours {
             let id = PostId(id.0.clone());
-            posts.extend(
-                self.voice
-                    .yours(event, &id, self.voice.by(by, false), content),
-            );
+            let by = self.voice.by(by, false);
+            posts.extend(self.voice.yours(event, (&id, by, content), known));
             self.turn.hears(id, event.seq);
         }
         posts

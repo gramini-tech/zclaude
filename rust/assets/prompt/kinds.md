@@ -36,6 +36,9 @@ Write for one reader and say to yourself who it is. Take each fact from the code
 ## marketing
 Whatever customers read is yours, and how it looks. Say to yourself who reads it, what they know and what holds them back. Claims come from the product or a source: invent no figure, customer or quote. One text asks for one thing. In every language write as a native would, in one form of address; leave placeholders, links and legal lines as they are, and room for longer words. Look at it with real names filled in.
 
+## writing
+Agree first on who reads it, what they should take away, how long it is and in whose voice; a page or an outline settles that sooner than questions. Give it as a paper, so that it can be commented on passage by passage. Write a whole draft before you polish a part. Cut what the reader would skip. A fact in it has its source, and what is invented is known to be.
+
 ## benchmarking
 Measure both sides under the same conditions, several times, and give the spread: a difference inside it is none. Nothing else runs on the machine. A number that surprises you is a fault until you have found its reason.
 

@@ -8,12 +8,13 @@ use crate::session::word::{Answers, Became, Draft, Word};
 
 fn plan(text: &str) -> Word {
     let plan = Draft {
+        kind: crate::inbox::post::PaperKind::Plan,
         title: "Faster start".into(),
         path: "plans/start.md".into(),
         pile: "h00".into(),
     };
     Word {
-        plan: Some(plan),
+        paper: Some(plan),
         ..Word::new(text)
     }
 }
@@ -36,7 +37,7 @@ fn comment(id: &str, of: &PostId, words: &str) -> Post {
 
 fn version(post: &Post) -> (u32, Option<PostId>) {
     match &post.what {
-        What::Plan {
+        What::Paper {
             version, before, ..
         } => (*version, before.clone()),
         other => panic!("{other:?}"),

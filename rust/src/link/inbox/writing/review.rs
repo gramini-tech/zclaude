@@ -1,4 +1,4 @@
-//! The person has looked through a plan: it may go on, or goes back with all that they said of it.
+//! The person has looked through a paper: it may go on, or goes back with all that they said of it.
 
 use super::{Given, wrong};
 use crate::agui::event::Role;
@@ -25,7 +25,7 @@ impl Given {
         let go = self.go.ok_or_else(|| wrong("Say `go`: true or false."))?;
         let comments = Reader::of(chat, plan.room.clone()).comments(of)?;
         match &plan.what {
-            What::Plan { title, version, .. } => {
+            What::Paper { title, version, .. } => {
                 self.sends(&plan, (go, title, *version), &comments)
             }
             _ => self.settles(chat, &plan, (go, &comments)),
@@ -79,13 +79,14 @@ mod tests {
 
     use super::super::{Written, made};
     use super::*;
-    use crate::inbox::post::{By, Source};
+    use crate::inbox::post::{By, PaperKind, Source};
 
     /// An inbox with a plan of the session `s1`, and what the person writes of it.
     fn planned() -> (tempfile::TempDir, Chat) {
         let dir = tempfile::tempdir().unwrap();
         let chat = Chat::open(dir.path().join("inbox"), "den", "home").unwrap();
-        let what = What::Plan {
+        let what = What::Paper {
+            kind: PaperKind::Plan,
             title: "Faster start".into(),
             summary: String::new(),
             path: "plans/start.md".into(),
@@ -103,7 +104,7 @@ mod tests {
     }
 
     fn writes(chat: &Chat, path: &[&str], body: Value) -> Result<Vec<Post>, ApiError> {
-        let posts = made(chat, Written::of(path).unwrap(), body)?;
+        let posts = made(chat, Written::of(path).unwrap(), body, &[])?;
         chat.post(posts.clone()).unwrap();
         Ok(posts)
     }

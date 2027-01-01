@@ -1,5 +1,5 @@
 //! What an agent says to the person beside the talk of its turn: words, files as they are now,
-//! passages, a card that changes in its place, a plan to look through. It goes into the log, and
+//! passages, a card that changes in its place, a paper to look through. It goes into the log, and
 //! from there to every device that is signed in to the deck.
 
 use std::path::Path;
@@ -13,8 +13,9 @@ use crate::native::gate::act::Act;
 use crate::native::tools::resolve;
 use crate::session::block::{Block, Ref};
 use crate::session::event::Body;
+use crate::session::list::Stage;
 use crate::session::pile::keep_file;
-use crate::session::word::{Answers, Became, Draft, How, Quote, Source, Word};
+use crate::session::word::{Answers, Became, Draft, How, PaperKind, Quote, Source, Word};
 
 /// How it is said that a comment was followed.
 const DONE: &str = "done";
@@ -27,7 +28,9 @@ pub struct Given {
     files: Vec<String>,
     quotes: Vec<Passage>,
     card: Option<String>,
-    plan: Option<String>,
+    paper: Option<String>,
+    /// What the paper is; else what the work at hand makes.
+    kind: Option<PaperKind>,
     became: Vec<Outcome>,
 }
 
@@ -106,8 +109,18 @@ pub(super) fn kept(path: &str, own: &Speaker) -> Result<Block, String> {
     })
 }
 
+/// What a paper is that the session writes now: its items say what it is at work on.
+fn kind_of_the_work(own: &Speaker) -> PaperKind {
+    let kind = own.journal.list(|list| {
+        let going = list.items().iter().rev();
+        let mut going = going.filter(|item| item.stage == Stage::Going);
+        going.find_map(|item| item.add.kind)
+    });
+    kind.map(PaperKind::from).unwrap_or_default()
+}
+
 /// A document by its first heading.
-fn draft(path: &str, own: &Speaker) -> Result<Draft, String> {
+fn draft(path: &str, kind: PaperKind, own: &Speaker) -> Result<Draft, String> {
     let Block::File { pile, .. } = kept(path, own)? else {
         return Err(format!("{path} is no file."));
     };
@@ -115,6 +128,7 @@ fn draft(path: &str, own: &Speaker) -> Result<Draft, String> {
     let text = text.map_err(|error| format!("{path} is no text ({error})."))?;
     let heading = text.lines().find_map(|line| line.strip_prefix("# "));
     Ok(Draft {
+        kind,
         title: heading.map_or_else(|| name_of(path), |title| title.trim().to_owned()),
         path: path.to_owned(),
         pile,
@@ -142,7 +156,7 @@ impl Given {
     #[must_use]
     pub fn acts(&self, cwd: &Path) -> Vec<Act> {
         let quoted = self.quotes.iter().map(|passage| &passage.of);
-        let read = self.files.iter().chain(&self.plan).chain(quoted);
+        let read = self.files.iter().chain(&self.paper).chain(quoted);
         let reads: Vec<Act> = read.map(|path| Act::read(path, cwd)).collect();
         let sent = if reads.is_empty() {
             Act::harmless("PushNotification", json!({ "message": self.text }))
@@ -158,7 +172,8 @@ impl Given {
         let files = files.collect::<Result<Vec<Block>, String>>()?;
         let quotes = self.quotes.iter().map(|passage| passage.quote(own));
         let quotes = quotes.collect::<Result<Vec<Quote>, String>>()?;
-        let plan = self.plan.as_deref().map(|path| draft(path, own));
+        let kind = || self.kind.unwrap_or_else(|| kind_of_the_work(own));
+        let paper = self.paper.as_deref().map(|path| draft(path, kind(), own));
         let mut text = self.text.trim().to_owned();
         if text.is_empty() && !files.is_empty() {
             let names: Vec<String> = self.files.iter().map(|path| name_of(path)).collect();
@@ -174,10 +189,10 @@ impl Given {
             },
             quotes,
             card: self.card,
-            plan: plan.transpose()?,
+            paper: paper.transpose()?,
             became: self.became.iter().map(Became::from).collect(),
         };
-        let is_empty = word.content().is_empty() && word.plan.is_none() && word.became.is_empty();
+        let is_empty = word.content().is_empty() && word.paper.is_none() && word.became.is_empty();
         (!is_empty)
             .then_some(word)
             .ok_or_else(|| "there is nothing in it.".to_owned())
@@ -187,7 +202,7 @@ impl Given {
     pub fn told(self, own: &Speaker) -> Result<String, String> {
         let word = self.word(own);
         let word = word.map_err(|why| format!("Nothing was sent: {why}"))?;
-        let has_files = !word.files.is_empty() || word.plan.is_some();
+        let has_files = !word.files.is_empty() || word.paper.is_some();
         let said = own.journal.append(Body::Rang(word));
         said.map_err(|error| error.to_string())?;
         let told = if has_files {
@@ -258,12 +273,12 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_goes_with_its_heading_the_passages_it_names_and_what_became_of_comments() {
+    fn a_paper_goes_with_its_heading_the_passages_it_names_and_what_became_of_comments() {
         let (_dir, cx) = testkit::cx();
         let text = "intro\n# Faster start \nfirst\nsecond\n";
         std::fs::write(cx.cwd.join("start.md"), text).unwrap();
         let given = json!({
-            "text": "Second version.", "plan": "start.md",
+            "text": "Second version.", "paper": "start.md", "kind": "report",
             "quotes": [{ "of": "start.md", "lines": [3, 4] }],
             "became": [
                 { "comment": "[ab12cd34]", "how": "Done" },
@@ -274,12 +289,13 @@ mod tests {
         let gone = json!({ "text": "x", "quotes": [{ "of": "start.md", "lines": [9, 9] }] });
         assert!(!tell(&gone, &cx));
         let [word] = rang(&cx).try_into().unwrap();
-        let plan = word.plan.unwrap();
+        let paper = word.paper.unwrap();
+        assert_eq!(paper.kind, PaperKind::Report);
         assert_eq!(
-            (plan.title.as_str(), plan.path.as_str()),
+            (paper.title.as_str(), paper.path.as_str()),
             ("Faster start", "start.md")
         );
-        assert_eq!(cx.piles.text(&plan.pile).unwrap(), text);
+        assert_eq!(cx.piles.text(&paper.pile).unwrap(), text);
         assert_eq!(word.quotes[0].text, "first\nsecond");
         let became: Vec<_> = word
             .became

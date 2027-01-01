@@ -46,7 +46,7 @@ pub(in crate::link) fn named(blocks: &[Block]) -> Vec<PileId> {
 /// What is in the plan `id`.
 fn plan_of(chat: &Chat, id: &PostId) -> Result<Option<PileId>, ApiError> {
     match one(chat, id)?.what {
-        What::Plan { pile, .. } => Ok(Some(pile)),
+        What::Paper { pile, .. } => Ok(Some(pile)),
         _ => Err(ApiError::invalid("That is no plan.")),
     }
 }
@@ -54,7 +54,7 @@ fn plan_of(chat: &Chat, id: &PostId) -> Result<Option<PileId>, ApiError> {
 /// What was in the version before it, where there was one.
 fn before(chat: &Chat, id: &PostId) -> Result<Option<PileId>, ApiError> {
     match one(chat, id)?.what {
-        What::Plan {
+        What::Paper {
             before: Some(before),
             ..
         } => plan_of(chat, &before),

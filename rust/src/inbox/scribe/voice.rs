@@ -95,27 +95,46 @@ impl Voice {
     }
 
     /// What the person said, and that it is in the agent's context now.
-    pub fn yours(&self, event: &Event, id: &PostId, by: By, content: &[Block]) -> [Post; 2] {
+    pub fn yours(
+        &self,
+        event: &Event,
+        (id, by, content): (&PostId, By, &[Block]),
+        known: &Known<'_>,
+    ) -> [Post; 2] {
         let message = message(id, Role::User, content);
-        let taken = What::Taken { of: id.clone() };
         [
             Post {
                 stands: None,
                 ..self.post_as(id.clone(), event, by, What::Message { message })
             },
-            self.post(event, By::Harness, taken),
+            self.taken(event, id, known),
         ]
     }
 
+    /// The session has `of` in its context. It stands in the conversation where that was written.
+    pub fn taken(&self, event: &Event, of: &PostId, known: &Known<'_>) -> Post {
+        let post = self.post(event, By::Harness, What::Taken { of: of.clone() });
+        let room = known.place(of).map(|(room, _)| room);
+        Post {
+            room: room.unwrap_or(post.room),
+            ..post
+        }
+    }
+
     /// The harness itself answered a line that began with `/`.
-    pub fn shown(&self, event: &Event, id: &ItemId, asked: &str, blocks: &[Block]) -> Vec<Post> {
+    pub fn shown(
+        &self,
+        event: &Event,
+        (id, asked, blocks): (&ItemId, &str, &[Block]),
+        known: &Known<'_>,
+    ) -> Vec<Post> {
         let by = By::You { at: String::new() };
         let id = PostId(id.0.clone());
         let Some(asked_aside) = asked.strip_prefix(ASIDE) else {
             let say = asked.to_owned();
             return vec![self.post_as(id, event, by, What::Did { say })];
         };
-        let [asked, _] = self.yours(event, &id, by, &[Block::text(asked_aside)]);
+        let [asked, _] = self.yours(event, (&id, by, &[Block::text(asked_aside)]), known);
         let answer = Post {
             thread: Some(id.clone()),
             answers: vec![id],

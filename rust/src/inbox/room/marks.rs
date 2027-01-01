@@ -29,12 +29,7 @@ impl Room {
     pub(super) fn marks(&mut self, post: &Post, rank: Rank, place: Place) {
         match &post.what {
             What::Edited { of: id, .. } => newer(&mut self.of(id).edited, rank, place),
-            What::Sign { of: id, sign } => {
-                let slot = self.of(id).signs.entry(name_of(&post.by)).or_default();
-                if slot.0 < rank {
-                    *slot = (rank, sign.clone());
-                }
-            }
+            What::Sign { of: id, sign } => self.signed(id, name_of(&post.by), (rank, sign)),
             What::Taken { of: id } => self.of(id).taken.extend(post.stands.clone()),
             What::Later { of: id, until_ms } => newer(&mut self.of(id).later, rank, *until_ms),
             What::Removed { of: id } => self.of(id).is_removed = true,
@@ -48,16 +43,27 @@ impl Room {
                     marks.became = Some((rank, *version, how.clone()));
                 }
             }
-            What::Plan {
+            What::Paper {
                 before: Some(before),
                 ..
             } => self.of(before).next = Some(post.id.clone()),
+            What::Note {
+                title, replaces, ..
+            } => self.noted((rank, &post.id), title, replaces.as_ref()),
             What::Card { key, .. } => {
                 let key = (name_of(&post.by), key.clone());
                 let held = self.cards.entry(key).or_default();
                 *held = rank.max(std::mem::take(held));
             }
             _ => {}
+        }
+    }
+
+    /// Each has one sign under a post: the last.
+    fn signed(&mut self, id: &PostId, by: String, (rank, sign): (Rank, &str)) {
+        let slot = self.of(id).signs.entry(by).or_default();
+        if slot.0 < rank {
+            *slot = (rank, sign.to_owned());
         }
     }
 

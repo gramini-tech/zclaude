@@ -8,7 +8,7 @@ use crate::agui::event::{Interrupt, Message, Object, VERSION};
 use crate::session::block::Block;
 use crate::session::ids::{PileId, SessionId};
 pub use crate::session::ids::{PostId, RoomId};
-pub use crate::session::word::{How, Quote, Source};
+pub use crate::session::word::{How, PaperKind, Quote, Source};
 
 /// Before the id of a group.
 const GROUP: &str = "group-";
@@ -174,8 +174,11 @@ pub enum What {
         key: String,
         blocks: Vec<Block>,
     },
-    /// A plan to be looked at. What is said of it stands in its thread, with the passage as a quote.
-    Plan {
+    /// To be looked through. What is said of it stands in its thread, with the passage as a quote.
+    #[serde(alias = "plan")]
+    Paper {
+        #[serde(default)]
+        kind: PaperKind,
         title: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         summary: String,
@@ -186,6 +189,14 @@ pub enum What {
         /// The version before this one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<PostId>,
+    },
+    /// Something to keep, for other agents or for the person.
+    Note {
+        title: String,
+        /// The one that it takes the place of.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<PostId>,
+        message: Message,
     },
     Became {
         of: PostId,
@@ -257,20 +268,20 @@ impl Post {
         })
     }
 
-    /// Which version of a plan it is.
+    /// Which version of a paper it is.
     #[must_use]
     pub const fn version(&self) -> Option<u32> {
         match self.what {
-            What::Plan { version, .. } => Some(version),
+            What::Paper { version, .. } => Some(version),
             _ => None,
         }
     }
 
-    /// The content that it names and has not in itself: its pictures, files, changes and plan.
+    /// The content that it names and has not in itself: its pictures, files, changes and paper.
     #[must_use]
     pub fn piles(&self) -> Vec<PileId> {
         let own = match &self.what {
-            What::Plan { pile, .. } => Some(pile.clone()),
+            What::Paper { pile, .. } => Some(pile.clone()),
             _ => None,
         };
         let blocks = self.blocks();
@@ -283,9 +294,9 @@ impl Post {
     #[must_use]
     pub fn blocks(&self) -> Vec<Block> {
         match &self.what {
-            What::Message { message } | What::Edited { message, .. } => {
-                super::handed::blocks_of(message)
-            }
+            What::Message { message }
+            | What::Edited { message, .. }
+            | What::Note { message, .. } => super::handed::blocks_of(message),
             What::Card { blocks, .. } => blocks.clone(),
             What::Interrupt { interrupt } => {
                 let ask = interrupt.metadata.as_ref().and_then(|more| more.get(OURS));
@@ -324,7 +335,8 @@ impl Post {
                 | What::Interrupt { .. }
                 | What::Error { .. }
                 | What::Card { .. }
-                | What::Plan { .. }
+                | What::Paper { .. }
+                | What::Note { .. }
                 | What::Did { .. }
                 | What::Began { .. }
         )
@@ -339,7 +351,8 @@ impl Post {
                 What::Message { .. }
                     | What::Interrupt { .. }
                     | What::Error { .. }
-                    | What::Plan { .. }
+                    | What::Paper { .. }
+                    | What::Note { .. }
             )
     }
 
@@ -348,9 +361,10 @@ impl Post {
     pub fn say(&self) -> String {
         match &self.what {
             What::Message { message } | What::Edited { message, .. } => message.words(),
+            What::Note { title, message, .. } => format!("{title}\n{}", message.words()),
             What::Interrupt { interrupt } => interrupt.message.clone().unwrap_or_default(),
             What::Error { message } => message.clone(),
-            What::Plan { title, .. } | What::Began { title, .. } | What::Titled { title } => {
+            What::Paper { title, .. } | What::Began { title, .. } | What::Titled { title } => {
                 title.clone()
             }
             What::Card { blocks, .. } => crate::session::block::say_all(blocks),

@@ -8,7 +8,7 @@ use super::roster::{Machine, Note, Session};
 use crate::model::disk::Room;
 use crate::model::time::span;
 use crate::phone::notices::AT_A_SCREEN_MS;
-use crate::session::fleet::Machines;
+use crate::session::fleet::Around;
 
 /// As many sessions of a machine are named; the ones active last come first.
 const NAMED: usize = 8;
@@ -86,12 +86,13 @@ fn rule(note: &Note) -> String {
 }
 
 /// The machines in words that hold for days.
-pub(super) fn lasting(all: &[Machine]) -> Machines {
+pub(super) fn lasting(all: &[Machine]) -> Around {
     let here = all.iter().find(|machine| machine.me);
     let others = all.iter().filter(|machine| !machine.me);
-    Machines {
+    Around {
         here: here.map_or_else(String::new, |me| format!("{} ({})", me.label, is(me))),
         others: others.map(|one| (one.label.clone(), is(one))).collect(),
+        ..Around::default()
     }
 }
 

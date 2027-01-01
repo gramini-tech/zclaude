@@ -2,13 +2,15 @@
 //! arrive from the machines: the same posts always give the same conversation.
 
 pub mod asks;
+pub mod channels;
 mod drafts;
 mod given;
 pub mod heads;
 pub mod looks;
 mod marks;
-mod named;
-mod seen;
+pub mod named;
+mod notes;
+pub mod seen;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -80,6 +82,8 @@ pub struct Room {
     title: Option<(Rank, String)>,
     kept: Option<(Rank, Kept)>,
     cards: BTreeMap<(String, String), Rank>,
+    /// The titles of what was left here as a note.
+    notes: BTreeMap<Rank, String>,
     drafts: Drafts,
     read: BTreeMap<Writer, u64>,
     read_ms: u64,
@@ -104,7 +108,7 @@ fn newer<T>(slot: &mut Option<(Rank, T)>, rank: Rank, value: T) {
     }
 }
 
-fn first_line(text: &str) -> String {
+pub(super) fn first_line(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty());
     line.unwrap_or_default().chars().take(160).collect()
 }

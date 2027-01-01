@@ -38,7 +38,7 @@ enum Asked {
     Events,
     /// A picture or a file of the chat.
     File(PileId),
-    /// What a version of a plan has that the one before it had not.
+    /// What a version of a paper has that the one before it had not.
     Changes(PostId),
     /// One to go with what is written next.
     Keep,
@@ -231,8 +231,9 @@ impl Links {
 
 /// A conversation: how it stands, and its posts from `after` on.
 fn seen(chat: &Chat, room: &RoomId, after: u64, now: u64) -> Reply {
-    let head = chat.room(room, |room| (room.head(now), room.upto()));
-    let (head, upto) = head.ok_or_else(|| ApiError::not_found("There is no such conversation."))?;
+    let (head, upto) = chat
+        .head(room, now)
+        .ok_or_else(|| ApiError::not_found("There is no such conversation."))?;
     let posts = chat.shown(room, after, now)?;
     Ok(json!({ "id": room, "head": head, "upto": upto, "posts": posts }))
 }

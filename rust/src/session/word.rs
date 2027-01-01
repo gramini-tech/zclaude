@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::block::{Block, Unknown};
 use super::ids::{ItemId, PileId, PostId};
+use crate::model::kinds::Kind;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -20,8 +21,9 @@ pub struct Word {
     /// It takes the place of the last one with this name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plan: Option<Draft>,
+    /// Something to look through. Sessions of before called every one a plan.
+    #[serde(alias = "plan", skip_serializing_if = "Option::is_none")]
+    pub paper: Option<Draft>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub became: Vec<Became>,
 }
@@ -45,9 +47,42 @@ impl Answers {
     }
 }
 
-/// A plan, or any other document, that the person is to look at and speak their mind on.
+/// What a paper is, for the person who looks through it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaperKind {
+    /// What is to be done: it waits for a yes.
+    #[default]
+    Plan,
+    /// What was found out.
+    Report,
+    /// How something works.
+    Document,
+    /// It is read for itself.
+    Text,
+}
+
+impl From<Kind> for PaperKind {
+    /// What work of this kind is put on paper as.
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Research
+            | Kind::Exploration
+            | Kind::Analysis
+            | Kind::Review
+            | Kind::Benchmarking => Self::Report,
+            Kind::Documentation => Self::Document,
+            Kind::Marketing | Kind::Writing => Self::Text,
+            _ => Self::Plan,
+        }
+    }
+}
+
+/// A paper that the person is to look at and speak their mind on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
+    #[serde(default)]
+    pub kind: PaperKind,
     pub title: String,
     pub path: String,
     /// What is in it now.
@@ -117,13 +152,13 @@ impl Word {
     /// Whether it is told as something new. A card changes in its place.
     #[must_use]
     pub const fn is_news(&self) -> bool {
-        self.card.is_none() && (!self.text.is_empty() || self.plan.is_some())
+        self.card.is_none() && (!self.text.is_empty() || self.paper.is_some())
     }
 
     /// What it is about, for one line.
     #[must_use]
     pub fn headline(&self) -> &str {
-        let title = self.plan.as_ref().map(|plan| plan.title.as_str());
+        let title = self.paper.as_ref().map(|paper| paper.title.as_str());
         title.filter(|_| self.text.is_empty()).unwrap_or(&self.text)
     }
 
@@ -147,7 +182,7 @@ impl Word {
     #[must_use]
     pub fn words(&self) -> String {
         let text = Some(self.text.clone()).filter(|text| !text.is_empty());
-        let plan = self.plan.iter().map(|draft| {
+        let paper = self.paper.iter().map(|draft| {
             let Draft { title, path, .. } = draft;
             format!("to look through: {title} ({path})")
         });
@@ -155,7 +190,7 @@ impl Word {
             How::Done => format!("{}: done", one.comment),
             How::Not(why) => format!("{}: left, {why}", one.comment),
         });
-        let all: Vec<String> = text.into_iter().chain(plan).chain(became).collect();
+        let all: Vec<String> = text.into_iter().chain(paper).chain(became).collect();
         all.join("\n")
     }
 }

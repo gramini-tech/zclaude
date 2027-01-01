@@ -45,6 +45,7 @@ sets another role or starting model for each kind.
 | `review`        | a judgement of what somebody made                                                           | coding        | T2        | high      | no            | no            | yes           | each finding with its place and a quote; never by whoever made it                                                           |
 | `documentation` | how something works, for those who use or build it                                          | documentation | T4        |           | yes           | yes           | yes           | the commands and names in it exist, and it reads like a person wrote it                                                     |
 | `marketing`     | whatever customers read or get, in any language: copy, messages, emails, and how those look | documentation | T3        |           | yes           | yes           | yes           | each claim with what proves it, and the thing as its reader gets it, in each language, with no placeholder left open        |
+| `writing`       | a text that is read for itself: an article, a story, a talk, a letter                       | documentation | T2        |           | yes           | yes           | yes           | it says what was asked, in the voice that was agreed, and every passage the user commented on was looked at                 |
 | `benchmarking`  | a number, to compare or decide                                                              | coding        | T2        | medium    | yes           | yes           | no            | the command that measures, with the commit, the machine and how often it ran                                                |
 | `analysis`      | what measurements mean: product metrics, usage, profiles, speed, latency, quality           | researcher    | T2        | high      | yes           | no            | yes           | the query or sum behind each figure, what it counts and from when, and the main one reached by a second way                 |
 | `data`          | moving or changing data                                                                     | coding        | T2        | medium    | yes           | yes           | yes           | a count or a sum against the source, which stays until then                                                                 |
@@ -337,7 +338,7 @@ An item that waits for another begins by itself, so a `hold` on top of its `need
 | independent, with paths of its own and a command as check                            | a child, at the account and model of its kind    |
 
 When the kind of an item turns out to be another, the lead is told both places and the time that went into it, and decides. Refused by
-code are work that changes files for a child that may change none (product, marketing, benchmarking, analysis and operations may do without), a review by whoever made the change, and a third change of hands.
+code are work that changes files for a child that may change none (product, marketing, writing, benchmarking, analysis and operations may do without), a review by whoever made the change, and a third change of hands.
 What goes along is the item, its check with the last output, the files as they are and a line for each attempt with its last
 status. The conversation stays behind.
 

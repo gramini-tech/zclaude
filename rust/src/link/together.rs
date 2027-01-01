@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Links;
+use super::inbox::noting::{Noted, Recalled};
 use super::letters::{Carried, names_in, sessions_of};
 use super::roster::{self, Machine, Session};
 use super::team::Wanted;
@@ -30,6 +31,8 @@ enum Asked {
     Who {},
     Tell(Tell),
     Start(Box<Wanted>),
+    Note(Noted),
+    Recall(Recalled),
 }
 
 #[derive(Debug, Deserialize)]
@@ -143,14 +146,14 @@ impl Links {
         let asked = Asked::deserialize(body);
         let asked = asked.map_err(|error| ApiError::invalid(error.to_string()))?;
         let said = match asked {
-            Asked::Machines {} => {
-                return Ok(json!(who::lasting(&roster::of(&self.machines()))));
-            }
-            Asked::Who {} => self.who(own),
-            Asked::Tell(tell) => self.writes(router, own, tell).await?,
-            Asked::Start(wanted) => self.starts(router, own, *wanted).await?,
+            Asked::Machines {} => return self.around(own).await.map(|around| json!(around)),
+            Asked::Who {} => Ok(self.who(own)),
+            Asked::Tell(tell) => self.writes(router, own, tell).await,
+            Asked::Start(wanted) => self.starts(router, own, *wanted).await,
+            Asked::Note(noted) => self.notes_down(router, own, noted).await,
+            Asked::Recall(asked) => self.recalls(asked).await,
         };
-        Ok(json!({ "said": said }))
+        said.map(|said| json!({ "said": said }))
     }
 
     fn who(&self, own: &SessionId) -> String {

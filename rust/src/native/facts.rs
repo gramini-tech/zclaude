@@ -24,10 +24,11 @@ use super::model::Served;
 use super::opinion::gates;
 use super::tools::{Cx, shown_path};
 use crate::session::event::Body;
-use crate::session::fleet::Machines;
+use crate::session::fleet::Around;
 use crate::session::ids::PileId;
 use crate::session::options::Limit;
 
+mod channels;
 mod fleet;
 pub mod list;
 mod role;
@@ -35,6 +36,7 @@ mod servers;
 mod start;
 mod used;
 
+pub use channels::told as told_in_channels;
 use fleet::Fleet;
 use role::OwnRole;
 use servers::Servers;
@@ -62,7 +64,7 @@ pub struct Here<'a> {
     /// The sources as they are now.
     pub now: Sources,
     /// The person's machines, where the daemon could be asked.
-    pub machines: Option<Machines>,
+    pub machines: Option<Around>,
 }
 
 /// The sources that may change while a session is open.
@@ -122,6 +124,7 @@ static ALL: [&dyn Fact; 13] = [
 pub fn news(told: &BTreeMap<String, Value>, here: &Here<'_>) -> Vec<Body> {
     let facts = ALL.iter().filter_map(|fact| differing(*fact, told, here));
     let mut news: Vec<Body> = facts.collect();
+    news.extend(channels::told(told, here.machines.as_ref()));
     news.extend(list::told(told, here));
     news.extend(start::handed(here, told.contains_key(start::KEY)));
     nested(told, here, &mut news);
@@ -689,7 +692,7 @@ mod tests {
         told: BTreeMap<String, Value>,
         ran: bool,
         used: Option<u64>,
-        machines: Option<Machines>,
+        machines: Option<Around>,
     }
 
     impl Rig {
@@ -804,9 +807,10 @@ mod tests {
             let others = others
                 .iter()
                 .map(|(name, is)| ((*name).into(), (*is).into()));
-            Some(Machines {
+            Some(Around {
                 here: "den (macos arm64)".to_owned(),
                 others: others.collect(),
+                ..Around::default()
             })
         };
         rig.machines = with(&[]);

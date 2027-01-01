@@ -5,6 +5,8 @@
 //! |---|---|
 //! | [`scribing`] | from the logs of the sessions here to posts |
 //! | [`handing`] | from the person's posts to the sessions here |
+//! | [`noting`] | what agents note for each other and for the person, and look up there |
+//! | [`trouble`] | what stands still in the fleet, for its channel |
 //! | [`later`] | what is said to a session whose machine does not answer |
 //! | [`here`] | whether the person is at a screen |
 //! | [`keeping`] | what lies of it in Firestore |
@@ -19,9 +21,11 @@ mod handing;
 mod here;
 mod keeping;
 mod later;
+pub(super) mod noting;
 mod passing;
 mod scribing;
 mod tidying;
+mod trouble;
 mod writing;
 
 pub(super) use files::named;
@@ -81,6 +85,7 @@ impl Links {
             of().scribes(Arc::clone(&router)),
             of().hands_on(router),
             of().keeps_it_tidy(),
+            of().reports_trouble(),
         );
     }
 

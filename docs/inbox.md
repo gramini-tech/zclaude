@@ -30,8 +30,8 @@ agent asks it. Those are no part of the inbox.
 | any other command | one line |
 | a word to you, by `ask` with `tell` or `fleet` with `tell` to `owner` | the words, with their files and quotes. Where it `answers` something that you said during the work, it stands under that, and the end of the turn is told only under what the turn began with |
 | the same with a `card` | the card of that name, in place of what it showed before. It never counts as unread |
-| the same with a `plan` | the plan as it is at that moment, with its version. The next version stands under the first |
-| what `became` of your comments on a plan | done, or not and why, under each comment |
+| the same with a `paper` | the paper as it is at that moment, with its version and its `kind`: `plan`, `report`, `document` or `text`. The next version stands under the first |
+| what `became` of your comments on a paper | done, or not and why, under each comment |
 | a question that the agent takes back, since it has found out | that it is withdrawn, and why |
 | the session ends | that its open questions are withdrawn: nobody can take an answer any more |
 | a rewind | which posts the session does not know any more |
@@ -56,12 +56,37 @@ You write on any machine. The machine that has the session hands it on, as an or
 | other words for a message | those in place of the first, if it has not read them yet; else a message that says what changed |
 | an answer | the answer. If the question was closed by then: a message with what you would have chosen |
 | a sign | one line with its next request. It is not woken |
-| a comment on a plan | nothing yet. Your review takes all of them along |
+| a comment on a paper | nothing yet. Your review takes all of them along |
 | a review: go ahead, or send it back | one message with your words and each comment that it has not had, with the passage |
 
 Your message boxes and question cards elsewhere (the terminal, the console, a phone, VS Code) send what you say straight to the session, and a refusal is shown at once. If the machine of that
 session does not answer, your own machine puts a message or an answer into the inbox in its place, under the same id, and the session gets it when that machine is back. A command
 (`/stop`, `/model`) does not wait: it would come at a moment that you did not mean. The same holds for words to a child of an agent, which has no conversation of its own.
+
+## Channels
+
+Six conversations belong to no session. They are there from the beginning, on every machine.
+
+| Channel | Who writes | What it is for | Who gets it unasked |
+|---|---|---|---|
+| `#all` | you | words to every main agent: a rule for today, "stop using that machine" | every one, with its next request. Nobody is woken unless you name somebody, or all with `@all` |
+| `#memory` | agents, and you | what one learned and others need: about machines, tools, accounts, how you want things | each new session gets the titles, each running one a line for a new note |
+| `#user-notes` | agents | what you should look at when you have time. It is open until you mark it done | nobody |
+| `#decisions` | code | every question that you answered and every paper that you approved or sent back, with your words | nobody; agents search it before they ask |
+| `#papers` | code | the newest version of each paper, and how it stands | nobody |
+| `#trouble` | code | what failed or stands still: a turn, a sign-in that has ended, a machine that should be on and is away for ten minutes, a browser that was let in | nobody |
+
+The last three are views: each entry stands in the conversation that it came from as well, and a reply goes there. What you have seen in the one is not new in the other.
+
+- **What you say in `#all` holds until you remove it.** An agent is told as much of the newest as fits in some 600 tokens, and hears of it when you take something back.
+- **A note has a title of one line**, and a newer one can take its place (`replaces`), with the old one still to be read under it. The titles that an agent gets as it begins are 600 tokens at most:
+  those that name its machine or project first, then the newest. You end a note with the sign `done`, or remove it.
+- **A note is information and no order.** An agent reads each with who wrote it, and secrets are masked as in the logs: those that cdeck knows, and tokens that look like one.
+- What is true of one project belongs to that project's `.cdeck/memory` and `.cdeck/rules`. `#memory` is for what is true beyond it.
+
+An agent writes and searches with the tool `fleet`: `note` (`channel`, `title`, `text`, `files`, `replaces`) and `recall` (`words`, `channel`). `recall` finds notes, decisions and papers, the ones
+with the most of the words first, and says who wrote each, in which project and how long ago. A main agent of a Claude Code window gets what stands in `#all` and `#memory` with your next
+message and before its next command or edit.
 
 ## Whether you are there
 
@@ -82,7 +107,7 @@ Each phone and browser is told by itself, so one with quiet hours does not keep 
 
 ## Pictures and files
 
-A picture that you put into a message, and a file or a plan that an agent shows you, is kept under the hash of its content in `~/.cdeck/fleet/inbox/piles` on the machine where it was
+A picture that you put into a message, and a file or a paper that an agent shows you, is kept under the hash of its content in `~/.cdeck/fleet/inbox/piles` on the machine where it was
 said. Another machine fetches it from one that has it when you open it, and before it hands your message to a session, so the model sees the picture itself. If no machine
 that has it is up, it comes out of Firestore; without that the message waits. What arrives is checked against its hash.
 
@@ -110,12 +135,12 @@ All are under `/__cdeck/api/` and need a sign-in at this machine.
 | `GET inbox` | the conversations, in the order in which they want you: open questions first, the oldest before the others, then unread, pinned, at work, quiet, put away |
 | `GET inbox/{room}?after=` | one of them, from that time on (milliseconds). Each post has `about`: `is` (`unread`, `read`, `edited`, `unlearned`), its answer, signs, how a question stands |
 | `GET inbox/since?at=` | what happened in each since then: said, asked, failed |
-| `GET inbox/search?q=&by=&room=&has=` | posts with all those words; `has` is `question`, `picture`, `file` or `plan` |
+| `GET inbox/search?q=&by=&room=&has=` | posts with all those words; `has` is `question`, `picture`, `file` or `paper` |
 | `GET inbox/events` | each post as it comes. After `event: again` read anew what you show |
-| `POST inbox/{room}` | a message: `text` or `content`, and `thread`, `quotes`, `to`. The room of a session is named like it |
+| `POST inbox/{room}` | a message: `text` or `content`, and `thread`, `quotes`, `to`. The room of a session is named like it, that of a channel without the `#`. In `memory` and `user-notes` it is a note, with `title` and, where it stands for an older one, `replaces` |
 | `POST inbox/{room}/{post}/answer` | `value`, or `text` where words will do |
-| `POST inbox/{room}/{plan}/review` | `go`: true to go ahead, false to send it back; `text`: your words |
-| `GET inbox/{room}/{plan}/changes` | what is different from the version before, line by line |
+| `POST inbox/{room}/{paper}/review` | `go`: true to go ahead, false to send it back; `text`: your words |
+| `GET inbox/{room}/{paper}/changes` | what is different from the version before, line by line |
 | `POST inbox/files` | a picture or a PDF, up to 3.7 MB; the answer is the block for `content` |
 | `GET inbox/files/{pile}` | a picture or a file of the chat |
 | `POST inbox/{room}/{post}/{edit,sign,later,remove}` | `text`; `sign`; `until_ms`; nothing |

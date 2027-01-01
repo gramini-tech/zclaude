@@ -6,6 +6,7 @@
 //! | [`post`] | one post |
 //! | [`book`] | the posts of one machine, as they lie on the disk of each |
 //! | [`room`] | what the posts of a conversation come to: threads, marks, what is unread and open |
+//! | [`channels`], [`recall`] | conversations that belong to no session, and what is found in them |
 //! | [`scribe`] | which posts a session's log makes |
 //! | [`handed`] | what a post of the person's comes to for the sessions |
 //! | [`search`] | what was said somewhere |
@@ -17,6 +18,7 @@
 
 pub mod book;
 mod books;
+pub mod channels;
 pub mod chat;
 pub mod exchange;
 pub mod handed;
@@ -24,6 +26,7 @@ mod is;
 pub mod looks;
 pub mod offsite;
 pub mod post;
+pub mod recall;
 pub mod room;
 pub mod scribe;
 pub mod search;

@@ -44,6 +44,8 @@ pub(super) struct Is {
     pub gpus: Vec<Gpu>,
     pub programs: Vec<String>,
     pub harnesses: Vec<String>,
+    /// It has no battery: it is there by day and night.
+    pub always_on: bool,
     /// How many more teams it takes at once.
     pub room: Option<u64>,
     pub teams: Vec<Session>,

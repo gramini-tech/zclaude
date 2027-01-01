@@ -1,6 +1,7 @@
 //! The inbox as a person and the sessions fill it: what of a log is said in it, what a
 //! conversation comes to from there, and what goes back to a session.
 
+mod channels;
 mod chats;
 mod drafts;
 mod handing;

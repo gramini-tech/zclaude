@@ -36,7 +36,7 @@ impl Offers for Fleet {
     const NAME: &'static str = desk::SERVER;
     const ABOUT: &'static str = "The user's other machines and the main agents at work on them: see \
         what each has to spare, write to an agent or to the user, start a session where the work \
-        fits. Words from other agents reach you by themselves.";
+        fits, note what others need to know and look up what was noted and decided. Words from other agents reach you by themselves.";
 
     fn tools(&self) -> Vec<Value> {
         card().tools.iter().map(tool).collect()

@@ -38,7 +38,7 @@ pub struct About {
     pub question: Option<Settled>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub became: Option<(u32, How)>,
-    /// The version of a plan that came after this one.
+    /// The version of a paper, or the note, that came after this one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<PostId>,
 }

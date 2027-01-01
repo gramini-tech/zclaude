@@ -10,7 +10,7 @@
     },
     {
       "name": "tell",
-      "about": "Write to main agents of other sessions, on any machine. One that is asleep gets it later. They are no children of yours: ask, do not order. Or to the user, as `owner`: a finding, a result, a plan to look through.",
+      "about": "Write to main agents of other sessions, on any machine. One that is asleep gets it later. They are no children of yours: ask, do not order. Or to the user, as `owner`: a finding, a result, a paper to look through.",
       "input": {
         "type": "object",
         "properties": {
@@ -73,9 +73,18 @@
             "type": "string",
             "description": "To the owner: a name for something that changes, such as a table of results. It takes the place of the last one with that name, and rings nobody"
           },
-          "plan": {
+          "paper": {
             "type": "string",
             "description": "To the owner: the path of a document to look through, comment on and approve. Send the next version in the same way"
+          },
+          "kind": {
+            "enum": [
+              "plan",
+              "report",
+              "document",
+              "text"
+            ],
+            "description": "What the paper is, where your work does not say it"
           },
           "became": {
             "type": "array",
@@ -101,6 +110,65 @@
         },
         "required": [
           "to"
+        ]
+      }
+    },
+    {
+      "name": "note",
+      "about": "Keep something in a channel. `memory`: what you learned about a machine, a tool, an account or how the user wants things, where it helps agents of other projects too; they see the title. What is true of one project belongs in that project's own memory. `user-notes`: something for the user to look at when they have time.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "enum": [
+              "memory",
+              "user-notes"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "One line that says it all"
+          },
+          "text": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "replaces": {
+            "type": "string",
+            "description": "The letters of an older note that this one corrects"
+          }
+        },
+        "required": [
+          "channel",
+          "title"
+        ]
+      }
+    },
+    {
+      "name": "recall",
+      "about": "Look through what agents noted, what the user decided and the papers of all sessions. Look here before you ask the user something that they may have answered already.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "words": {
+            "type": "string"
+          },
+          "channel": {
+            "enum": [
+              "memory",
+              "user-notes",
+              "decisions",
+              "papers"
+            ]
+          }
+        },
+        "required": [
+          "words"
         ]
       }
     },

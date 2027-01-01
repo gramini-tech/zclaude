@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use super::{Rank, Room, newer};
+use crate::inbox::channels::Channel;
 use crate::inbox::post::{Kept, Post, RoomId, What};
 use crate::session::ids::SessionId;
 
@@ -52,15 +53,24 @@ impl Room {
         kept.map(|(_, kept)| kept.clone()).unwrap_or_default()
     }
 
+    /// How the session came into it, if it has ever been its agent.
+    #[must_use]
+    pub fn began_by(&self, session: &SessionId) -> Option<&Began> {
+        self.began.values().find(|began| began.session == *session)
+    }
+
     /// Whether the session has ever been its agent.
     #[must_use]
     pub fn has(&self, session: &SessionId) -> bool {
-        self.began.values().any(|began| began.session == *session)
+        self.began_by(session).is_some()
     }
 
     /// Who hears what the person says in it to nobody by name.
     #[must_use]
     pub fn listener(&self, id: &RoomId) -> Option<SessionId> {
+        if Channel::of(id).is_some() {
+            return None;
+        }
         if id.is_group() {
             return self.kept().members.first().cloned();
         }

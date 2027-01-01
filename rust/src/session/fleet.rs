@@ -34,13 +34,20 @@ pub fn name_of(label: &str, session: &str) -> String {
     format!("{label}/{short}")
 }
 
-/// The person's machines, each in words that stay the same from day to day.
+/// What a main agent is told of the fleet by itself: the person's machines, each in words that stay
+/// the same from day to day, and what stands in the channels for every agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Machines {
+pub struct Around {
     /// The one that the session runs on, with its name.
     pub here: String,
     /// The others by name.
     pub others: BTreeMap<String, String>,
+    /// The titles in #memory, by what each note is called by.
+    #[serde(default)]
+    pub notes: BTreeMap<String, String>,
+    /// What the person has said to all agents.
+    #[serde(default)]
+    pub said: BTreeMap<String, String>,
 }
 
 /// What a session has to have on its machine.

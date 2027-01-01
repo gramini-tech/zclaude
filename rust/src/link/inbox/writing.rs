@@ -2,6 +2,7 @@
 //! surface may choose, so that a call sent twice has one effect.
 
 mod answer;
+mod message;
 mod names;
 mod review;
 
@@ -11,8 +12,11 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use names::Member;
+
 use super::calls::{now, one};
 use crate::agui::event::Role;
+use crate::inbox::channels::Channel;
 use crate::inbox::chat::Chat;
 use crate::inbox::post::{By, Kept, Post, PostId, Quote, RoomId, What};
 use crate::inbox::scribe::message;
@@ -33,7 +37,7 @@ const TOLD: Duration = Duration::from_secs(3);
 #[serde(rename_all = "snake_case")]
 pub(super) enum Says {
     Answer,
-    /// A plan was looked through.
+    /// A paper was looked through.
     Review,
     Sign,
     Edit,
@@ -85,6 +89,9 @@ struct Given {
     until_ms: Option<u64>,
     room: Option<RoomId>,
     kept: Option<Change>,
+    /// Of a note.
+    title: Option<String>,
+    replaces: Option<PostId>,
 }
 
 /// How a conversation is to be kept from now on; what is not named stays.
@@ -145,26 +152,6 @@ impl Given {
         Post::new(id, room, now(), by, what)
     }
 
-    fn message(mut self, chat: &Chat, room: RoomId) -> Result<Post, ApiError> {
-        let id = self.id()?;
-        let content = self.content()?;
-        let thread = self.thread.take();
-        let thread = thread.map(|of| {
-            match chat.room(&room, |room| (room.knows(&of), room.thread_of(&of))) {
-                Some((true, first)) => Ok(first),
-                _ => Err(wrong("What it replies to is not in this conversation.")),
-            }
-        });
-        let message = message(&id, Role::User, &content);
-        let post = Post {
-            thread: thread.transpose()?,
-            quotes: std::mem::take(&mut self.quotes),
-            to: std::mem::take(&mut self.to),
-            ..self.post(id, room, What::Message { message })
-        };
-        names::addressed(post, chat)
-    }
-
     fn edit(mut self, chat: &Chat, of: PostId) -> Result<Post, ApiError> {
         let first = one(chat, &of)?;
         let is_yours = matches!(first.by, By::You { .. });
@@ -198,7 +185,7 @@ impl Given {
     fn read(self, chat: &Chat) -> Result<Post, ApiError> {
         let room = self.room.clone();
         let room = room.ok_or_else(|| wrong("Name the conversation as `room`."))?;
-        let upto = chat.room(&room, crate::inbox::room::Room::upto);
+        let upto = chat.upto(&room);
         let upto = upto.ok_or_else(|| wrong("There is no such conversation."))?;
         Ok(self.post(self.id()?, room, What::Read { upto }))
     }
@@ -225,13 +212,13 @@ impl Given {
     }
 }
 
-/// The posts that `body` makes, the one that it is about first.
-fn made(chat: &Chat, written: Written, body: Value) -> Result<Vec<Post>, ApiError> {
+/// The posts that `body` makes, the one that it is about first. `all`: every main agent that is there.
+fn made(chat: &Chat, written: Written, body: Value, all: &[Member]) -> Result<Vec<Post>, ApiError> {
     let given = Given::deserialize(body).map_err(|error| wrong(&error.to_string()))?;
     let post = match written {
         Written::About(of, Says::Review) => return given.review(chat, &of),
         Written::About(of, says) => given.about(chat, of, says),
-        Written::Message(room) => given.message(chat, room),
+        Written::Message(room) => given.message(chat, room, all),
         Written::Read => given.read(chat),
         Written::Room => given.room(chat),
     };
@@ -239,9 +226,18 @@ fn made(chat: &Chat, written: Written, body: Value) -> Result<Vec<Post>, ApiErro
 }
 
 impl Links {
+    /// Every main agent of the fleet that has not ended.
+    fn mains(&self) -> Vec<Member> {
+        let machines = roster::of(&self.machines());
+        let mains = machines.iter().flat_map(|machine| machine.is.mains());
+        let open = mains.filter(|one| one.now.state != "closed");
+        open.map(|one| Member::of(one.opened.id.clone(), &one.now.title))
+            .collect()
+    }
+
     /// Whether somebody is in the conversation who can be written to: a session of the fleet.
     fn has_somebody(&self, chat: &Chat, room: &RoomId) -> bool {
-        let is_there = chat.room(room, |_| ()).is_some();
+        let is_there = Channel::of(room).is_some() || chat.room(room, |_| ()).is_some();
         let named = |machine: &roster::Machine| {
             let mut teams = machine.is.teams.iter();
             teams.any(|team| team.opened.id.as_str() == room.0)
@@ -274,8 +270,9 @@ impl Links {
                 "No session of this fleet is called that.",
             ));
         }
+        let all = self.mains();
         pool::blocking(move || {
-            let posts = made(&chat, written, body)?;
+            let posts = made(&chat, written, body, &all)?;
             let told = posts
                 .first()
                 .map(|post| json!({ "id": post.id, "room": post.room, "at_ms": post.at_ms }));

@@ -71,6 +71,11 @@ The program, its folder, its variables, its services and its extension are calle
   names the reason for its recommendation, and an agent takes one back that has settled itself. With `cdeck fleet cloud` all of
   it lies sealed in your Firestore too, and a new machine that picks the fleet up has the whole chat. The screens for it come later;
   [docs/inbox.md](docs/inbox.md) has the calls.
+- **Channels in the inbox, for what belongs to no single session.** What you say in `#all` reaches every main agent with its next request. Agents write what others need to know into `#memory`, and each new
+  one begins with its titles; what you should look at when you have time goes to `#user-notes`. `#decisions`, `#papers` and `#trouble` gather your answers, the documents for your review and what stands
+  still from all conversations. An agent searches the notes and decisions before it asks you again. [docs/inbox.md](docs/inbox.md#channels) says who writes and who is told.
+- An agent can put a report, a document or a text before you for review as it does a plan. Work that is writing, such as a book or a speech, is a kind of its own.
+- A message of yours in a group shows that it was read. It had stood there as unread for good.
 - **A phone rings only when you are not at a screen.** While you type or click in cdeck on any machine, and for a minute after, nothing rings; a question that still waits then does. Each phone can
   have quiet hours, under Settings, "Phones and notices". What you have seen in the inbox since rings no more. An agent that looks at the fleet sees whether you are there.
 - `cdeck attach` to a session of another machine shows every event. It had lost some where the answer came in pieces.

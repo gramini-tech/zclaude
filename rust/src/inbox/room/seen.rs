@@ -5,6 +5,16 @@ use std::collections::BTreeMap;
 use super::{Line, Place, Room, Sort, Writer};
 use crate::inbox::post::{PostId, Upto};
 
+/// A post that is to be seen.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    pub at_ms: u64,
+    pub id: PostId,
+    pub place: Place,
+    /// Where the words lie that took the place of its own.
+    pub edited: Option<Place>,
+}
+
 impl Room {
     /// Whether it is a card that a newer one stands for.
     fn is_old_card(&self, id: &PostId, line: &Line) -> bool {
@@ -26,21 +36,25 @@ impl Room {
         old.into_iter().map(drop).collect()
     }
 
-    /// The posts that are to be seen after `after`, in their order, each with its place, and that
-    /// of the words that took the place of its own.
+    /// The post `id`, where it is to be seen.
+    pub(super) fn one_seen(&self, id: &PostId) -> Option<Seen> {
+        let line = self.lines.get(id)?;
+        let is_seen = !self.is_gone(id) && !self.is_old_card(id, line);
+        is_seen.then(|| Seen {
+            at_ms: line.at_ms,
+            id: id.clone(),
+            place: line.place.clone(),
+            edited: self.edited(id),
+        })
+    }
+
+    /// The posts that are to be seen after `after`, in their order.
     #[must_use]
-    pub fn seen(&self, after: u64) -> Vec<(PostId, Place, Option<Place>)> {
-        let is_seen = |(id, line): &(&PostId, &Line)| {
-            line.at_ms >= after && !self.is_gone(id) && !self.is_old_card(id, line)
-        };
-        let mut seen: Vec<_> = self.lines.iter().filter(is_seen).collect();
-        seen.sort_by_key(|(id, line)| (line.at_ms, *id));
-        let place = |(id, line): (&PostId, &Line)| {
-            let edited = self.marks.get(id).and_then(|marks| marks.edited.as_ref());
-            let edited = edited.map(|(_, place)| place.clone());
-            (id.clone(), line.place.clone(), edited)
-        };
-        seen.into_iter().map(place).collect()
+    pub fn seen(&self, after: u64) -> Vec<Seen> {
+        let new = self.lines.iter().filter(|(_, line)| line.at_ms >= after);
+        let mut seen: Vec<Seen> = new.filter_map(|(id, _)| self.one_seen(id)).collect();
+        seen.sort_by(|a, b| (a.at_ms, &a.id).cmp(&(b.at_ms, &b.id)));
+        seen
     }
 
     /// When the person last looked at it, or wrote in it.

@@ -155,11 +155,11 @@ fn last_words(voice: &Voice, event: &Event, how: &TurnEnd, words: &str) -> Post 
     }
 }
 
-/// `post` as the answer to `open`, in the thread and the conversation of the last of them. A plan
+/// `post` as the answer to `open`, in the thread and the conversation of the last of them. A paper
 /// stays with its other versions.
 pub(super) fn addressed(mut post: Post, open: Vec<PostId>, known: &Known<'_>) -> Post {
-    let is_plan = matches!(post.what, What::Plan { .. });
-    if let Some(last) = open.last().filter(|_| !is_plan) {
+    let is_paper = matches!(post.what, What::Paper { .. });
+    if let Some(last) = open.last().filter(|_| !is_paper) {
         let place = known.place(last);
         let (room, thread) = place.unwrap_or_else(|| (post.room.clone(), last.clone()));
         post.room = room;

@@ -1,4 +1,4 @@
-//! What an agent says of its own accord, as posts: a message, a card, a plan, and what became of
+//! What an agent says of its own accord, as posts: a message, a card, a paper, and what became of
 //! the comments on one.
 
 use super::known::Known;
@@ -12,8 +12,8 @@ impl Voice {
     /// The post of what is said, where something is.
     pub fn word(&self, event: &Event, word: &Word, known: &Known<'_>) -> Option<Post> {
         let content = word.content();
-        let what = match (&word.plan, &word.card) {
-            (Some(plan), _) => return Some(self.plan(event, (plan, word), known)),
+        let what = match (&word.paper, &word.card) {
+            (Some(paper), _) => return Some(self.paper(event, (paper, word), known)),
             _ if content.is_empty() => return None,
             (None, Some(key)) => What::Card {
                 key: key.clone(),
@@ -31,17 +31,18 @@ impl Voice {
         })
     }
 
-    /// A version of a plan stands in the thread of the first one.
-    fn plan(&self, event: &Event, (plan, word): (&Draft, &Word), known: &Known<'_>) -> Post {
+    /// A version of a paper stands in the thread of the first one.
+    fn paper(&self, event: &Event, (paper, word): (&Draft, &Word), known: &Known<'_>) -> Post {
         let id = PostId::of_event(&self.opened.id, event.seq);
-        let last = known.last_version(&plan.path, &(event.at_ms, id));
+        let last = known.last_version(&paper.path, &(event.at_ms, id));
         let (before, version) = last.unzip();
-        let what = What::Plan {
-            title: plan.title.clone(),
+        let what = What::Paper {
+            kind: paper.kind,
+            title: paper.title.clone(),
             summary: word.text.clone(),
-            path: plan.path.clone(),
+            path: paper.path.clone(),
             version: version.unwrap_or_default() + 1,
-            pile: plan.pile.clone(),
+            pile: paper.pile.clone(),
             before: before.clone(),
         };
         Post {

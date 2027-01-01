@@ -1,5 +1,5 @@
 //! What a main agent says to the rest of the fleet and to the person, whichever harness it runs in:
-//! one tool with three calls. The process that keeps the session's log speaks for it, and the
+//! one tool. The process that keeps the session's log speaks for it, and the
 //! daemon, which knows all machines, answers.
 
 use std::path::{Path, PathBuf};
@@ -23,6 +23,7 @@ pub mod word;
 pub const FLEET: &str = "fleet";
 
 const TELL: &str = "tell";
+const NOTE: &str = "note";
 /// The person, among those who can be written to.
 const OWNER: &str = "owner";
 /// Leave that a session gives to one that it has started, in the words of the question.
@@ -61,9 +62,9 @@ fn is_to_owner(name: &str, input: &Value) -> bool {
     name == TELL && readers(input).contains(&OWNER)
 }
 
-/// The paths that a word to other sessions names.
+/// The paths that a word to other sessions or a note names.
 fn files(name: &str, input: &Value) -> Vec<String> {
-    let named = input.get(FILES).filter(|_| name == TELL);
+    let named = input.get(FILES).filter(|_| [TELL, NOTE].contains(&name));
     let named = named.cloned().map(serde_json::from_value);
     named.and_then(Result::ok).unwrap_or_default()
 }

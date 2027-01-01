@@ -4,8 +4,8 @@ use serde::Serialize;
 
 use super::asks::Open;
 use super::named::Began;
-use super::{Rank, Room, Sort};
-use crate::inbox::post::{By, Kept, RoomId};
+use super::{Rank, Room, Sort, first_line};
+use crate::inbox::post::{By, Kept, Post, RoomId};
 
 /// A conversation in which nothing happened for so long, and nothing is open, is put away.
 const QUIET_MS: u64 = 7 * 24 * 3_600_000;
@@ -16,6 +16,22 @@ pub struct Last {
     pub at_ms: u64,
     pub by: By,
     pub text: String,
+}
+
+impl Last {
+    #[must_use]
+    pub fn of(post: &Post) -> Self {
+        Self {
+            at_ms: post.at_ms,
+            by: post.by.clone(),
+            text: first_line(&post.say()),
+        }
+    }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde asks for a reference
+const fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// A conversation as a list shows it.
@@ -32,6 +48,9 @@ pub struct Head {
     /// Since when the oldest of the person's messages has no answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owed_ms: Option<u64>,
+    /// What was left here as a note, and the person is not through with.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub notes: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last: Option<Last>,
 }
@@ -91,6 +110,7 @@ impl Room {
             unread,
             open,
             owed_ms,
+            notes: 0,
             last: self.last(),
         }
     }

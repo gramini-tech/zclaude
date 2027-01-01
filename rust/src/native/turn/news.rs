@@ -13,7 +13,7 @@ use crate::native::tools::Cx;
 use crate::native::{commands, house, prompt, team};
 use crate::session::block::{Block, say_all};
 use crate::session::event::Body;
-use crate::session::fleet::Machines;
+use crate::session::fleet::Around;
 use crate::session::ids::ItemId;
 use crate::session::log::LogError;
 use crate::session::reading::live;
@@ -121,19 +121,19 @@ impl Loop {
 }
 
 /// What may have changed outside the session.
-async fn read_now(boot: &Arc<Boot>, cx: &Cx) -> (Sources, Option<Machines>) {
+async fn read_now(boot: &Arc<Boot>, cx: &Cx) -> (Sources, Option<Around>) {
     let of = Arc::clone(boot);
     let sources = cx.blocking(move |cx| reread(&of, cx));
     tokio::join!(sources, machines(cx))
 }
 
-/// The person's machines, for a main agent: a child speaks with nobody but its lead.
-async fn machines(cx: &Cx) -> Option<Machines> {
+/// What is around it in the fleet, for a main agent: a child speaks with nobody but its lead.
+async fn machines(cx: &Cx) -> Option<Around> {
     let own = cx.journal.opened();
     if own.parent.is_some() {
         return None;
     }
-    cx.team.machines(&own.id).await
+    cx.team.around(&own.id).await
 }
 
 /// The sources as they are now; what the tools know of skills and roles follows them.

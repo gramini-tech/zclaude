@@ -37,8 +37,9 @@ pub use super::screen::input;
 
 /// The hooks we need, with the seconds each may take and the tools it is for. A permission waits
 /// as long as a person does.
-const HOOKS: [(&str, u32, &str); 6] = [
+const HOOKS: [(&str, u32, &str); 7] = [
     ("SessionStart", 10, ""),
+    ("UserPromptSubmit", 5, ""),
     ("SessionEnd", 5, ""),
     ("Stop", 10, ""),
     ("StopFailure", 10, ""),

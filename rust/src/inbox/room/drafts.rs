@@ -1,4 +1,4 @@
-//! The plans of a conversation: which version came after which, and what the person has said of
+//! The papers of a conversation: which version came after which, and what the person has said of
 //! their passages.
 
 use std::collections::BTreeMap;
@@ -26,8 +26,14 @@ impl Drafts {
 }
 
 impl Room {
+    /// Every version of every paper.
+    pub(super) fn papers(&self) -> impl Iterator<Item = &PostId> {
+        let all = self.drafts.versions.values();
+        all.flat_map(|versions| versions.keys().map(|(_, id)| id))
+    }
+
     pub(super) fn drafts(&mut self, post: &Post, rank: &Rank) {
-        if let What::Plan { path, version, .. } = &post.what {
+        if let What::Paper { path, version, .. } = &post.what {
             let of = (name_of(&post.by), path.clone());
             let versions = self.drafts.versions.entry(of).or_default();
             versions.insert(rank.clone(), *version);

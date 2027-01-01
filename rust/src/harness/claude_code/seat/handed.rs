@@ -19,12 +19,16 @@ use crate::model::paths::Home;
 use crate::model::pool::blocking;
 use crate::native::boot::Places;
 use crate::native::boot::taught::{Entry, Taught};
+use crate::native::facts::told_in_channels;
 use crate::native::opinion::rules::Book;
 use crate::native::speaker::Speaker;
 use crate::session::event::{self, Body};
+use crate::session::fleet::Around;
 
 /// The hook that Claude Code runs before a tool.
 const BEFORE: &str = "PreToolUse";
+/// The one before it reads what the person wrote.
+const PROMPT: &str = "UserPromptSubmit";
 
 /// What the model is to know with the next hook that it hears.
 #[derive(Clone, Default)]
@@ -52,14 +56,20 @@ impl Speaks {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = who;
     }
 
+    fn who(&self) -> Option<Speaker> {
+        let who = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        who.clone()
+    }
+
     async fn says(&self, call: Call) -> desk::Said {
-        let who = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let who = who.ok_or(desk::GONE)?;
+        let who = self.who().ok_or(desk::GONE)?;
         who.called(call.fleet, call.input).await
+    }
+
+    /// What is around the session in the fleet, once it is on the deck.
+    async fn around(&self) -> Option<Around> {
+        let who = self.who()?;
+        who.team.around(&who.journal.opened().id).await
     }
 }
 
@@ -73,6 +83,8 @@ pub struct Ear {
     speaks: Speaks,
     /// What the project taught, for the session that is open.
     handed: Mutex<Option<Handed>>,
+    /// What it was told of the channels, by their keys.
+    heard: Mutex<BTreeMap<String, Value>>,
 }
 
 impl Ear {
@@ -90,6 +102,7 @@ impl Ear {
             speaks,
             clerk,
             handed: Mutex::new(None),
+            heard: Mutex::default(),
         }
     }
 
@@ -99,8 +112,10 @@ impl Ear {
         }
         let kind = text(&event, "hook_event_name").to_owned();
         let ear = Arc::clone(&self);
+        let heard = self.hears_of_channels(&kind, &event).await;
         let (event, told, answer) = blocking(move || {
-            let told = ear.hand_over(&kind, &event);
+            let mut told = ear.hand_over(&kind, &event);
+            told.extend(heard);
             // Those are in the log already.
             let notes = if kind == BEFORE {
                 ear.noted.take()
@@ -122,6 +137,25 @@ impl Ear {
             // Whoever does not listen any more goes on without it.
             let _ = stream.write_all(&answer).await;
         }
+    }
+
+    /// What is new in the channels of the fleet, for the main agent alone.
+    async fn hears_of_channels(&self, kind: &str, event: &Value) -> Vec<Body> {
+        let lock = || self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+        if kind == "SessionStart" {
+            lock().clear();
+        }
+        if ![PROMPT, BEFORE].contains(&kind) || !text(event, "agent_id").is_empty() {
+            return vec![];
+        }
+        let around = self.speaks.around().await;
+        let mut heard = lock();
+        let news = told_in_channels(&heard, around.as_ref());
+        heard.extend(news.iter().filter_map(|body| match body {
+            Body::Told { key, value, .. } => Some((key.clone(), value.clone())),
+            _ => None,
+        }));
+        news
     }
 
     /// What the project taught that the model is to know now.
