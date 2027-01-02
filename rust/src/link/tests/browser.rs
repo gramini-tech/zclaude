@@ -15,7 +15,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
 use super::machines::{Joined, QUICK, bring_in, dial_itself, is_up};
-use super::told::furnishes;
+use super::told::{furnishes, holds_a_long_talk};
 use crate::afar::cpace::Given;
 use crate::afar::noise::{Pair, public_of};
 use crate::afar::testkit::{Browser, begins, proves};
@@ -460,6 +460,7 @@ async fn a_machine_stands_at_a_real_relay() {
     dial_itself(&at);
     writes_files(&at.machine.work());
     furnishes(&at).await;
+    holds_a_long_talk(&at.links().inbox_or().unwrap());
     at.machine.open("t1", "native").await;
     std::fs::write(&says, code.key()).unwrap();
     while std::path::Path::new(&says).exists() {

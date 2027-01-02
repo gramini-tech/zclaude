@@ -40,6 +40,7 @@ fn a_hundred_thousand_posts_are_listed_in_under_100_ms() {
     let shown = chat
         .shown(&"s7".into(), &Stretch::default(), NOW)
         .unwrap()
+        .0
         .len();
     let showing = begun.elapsed();
     crate::model::cli::out(&format!(

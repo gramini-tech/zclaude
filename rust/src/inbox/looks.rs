@@ -22,15 +22,22 @@ pub struct Stretch {
     pub before: Option<PostId>,
     /// The newest of them, so many.
     pub most: Option<usize>,
+    /// More of them where that is needed for this one to be among them.
+    pub with: Option<PostId>,
 }
 
 impl Stretch {
-    fn cut<'a>(&self, mut entries: Vec<Entry<'a>>) -> Vec<Entry<'a>> {
-        let is_end = |entry: &Entry<'_>| Some(&entry.seen.id) == self.before.as_ref();
-        let end = entries.iter().position(is_end);
-        entries.truncate(end.unwrap_or(entries.len()));
-        let most = self.most.unwrap_or(entries.len());
-        entries.split_off(entries.len().saturating_sub(most))
+    /// Those of `entries` that are asked for, and whether there are others before them.
+    fn cut<'a>(&self, mut entries: Vec<Entry<'a>>) -> (Vec<Entry<'a>>, bool) {
+        let at = |id: &Option<PostId>| {
+            let id = id.as_ref()?;
+            entries.iter().position(|entry| entry.seen.id == *id)
+        };
+        let end = at(&self.before).unwrap_or(entries.len());
+        let newest = end.saturating_sub(self.most.unwrap_or(end));
+        let from = at(&self.with).map_or(newest, |at| at.min(newest));
+        entries.truncate(end);
+        (entries.split_off(from), from > 0)
     }
 }
 
@@ -85,12 +92,13 @@ impl Chat {
         missed
     }
 
-    /// The posts of a conversation that are to be seen, as far as they are asked for.
+    /// The posts of a conversation that are to be seen, as far as they are asked for, and whether
+    /// there are others before them.
     ///
     /// # Errors
     ///
     /// The disk does not give them.
-    pub fn shown(&self, id: &RoomId, of: &Stretch, now: u64) -> io::Result<Vec<Shown>> {
+    pub fn shown(&self, id: &RoomId, of: &Stretch, now: u64) -> io::Result<(Vec<Shown>, bool)> {
         let books = self.books();
         let own = books.rooms.get(id);
         let entries = if let Some(channel) = Channel::of(id) {
@@ -103,8 +111,9 @@ impl Chat {
             });
             seen.into_iter().flatten().collect()
         };
+        let (entries, is_more) = of.cut(entries);
         let mut shown = Vec::new();
-        for entry in &of.cut(entries) {
+        for entry in &entries {
             let Some(post) = books.as_it_is_now(&entry.seen)? else {
                 continue;
             };
@@ -114,7 +123,7 @@ impl Chat {
             }
             shown.push(Shown { post, about });
         }
-        Ok(shown)
+        Ok((shown, is_more))
     }
 
     /// The person's posts that a session has still to get, in every conversation, the oldest first.

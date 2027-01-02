@@ -185,6 +185,36 @@ fn holds_a_talk(chat: &Chat) {
     );
 }
 
+/// So much was said in `s1` before all that, one word every ten minutes, that a page brings it in
+/// several steps. Only the first post names the lighthouse.
+pub(super) fn holds_a_long_talk(chat: &Chat) {
+    const SAID: u64 = 900;
+    let posts = (0..SAID).map(|n| {
+        let words = match n {
+            0 => "The lighthouse has the longest record.".to_owned(),
+            n => format!(
+                "Reading {n}: the height at noon was {}.{} m.",
+                n % 3,
+                n % 10
+            ),
+        };
+        let id = format!("long{n}");
+        let message = message(&id.as_str().into(), Role::User, &[Block::text(words)]);
+        let by = By::You {
+            at: "browser".into(),
+        };
+        let at = THEN - (SAID - n) * 600_000;
+        Post::new(
+            id.as_str().into(),
+            "s1".into(),
+            at,
+            by,
+            What::Message { message },
+        )
+    });
+    chat.post(posts.collect()).unwrap();
+}
+
 /// What of an answer is another one each time: the folder of the test, its ids, the machine that it runs
 /// on, and the time.
 struct Steady {
@@ -395,11 +425,13 @@ async fn what_the_page_is_told_is_what_its_own_tests_read() {
         ("decisions", "inbox/decisions"),
         ("papers", "inbox/papers"),
         ("trouble", "inbox/trouble"),
+        ("search", "inbox/search?q=the%20tide"),
         ("session", "sessions/t2"),
         ("list", "sessions/t2/list"),
         ("tree", "sessions/t2/tree?at="),
         ("changed", "sessions/t2/changed"),
         ("commands", "sessions/t2/commands"),
+        ("files", "sessions/t2/files?like=txt"),
         ("projects", "projects"),
         ("harnesses", "harnesses"),
         ("folder", "folder?at=~/work"),

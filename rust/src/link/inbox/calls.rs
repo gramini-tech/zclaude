@@ -194,8 +194,9 @@ impl Links {
                     after_ms: number(query, "after"),
                     before: text(query, "before").map(PostId),
                     most: text(query, "most").and_then(|most| most.parse().ok()),
+                    with: text(query, "with").map(PostId),
                 };
-                pool::blocking(move || seen(&chat, &room, of, now)).await
+                pool::blocking(move || seen(&chat, &room, &of, now)).await
             }
             Asked::Search => {
                 let wanted = Wanted {
@@ -251,19 +252,12 @@ impl Links {
 
 /// A conversation: how it stands, its posts as far as they are asked for, and whether there are
 /// `more` before them.
-fn seen(chat: &Chat, room: &RoomId, of: Stretch, now: u64) -> Reply {
+fn seen(chat: &Chat, room: &RoomId, of: &Stretch, now: u64) -> Reply {
     let (head, upto) = chat
         .head(room, now)
         .ok_or_else(|| ApiError::not_found("There is no such conversation."))?;
-    let most = of.most;
-    let one_more = Stretch {
-        most: most.map(|most| most.saturating_add(1)),
-        ..of
-    };
-    let mut posts = chat.shown(room, &one_more, now)?;
-    let over = posts.len().saturating_sub(most.unwrap_or(usize::MAX));
-    let posts = posts.split_off(over);
-    Ok(json!({ "id": room, "head": head, "upto": upto, "posts": posts, "more": over > 0 }))
+    let (posts, is_more) = chat.shown(room, of, now)?;
+    Ok(json!({ "id": room, "head": head, "upto": upto, "posts": posts, "more": is_more }))
 }
 
 /// The post `id` and where it stands, for a call that names it.

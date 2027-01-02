@@ -43,7 +43,8 @@ fn paper(version: u32, before: Option<&str>) -> What {
 fn shown(chat: &Chat, channel: Channel) -> Vec<String> {
     let shown = chat
         .shown(&channel.room(), &Stretch::default(), NOW)
-        .unwrap();
+        .unwrap()
+        .0;
     shown.iter().map(|one| one.post.id.0.clone()).collect()
 }
 

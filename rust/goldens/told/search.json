@@ -1,0 +1,38 @@
+{
+  "posts": [
+    {
+      "agui": "1.0",
+      "id": "s1.began",
+      "room": "s1",
+      "at_ms": 1767225720000,
+      "by": {
+        "by": "harness"
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 2
+      },
+      "what": "began",
+      "session": "s1",
+      "title": "How high is the tide at noon?",
+      "project": "tides",
+      "machine": "here"
+    },
+    {
+      "agui": "1.0",
+      "id": "p1",
+      "room": "s1",
+      "at_ms": 1767225720000,
+      "by": {
+        "by": "you",
+        "at": "terminal"
+      },
+      "what": "message",
+      "message": {
+        "id": "p1",
+        "role": "user",
+        "content": "How high is the tide at noon?"
+      }
+    }
+  ]
+}

@@ -109,7 +109,8 @@ fn a_child_speaks_only_where_it_asks_and_does_it_in_the_conversation_of_its_lead
     let shown = told
         .chat
         .shown(&"s1".into(), &Stretch::default(), NOW)
-        .unwrap();
+        .unwrap()
+        .0;
     let by = By::Agent {
         session: "s1".into(),
         child: Some("tests".into()),

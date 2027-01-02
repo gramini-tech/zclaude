@@ -134,7 +134,8 @@ impl Told {
         let shown = self
             .chat
             .shown(&"s1".into(), &Stretch::default(), NOW)
-            .unwrap();
+            .unwrap()
+            .0;
         shown.iter().map(|one| one.post.say()).collect()
     }
 }
