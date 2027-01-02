@@ -5,7 +5,8 @@ use bytes::Bytes;
 use futures_util::stream::{self, Stream, StreamExt as _};
 use serde_json::{Value, json};
 
-use super::{BEAT, Following, PIECE, Piece, Sessions};
+use super::following::{Following, PIECE, Piece};
+use super::{BEAT, Sessions};
 use crate::agui::event::{Event as Told, Message};
 use crate::agui::screen::{Screen, seq_of};
 use crate::agui::tell::Teller;

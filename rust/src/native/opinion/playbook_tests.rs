@@ -78,6 +78,7 @@ impl Rig {
             stop: Stop::Calls,
             request: None,
             kept: None,
+            used: None,
         };
         journal.append(replied).unwrap();
         let ran = Body::Ran {

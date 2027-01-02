@@ -133,10 +133,15 @@ pub enum Kind {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
+        /// The call that gave it its work.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_tool_call_id: Option<String>,
     },
     SubagentFinished {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<SubagentOutcome>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<Value>,
     },
     SubagentError {
         message: String,
@@ -238,6 +243,29 @@ pub struct TokenUsage {
     pub cached_input_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_input_tokens: Option<u64>,
+}
+
+impl TokenUsage {
+    /// Count `more` to `all`, which has one of these for each model.
+    pub fn count(all: &mut Vec<Self>, more: Self) {
+        let is_same = |one: &&mut Self| one.provider == more.provider && one.model == more.model;
+        let Some(one) = all.iter_mut().find(is_same) else {
+            all.push(more);
+            return;
+        };
+        let add = |into: &mut Option<u64>, more: Option<u64>| {
+            if let Some(more) = more {
+                *into.get_or_insert_default() += more;
+            }
+        };
+        add(&mut one.input_tokens, more.input_tokens);
+        add(&mut one.output_tokens, more.output_tokens);
+        add(&mut one.cached_input_tokens, more.cached_input_tokens);
+        add(
+            &mut one.cache_write_input_tokens,
+            more.cache_write_input_tokens,
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

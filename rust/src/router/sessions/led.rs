@@ -12,6 +12,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::ui::Viewer;
 use super::{Given, Sessions, Settled, answer_of};
+use crate::agui::edits::{Edits, edits};
 use crate::agui::input::{Input, background};
 use crate::agui::led::{Asked, Led};
 use crate::agui::screen::{STRETCH, Screen};
@@ -33,7 +34,7 @@ const AT: &str = "app";
 struct Wants {
     /// Something to know, which wakes nobody.
     note: Option<Given>,
-    /// The answers, then the messages.
+    /// The answers, then what is changed in the state, then the messages.
     orders: Vec<Given>,
     left_out: Vec<Value>,
 }
@@ -52,10 +53,17 @@ fn note(text: String) -> Given {
     given(format!("app-{name}"), What::Note { text })
 }
 
-/// What is said of tools that the program would run itself.
-fn tools(input: &Input) -> Option<Value> {
-    let why = "The session has tools of its own; the program's are not offered to its agent.";
-    (!input.tools.is_empty()).then(|| json!({ "why": why }))
+/// What is said of the parts of a request that nothing here reads.
+fn unread(input: &Input) -> impl Iterator<Item = Value> {
+    let tools = "The session has tools of its own; the program's are not offered to its agent.";
+    let tools = (!input.tools.is_empty()).then_some(tools);
+    let props = input.forwarded_props.as_object();
+    let props = props.is_some_and(|props| !props.is_empty());
+    let props = props.then_some("Nothing here reads `forwardedProps`.");
+    tools
+        .into_iter()
+        .chain(props)
+        .map(|why| json!({ "why": why }))
 }
 
 impl Wants {
@@ -67,10 +75,11 @@ impl Wants {
     ) -> Result<Self, ApiError> {
         let mut wants = Self {
             note: background(&input.context).map(note),
-            left_out: tools(input).into_iter().collect(),
+            left_out: unread(input).collect(),
             orders: Vec::new(),
         };
         wants.answers(input, teller)?;
+        wants.edits(input, edits(&input.state, screen.state(), teller.list()));
         wants.words(input, screen, piles);
         Ok(wants)
     }
@@ -89,6 +98,15 @@ impl Wants {
             self.orders.extend((!is_told).then(|| given(id, what)));
         }
         Ok(())
+    }
+
+    fn edits(&mut self, input: &Input, edits: Edits) {
+        let orders = edits.orders.into_iter();
+        let orders = orders.map(|(name, what)| given(format!("{}.{name}", input.run_id), what));
+        self.orders.extend(orders);
+        let left_out = edits.left_out.iter();
+        self.left_out
+            .extend(left_out.map(|why| json!({ "state": true, "why": why })));
     }
 
     fn words(&mut self, input: &Input, screen: &Screen, piles: &Piles) {
@@ -119,12 +137,18 @@ impl Became {
         }
     }
 
-    /// An answer that no longer counts, and why: somebody was faster, or it is a question of another
-    /// conversation. The rest of the request counts all the same.
-    fn is_late(&self) -> Option<Value> {
-        match &self.settled {
-            Some(Err(why @ (Refused::Answered(_) | Refused::NoAsk(_)))) => {
+    /// What does not count, and why: an answer where somebody was faster, or to a question of another
+    /// conversation; a change of the state that cannot be. The rest of the request counts all the same.
+    fn left_out(&self) -> Option<Value> {
+        let Some(Err(why)) = &self.settled else {
+            return None;
+        };
+        match (&self.what, why) {
+            (_, Refused::Answered(_) | Refused::NoAsk(_)) => {
                 Some(json!({ "interruptId": self.item(), "why": why.to_string() }))
+            }
+            (What::List { .. } | What::Set { .. }, _) => {
+                Some(json!({ "state": true, "why": why.to_string() }))
             }
             _ => None,
         }
@@ -136,17 +160,16 @@ fn asked(input: Input, orders: Vec<Became>, left_out: Vec<Value>) -> Result<Aske
     let is_said = |one: &&Became| matches!(one.what, What::Say { .. });
     let said = orders.iter().filter(is_said);
     let waits = orders.iter().filter(|one| one.settled.is_none());
-    let late = orders.iter().filter_map(Became::is_late);
+    let refused = orders.iter().filter_map(Became::left_out);
     let asked = Asked {
         thread: input.thread_id,
         run: input.run_id,
         said: said.map(|one| one.id.0.clone()).collect(),
         waits: waits.filter_map(Became::item).collect(),
-        left_out: left_out.into_iter().chain(late).collect(),
+        left_out: left_out.into_iter().chain(refused).collect(),
     };
-    let refused = orders.into_iter().filter(|one| one.is_late().is_none());
-    refused
-        .map(|one| answer_of(one.settled))
+    let rest = orders.into_iter().filter(|one| one.left_out().is_none());
+    rest.map(|one| answer_of(one.settled))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(asked)
 }

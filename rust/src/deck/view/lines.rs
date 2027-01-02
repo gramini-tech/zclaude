@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::Running;
 use crate::agui::event::Message;
-use crate::agui::screen::{blocks_of, ours};
+use crate::agui::screen::{blocks_of, is_void, ours};
 use crate::agui::words;
 use crate::native::opinion::FIRED;
 use crate::session::ask::Ask;
@@ -206,6 +206,9 @@ fn shown_by(message: &Message) -> Vec<Block> {
 
 /// A finished call: its line, and as much of what it showed as is worth the scrollback.
 pub(super) fn ran(look: Look, call: Option<&Running>, message: &Message) -> Vec<String> {
+    if is_void(message.metadata.as_ref()) {
+        return Vec::new();
+    }
     let how = mark(message, "how").unwrap_or(RunEnd::Unknown);
     let is_ok = how == RunEnd::Ok;
     let (sign, face, said) = end(look, &how);

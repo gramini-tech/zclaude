@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use tokio::sync::{broadcast, oneshot, watch};
 
 use super::{Given, door, lists, locked};
-use crate::harness::Delta;
 use crate::session::event::Author;
+use crate::session::live::Delta;
 use crate::session::order::{Order, Refused};
 
 /// What is known of a session while somebody has to do with it.

@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-use crate::harness::{Delta, DeltaOf};
 use crate::native::tools::about::summary;
 use crate::native::tools::look::{media_type, operations};
 use crate::native::tools::resolve;
@@ -16,6 +15,7 @@ use crate::session::block::{Block, Ref, StepState};
 use crate::session::event::{Author, Body, Call, Event, Part, RunEnd, calls};
 use crate::session::ids::{CallId, ItemId, PileId};
 use crate::session::list::{Item, List, Owner, Stage};
+use crate::session::live::{Delta, DeltaOf};
 use crate::session::options::Chosen;
 use crate::session::reading::{Glance, Reading as _};
 
@@ -57,6 +57,13 @@ fn told(body: &Body, read: Read) -> Vec<Value> {
     }
 }
 
+/// What an editor is told where `words` of a reply do not count any more: it has no way to take
+/// them back.
+fn starts_again(item: &ItemId, words: &str, why: &str) -> Option<Value> {
+    let note = || format!("\n\n*(The reply starts again: {why})*\n\n");
+    (!words.is_empty()).then(|| chunk("agent_message_chunk", item, &note()))
+}
+
 impl View {
     pub fn of(cwd: &Path) -> Self {
         Self {
@@ -88,12 +95,11 @@ impl View {
                 (!more.is_empty()).then(|| chunk("agent_message_chunk", item, more))
             }
             DeltaOf::Thinking(text) => Some(chunk("agent_thought_chunk", item, text)),
+            // An editor is told of a call once it is whole.
+            DeltaOf::Call(_) | DeltaOf::Input(_) => None,
             DeltaOf::Again(why) => {
                 let (_, words) = self.streamed.take()?;
-                (!words.is_empty()).then(|| {
-                    let note = format!("\n\n*(The reply starts again: {why})*\n\n");
-                    chunk("agent_message_chunk", item, &note)
-                })
+                starts_again(item, &words, why)
             }
         }
     }

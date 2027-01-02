@@ -77,7 +77,7 @@ impl Tool for Task {
     }
 
     fn about(&self) -> &'static str {
-        "Give independent work to a child: a session of its own in this folder, called a, b, c. `start` it with the `outcome` that is to be true, the `evidence` that shows it, a `brief` (it sees nothing of this conversation), its `kind` (chooses account and model), and the `paths` it may change, if any. `item` hands over one of the list. Name a `check` if a command can tell: failing it, the child tries again, then a stronger model. A `review` judges what this session has changed. `tier` (T4 grunt to T2 hard) and `role` only if the user named one or you know better. Its answer comes by itself: go on, or end your turn. No two share a path; leave theirs alone. `answer` what one asks if you can. `command` (`id`, `do`) acts there without its model: `run` (`command`, a shell line), `set` (`values`: tier, effort, mode), `compact` (`keep`, your summary), `rewind` (your last words) or `end`."
+        "Give independent work to a child: a session of its own in this folder, called a, b, c. `start` it with the `outcome` that is to be true, the `evidence` that shows it, a `brief` (it sees nothing of this conversation), its `kind` (chooses account and model), and the `paths` it may change, if any. `item` hands over one of the list. Name a `check` if a command can tell: failing it, the child tries again, then a stronger model. A `review` judges what this session has changed. `tier` (T4 grunt to T2 hard) and `role` only if the user named one or you know better. Its answer comes by itself: go on, or end your turn. No two share a path; leave theirs alone. `answer` what one asks if you can. `command` (`id`, `do`) acts there without its model: `run` (`command`), `set` (`values`: tier, effort, mode), `compact` (`keep`, your summary), `rewind` (your last words) or `end`."
     }
 
     fn input(&self) -> Value {
@@ -224,6 +224,7 @@ async fn send(start: &Start, words: &str, cx: &Cx) -> Result<String, String> {
         "role": start.brief.role,
         "kind": start.brief.kind,
         "paths": start.brief.paths,
+        "call": cx.call,
     });
     let told = crate::native::facts::tell(&team::key(&start.id), value, String::new(), None);
     cx.journal.append(told).map_err(|error| error.to_string())?;

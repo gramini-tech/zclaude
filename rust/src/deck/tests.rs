@@ -49,6 +49,7 @@ fn replied(upto: u64, text: &str, calls: &[(&str, &str, Value)], stop: Stop) -> 
         stop,
         request: None,
         kept: None,
+        used: None,
     }
 }
 

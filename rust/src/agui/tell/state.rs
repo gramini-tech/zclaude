@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::standing::Standing;
+use crate::agui::edits::SINCE;
 use crate::agui::patch::{self, Operation};
 use crate::session::event::Opened;
 use crate::session::options::{Chosen, FOLDERS, TURNS, WITHIN};
@@ -42,11 +43,18 @@ impl Told {
             self.set = Some(now.chosen.clone());
         }
         self.part("list", rows, &mut out);
-        self.part("children", children(glance), &mut out);
-        self.part("turn", (!glance.unanswered().is_empty()).into(), &mut out);
-        self.part("held", json!(now.held.names()), &mut out);
-        self.part("undone", json!(now.undone), &mut out);
+        self.small(now, &mut out);
         out
+    }
+
+    /// Those that are made anew each time.
+    fn small(&mut self, now: &Standing, out: &mut Vec<Operation>) {
+        let has_turn = !now.glance.unanswered().is_empty();
+        self.part(SINCE, now.edited.into(), out);
+        self.part("children", children(&now.glance), out);
+        self.part("turn", has_turn.into(), out);
+        self.part("held", json!(now.held.names()), out);
+        self.part("undone", json!(now.undone), out);
     }
 
     fn part(&mut self, name: &'static str, value: Value, out: &mut Vec<Operation>) {

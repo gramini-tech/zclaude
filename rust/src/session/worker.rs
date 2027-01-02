@@ -25,11 +25,12 @@ use super::log::LogError;
 use super::options;
 use super::order::{Order, Refused, What};
 use super::wired::{Done, packed};
-use crate::harness::{self, Live, Models, Place, Running, Start};
+use crate::harness::{self, Models, Place, Running, Start};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::pool::blocking;
 use crate::model::store::{Mark, mark};
+use crate::session::live::Live;
 
 /// With nothing to do for this long, the process ends.
 const IDLE: Duration = Duration::from_secs(600);

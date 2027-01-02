@@ -29,6 +29,7 @@ fn replied(cx: &Cx, part: Part, stop: Stop) {
         stop,
         request: None,
         kept: None,
+        used: None,
     };
     cx.journal.append(replied).unwrap();
 }

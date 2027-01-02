@@ -606,6 +606,7 @@ mod tests {
                 stop,
                 request: None,
                 kept: None,
+                used: None,
             });
         }
 

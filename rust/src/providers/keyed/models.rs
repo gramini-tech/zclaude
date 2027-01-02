@@ -64,7 +64,8 @@ pub enum Medium {
 }
 
 /// Tokens by what each costs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Used {
     pub input: u64,
     pub cached: u64,
@@ -72,6 +73,63 @@ pub struct Used {
     pub written: u64,
     pub written_for_an_hour: u64,
     pub output: u64,
+}
+
+impl Used {
+    /// As a provider says it in the `usage` of a reply.
+    #[must_use]
+    pub fn said(usage: &Value) -> Self {
+        let names = [
+            "/input_tokens",
+            "/cache_read_input_tokens",
+            "/cache_creation_input_tokens",
+            "/cache_creation/ephemeral_1h_input_tokens",
+            "/output_tokens",
+        ];
+        Self::under(usage, names)
+    }
+
+    /// The counts in `usage`, each under the pointer given for it: what was read anew and from the
+    /// cache, what was written to it at all and for an hour, and what was answered.
+    #[must_use]
+    pub fn under(usage: &Value, names: [&str; 5]) -> Self {
+        let count = |at: &str| usage.pointer(at).and_then(Value::as_u64);
+        let [input, cached, written, for_an_hour, output] =
+            names.map(|at| count(at).unwrap_or_default());
+        Self {
+            input,
+            cached,
+            written: written.saturating_sub(for_an_hour),
+            written_for_an_hour: for_an_hour,
+            output,
+        }
+    }
+
+    /// All that was read, from wherever.
+    #[must_use]
+    pub const fn asked(&self) -> u64 {
+        self.input + self.cached + self.written + self.written_for_an_hour
+    }
+
+    /// What was read and what was written.
+    #[must_use]
+    pub const fn sum(&self) -> u64 {
+        self.asked() + self.output
+    }
+
+    /// With a later count of the same reply, which is of all of it and not of what is new.
+    #[must_use]
+    pub fn then(self, later: Self) -> Self {
+        let asked = if later.asked() >= self.asked() {
+            later
+        } else {
+            self
+        };
+        Self {
+            output: self.output.max(later.output),
+            ..asked
+        }
+    }
 }
 
 impl std::ops::AddAssign for Used {

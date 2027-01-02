@@ -168,6 +168,7 @@ fn at_work(told: &mut Told, words: &str) -> Vec<Post> {
         stop: Stop::Done,
         request: None,
         kept: None,
+        used: None,
     })
 }
 

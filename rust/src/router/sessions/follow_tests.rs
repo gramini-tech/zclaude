@@ -5,7 +5,8 @@ use std::time::Duration;
 use futures_util::StreamExt as _;
 use serde_json::{Value, json};
 
-use super::{Piece, Sessions};
+use super::Sessions;
+use super::following::Piece;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::event::Body;
@@ -55,6 +56,34 @@ async fn words_that_come_after_their_reply_are_not_said_again() {
     };
     assert_eq!(word.item.0, "r2", "r1 was given whole");
     assert!(matches!(following.next().await, Some(Piece::Quiet)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn words_that_come_close_together_are_one_piece() {
+    let dir = tempfile::tempdir().unwrap();
+    let id: SessionId = "s".into();
+    Writer::open(&Home::at(dir.path()), opened("s")).unwrap();
+    let sessions = sessions_in(dir.path());
+    let mut following = sessions.hear(&id, 1, Duration::from_millis(50)).unwrap();
+    let call = |more: &str| json!({ "item": "r1", "input": { "call": "c1", "more": more } });
+    let words = [
+        json!({ "item": "r1", "text": "I " }),
+        json!({ "item": "r1", "text": "look" }),
+        json!({ "item": "r1", "call": { "id": "c1", "name": "look" } }),
+        call("{\"a\":"),
+        call("1}"),
+    ];
+    let fed = Fed {
+        live: words.iter().map(packed).collect(),
+        ..Fed::default()
+    };
+    sessions.feed(&id, fed);
+    let mut pieces = Vec::new();
+    while let Some(Piece::Word(word)) = following.next().await {
+        pieces.push(json!(word));
+    }
+    let whole = json!({ "item": "r1", "text": "I look" });
+    assert_eq!(pieces, [whole, words[2].clone(), call("{\"a\":1}")]);
 }
 
 /// The AG-UI events of one piece of a stream, each with the number before it.

@@ -72,7 +72,7 @@ impl Loop {
         if matches!(event.body, Body::Replied { .. })
             && let Some(used) = self.served.as_ref().and_then(|s| s.used)
         {
-            self.full = Some((used, self.window.weight()));
+            self.full = Some((used.sum(), self.window.weight()));
         }
         Ok(())
     }

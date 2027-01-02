@@ -21,6 +21,8 @@ The program, its folder, its variables, its services and its extension are calle
 - **A session moves to another machine**, in the middle of its work: `cdeck move 3f2a --to lab`. The commits that are not pushed and everything that is not committed go along and lie there as they did here,
   new and deleted files too; what git ignores stays, and is named. A folder there that has work of its own is left alone, and the session gets one beside it. When the other machine does not take it, the session goes on
   where it was.
+- **Programs that speak AG-UI see more of a session**: a call while it is written, the step that is worked on, children with their results and failures, and the tokens of each run by model. A program
+  can send the list back with other words, another order, new or dropped items, and the session takes that over; what it could not use, it names in `cdeck.left_out`.
 - **Each machine says what is wrong with it**: memory or disk nearly used up (also a disk that will be full within three days at yesterday's pace), programs that agents
   looked for and did not find, an older cdeck than the others have, and what it could not bring in step with the fleet. Every session shows what it has cost at list price,
   its children counted in; for that each daemon fetches the public price list of models.dev once a day.

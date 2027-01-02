@@ -21,7 +21,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::harness::Live;
 use crate::harness::seen::Seen;
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -37,6 +36,7 @@ use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event, Fault, Opened, Part, RunEnd, Stop, Was};
 use crate::session::ids::{CallId, ItemId, RequestId, SessionId};
 use crate::session::list::ListChange;
+use crate::session::live::Live;
 use crate::session::log::{self, LogError, Writer};
 use crate::session::pile::Piles;
 use write::{Note, Seat};
@@ -114,7 +114,7 @@ impl Mind for Model {
         }
         Ok(Answer {
             text: text.join("\n"),
-            used: reply.served.used,
+            used: reply.served.used.map(|used| used.sum()),
             request: Some(request),
         })
     }

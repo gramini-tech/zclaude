@@ -10,8 +10,8 @@ use serde_json::Value;
 
 mod lines;
 
-use crate::agui::event::{Event, Kind, Message, Role};
-use crate::agui::screen::{Back, Screen, is_owner};
+use crate::agui::event::{Event, Kind, Message, Role, ToolCall};
+use crate::agui::screen::{Back, Screen, is_owner, is_void};
 use crate::native::tools::about::summary;
 use crate::session::ask::Ask;
 use crate::session::event::{Opened, Stop};
@@ -144,14 +144,9 @@ impl View {
 }
 
 fn reply_in(message: &Message) -> Option<String> {
-    let is_reply = message.role == Role::Assistant && !is_void(message);
+    let is_reply = message.role == Role::Assistant && !is_void(message.metadata.as_ref());
     let words = is_reply.then(|| message.words())?;
     (!words.trim().is_empty()).then_some(words)
-}
-
-/// Whether its words were taken back while they came.
-fn is_void(message: &Message) -> bool {
-    lines::mark(message, "void").unwrap_or(false)
 }
 
 impl View {
@@ -243,22 +238,14 @@ impl View {
 
     /// A call has begun.
     fn begin(&mut self, id: &str) {
-        let Some(message) = self.screen.caller(id) else {
-            return;
-        };
-        let Some(call) = message.tool_calls.iter().find(|call| call.id == id) else {
+        let call = self.screen.caller(id).and_then(|one| call_in(one, id));
+        let Some(call) = call else {
             return;
         };
         if self.printed.contains(&result_of(id)) {
             return;
         }
-        let input: Value = serde_json::from_str(&call.function.arguments).unwrap_or_default();
-        let folder = self.opened().map_or_else(PathBuf::new, |o| o.cwd.clone());
-        let running = Running {
-            name: call.function.name.clone(),
-            about: summary(&input, &folder),
-            since_ms: self.at_ms.unwrap_or_default(),
-        };
+        let running = running(call, self.opened(), self.at_ms);
         self.calls.insert(id.to_owned(), running);
     }
 
@@ -300,6 +287,22 @@ impl View {
             }
             _ => lines::said(look, &message.words()),
         }
+    }
+}
+
+/// The call of that id in `message`, unless it was taken back while it came.
+fn call_in<'a>(message: &'a Message, id: &str) -> Option<&'a ToolCall> {
+    let mut calls = message.tool_calls.iter();
+    calls.find(|call| call.id == id && !is_void(call.metadata.as_ref()))
+}
+
+fn running(call: &ToolCall, opened: Option<&Opened>, since_ms: Option<u64>) -> Running {
+    let input: Value = serde_json::from_str(&call.function.arguments).unwrap_or_default();
+    let folder = opened.map_or_else(PathBuf::new, |opened| opened.cwd.clone());
+    Running {
+        name: call.function.name.clone(),
+        about: summary(&input, &folder),
+        since_ms: since_ms.unwrap_or_default(),
     }
 }
 

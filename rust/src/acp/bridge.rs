@@ -13,12 +13,12 @@ use super::asks::{self, Shape};
 use super::updates::{UNSET, View, note};
 use super::wire::{Fail, Wire};
 use super::{AT, Dial, said};
-use crate::harness::Delta;
 use crate::model::api::ApiError;
 use crate::session::ask::{Ask, Field, Stops};
 use crate::session::block::say_all;
 use crate::session::event::{Body, Event, TurnEnd};
 use crate::session::ids::{AskId, ItemId, OrderId, PileId, SessionId};
+use crate::session::live::Delta;
 use crate::session::reading::Reading as _;
 use crate::session::talk::{self, Heard};
 

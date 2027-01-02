@@ -55,9 +55,10 @@ There are two doors to the same stream. `GET sessions/{id}/ui` is for screens of
 | `STATE_SNAPSHOT`, `STATE_DELTA` | what the session is, does and is set to; its list; its children |
 | `MESSAGES_SNAPSHOT` | what was said so far, for whoever begins to read |
 | `ACTIVITY_SNAPSHOT`, `ACTIVITY_DELTA` | every other event, as `cdeck.<event>` with its plain words in `say`; a question, and then its answer |
-| `SUBAGENT_STARTED`, `SUBAGENT_FINISHED` | a child begins; it is done, or goes on in a later run |
+| `STEP_STARTED`, `STEP_FINISHED` | the item of the session's list that is worked on |
+| `SUBAGENT_STARTED`, `SUBAGENT_FINISHED`, `SUBAGENT_ERROR` | a child begins, under the call that started it; it is done with its result, goes on in a later run, or failed |
 | `CUSTOM` | `cdeck.left_out`: something of a request that could not be used, and why |
 
-Seven kinds are never sent, each since another one says it: `TEXT_MESSAGE_CHUNK`, `TOOL_CALL_CHUNK` and `REASONING_MESSAGE_CHUNK` are short forms of start, content and end; how a child failed is in
-the result that its lead gets (`SUBAGENT_ERROR`); the steps of the work are the session's list, in the state (`STEP_STARTED`, `STEP_FINISHED`); and what a provider sends is told in the kinds above (`RAW`). An eighth,
-`REASONING_ENCRYPTED_VALUE`, is of no use to a program that never talks to the provider itself: the session keeps the sealed thoughts. `usage` of a run is left out: `GET stats?session=<id>` has it from the router's ledger.
+Five kinds are never sent: `TEXT_MESSAGE_CHUNK`, `TOOL_CALL_CHUNK` and `REASONING_MESSAGE_CHUNK` are short forms of start, content and end; what a provider sends is told in the kinds above (`RAW`); and
+`REASONING_ENCRYPTED_VALUE` is of no use to a program that never talks to the provider itself: the session keeps the sealed thoughts. `usage` of a run is what the provider counted for its replies, by model;
+what all of it cost has `GET stats?session=<id>`.

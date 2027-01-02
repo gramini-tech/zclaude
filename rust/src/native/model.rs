@@ -9,9 +9,11 @@ use serde_json::Value;
 
 use super::cancel::Cancel;
 use super::wake::now_ms;
-use crate::harness::{Delta, DeltaOf, Live, Models};
+use crate::harness::Models;
+use crate::providers::keyed::models::Used;
 use crate::session::event::{Call, Fault, Kept, Part, Stop};
 use crate::session::ids::{ItemId, RequestId};
+use crate::session::live::{Called, Delta, DeltaOf, Input, Live};
 
 /// Without a byte of content for this long, the stream is dead. Keep-alive lines do not count.
 const SILENCE: Duration = Duration::from_secs(300);
@@ -60,8 +62,8 @@ pub struct Served {
     /// What it takes and gives at most, where the router knows it.
     pub window: Option<u64>,
     pub output: Option<u64>,
-    /// The tokens of this request and its reply.
-    pub used: Option<u64>,
+    /// The tokens of this request and its reply; none where its provider does not count them.
+    pub used: Option<Used>,
     /// The model that was asked, where its safeguards flagged the request and this one went on.
     pub instead_of: Option<String>,
 }
@@ -377,31 +379,9 @@ pub struct Reader {
     parts: Vec<Building>,
     stop: Option<String>,
     served: Served,
-    read: Tokens,
+    used: Used,
     /// Whether a reply that seems cut is refused.
     doubts: bool,
-}
-
-/// What the provider counted.
-#[derive(Debug, Default)]
-struct Tokens {
-    asked: u64,
-    answered: u64,
-}
-
-impl Tokens {
-    /// Later counts of one reply are of all of it, not of what is new.
-    fn take(&mut self, usage: Option<&Value>) {
-        let count = |key: &str| usage?.get(key)?.as_u64();
-        let parts = [
-            "input_tokens",
-            "cache_read_input_tokens",
-            "cache_creation_input_tokens",
-        ];
-        let asked: u64 = parts.iter().filter_map(|key| count(key)).sum();
-        self.asked = self.asked.max(asked);
-        self.answered = self.answered.max(count("output_tokens").unwrap_or(0));
-    }
 }
 
 /// A reply billed for this many tokens more than its words can be was cut on its way.
@@ -432,72 +412,29 @@ const BLANKS: usize = 1000;
 /// What is kept of arguments that are no JSON: every later request would carry them.
 const KEPT: usize = 2000;
 
-impl Reader {
-    /// Whether anything of a reply is there.
-    #[must_use]
-    pub const fn has_begun(&self) -> bool {
-        !self.parts.is_empty()
-    }
-
-    pub fn take(&mut self, event: &Value) -> Result<Step, Broken> {
-        let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
-        match event.get("type").and_then(Value::as_str) {
-            Some("message_start") => {
-                if let Some(model) = event.pointer("/message/model").and_then(Value::as_str) {
-                    model.clone_into(&mut self.served.model);
-                }
-                self.read.take(event.pointer("/message/usage"));
-                Ok(Step::Nothing)
-            }
-            Some("content_block_start") => {
-                let block = event.get("content_block").cloned().unwrap_or_default();
-                let part: Part = serde_json::from_value(block)
-                    .map_err(|e| Broken::Cut(format!("a part of the reply is odd: {e}")))?;
-                self.parts.push(Building {
-                    index,
-                    part,
-                    arguments: String::new(),
-                    blanks: 0,
-                });
-                Ok(Step::Content(None))
-            }
-            Some("content_block_delta") => {
-                let delta = event.get("delta").cloned().unwrap_or_default();
-                let grown = self.grow(index, &delta);
-                if self.parts.iter().any(|part| part.blanks > BLANKS) {
-                    // The call is answered as one that cannot be read, which gets the model out of it.
-                    self.stop = Some("tool_use".to_owned());
-                    return self.end().map(Step::End);
-                }
-                Ok(Step::Content(grown))
-            }
-            Some("message_delta") => {
-                if let Some(stop) = event.pointer("/delta/stop_reason").and_then(Value::as_str) {
-                    self.stop = Some(stop.to_owned());
-                }
-                self.read.take(event.get("usage"));
-                Ok(Step::Content(None))
-            }
-            Some("message_stop") => self.end().map(Step::End),
-            Some("error") => {
-                let why = event
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("the model's server reported an error");
-                Err(if says_too_long(why) {
-                    Broken::For(NoReply::TooLong)
-                } else {
-                    Broken::Cut(why.to_owned())
-                })
-            }
-            _ => Ok(Step::Nothing),
+impl Building {
+    fn new(index: u64, part: Part) -> Self {
+        Self {
+            index,
+            part,
+            arguments: String::new(),
+            blanks: 0,
         }
     }
 
-    fn grow(&mut self, index: u64, delta: &Value) -> Option<DeltaOf> {
-        let building = self.parts.iter_mut().rev().find(|b| b.index == index)?;
+    /// What there is to show of it when it has just begun.
+    fn begins(&self) -> Option<DeltaOf> {
+        let Part::Call(Call { id, name, .. }) = &self.part else {
+            return None;
+        };
+        let (id, name) = (id.clone(), name.clone());
+        Some(DeltaOf::Call(Called { id, name }))
+    }
+
+    /// Take more of it; what there is to show of that.
+    fn grow(&mut self, delta: &Value) -> Option<DeltaOf> {
         let field = |name: &str| delta.get(name).and_then(Value::as_str);
-        match &mut building.part {
+        match &mut self.part {
             Part::Text { text } => {
                 let more = field("text")?;
                 text.push_str(more);
@@ -514,19 +451,94 @@ impl Reader {
                 thinking.push_str(more);
                 Some(DeltaOf::Thinking(more.to_owned()))
             }
-            Part::Call(_) => {
+            Part::Call(call) => {
                 let more = field("partial_json")?;
-                building.arguments.push_str(more);
+                self.arguments.push_str(more);
                 let ending = more.len() - more.trim_end().len();
-                building.blanks = if ending == more.len() {
-                    building.blanks + ending
+                self.blanks = if ending == more.len() {
+                    self.blanks + ending
                 } else {
                     ending
                 };
-                None
+                Some(DeltaOf::Input(Input {
+                    call: call.id.clone(),
+                    more: more.to_owned(),
+                }))
             }
             Part::RedactedThinking { .. } | Part::Other(_) => None,
         }
+    }
+}
+
+/// What the model's server reports in the middle of a reply.
+fn reported(event: &Value) -> Broken {
+    let why = event.pointer("/error/message").and_then(Value::as_str);
+    let why = why.unwrap_or("the model's server reported an error");
+    if says_too_long(why) {
+        Broken::For(NoReply::TooLong)
+    } else {
+        Broken::Cut(why.to_owned())
+    }
+}
+
+impl Reader {
+    /// Whether anything of a reply is there.
+    #[must_use]
+    pub const fn has_begun(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    pub fn take(&mut self, event: &Value) -> Result<Step, Broken> {
+        let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+        match event.get("type").and_then(Value::as_str) {
+            Some("message_start") => {
+                if let Some(model) = event.pointer("/message/model").and_then(Value::as_str) {
+                    model.clone_into(&mut self.served.model);
+                }
+                self.counts(event.pointer("/message/usage"));
+                Ok(Step::Nothing)
+            }
+            Some("content_block_start") => {
+                let block = event.get("content_block").cloned().unwrap_or_default();
+                let part: Part = serde_json::from_value(block)
+                    .map_err(|e| Broken::Cut(format!("a part of the reply is odd: {e}")))?;
+                let part = Building::new(index, part);
+                let begins = part.begins();
+                self.parts.push(part);
+                Ok(Step::Content(begins))
+            }
+            Some("content_block_delta") => {
+                let delta = event.get("delta").cloned().unwrap_or_default();
+                let grown = self.grow(index, &delta);
+                if self.parts.iter().any(|part| part.blanks > BLANKS) {
+                    // The call is answered as one that cannot be read, which gets the model out of it.
+                    self.stop = Some("tool_use".to_owned());
+                    return self.end().map(Step::End);
+                }
+                Ok(Step::Content(grown))
+            }
+            Some("message_delta") => {
+                if let Some(stop) = event.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                    self.stop = Some(stop.to_owned());
+                }
+                self.counts(event.get("usage"));
+                Ok(Step::Content(None))
+            }
+            Some("message_stop") => self.end().map(Step::End),
+            Some("error") => Err(reported(event)),
+            _ => Ok(Step::Nothing),
+        }
+    }
+
+    fn counts(&mut self, usage: Option<&Value>) {
+        if let Some(usage) = usage {
+            self.used = self.used.then(Used::said(usage));
+        }
+    }
+
+    fn grow(&mut self, index: u64, delta: &Value) -> Option<DeltaOf> {
+        let mut parts = self.parts.iter_mut().rev();
+        parts.find(|part| part.index == index)?.grow(delta)
     }
 
     /// What had come when the person stopped it: text only.
@@ -581,15 +593,14 @@ impl Reader {
             None => return Err(Broken::Cut("the reply has no end marker".to_owned())),
         };
         // No token is shorter than a byte.
-        if self.doubts && !has_reasoning && self.read.answered > bytes as u64 + MISSING {
+        if self.doubts && !has_reasoning && self.used.output > bytes as u64 + MISSING {
             return Err(Broken::Cut(format!(
                 "{} tokens were answered and {bytes} bytes came",
-                self.read.answered
+                self.used.output
             )));
         }
-        let used = self.read.asked + self.read.answered;
         let served = Served {
-            used: (self.read.asked > 0).then_some(used),
+            used: Some(self.used).filter(|used| used.asked() > 0),
             ..std::mem::take(&mut self.served)
         };
         Ok(Reply {
@@ -729,7 +740,12 @@ mod tests {
             stop: Stop::Calls,
             served: Served {
                 model: "m-1".into(),
-                used: Some(102),
+                used: Some(Used {
+                    input: 5,
+                    cached: 90,
+                    output: 7,
+                    ..Used::default()
+                }),
                 ..Served::default()
             },
             kept: None,

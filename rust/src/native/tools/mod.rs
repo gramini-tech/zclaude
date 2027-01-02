@@ -23,7 +23,7 @@ use crate::model::pool::blocking;
 use crate::session::ask::Ask;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{RunEnd, Touched};
-use crate::session::ids::PileId;
+use crate::session::ids::{CallId, PileId};
 use crate::session::journal::Journal;
 use crate::session::log::LogError;
 use crate::session::pile::Piles;
@@ -113,6 +113,8 @@ pub struct Cx {
     pub gate: Arc<Gate>,
     /// The way to its children.
     pub team: Arc<Team>,
+    /// The call that is done with it, where a model made one.
+    pub call: Option<CallId>,
     /// The files that this call may change.
     pub cleared: Cleared,
     /// What skills have brought along for this turn.
@@ -419,6 +421,7 @@ echo "exit $?" >&2
             net: Arc::default(),
             gate: Arc::new(Gate::open(&cwd)),
             team: Arc::default(),
+            call: None,
             cleared: Cleared::All,
             lent: Arc::default(),
             is_a_hooks: false,

@@ -7,13 +7,18 @@ use serde_json::json;
 
 use crate::agui::OURS;
 use crate::agui::event::{Event as Told, Kind, Object, Role};
-use crate::harness::{Delta, DeltaOf};
-use crate::session::event::Part;
-use crate::session::ids::ItemId;
+use crate::session::event::{Call, Part, calls};
+use crate::session::ids::{CallId, ItemId};
+use crate::session::live::{Delta, DeltaOf};
+
+mod calls;
+
+use calls::{Calls, Voids};
 
 #[derive(Debug, Default)]
 pub(super) struct Replies {
     all: BTreeMap<ItemId, Writing>,
+    voids: Voids,
 }
 
 /// One reply on its way.
@@ -21,6 +26,17 @@ pub(super) struct Replies {
 struct Writing {
     text: Stretch,
     thinking: Stretch,
+    calls: Calls,
+}
+
+/// A whole reply.
+pub(super) struct Came {
+    /// The message that its calls belong to.
+    pub(super) message: String,
+    /// What was still to be told of it.
+    pub(super) told: Vec<Told>,
+    /// Those of its calls that were not told while they were written.
+    pub(super) untold: Vec<Call>,
 }
 
 /// Its words of one kind.
@@ -34,7 +50,8 @@ struct Stretch {
 
 impl Replies {
     pub(super) fn is_writing(&self) -> bool {
-        let is_open = |one: &Writing| one.text.is_open || one.thinking.is_open;
+        let is_open =
+            |one: &Writing| one.text.is_open || one.thinking.is_open || !one.calls.is_empty();
         self.all.values().any(is_open)
     }
 
@@ -57,48 +74,80 @@ impl Replies {
                     reply.text.say(&spoken(&delta.item), words, &mut out);
                 }
             }
-            DeltaOf::Again(why) => reply.take_back(&delta.item, why, &mut out),
+            DeltaOf::Call(called) => {
+                let (thought, spoken) = (thought(&delta.item), spoken(&delta.item));
+                reply.thinking.end(&thought, End::Whole, &mut out);
+                reply.text.end(&spoken, End::Whole, &mut out);
+                let message = reply.text.name(&spoken);
+                out.push(reply.calls.begin(called, message, &self.voids));
+            }
+            DeltaOf::Input(input) => out.extend(reply.calls.say(input)),
+            DeltaOf::Again(why) => reply.take_back(&delta.item, why, &mut self.voids, &mut out),
         }
         out
     }
 
-    /// The whole reply `item`: the message that its calls belong to, and what is still to be told.
-    pub(super) fn whole(&mut self, item: &ItemId, parts: &[Part]) -> (String, Vec<Told>) {
+    /// What the call of that id is told as.
+    pub(super) fn call(&self, id: &CallId) -> String {
+        self.voids.name(id)
+    }
+
+    /// The whole reply `item`.
+    pub(super) fn whole(&mut self, item: &ItemId, parts: &[Part]) -> Came {
         let mut out = Vec::new();
         let mut reply = self.all.remove(item).unwrap_or_default();
-        let thoughts = parts.iter().filter_map(|part| match part {
-            Part::Thinking { thinking, .. } if !thinking.trim().is_empty() => Some(&**thinking),
-            _ => None,
-        });
-        let thoughts: Vec<&str> = thoughts.collect();
-        let words = parts.iter().filter_map(|part| match part {
-            Part::Text { text } if !text.trim().is_empty() => Some(&**text),
-            _ => None,
-        });
-        let words = words.collect::<Vec<_>>().join("\n\n");
-        reply
-            .thinking
-            .complete(&thought(item), &thoughts.join("\n\n"), &mut out);
-        reply
-            .text
-            .complete(&spoken(item), words.trim_start(), &mut out);
-        (reply.text.name(&spoken(item)), out)
+        let (thoughts, words) = said_in(parts);
+        let way = thought(item);
+        reply.thinking.complete(&way, &thoughts, &mut out);
+        let words = words.trim_start();
+        if !words.starts_with(&*reply.text.told) {
+            // Its calls hang on the message that is void now.
+            reply.take_back(item, "", &mut self.voids, &mut out);
+        }
+        reply.text.complete(&spoken(item), words, &mut out);
+        let untold = calls(parts).filter(|call| !reply.calls.whole(call, &mut out));
+        let untold = untold.cloned().collect();
+        reply.calls.void("", &mut self.voids, &mut out);
+        Came {
+            untold,
+            message: reply.text.name(&spoken(item)),
+            told: out,
+        }
     }
 
     /// End what is on its way: nobody goes on with it in this run.
     pub(super) fn cut(&mut self) -> Vec<Told> {
         let mut out = Vec::new();
         for (item, reply) in &mut self.all {
-            reply.take_back(item, "", &mut out);
+            reply.take_back(item, "", &mut self.voids, &mut out);
         }
         out
     }
 }
 
+/// What a reply thinks and what it says.
+fn said_in(parts: &[Part]) -> (String, String) {
+    let thoughts = parts.iter().filter_map(|part| match part {
+        Part::Thinking { thinking, .. } if !thinking.trim().is_empty() => Some(&**thinking),
+        _ => None,
+    });
+    let words = parts.iter().filter_map(|part| match part {
+        Part::Text { text } if !text.trim().is_empty() => Some(&**text),
+        _ => None,
+    });
+    let (thoughts, words): (Vec<_>, Vec<_>) = (thoughts.collect(), words.collect());
+    (thoughts.join("\n\n"), words.join("\n\n"))
+}
+
 impl Writing {
-    fn take_back(&mut self, item: &ItemId, why: &str, out: &mut Vec<Told>) {
-        self.thinking.end(&thought(item), End::Void(why), out);
-        self.text.end(&spoken(item), End::Void(why), out);
+    fn take_back(&mut self, item: &ItemId, why: &str, voids: &mut Voids, out: &mut Vec<Told>) {
+        self.thinking.void(&thought(item), why, out);
+        if !self.calls.is_empty() {
+            // What follows is another message, whether this one had words or not.
+            self.text.begin(&spoken(item), out);
+            self.calls.void(why, voids, out);
+        }
+        self.text.void(&spoken(item), why, out);
     }
 }
 
@@ -213,15 +262,22 @@ impl Stretch {
         out.push(way.words(self.name(way), words.to_owned()));
     }
 
-    /// End it. One that is void is followed by another, under another name.
     fn end(&mut self, way: &Way, how: End<'_>, out: &mut Vec<Told>) {
-        let id = self.name(way);
-        if matches!(how, End::Void(_)) && !self.told.is_empty() {
+        if std::mem::take(&mut self.is_open) {
+            out.extend(way.end(self.name(way), how));
+        }
+    }
+
+    /// What was told of it does not count: what comes now is another message, under another name.
+    fn void(&mut self, way: &Way, why: &str, out: &mut Vec<Told>) {
+        if !self.told.is_empty() {
+            // It may have been ended as good.
+            self.begin(way, out);
+        }
+        if self.is_open {
+            self.end(way, End::Void(why), out);
             self.before += 1;
             self.told.clear();
-        }
-        if std::mem::take(&mut self.is_open) {
-            out.extend(way.end(id, how));
         }
     }
 
@@ -234,7 +290,7 @@ impl Stretch {
             }
             self.say(way, rest, out);
         } else {
-            self.end(way, End::Void(""), out);
+            self.void(way, "", out);
             self.say(way, whole, out);
         }
         self.end(way, End::Whole, out);

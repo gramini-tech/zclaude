@@ -91,6 +91,7 @@ impl Told {
             stop: Stop::Done,
             request: None,
             kept: None,
+            used: None,
         })
     }
 

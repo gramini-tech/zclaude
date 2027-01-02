@@ -8,13 +8,13 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::client::{Request, StopReason};
-use crate::harness::{Delta, DeltaOf, Live};
 use crate::native::files;
 use crate::native::tools::shown_path;
 use crate::session::block::{Block, Ref, Step, StepState};
 use crate::session::event::{Body, Call, Part, RunEnd, Stop};
 use crate::session::ids::{ItemId, PileId};
 use crate::session::journal::Journal;
+use crate::session::live::{Delta, DeltaOf, Live};
 use crate::session::log::LogError;
 use crate::session::pile::Piles;
 
@@ -141,6 +141,7 @@ impl Turn {
             stop: Stop::Calls,
             request: None,
             kept: None,
+            used: None,
         })?;
         self.calls.push(Open {
             seen: seen.clone(),
@@ -280,6 +281,7 @@ impl Turn {
             stop,
             request: None,
             kept: None,
+            used: None,
         })?;
         Ok(())
     }

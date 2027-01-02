@@ -333,6 +333,7 @@ mod tests {
             stop: Stop::Done,
             request: None,
             kept: None,
+            used: None,
         }
     }
 

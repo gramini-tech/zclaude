@@ -313,7 +313,7 @@ export function createLog({ ctx, screen, hooks, foot = null }) {
           reply.append(el("div", { class: "md" }, ...markdown(said)));
         }
         for (const call of now.toolCalls ?? []) {
-          const input = known.has(call.id) ? undefined : inputOf(call);
+          const input = known.has(call.id) || marks(call).void ? undefined : inputOf(call);
           if (input === undefined) continue;
           known.add(call.id);
           reply.append(callNode(call, input));

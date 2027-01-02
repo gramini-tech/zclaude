@@ -81,7 +81,10 @@ impl List {
                 outcome: String::new(),
                 paths: Vec::new(),
                 at_work: true,
+                call: None,
             });
+            let call = value.get("call").and_then(Value::as_str);
+            child.call = call.map(Into::into);
             if let Some(paths) = value.get("paths").and_then(Value::as_array) {
                 let paths = paths.iter().filter_map(Value::as_str);
                 child.paths = paths.map(str::to_owned).collect();

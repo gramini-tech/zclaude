@@ -11,8 +11,9 @@ use serde_json::Value;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::registry::Registry;
+use crate::providers::keyed::models::Used;
 use crate::session::block::Block;
-use crate::session::event::{Author, Body, Event, Part, RunEnd, Stop};
+use crate::session::event::{Author, Body, Counted, Event, Part, RunEnd, Stop};
 use crate::session::ids::CallId;
 
 /// Claude Code's directory name for a working directory: every character that is not a letter or
@@ -125,6 +126,44 @@ fn is(line: &Value, key: &str) -> bool {
     line.get(key).and_then(Value::as_bool) == Some(true)
 }
 
+/// What its provider counted for the reply that a line is of. A reply of several lines says the same
+/// on each of them.
+fn counted(line: &Value) -> Option<Counted> {
+    let tokens = Used::said(line.pointer("/message/usage")?);
+    let model = line.pointer("/message/model")?.as_str()?.to_owned();
+    (tokens.asked() > 0).then_some(Counted { model, tokens })
+}
+
+fn stop_of(line: &Value) -> Stop {
+    let why = line.pointer("/message/stop_reason").and_then(Value::as_str);
+    match why {
+        Some("tool_use") => Stop::Calls,
+        Some("max_tokens") => Stop::Length,
+        Some("refusal") => Stop::Refused,
+        Some("pause_turn") => Stop::Paused,
+        Some("model_context_window_exceeded") => Stop::TooLong,
+        _ => Stop::Done,
+    }
+}
+
+fn reply(line: &Value, content: &Value) -> Option<Body> {
+    let parts: Vec<Part> = serde_json::from_value(content.clone()).ok()?;
+    // Some models put an empty line between thinking and calling.
+    let is_empty = |part: &Part| matches!(part, Part::Text { text } if text.trim().is_empty());
+    if parts.iter().all(is_empty) {
+        return None;
+    }
+    Some(Body::Replied {
+        id: line.pointer("/message/id")?.as_str()?.into(),
+        upto: 0,
+        parts,
+        stop: stop_of(line),
+        request: text(line, "requestId").map(Into::into),
+        kept: None,
+        used: counted(line).map(Box::new),
+    })
+}
+
 /// What a line says, as the event it would be. `None`: nothing that happened in the talk, such as
 /// a reminder the program added, or something of a subagent, which has a record of its own.
 #[must_use]
@@ -144,32 +183,7 @@ pub fn meaning(line: &Value) -> Option<Body> {
     match text(line, "type")? {
         // What an error says is in the end of the turn.
         "assistant" if is(line, "isApiErrorMessage") => None,
-        "assistant" => {
-            let parts: Vec<Part> = serde_json::from_value(content.clone()).ok()?;
-            // Some models put an empty line between thinking and calling.
-            if parts
-                .iter()
-                .all(|p| matches!(p, Part::Text { text } if text.trim().is_empty()))
-            {
-                return None;
-            }
-            let stop = match line.pointer("/message/stop_reason").and_then(Value::as_str) {
-                Some("tool_use") => Stop::Calls,
-                Some("max_tokens") => Stop::Length,
-                Some("refusal") => Stop::Refused,
-                Some("pause_turn") => Stop::Paused,
-                Some("model_context_window_exceeded") => Stop::TooLong,
-                _ => Stop::Done,
-            };
-            Some(Body::Replied {
-                id: line.pointer("/message/id")?.as_str()?.into(),
-                upto: 0,
-                parts,
-                stop,
-                request: text(line, "requestId").map(Into::into),
-                kept: None,
-            })
-        }
+        "assistant" => reply(line, content),
         "user" => match content {
             Value::Array(blocks) => match blocks
                 .iter()

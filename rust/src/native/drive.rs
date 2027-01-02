@@ -11,10 +11,10 @@ use super::model::{Model, NoReply, Reply};
 use super::silent::{Asked, Silent};
 use super::window::{Message, Role, Window, fact};
 use crate::harness::plan::{PlanProgram, Reach, Wanted};
-use crate::harness::{Delta, DeltaOf, Live};
 use crate::session::event::{Fault, Kept};
 use crate::session::ids::{CallId, ItemId, RequestId};
 use crate::session::journal::OnDisk;
+use crate::session::live::{Delta, DeltaOf, Live};
 
 /// What the ledger says that a search of the web was for.
 pub const SEARCH: &str = "search";

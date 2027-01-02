@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use super::ids::{AskId, ItemId, SessionId};
+use super::ids::{AskId, CallId, ItemId, SessionId};
 
 pub use self::change::{Added, Changed, Failure, Hold, How, ListChange, Notice, Rank, Stage};
 pub use self::clock::{AWAY, Clock};
@@ -59,6 +59,9 @@ pub struct Child {
     pub paths: Vec<String>,
     /// Its answer is still to come.
     pub at_work: bool,
+    /// The call that gave it its work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<CallId>,
 }
 
 /// What a session and those it has started have to do, one event at a time.

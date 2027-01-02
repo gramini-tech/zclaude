@@ -70,6 +70,7 @@ impl Log {
             stop: Stop::Done,
             request: None,
             kept: None,
+            used: None,
         });
     }
 
@@ -93,6 +94,7 @@ impl Log {
             stop: Stop::Calls,
             request: None,
             kept: None,
+            used: None,
         });
         id
     }

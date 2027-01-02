@@ -49,8 +49,14 @@ pub(super) fn marks_of(event: &Event, parts: &[Part]) -> Value {
     json!({ "upto": upto, "stop": stop, "request": request, "ms": event.ms, "hidden": hidden })
 }
 
-pub(super) fn called(call: &Call, message: &str, marks: Value, stream: &mut Stream) {
-    let tool_call_id = call.id.to_string();
+/// A whole call, told as `name` in `message`.
+pub(super) fn called(
+    call: &Call,
+    (name, message): (&str, &str),
+    marks: Value,
+    stream: &mut Stream,
+) {
+    let tool_call_id = name.to_owned();
     let start = Kind::ToolCallStart {
         tool_call_id: tool_call_id.clone(),
         tool_call_name: call.name.clone(),
@@ -64,13 +70,14 @@ pub(super) fn called(call: &Call, message: &str, marks: Value, stream: &mut Stre
     stream.say(Kind::ToolCallEnd { tool_call_id });
 }
 
-pub(super) fn ran(event: &Event, stream: &mut Stream) {
+/// What came of a call that is told as `tool_call_id`.
+pub(super) fn ran(event: &Event, tool_call_id: String, stream: &mut Stream) {
     let Body::Ran {
-        call,
         how,
         shown,
         full,
         touched,
+        ..
     } = &event.body
     else {
         return;
@@ -79,7 +86,7 @@ pub(super) fn ran(event: &Event, stream: &mut Stream) {
     let said = said.into_iter().flatten().filter(|text| !text.is_empty());
     let result = Kind::ToolCallResult {
         message_id: stream.name(),
-        tool_call_id: call.to_string(),
+        tool_call_id,
         content: Content::Words(said.collect::<Vec<_>>().join("\n")),
     };
     let touched = (!touched.is_empty()).then_some(touched);

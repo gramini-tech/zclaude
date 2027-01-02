@@ -3,7 +3,7 @@
 
 use crate::session::event::{Author, Body, Event};
 use crate::session::ids::ItemId;
-use crate::session::options::Chosen;
+use crate::session::options::{Chosen, SET};
 use crate::session::reading::{Glance, Reading as _, live};
 
 #[derive(Debug, Default)]
@@ -12,12 +12,28 @@ pub(super) struct Standing {
     pub(super) chosen: Chosen,
     pub(super) held: Held,
     pub(super) undone: Vec<(u64, u64)>,
+    /// The event since which its list and its settings are as they are.
+    pub(super) edited: u64,
+}
+
+/// Whether the event may change the list or a setting, which are `chosen` before it.
+fn edits(event: &Event, chosen: &Chosen) -> bool {
+    match &event.body {
+        Body::Listed(_) | Body::Set { .. } | Body::Opened(_) | Body::Rewound { .. } => true,
+        Body::Told { key, .. } => key.starts_with(SET),
+        // What was set for one request goes with it.
+        Body::Ended { .. } => chosen.within.is_some(),
+        _ => false,
+    }
 }
 
 impl Standing {
     /// Take one event; whether whoever draws has to know of it before the event itself is told.
     pub(super) fn take(&mut self, event: &Event, past: super::Past<'_>) -> bool {
         let is_busy = !self.glance.unanswered().is_empty();
+        if edits(event, &self.chosen) {
+            self.edited = event.seq;
+        }
         self.glance.take(event);
         self.chosen.take(event);
         let goes_back = matches!(event.body, Body::Rewound { .. });

@@ -5,10 +5,12 @@ use serde_json::json;
 
 use super::event::{Event as Told, Interrupt, Kind, Object, Outcome, RunFinished};
 use super::{OURS, words};
-use crate::harness::Delta;
 use crate::session::ask::{Ask, Want, form};
-use crate::session::event::{Body, Event, Fault, TurnEnd};
+use crate::session::block::say_all;
+use crate::session::event::{Author, Body, Event, Fault, TurnEnd};
 use crate::session::ids::{AskId, SessionId};
+use crate::session::list::List;
+use crate::session::live::Delta;
 use crate::session::reading::{CHILD, Reading as _, State};
 
 mod agents;
@@ -16,13 +18,17 @@ mod parts;
 mod reply;
 mod standing;
 mod state;
+mod steps;
 mod stream;
 mod talk;
+mod usage;
 
 use agents::Agents;
 use standing::Standing;
+use steps::Steps;
 use stream::Stream;
 use talk::Talk;
+use usage::Usage;
 
 /// All events of the log up to the one that is told, for one that changes what came before it.
 pub type Past<'a> = &'a dyn Fn() -> Vec<Event>;
@@ -32,6 +38,8 @@ pub struct Teller {
     now: Standing,
     talk: Talk,
     agents: Agents,
+    steps: Steps,
+    usage: Usage,
     state: state::Told,
     stream: Stream,
 }
@@ -43,6 +51,8 @@ impl Teller {
             now: Standing::default(),
             talk: Talk::default(),
             agents: Agents::default(),
+            steps: Steps::default(),
+            usage: Usage::default(),
             state: state::Told::default(),
             stream: Stream::of(session),
         }
@@ -60,6 +70,12 @@ impl Teller {
         self.now.glance.ask(id)
     }
 
+    /// Its list as it stands.
+    #[must_use]
+    pub fn list(&self) -> &List {
+        self.now.glance.list()
+    }
+
     /// Tell one event. One that was told before changes nothing.
     pub fn event(&mut self, event: &Event, past: Past<'_>) {
         if event.seq <= self.stream.seq {
@@ -71,13 +87,20 @@ impl Teller {
         }
         let list = self.now.glance.list();
         self.talk.event(event, list, &mut self.stream);
-        let of_members = match &event.body {
-            Body::Said { .. } => true,
-            Body::Told { key, .. } => key.starts_with(CHILD),
-            _ => false,
-        };
-        if of_members {
-            self.agents.follow(list.children(), &mut self.stream);
+        if let Some(words) = of_members(&event.body) {
+            let call = |id: &_| self.talk.replies.call(id);
+            let about = (words.as_str(), call);
+            self.agents
+                .follow(&self.now.glance, about, &mut self.stream);
+        }
+        match &event.body {
+            Body::Said { .. } | Body::Listed(_) => self.steps.follow(list, &mut self.stream),
+            Body::Replied {
+                id,
+                used: Some(used),
+                ..
+            } => self.usage.of(id, used),
+            _ => {}
         }
         if let Some(end) = self.end_by(&event.body) {
             self.finish(end);
@@ -120,8 +143,10 @@ impl Teller {
         Some(match end {
             TurnEnd::Done => Ok(self.outcome()),
             TurnEnd::Stopped => Ok(Outcome::Cancelled),
-            TurnEnd::Refused => Err(words::refused()),
-            TurnEnd::Failed(fault) => Err(fault.clone()),
+            TurnEnd::Refused => Err(("refused", words::refused())),
+            // The fault says since when it may work again.
+            TurnEnd::Failed(fault) if fault.again_ms.is_some() => Err(("later", fault.clone())),
+            TurnEnd::Failed(fault) => Err(("failed", fault.clone())),
         })
     }
 
@@ -142,11 +167,12 @@ impl Teller {
         if !matches!(end, Ok(Outcome::Interrupt { .. })) {
             self.talk.leave_nothing_open(&mut self.stream);
         }
-        self.agents.suspend(&mut self.stream);
+        self.agents.suspend(&self.now.glance, &mut self.stream);
+        self.steps.end(&mut self.stream);
         self.tell_state();
         let run_id = self.stream.begin();
-        let usage = Vec::new();
-        let marks = json!({ "fault": end.as_ref().err() });
+        let usage = self.usage.take();
+        let marks = json!({ "fault": end.as_ref().err().map(|(_, fault)| fault) });
         let kind = match end {
             Ok(outcome) => Kind::RunFinished(RunFinished {
                 thread_id: self.stream.thread.clone(),
@@ -154,9 +180,9 @@ impl Teller {
                 outcome: Some(outcome),
                 usage,
             }),
-            Err(fault) => Kind::RunError {
+            Err((code, fault)) => Kind::RunError {
                 message: words::fault(&fault),
-                code: None,
+                code: Some(code.to_owned()),
                 usage,
             },
         };
@@ -164,7 +190,23 @@ impl Teller {
     }
 }
 
-type End = Result<Outcome, Fault>;
+/// What a run has come to, or the kind of fault that ended it and the fault.
+type End = Result<Outcome, (&'static str, Fault)>;
+
+/// What was said of a member, where the event is about one. What the person says may begin a run, in
+/// which those at work have to be named.
+fn of_members(body: &Body) -> Option<String> {
+    match body {
+        Body::Said {
+            by: Author::Session { .. },
+            content,
+            ..
+        } => Some(say_all(content)),
+        Body::Said { .. } => Some(String::new()),
+        Body::Told { key, text, .. } => key.starts_with(CHILD).then(|| text.clone()),
+        _ => None,
+    }
+}
 
 /// An ask as the standard knows it.
 #[must_use]

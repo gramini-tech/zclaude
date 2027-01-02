@@ -22,7 +22,7 @@ use super::permit::{Held, Ruled};
 use super::prompt::prompt;
 use super::updates::Turn;
 use super::{Agent, SIGNED_OUT};
-use crate::harness::{Live, Start, desk};
+use crate::harness::{Start, desk};
 use crate::model::door::Door;
 use crate::model::env::Env;
 use crate::native::boot::Boot;
@@ -33,6 +33,7 @@ use crate::native::tools::{Cx, Done};
 use crate::session::block::Block;
 use crate::session::event::{Body, Fault, RunEnd, TurnEnd};
 use crate::session::journal::{Journal, note_of};
+use crate::session::live::Live;
 use crate::session::log::LogError;
 
 mod asks;

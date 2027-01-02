@@ -14,7 +14,6 @@ use sha2::{Digest as _, Sha256};
 
 use super::program::{self, Program};
 use super::{text, word_of};
-use crate::harness::Live;
 use crate::harness::desk::{AGENT, SESSION, WHY};
 use crate::model::paths::{Home, hex};
 use crate::native::cancel::Cancel;
@@ -26,6 +25,7 @@ use crate::native::tools::shell::ShellEnv;
 use crate::session::container::wire::Wire;
 use crate::session::event::{Fault, Kept, calls};
 use crate::session::ids::{ItemId, SessionId};
+use crate::session::live::Live;
 
 mod coming;
 mod files;

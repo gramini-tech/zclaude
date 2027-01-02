@@ -13,6 +13,7 @@ use super::ground::Laid;
 use super::ids::{AskId, CallId, ItemId, PileId, RequestId, SessionId};
 use super::list::ListChange;
 use super::word::Word;
+use crate::providers::keyed::models::Used;
 
 /// The version of these lines, in every log's first one. It rises only when an old reader would
 /// take a line for something it is not; new kinds and fields do not raise it.
@@ -61,8 +62,8 @@ pub enum Body {
         by: Author,
         content: Vec<Block>,
     },
-    /// A model's whole reply, logged before any of its calls starts. What it cost is in the
-    /// router's ledger under `request`.
+    /// A model's whole reply, logged before any of its calls starts. Which account answered, and what
+    /// was asked in vain before it, is in the router's ledger under `request`.
     Replied {
         id: ItemId,
         /// The last event its request held. What was said between that and this reply is read by
@@ -74,6 +75,9 @@ pub enum Body {
         request: Option<RequestId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kept: Option<Kept>,
+        /// What its provider counted for it, where it said so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        used: Option<Box<Counted>>,
     },
     Ran {
         call: CallId,
@@ -159,6 +163,14 @@ pub enum Body {
     Closed,
     #[serde(untagged)]
     Other(Unknown),
+}
+
+/// The tokens of one reply, and the model that they are of.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counted {
+    pub model: String,
+    #[serde(flatten)]
+    pub tokens: Used,
 }
 
 /// Where a plan's own program keeps the conversation up to a reply that it gave, so that it can go
@@ -610,6 +622,7 @@ mod tests {
                 stop: Stop::Calls,
                 request: Some("q".into()),
                 kept: None,
+                used: None,
             },
             Body::Ran {
                 call: "c".into(),

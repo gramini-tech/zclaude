@@ -321,6 +321,7 @@ fn cut_inside_a_command(at: usize) -> Body {
         stop: crate::session::event::Stop::Calls,
         request: None,
         kept: None,
+        used: None,
     }
 }
 

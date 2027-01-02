@@ -114,5 +114,11 @@ async fn run_one(call: &Call, cx: &Cx) -> Done {
     if cx.cancel.is_cancelled() {
         return Done::stopped();
     }
-    cx.gate.perform(tool, Some(&call.id), &call.input, cx).await
+    let cx = Cx {
+        call: Some(call.id.clone()),
+        ..cx.clone()
+    };
+    cx.gate
+        .perform(tool, Some(&call.id), &call.input, &cx)
+        .await
 }

@@ -33,6 +33,16 @@ pub struct Worker {
     pub since_ms: Option<u64>,
 }
 
+/// The word for one whose work did not come to an end that counts.
+const FAILED: &str = "failed";
+
+impl Worker {
+    #[must_use]
+    pub fn has_failed(&self) -> bool {
+        self.state == FAILED
+    }
+}
+
 impl Glance {
     pub(super) fn stands(&mut self, event: &Event) {
         // They are many, and no state begins or ends with them.
@@ -56,6 +66,12 @@ impl Glance {
         children.map(|(id, child)| (id, self.worker(id, child)))
     }
 
+    /// The one of that id.
+    #[must_use]
+    pub fn worker_of(&self, id: &SessionId) -> Option<Worker> {
+        Some(self.worker(id, self.children().get(id)?))
+    }
+
     fn worker(&self, id: &SessionId, child: &Child) -> Worker {
         let own = |item: &&Item| item.owner == Owner::Child(id.clone());
         let items = self.list.items();
@@ -73,7 +89,7 @@ impl Glance {
             state: match (child.at_work, asks, has_failed) {
                 (true, true, _) => "waiting",
                 (true, false, _) => "working",
-                (false, _, true) => "failed",
+                (false, _, true) => FAILED,
                 (false, _, false) => "idle",
             },
             status: item.map(|item| item.latest().unwrap_or_else(|| item.text().to_owned())),

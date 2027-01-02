@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::harness::{Live, Models};
+use crate::harness::Models;
 use crate::model::paths::Home;
 use crate::model::testkit::{Answer, Requests, Seen, http_server};
 use crate::native::guide::Guide;
@@ -21,6 +21,7 @@ use crate::session::event::{Author, Event, Listed, RunEnd, TurnEnd, Was};
 use crate::session::ids::{ItemId, OrderId, RequestId, SessionId};
 use crate::session::journal::{Journal, Taken};
 use crate::session::list::{Added, How, ListChange};
+use crate::session::live::Live;
 use crate::session::log::{self, Writer};
 
 mod commands;

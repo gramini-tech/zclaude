@@ -172,6 +172,7 @@ impl Search {
             stop: reply.stop.clone(),
             request: None,
             kept: reply.kept.clone(),
+            used: None,
         };
         self.take(replied).map_err(said)?;
         Ok(reply)

@@ -155,6 +155,38 @@ async fn a_program_says_something_and_is_told_the_whole_turn_as_one_run() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_sends_the_state_back_with_an_item_of_its_own_and_a_setting() {
+    let machine = Machine::new().await;
+    machine.open("t1", "native").await;
+    let mut program = Program {
+        machine: &machine,
+        session: "t1",
+        messages: Vec::new(),
+    };
+    let shown = program.runs("r1", json!({})).await;
+    let was = shown.screen.state().clone();
+    let mut state = was.clone();
+    let rows = state["list"].as_array_mut().unwrap();
+    rows.push(json!({ "text": "read the tides" }));
+    state["set"]["mode"] = json!("plan");
+    state["set"]["effort"] = json!("as never before");
+    let changed = program.runs("r2", json!({ "state": state })).await;
+    let now = changed.screen.state();
+    assert_eq!(now["list"][0]["text"], "read the tides");
+    assert_eq!(now["set"]["mode"], "plan");
+    let [left_out] = &changed.left_out[..] else {
+        panic!("{:?}", changed.left_out)
+    };
+    assert_eq!(left_out["state"], true, "no such effort");
+
+    // The state from before that is an old one: it takes nothing back.
+    let old = program.runs("r3", json!({ "state": was, "forwardedProps": { "a": 1 } }));
+    let old = old.await;
+    assert_eq!(old.screen.state()["list"], now["list"]);
+    assert_eq!(old.left_out.len(), 2, "{:?}", old.left_out);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_program_is_asked_answers_in_its_next_run_and_hears_who_was_faster() {
     let machine = Machine::new().await;
     program(machine.dir.path(), &machine.work(), "t2");

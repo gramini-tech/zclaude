@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::OURS;
 use super::event::{
-    Event as Told, Kind, Outcome, RunFinished, RunStarted, SubagentOutcome, VERSION,
+    Event as Told, Kind, Outcome, RunFinished, RunStarted, SubagentOutcome, TokenUsage, VERSION,
 };
 use super::screen::{Screen, seq_of};
 
@@ -32,6 +32,8 @@ pub struct Led {
     is_over: bool,
     /// Subagents that wait, as was told where a run of the session ended and this one did not.
     paused: Vec<Told>,
+    /// What those runs of the session have used that did not end this one.
+    used: Vec<TokenUsage>,
 }
 
 impl Led {
@@ -45,6 +47,7 @@ impl Led {
             has_begun: false,
             is_over: false,
             paused: Vec::new(),
+            used: Vec::new(),
         }
     }
 
@@ -93,6 +96,7 @@ impl Led {
             Kind::RunFinished(_) | Kind::RunError { .. } => self.ends(told, out),
             Kind::SubagentFinished {
                 outcome: Some(SubagentOutcome::Suspended { .. }),
+                ..
             } => self.paused.push(told),
             Kind::SubagentStarted { .. } => {
                 let paused = self.paused.len();
@@ -123,8 +127,16 @@ impl Led {
     fn ends(&mut self, mut told: Told, out: &mut Vec<Told>) {
         let is_asked = matches!(&told.is, Kind::RunFinished(end)
             if matches!(end.outcome, Some(Outcome::Interrupt { .. })));
-        if !is_asked && self.is_unread() {
-            return;
+        if let Kind::RunFinished(RunFinished { usage, .. }) | Kind::RunError { usage, .. } =
+            &mut told.is
+        {
+            for more in std::mem::take(usage) {
+                TokenUsage::count(&mut self.used, more);
+            }
+            if !is_asked && self.is_unread() {
+                return;
+            }
+            *usage = std::mem::take(&mut self.used);
         }
         if let Kind::RunFinished(RunFinished {
             thread_id, run_id, ..

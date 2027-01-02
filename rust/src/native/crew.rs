@@ -53,7 +53,7 @@ where
             return Err(why);
         }
         let outcome: String = words.trim().chars().take(200).collect();
-        let value = json!({ "outcome": outcome });
+        let value = json!({ "outcome": outcome, "call": cx.call });
         let told = facts::tell(&team::key(id), value, String::new(), None);
         cx.journal.append(told).map_err(|error| error.to_string())?;
     }

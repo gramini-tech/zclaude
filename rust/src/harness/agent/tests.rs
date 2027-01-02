@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::fake;
 use super::{Agent, FACTS, SESSION};
-use crate::harness::{DeltaOf, Harness as _, Live, Models, Place, Running, Start, Steer};
+use crate::harness::{Harness as _, Models, Place, Running, Start, Steer};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::ask::{Scope, Want, allow};
@@ -20,6 +20,7 @@ use crate::session::block::{Block, StepState};
 use crate::session::daemon::Daemon;
 use crate::session::event::{Author, Body, Event, Opened, Part, RunEnd, Stop, TurnEnd};
 use crate::session::journal::Journal;
+use crate::session::live::{DeltaOf, Live};
 use crate::session::log::testkit::opened;
 use crate::session::log::{self, Writer};
 use crate::session::order::{Order, What};

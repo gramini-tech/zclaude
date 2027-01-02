@@ -124,15 +124,15 @@ impl<M: Mind> AtWork<'_, M> {
                 let out = tokens(answer.text.len());
                 self.run.asked += 1;
                 self.run.spent += answer.used.unwrap_or(tokens(body.len()) + out) + out * 4;
+                let text = answer.text.clone();
                 self.log(Body::Replied {
                     id: ItemId::fresh(),
                     upto: self.writer.last(),
-                    parts: vec![Part::Text {
-                        text: answer.text.clone(),
-                    }],
+                    parts: vec![Part::Text { text }],
                     stop: Stop::Done,
                     request: answer.request,
                     kept: None,
+                    used: None,
                 })?;
                 Ok(Some(answer.text))
             }

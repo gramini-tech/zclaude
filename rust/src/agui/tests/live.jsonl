@@ -1,0 +1,38 @@
+{"seq":1,"at_ms":1000,"event":"opened","format":1,"version":"1","id":"s1","root":"s1","machine":"studio","cwd":"/w/shop","harness":"native","tier":"T2"}
+{"seq":2,"at_ms":2000,"event":"said","id":"i","by":{"is":"owner","at":"deck"},"content":[{"kind":"text","text":"Sort the tides by hour"}]}
+{"seq":3,"at_ms":3000,"event":"listed","item":"i1","change":{"do":"add","text":"sort the tides"}}
+{"item":"r1","thinking":"Where are"}
+{"item":"r1","thinking":" they?"}
+{"item":"r1","text":"I look"}
+{"item":"r1","text":" first."}
+{"item":"r1","call":{"id":"c1","name":"look"}}
+{"item":"r1","input":{"call":"c1","more":"{\"path\":"}}
+{"item":"r1","input":{"call":"c1","more":" \"tides.rs\"}"}}
+{"item":"r1","call":{"id":"c2","name":"command"}}
+{"item":"r1","input":{"call":"c2","more":"{\"command\":\"ls\"}"}}
+{"seq":4,"at_ms":4000,"event":"replied","id":"r1","upto":3,"stop":"calls","parts":[{"type":"thinking","thinking":"Where are they?","signature":"x"},{"type":"text","text":"I look first."},{"type":"tool_use","id":"c1","name":"look","input":{"path":"tides.rs"}},{"type":"tool_use","id":"c2","name":"command","input":{"command":"ls"}}],"used":{"model":"m-large","input":100,"cached":900,"output":40}}
+{"seq":5,"at_ms":5000,"event":"ran","call":"c1","how":"ok","shown":[]}
+{"seq":6,"at_ms":6000,"event":"ran","call":"c2","how":"ok","shown":[]}
+{"seq":7,"at_ms":7000,"event":"listed","item":"i1","change":{"do":"start"}}
+{"item":"r2","call":{"id":"c3","name":"task"}}
+{"item":"r2","input":{"call":"c3","more":"{\"start\": [{\"na"}}
+{"item":"r2","again":"the line was cut"}
+{"item":"r2","text":"Somebody else"}
+{"item":"r2","call":{"id":"c3","name":"task"}}
+{"item":"r2","input":{"call":"c3","more":"{\"start\":\"tests\"}"}}
+{"seq":8,"at_ms":8000,"event":"replied","id":"r2","upto":7,"stop":"calls","parts":[{"type":"text","text":"Somebody else writes the tests."},{"type":"tool_use","id":"c3","name":"task","input":{"start":"tests"}}],"used":{"model":"m-large","input":10,"cached":1000,"output":60}}
+{"seq":9,"at_ms":9000,"event":"told","key":"child.k","value":{"outcome":"the tests are written","name":"a","at_work":true,"call":"c3"},"text":"a began"}
+{"seq":10,"at_ms":10000,"event":"ran","call":"c3","how":"ok","shown":[]}
+{"item":"r3","call":{"id":"c4","name":"change"}}
+{"item":"r3","input":{"call":"c4","more":"{\"old\":\"a\"}"}}
+{"item":"r3","call":{"id":"c5","name":"look"}}
+{"seq":11,"at_ms":11000,"event":"replied","id":"r3","upto":10,"stop":"calls","parts":[{"type":"tool_use","id":"c4","name":"change","input":{"old":"a","new":"b"}}],"used":{"model":"m-small","input":5,"written":7,"output":3}}
+{"seq":12,"at_ms":12000,"event":"ran","call":"c4","how":"ok","shown":[]}
+{"seq":13,"at_ms":13000,"event":"said","id":"k1","by":{"is":"session","session":"k"},"content":[{"kind":"text","text":"I wrote four."}]}
+{"item":"r4","text":"They are"}
+{"item":"r4","call":{"id":"c6","name":"look"}}
+{"seq":14,"at_ms":14000,"event":"ended","said":["i"],"how":{"failed":{"what":"the limit is reached","again_ms":90000}}}
+{"seq":15,"at_ms":15000,"event":"said","id":"i2","by":{"is":"owner","at":"deck"},"content":[{"kind":"text","text":"Go on"}]}
+{"item":"r5","thinking":"It is"}
+{"seq":16,"at_ms":16000,"event":"replied","id":"r5","upto":15,"stop":"done","parts":[{"type":"text","text":"They are sorted."}],"used":{"model":"m-large","input":1,"output":2}}
+{"seq":17,"at_ms":17000,"event":"ended","said":["i2"],"how":"done"}

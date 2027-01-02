@@ -43,11 +43,14 @@ struct Open {
     spans: BTreeSet<String>,
     /// Subagents, each with the event that named it.
     agents: BTreeMap<String, Event>,
+    /// Steps, each with the event that began it.
+    steps: BTreeMap<String, Event>,
 }
 
 impl Open {
     fn take(&mut self, event: &Event) {
         self.of_agent(event);
+        self.of_step(event);
         self.of_words(&event.is);
     }
 
@@ -80,6 +83,19 @@ impl Open {
                 self.calling.clear();
                 self.spans.clear();
                 self.agents.clear();
+                self.steps.clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn of_step(&mut self, event: &Event) {
+        match &event.is {
+            Kind::StepStarted { step_name } => {
+                self.steps.insert(step_name.clone(), event.clone());
+            }
+            Kind::StepFinished { step_name } => {
+                self.steps.remove(step_name);
             }
             _ => {}
         }
@@ -214,6 +230,7 @@ impl Screen {
             Kind::StateSnapshot { snapshot }.into(),
         ];
         out.extend(self.open.agents.values().cloned());
+        out.extend(self.open.steps.values().cloned());
         let spans = self.open.spans.iter().cloned();
         out.extend(spans.map(|message_id| Kind::ReasoningStart { message_id }.into()));
         let writing = self.open.writing.iter().filter_map(|id| self.message(id));
@@ -251,6 +268,12 @@ fn joined(held: &[Message], new: Vec<Message>, after: u64) -> Vec<Message> {
 #[must_use]
 pub fn ours(metadata: Option<&Object>) -> Option<&Value> {
     metadata?.get(OURS)
+}
+
+/// Whether what has these marks was taken back while it came.
+#[must_use]
+pub fn is_void(metadata: Option<&Object>) -> bool {
+    ours(metadata).is_some_and(|marks| marks["void"] == true)
 }
 
 /// The event of the log that a message began with; none for one that is still on its way.

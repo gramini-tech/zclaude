@@ -618,6 +618,7 @@ mod tests {
             stop: Stop::Calls,
             request: None,
             kept: None,
+            used: None,
         });
         assert_eq!(
             now.state,

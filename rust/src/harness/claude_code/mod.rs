@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use super::{Asks, Can, GateBy, Harness, Live, Place, Ready, Rewind, Running, Start, Steer};
+use super::{Asks, Can, GateBy, Harness, Place, Ready, Rewind, Running, Start, Steer};
 use crate::model::door::Door;
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -26,8 +26,9 @@ use crate::session::ask::Field;
 use crate::session::block::Block;
 use crate::session::event::{Body, Fault, Opened, Part, TurnEnd, calls};
 use crate::session::handoff;
-use crate::session::ids::{AskId, ItemId};
+use crate::session::ids::{AskId, CallId, ItemId};
 use crate::session::journal::{Journal, noted};
+use crate::session::live::Live;
 use crate::session::log::{self, LogError};
 use crate::session::options::{self, Chosen, EFFORT, MODE, SET, TIER};
 use crate::session::order::{Order, Refused, What};
@@ -302,6 +303,8 @@ struct Team {
     wakes: bool,
     /// The reply whose words are coming.
     speaking: Option<ItemId>,
+    /// The call that it writes.
+    calling: Option<CallId>,
     /// The last line it said that its record does not have yet.
     said_last: Option<String>,
     /// What its record had before it said so, in this turn.
@@ -349,6 +352,7 @@ impl Team {
             helpers,
             wakes: false,
             speaking: None,
+            calling: None,
             said_last: None,
             read: HashSet::new(),
             stop_by: None,

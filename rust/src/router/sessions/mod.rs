@@ -7,6 +7,7 @@ pub mod bundle;
 mod children;
 pub mod door;
 mod files;
+mod following;
 pub mod ground;
 mod hands;
 pub mod http;
@@ -37,7 +38,7 @@ mod work;
 mod workers;
 mod written;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -48,11 +49,12 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::Stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Notify, broadcast, watch};
+use tokio::sync::Notify;
 
+pub use self::following::{Following, Piece};
 use self::ground::Ready;
+use crate::harness::Place;
 use crate::harness::seen::Seen;
-use crate::harness::{Delta, Place};
 use crate::link::facts::Memory;
 use crate::model::active::{AUTO_ACCOUNT, DEFAULT_ACCOUNT};
 use crate::model::api::{ApiError, Reply};
@@ -65,7 +67,7 @@ use crate::session::container::{self, Room};
 use crate::session::event::{Author, Body, Fault, Opened};
 use crate::session::fleet::Begun;
 use crate::session::ground::Ground;
-use crate::session::ids::{ItemId, OrderId, SessionId};
+use crate::session::ids::{OrderId, SessionId};
 use crate::session::list::Added;
 use crate::session::log::{self, LogError, Tail, Writer};
 use crate::session::options;
@@ -454,14 +456,8 @@ impl Sessions {
         let line = self.line(id);
         let tail = Tail::of(&self.home, id, after)?;
         let (opened, _) = log::ends(&log::dir_of(&self.home, id)?, 0)?;
-        Ok(Following {
-            beat,
-            log: Some((tail, Seen::of(opened, self.home.clone(), self.env.clone()))),
-            grew: line.grew.subscribe(),
-            words: line.words.subscribe(),
-            over: VecDeque::new(),
-            _line: line,
-        })
+        let seen = Seen::of(opened, self.home.clone(), self.env.clone());
+        Ok(Following::of(line, (tail, seen), beat))
     }
 }
 
@@ -483,121 +479,6 @@ fn now_of(glance: &Glance, dir: &Path, is_live: bool) -> Now {
         );
     }
     now
-}
-
-/// One reader of a session.
-pub struct Following {
-    beat: Duration,
-    /// Away only while a thread reads with it.
-    log: Option<(Tail, Seen)>,
-    grew: watch::Receiver<u64>,
-    words: broadcast::Receiver<Delta>,
-    /// The replies that were last given whole: words of theirs that come after are late.
-    over: VecDeque<ItemId>,
-    _line: Arc<Line>,
-}
-
-/// How many replies [`Following`] remembers; more than can be waited for at once.
-const OVER: usize = 32;
-
-/// The reply that a line of the log holds whole.
-fn reply_in(line: &[u8]) -> Option<ItemId> {
-    #[derive(serde::Deserialize)]
-    struct Reply {
-        id: ItemId,
-    }
-    const EVENT: &[u8] = b"\"event\":\"replied\"";
-    // The kind stands among the first fields, so that a long line is not searched.
-    let start = line.get(..160).unwrap_or(line);
-    start
-        .windows(EVENT.len())
-        .any(|at| at == EVENT)
-        .then_some(())?;
-    serde_json::from_slice::<Reply>(line)
-        .ok()
-        .map(|reply| reply.id)
-}
-
-/// Events in one piece of the stream.
-const PIECE: usize = 256;
-
-/// What a reader of a session gets at once.
-pub enum Piece {
-    /// Events with their numbers, each as its line of JSON.
-    Events(Vec<(u64, Vec<u8>)>),
-    /// Words on their way; the event that holds them comes later.
-    Word(Delta),
-    /// Nothing for a while.
-    Quiet,
-}
-
-impl Piece {
-    /// As server-sent events.
-    fn to_bytes(&self) -> Bytes {
-        match self {
-            Self::Events(lines) => {
-                let mut out = Vec::new();
-                for (seq, line) in lines {
-                    out.extend_from_slice(format!("id: {seq}\ndata: ").as_bytes());
-                    out.extend_from_slice(line);
-                    out.extend_from_slice(b"\n\n");
-                }
-                out.into()
-            }
-            Self::Word(word) => {
-                let data = serde_json::to_string(word).unwrap_or_default();
-                format!("event: live\ndata: {data}\n\n").into()
-            }
-            Self::Quiet => Bytes::from_static(b": alive\n\n"),
-        }
-    }
-}
-
-impl Following {
-    /// `None` when the log can no longer be read. Whoever drops this half way has to follow anew.
-    pub async fn next(&mut self) -> Option<Piece> {
-        loop {
-            // Marked as seen before the file is read, so that what comes during it is not missed.
-            self.grew.borrow_and_update();
-            let (mut tail, mut seen) = self.log.take()?;
-            let (lines, log) = crate::model::pool::begin(move || {
-                let mut out = Vec::new();
-                for _ in 0..PIECE {
-                    match tail.line() {
-                        Ok(Some(line)) => out.push((tail.seq(), seen.line(line))),
-                        Ok(None) => break,
-                        Err(error) => {
-                            tracing::warn!(%error, "a session's log could not be read");
-                            return (out, None);
-                        }
-                    }
-                }
-                (out, Some((tail, seen)))
-            })
-            .await
-            .ok()?;
-            self.log = log;
-            if !lines.is_empty() {
-                self.over
-                    .extend(lines.iter().filter_map(|(_, line)| reply_in(line)));
-                let many = self.over.len().saturating_sub(OVER);
-                self.over.drain(..many);
-                return Some(Piece::Events(lines));
-            }
-            self.log.as_ref()?;
-            tokio::select! {
-                changed = self.grew.changed() => changed.ok()?,
-                word = self.words.recv() => match word {
-                    // The log is read first, so a reply may be out before its last words are.
-                    Ok(word) if self.over.contains(&word.item) => {}
-                    Ok(word) => return Some(Piece::Word(word)),
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => return None,
-                },
-                () = tokio::time::sleep(self.beat) => return Some(Piece::Quiet),
-            }
-        }
-    }
 }
 
 /// The largest piece of a pile that is sent at once.

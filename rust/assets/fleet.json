@@ -151,7 +151,7 @@
     },
     {
       "name": "recall",
-      "about": "Look through what agents noted, what the user decided and the papers of all sessions. Look here before you ask the user something that they may have answered already.",
+      "about": "Look through what agents noted, what the user decided and the papers of all sessions. Look here before you ask the user what they may have answered already.",
       "input": {
         "type": "object",
         "properties": {
@@ -174,7 +174,7 @@
     },
     {
       "name": "start",
-      "about": "Start a session of its own for work that this machine is not fit for, such as training or testing a model on a GPU, or that belongs on another system. The machine is chosen by what is needed and free. It knows nothing of your conversation. Say what is to come of it and what it has to know, and leave the how to it: it sees that machine. Its last words come back to you by themselves.",
+      "about": "Start a session of its own for work that this machine is not fit for, such as training or testing a model on a GPU, or that belongs on another system. The machine is chosen by what is needed and free. It knows nothing of your conversation. Say what is to come of it and leave the how to it: it sees that machine. Its last words come back to you by themselves.",
       "input": {
         "type": "object",
         "properties": {
@@ -207,8 +207,7 @@
                 "description": "Free disk"
               },
               "cores": {
-                "type": "integer",
-                "description": "Cores"
+                "type": "integer"
               },
               "os": {
                 "enum": [
@@ -226,7 +225,7 @@
               },
               "machine": {
                 "type": "string",
-                "description": "Only where the user names one, or it has to be that one"
+                "description": "Only where it has to be that one"
               }
             }
           },
@@ -236,7 +235,7 @@
           },
           "folder": {
             "type": "string",
-            "description": "In place of `project`: a folder on that machine, whole or from ~/ on. It is made and put under git where it is not"
+            "description": "In place of `project`: a folder there, whole or from ~/ on; made and put under git where needed"
           },
           "files": {
             "type": "array",

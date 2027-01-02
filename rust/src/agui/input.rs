@@ -9,7 +9,7 @@ use crate::session::ask::{Ask, Stops, Want, deny};
 use crate::session::ids::AskId;
 use crate::session::order::What;
 
-/// The standard's `RunAgentInput`, without what is of no use here: the session has a state of its own.
+/// The standard's `RunAgentInput`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Input {
@@ -23,6 +23,12 @@ pub struct Input {
     pub context: Vec<Context>,
     #[serde(default)]
     pub resume: Vec<Resume>,
+    /// The session's state as the program holds it, with what it wants otherwise.
+    #[serde(default)]
+    pub state: Value,
+    /// What the program wants handed on, in a form of its own.
+    #[serde(default)]
+    pub forwarded_props: Value,
 }
 
 /// Something for the agent to know.

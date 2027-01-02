@@ -149,7 +149,7 @@ src/acp/setup.rs apply: cyclomatic = 17.0
 src/acp/setup.rs apply: halstead.effort = 84272.0
 src/acp/setup.rs apply: nexits = 7.0
 src/acp/updates.rs SRP_STRUCT View: LCOM4=2
-src/acp/updates.rs View: nom = 38.0
+src/acp/updates.rs View: nom = 37.0
 src/acp/updates.rs View: wmc = 78.0
 src/admin/commands.rs <file>: loc.ploc = 768.0
 src/admin/commands.rs SRP_MODULE lines = 768.0
@@ -209,7 +209,7 @@ src/deck/mod.rs Deck: wmc = 166.0
 src/deck/mod.rs SRP_STRUCT Deck: LCOM4=1
 src/deck/mod.rs VIOLATION logic + calls  in Deck::answer
 src/deck/view.rs VIOLATION logic + calls  in View::take
-src/deck/view.rs View: wmc = 49.0
+src/deck/view.rs View: wmc = 47.0
 src/former/adopt.rs ARCHITECTURE layer former ↛ admin via crate::admin::editor::Editors: layer import rule
 src/former/adopt.rs SRP_MODULE lines = 552.0
 src/former/adopt.rs VIOLATION logic + calls  in adopt
@@ -295,10 +295,7 @@ src/harness/claude_code/tests.rs FRAGMENT stmts  in after_its_worker_died_the_tu
 src/harness/claude_code/transcript.rs VIOLATION logic + calls  in Lines::at
 src/harness/claude_code/transcript.rs VIOLATION logic + calls  in Record::next
 src/harness/claude_code/transcript.rs VIOLATION logic + calls  in holds
-src/harness/claude_code/transcript.rs meaning: abc = 42.2
-src/harness/claude_code/transcript.rs meaning: cyclomatic = 19.0
-src/harness/claude_code/transcript.rs meaning: halstead.effort = 54634.0
-src/harness/claude_code/transcript.rs meaning: nexits = 10.0
+src/harness/claude_code/transcript.rs meaning: nexits = 6.0
 src/harness/seen.rs Seen::read: nexits = 6.0
 src/harness/seen.rs VIOLATION logic + calls  in Seen::read
 src/host/bar.rs Bar: nom = 23.0
@@ -592,9 +589,6 @@ src/native/command.rs scan: abc = 60.2
 src/native/command.rs scan: cognitive = 17.0
 src/native/command.rs scan: cyclomatic = 24.0
 src/native/command.rs scan: halstead.effort = 224637.3
-src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
-src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
-src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::PlanProgram: layer import rule
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::Reach: layer import rule
 src/native/drive.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan::Wanted: layer import rule
@@ -641,20 +635,17 @@ src/native/mod.rs ARCHITECTURE layer native ↛ harness via crate::harness::plan
 src/native/mod.rs VIOLATION logic + calls  in begin
 src/native/mod.rs VIOLATION logic + calls  in prepare
 src/native/mod.rs prepare: abc = 53.4
-src/native/mod.rs prepare: halstead.effort = 63941.1
-src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Delta: layer import rule
-src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::DeltaOf: layer import rule
-src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
+src/native/mod.rs prepare: halstead.effort = 63822.7
 src/native/model.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/model.rs Model::ask: halstead.effort = 150574.3
 src/native/model.rs Model::one: abc = 55.0
 src/native/model.rs Model::one: halstead.effort = 106940.8
 src/native/model.rs Model::one: nexits = 11.0
-src/native/model.rs Reader: wmc = 50.0
+src/native/model.rs Reader: wmc = 45.0
 src/native/model.rs Reader::end: cyclomatic = 21.0
-src/native/model.rs Reader::end: halstead.effort = 85653.3
-src/native/model.rs Reader::take: abc = 53.7
-src/native/model.rs Reader::take: halstead.effort = 68371.8
+src/native/model.rs Reader::end: halstead.effort = 81927.4
+src/native/model.rs Reader::take: abc = 48.7
+src/native/model.rs Reader::take: halstead.effort = 56936.8
 src/native/model.rs SRP_STRUCT Model: LCOM4=2
 src/native/model.rs VIOLATION logic + calls  in Model::ask
 src/native/model.rs VIOLATION logic + calls  in Model::one
@@ -688,7 +679,6 @@ src/native/opinion/rules.rs VIOLATION logic + calls  in When::read
 src/native/opinion/tally.rs Tally::ran: halstead.effort = 51220.5
 src/native/team.rs VIOLATION logic + calls  in logs_since
 src/native/team/way.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
-src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/tests.rs ARCHITECTURE layer native ↛ harness via crate::harness::Models: layer import rule
 src/native/tests/plan.rs put_out: halstead.effort = 53746.3
 src/native/tools/edit.rs SRP_MODULE lines = 292.0
@@ -707,7 +697,6 @@ src/native/tools/look/find.rs with_lines_around: halstead.effort = 53084.4
 src/native/tools/shell.rs SRP_MODULE lines = 360.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs fetch: nexits = 7.0
-src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
 src/native/turn.rs Loop: nom = 30.0
 src/native/turn.rs Loop: wmc = 77.0
 src/native/turn.rs Loop::before: nexits = 6.0
@@ -1060,7 +1049,6 @@ src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::busy_but
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::ensure_worker
 src/router/sessions/door.rs VIOLATION logic + calls  in Sessions::mind_the_door
 src/router/sessions/mod.rs ARCHITECTURE layer router ↛ link via crate::link::facts::Memory: layer import rule
-src/router/sessions/mod.rs Following::next: halstead.effort = 65656.5
 src/router/sessions/mod.rs Sessions: nom = 30.0
 src/router/sessions/mod.rs Sessions: wmc = 60.0
 src/router/sessions/mod.rs Sessions::open: abc = 44.1
@@ -1228,7 +1216,6 @@ src/session/log.rs Writer::attach: nexits = 8.0
 src/session/log.rs ends: nexits = 7.0
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
-src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Live: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Models: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Running: layer import rule

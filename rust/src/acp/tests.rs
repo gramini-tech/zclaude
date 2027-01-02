@@ -8,11 +8,11 @@ use serde_json::{Value, json};
 use super::asks::{self, Shape, answer, from_words, shape};
 use super::updates::View;
 use super::{asked_below, said, sessions};
-use crate::harness::Delta;
 use crate::model::spelling::whole;
 use crate::session::ask::{Ask, allow, deny};
 use crate::session::block::Block;
 use crate::session::event::Event;
+use crate::session::live::Delta;
 
 fn ask(want: &Value) -> Ask {
     let ask = json!({ "id": "q1", "from": "s", "title": "Which one?", "want": want });

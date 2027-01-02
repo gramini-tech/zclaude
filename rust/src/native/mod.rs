@@ -292,6 +292,7 @@ pub(crate) fn prepare(start: &Start, keeper: Keeper) -> Result<(Boot, Asker, too
         net: Arc::new(Net::new(asker.clone())),
         gate,
         team,
+        call: None,
         cleared: tools::Cleared::default(),
         lent: Arc::default(),
         is_a_hooks: false,

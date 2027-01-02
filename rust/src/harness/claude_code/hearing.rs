@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use super::{BEHIND, SOON, Team, text};
-use crate::harness::{Delta, DeltaOf};
 use crate::session::ids::AskId;
+use crate::session::live::{Called, Delta, DeltaOf, Input};
 use crate::session::log::LogError;
 
 impl Team {
@@ -71,16 +71,19 @@ impl Team {
                     .and_then(Value::as_str)
                     .map(Into::into);
             }
+            "content_block_start" => {
+                let block = event.get("content_block").unwrap_or(&Value::Null);
+                let is_call = text(block, "type") == "tool_use";
+                self.calling = is_call.then(|| text(block, "id").into());
+                let called = self.calling.clone().map(|id| Called {
+                    id,
+                    name: text(block, "name").to_owned(),
+                });
+                self.shows(called.map(DeltaOf::Call));
+            }
             "content_block_delta" => {
-                let delta = event.get("delta").unwrap_or(&Value::Null);
-                let of = match text(delta, "type") {
-                    "text_delta" => DeltaOf::Text(text(delta, "text").to_owned()),
-                    "thinking_delta" => DeltaOf::Thinking(text(delta, "thinking").to_owned()),
-                    _ => return false,
-                };
-                if let Some(item) = self.speaking.clone() {
-                    self.live.send(Delta { item, of });
-                }
+                let of = self.more(event.get("delta").unwrap_or(&Value::Null));
+                self.shows(of);
             }
             "message_stop" => {
                 self.speaking = None;
@@ -89,6 +92,25 @@ impl Team {
             _ => {}
         }
         false
+    }
+
+    fn more(&self, delta: &Value) -> Option<DeltaOf> {
+        let words = |key: &str| text(delta, key).to_owned();
+        Some(match text(delta, "type") {
+            "text_delta" => DeltaOf::Text(words("text")),
+            "thinking_delta" => DeltaOf::Thinking(words("thinking")),
+            "input_json_delta" => DeltaOf::Input(Input {
+                call: self.calling.clone()?,
+                more: words("partial_json"),
+            }),
+            _ => return None,
+        })
+    }
+
+    fn shows(&self, of: Option<DeltaOf>) {
+        if let Some((item, of)) = self.speaking.clone().zip(of) {
+            self.live.send(Delta { item, of });
+        }
     }
 
     fn jobs(&mut self, line: &Value) {

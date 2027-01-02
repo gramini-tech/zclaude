@@ -76,7 +76,7 @@ format number.
 | `folding`  | `off?`                                                                                                                      | the conversation is being folded up, until the next `window`; `off`: nothing came of it                                                                                                                                                                 |
 | `said`     | `id`, `by`, `content` (blocks)                                                                                              | something said to the model                                                                                                                                                                                                                             |
 | `shown`    | `id`, `asked`, `blocks`                                                                                                     | the harness itself answered a line that began with `/`. No model reads it, and it is no item of the conversation                                                                                                                                        |
-| `replied`  | `id`, `upto`, `parts`, `stop`, `request?`                                                                                   | a model's whole reply, logged before any of its calls starts. `upto` is the last event its request held                                                                                                                                                 |
+| `replied`  | `id`, `upto`, `parts`, `stop`, `request?`, `used?`                                                                           | a model's whole reply, logged before any of its calls starts. `upto` is the last event its request held. `used`: the `model` that wrote it and the provider's own count of tokens; logs of an older cdeck have none                                                                                                                                                 |
 | `ran`      | `call`, `how`, `shown` (blocks), `full?` (pile), `touched?`                                                                 | a call's end. `shown` is what the model saw; `full` has all of it when that is a part                                                                                                                                                                   |
 | `seen`     | `from`, `len`                                                                                                               | a byte range of another harness's own transcript; the API sends the event it stands for                                                                                                                                                                 |
 | `asked`    | the fields of an ask, below                                                                                                 | somebody wants a value back                                                                                                                                                                                                                             |
@@ -880,8 +880,10 @@ cannot take a question up again: theirs close.
 
 Server-sent events. First every event after number `N`, then each as it is written. A frame is `id: <seq>` and
 `data: <the event's line>`, with `seen` replaced by what it stands for (it stays `seen` when the other record is
-gone). Words of a reply on the way come as `event: live` with `{"item","text"}`, `{"item","thinking"}` or
-`{"item","again"}` (what came so far is void); they have no number, and the `replied` with that `id` brings them whole.
+gone). Words of a reply on the way come as `event: live` with `{"item","text"}`, `{"item","thinking"}`, `{"item","call":{"id","name"}}` (a call begins),
+`{"item","input":{"call","more"}}` (more of the JSON that it is called with) or
+`{"item","again"}` (what came so far is void); they have no number, and the `replied` with that `id` brings them whole. The first words after a pause come at once, then those of
+50 ms together. A `replied` has `used`, where the provider counted: `model`, `input` (neither read from its cache nor written to it), `cached`, `written`, `written_for_an_hour` and `output`, in tokens.
 `: alive` comes every 15 s. After a cut, ask again with the last number you have (or send `Last-Event-ID`).
 
 ### `ui?after=N`
@@ -898,24 +900,27 @@ of the snapshot take the place of the rest. `GET sessions/{id}/messages?after=N&
 | In the log | In AG-UI |
 |---|---|
 | `said` | a message: `user` for you, `user` with a `name` for another session, `system` for the harness |
-| `replied` | text as the message `<id>`, thoughts as `<id>.thought`, then its calls |
+| `replied` | text as the message `<id>`, thoughts as `<id>.thought`, then its calls. While it is written, each of these comes in pieces; a call with `TOOL_CALL_ARGS` |
 | `ran` | `TOOL_CALL_RESULT`, in words |
 | `asked`, `answered` | an activity `cdeck.asked`, which gets an `answer` |
 | any other event | an activity `cdeck.<event>` with the event's own fields, and `say`: the same in plain words |
 | `ended`, where the turn is not done | an activity `cdeck.ended`: stopped, refused or failed, and why |
+| an item of the session's own list that is worked on | a step with the item's text, from when it is begun to the end of it or of the run; the item's id is in `metadata.cdeck.item` |
+| a child at work | a subagent, with the call that gave it its work in `parentToolCallId`. It ends with its answer as `result`, with an error, or `suspended` with the run, where `interruptIds` are its open questions |
 | `rewound` | an activity `cdeck.rewound`; `undoes` says that it took back an earlier rewind |
 | what the session is, is set to and does; its list; its children | the state: `opened`, `set`, `now`, `list`, `children`, each child with `state`, its `status` and `since_ms` |
-| what follows from several events | the state too: `turn`, whether one is not over; `held`, the messages of yours that the model has not read; `undone`, the stretches of events, each `[first, last]`, that a rewind took back |
+| what follows from several events | the state too: `turn`, whether one is not over; `held`, the messages of yours that the model has not read; `undone`, the stretches of events, each `[first, last]`, that a rewind took back; `edited`, the event since which `list` and `set` are as they are |
 
 `metadata.cdeck` holds what AG-UI has no field for: `seq` and `at_ms` of the event, who said it, how a call ended, its blocks. On the
 snapshot, `before` is how many earlier messages were left out. Words on their way that turned out void are closed with `void: true` and
-`why`, and what counts comes under `<id>~2`. A message is whole once it has its `seq`.
+`why`, and what counts comes under `<id>~2`. So is a call that was cut off or became another: it has the same marks, as has the empty result that closes it. Leave out whatever is `void`. A message is whole once it has its `seq`.
 
 The terminal (`agui/screen.rs`), the console and the phone (`assets/app/agui.js`) read this stream and nothing else of a session's
 history, and VS Code's chat (`extension/src/chat.js`) holds the console's page in a frame. Both readers are tested on the same recorded streams, `rust/src/agui/tests/*.told.jsonl`.
 
 A run ends when nothing goes on, and at a question on which all stands still: with `outcome: interrupt` and every open question,
-each with a JSON schema of its answers. A question of ours never lapses, so `expiresAt` is never set.
+each with a JSON schema of its answers. A question of ours never lapses, so `expiresAt` is never set. `RUN_FINISHED` and `RUN_ERROR` say in `usage` what the replies of the run have read and
+written, a sum for each model. The `code` of a `RUN_ERROR` is `refused` (the model would not), `later` (it can go on at a time that `metadata.cdeck.fault.again_ms` names) or `failed`.
 
 ### `ag-ui`
 
@@ -928,8 +933,9 @@ the daemon's token as a bearer. `at/{machine}/` before the path leads a session 
 | `messages` | your last ones, as far as the session does not know their ids, are said to it. The rest is what was told before. Text, and pictures and PDFs that come as data |
 | `resume` | answers to questions. `cancelled` refuses a permission; it stops the turn where all stands still at a question; and where the work goes on without an answer, the question stays open |
 | `context` | told to the agent once, with its next request; it wakes nobody |
-| `state`, `forwardedProps` | not read: the state is the session's, and the run begins with it |
+| `state` | what differs in `set` is set. In `list`, another `text`, another order, a row that is missing and a row without an `id` change that item, move it, take it off or add one. This counts only with the newest `edited`: an older state differs without anybody having wished it. The rest of the state says what is, and is not read |
 | `tools` | not offered to the agent, which has the tools of its harness |
+| `forwardedProps` | not read |
 
 The stream is one run: `RUN_STARTED`, the messages and the state so far (of a long session what came of its last 5,000 events), then what happens, up to `RUN_FINISHED` or `RUN_ERROR`. It lasts until the agent has read
 what you said and its turn is over, or all stands still at a question. A request that says nothing new shows where the session stands, and follows the turn that is at work.
@@ -937,7 +943,7 @@ what you said and its turn is over, or all stands still at a question. A request
 What could not be used is named in a `CUSTOM` event, `cdeck.left_out`, with `why`; for a question that somebody else had answered already also with that answer, and by whom. Everything else in the request counts.
 An answer that is none for its question is refused with 400 before anything is given to the session.
 
-A connection that breaks off stops nothing, and neither does a request that is sent twice. To stop a turn, or to set or rewind something, use `orders`: the standard has no way to speak into a run. Words and answers that came this way
+A connection that breaks off stops nothing, and neither does a request that is sent twice. To stop a turn or to rewind something, use `orders`: the standard has no way to speak into a run. Words and answers that came this way
 are the owner's, `at` `app`, in the log and in the inbox. A page of another origin cannot call it, since the daemon answers no such page.
 
 ## Claude Code in a window

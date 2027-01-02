@@ -26,7 +26,6 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::harness::agent::{HarnessLogin, is_signed_out};
-use crate::harness::{Delta, DeltaOf};
 use crate::model::api::ApiError;
 use crate::model::paths::Home;
 use crate::model::pool::blocking;
@@ -39,6 +38,7 @@ use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event, Fault, Part, Stop, TurnEnd};
 use crate::session::ground::Ground;
 use crate::session::ids::{ItemId, OrderId, SessionId};
+use crate::session::live::{Delta, DeltaOf};
 use crate::session::log;
 use crate::session::options::MODE;
 use crate::session::order::What;

@@ -5,11 +5,11 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::{PlanProgram, failed, plain_name, refusal, text};
-use crate::harness::{Delta, DeltaOf, Live};
 use crate::native::cancel::Cancel;
 use crate::native::model::{Broken, NoReply, Reader, Reply, Step, words_only};
 use crate::session::event::{Part, Stop};
 use crate::session::ids::ItemId;
+use crate::session::live::{Delta, DeltaOf, Live};
 
 /// What the program calls it when another model goes on.
 const SWITCHED: &str = "model_refusal_fallback";

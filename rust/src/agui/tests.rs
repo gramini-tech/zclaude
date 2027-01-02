@@ -4,9 +4,10 @@ use super::event::{Content, Event as Told, Kind, Outcome, RunFinished};
 use super::patch::{applied, between};
 use super::screen::Screen;
 use super::tell::Teller;
-use crate::harness::{Delta, DeltaOf};
 use crate::session::event::Event;
+use crate::session::live::{Delta, DeltaOf};
 
+mod edits;
 mod led;
 /// What was told of each recorded log, for the page's own reader of the stream.
 mod recorded;

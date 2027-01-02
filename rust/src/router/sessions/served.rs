@@ -91,7 +91,7 @@ impl Answered {
             name: word("model").unwrap_or_default().to_owned(),
         };
         if let Some(used) = row.get("usage").filter(|used| used.is_object()) {
-            *self.used.entry(model.clone()).or_default() += used_in(used);
+            *self.used.entry(model.clone()).or_default() += models::Used::under(used, COUNTS);
         }
         let is_turn =
             row.get("status").and_then(Value::as_u64) == Some(200) && word("why").is_none();
@@ -126,17 +126,14 @@ impl Answered {
     }
 }
 
-fn used_in(usage: &Value) -> models::Used {
-    let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or_default();
-    let for_an_hour = count("cacheHour");
-    models::Used {
-        input: count("input"),
-        cached: count("cacheRead"),
-        written: count("cacheCreation").saturating_sub(for_an_hour),
-        written_for_an_hour: for_an_hour,
-        output: count("output"),
-    }
-}
+/// Where the ledger has the counts of a request.
+const COUNTS: [&str; 5] = [
+    "/input",
+    "/cacheRead",
+    "/cacheCreation",
+    "/cacheHour",
+    "/output",
+];
 
 impl Model {
     fn facts(&self, home: &Home) -> models::Facts {

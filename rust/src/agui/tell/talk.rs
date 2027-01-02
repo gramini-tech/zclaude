@@ -12,12 +12,12 @@ use crate::agui::OURS;
 use crate::agui::event::{Content, Kind, Object};
 use crate::agui::patch::Operation;
 use crate::agui::words;
-use crate::harness::Delta;
 use crate::session::ask::{Ask, form};
 use crate::session::block::Block;
 use crate::session::event::{Body, Event, Part, TurnEnd, calls};
 use crate::session::ids::{AskId, CallId, ItemId};
 use crate::session::list::List;
+use crate::session::live::Delta;
 
 #[derive(Debug, Default)]
 pub(super) struct Talk {
@@ -44,7 +44,7 @@ impl Talk {
             Body::Replied { id, parts, .. } => self.replied(event, id, parts, stream),
             Body::Ran { call, .. } => {
                 self.calls.remove(call);
-                ran(event, stream);
+                ran(event, self.replies.call(call), stream);
             }
             Body::Asked(ask) => {
                 self.asks.insert(ask.id.clone(), ask.clone());
@@ -77,12 +77,14 @@ impl Talk {
     }
 
     fn replied(&mut self, event: &Event, id: &ItemId, parts: &[Part], stream: &mut Stream) {
-        let (message, whole) = self.replies.whole(id, parts);
+        let came = self.replies.whole(id, parts);
         let marks = marks_of(event, parts);
-        for told in whole {
+        for told in came.told {
             let ends = matches!(
                 told.is,
-                Kind::TextMessageEnd { .. } | Kind::ReasoningMessageEnd { .. }
+                Kind::TextMessageEnd { .. }
+                    | Kind::ReasoningMessageEnd { .. }
+                    | Kind::ToolCallEnd { .. }
             );
             if ends && told.metadata.is_none() {
                 stream.mark(told.is, marks.clone());
@@ -90,10 +92,11 @@ impl Talk {
                 stream.say(told);
             }
         }
-        for call in calls(parts) {
-            self.calls.insert(call.id.clone());
-            called(call, &message, marks.clone(), stream);
+        for call in &came.untold {
+            let name = self.replies.call(&call.id);
+            called(call, (&name, &came.message), marks.clone(), stream);
         }
+        self.calls.extend(calls(parts).map(|call| call.id.clone()));
         let unknown = parts.iter().filter_map(|part| match part {
             Part::Other(unknown) => Some(unknown.clone()),
             _ => None,
@@ -131,9 +134,10 @@ impl Talk {
     /// A turn is over: a call that nobody has answered will not be.
     pub(super) fn leave_nothing_open(&mut self, stream: &mut Stream) {
         for call in std::mem::take(&mut self.calls) {
+            let call = self.replies.call(&call);
             let result = Kind::ToolCallResult {
                 message_id: format!("{call}.none"),
-                tool_call_id: call.to_string(),
+                tool_call_id: call,
                 content: Content::Words(String::new()),
             };
             stream.mark(result, json!({ "how": "unknown" }));

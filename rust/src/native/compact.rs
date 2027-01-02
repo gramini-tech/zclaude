@@ -375,6 +375,7 @@ mod tests {
                     stop: Stop::Calls,
                     request: None,
                     kept: None,
+                    used: None,
                 },
             ),
             event(

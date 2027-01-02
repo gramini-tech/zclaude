@@ -7,7 +7,6 @@ use std::sync::{Arc, OnceLock};
 
 use futures_util::future::{BoxFuture, ready};
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
 
 use crate::model::env::Env;
 use crate::model::paths::Home;
@@ -15,8 +14,8 @@ use crate::model::web;
 use crate::session::ask::Field;
 use crate::session::daemon::Daemon;
 use crate::session::event::{Body, Fault, Opened};
-use crate::session::ids::ItemId;
 use crate::session::journal::Journal;
+use crate::session::live::Live;
 use crate::session::order::{Order, Refused};
 
 pub mod agent;
@@ -242,45 +241,6 @@ impl Models {
             None => client,
         };
         client.build().unwrap_or_default()
-    }
-}
-
-/// Words as they come, before the event that holds them. Nobody has to listen, and nothing here
-/// is kept: the event replaces it.
-#[derive(Debug, Clone)]
-pub struct Live(broadcast::Sender<Delta>);
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Delta {
-    /// The item that the finished event will carry.
-    pub item: ItemId,
-    #[serde(flatten)]
-    pub of: DeltaOf,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeltaOf {
-    Text(String),
-    Thinking(String),
-    /// What came so far is void: the model is asked again.
-    Again(String),
-}
-
-impl Default for Live {
-    fn default() -> Self {
-        Self(broadcast::channel(1024).0)
-    }
-}
-
-impl Live {
-    pub fn send(&self, delta: Delta) {
-        let _ = self.0.send(delta);
-    }
-
-    #[must_use]
-    pub fn follow(&self) -> broadcast::Receiver<Delta> {
-        self.0.subscribe()
     }
 }
 

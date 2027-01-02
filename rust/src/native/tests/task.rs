@@ -223,6 +223,7 @@ async fn a_start_that_was_cut_short_is_called_off() {
         stop: crate::session::event::Stop::Calls,
         request: None,
         kept: None,
+        used: None,
     };
     let told = facts::tell("child.k", json!({ "outcome": "x" }), String::new(), None);
     rig.running = None;
