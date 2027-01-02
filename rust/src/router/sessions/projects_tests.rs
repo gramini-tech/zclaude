@@ -22,23 +22,6 @@ fn origin(url: &str, branch: Option<&str>) -> Origin {
 }
 
 #[test]
-fn one_repository_has_one_key_however_its_address_is_written() {
-    let key = origin("https://Example.com/a/shop.git", None).key();
-    assert_eq!(key, "example.com/a/shop");
-    for url in [
-        "git@example.com:a/shop.git",
-        "ssh://git@example.com:22/a/shop",
-        "https://example.com/a/shop/",
-        "https://me:secret@example.com/a/shop.git",
-    ] {
-        assert_eq!(origin(url, None).key(), key, "{url}");
-    }
-    for url in ["git@example.com:b/shop.git", "https://other.com/a/shop"] {
-        assert_ne!(origin(url, None).key(), key, "{url}");
-    }
-}
-
-#[test]
 fn a_login_in_an_address_stays_here_and_an_address_that_runs_something_is_refused() {
     let bare = without_login("https://me:secret@example.com/a/shop.git");
     assert_eq!(bare, "https://example.com/a/shop.git");

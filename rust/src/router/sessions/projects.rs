@@ -18,34 +18,11 @@ use crate::model::proc::{Ran, run, side_by_side};
 use crate::model::router_state::hostname;
 use crate::native::fetched::{self, is_address};
 use crate::native::shell_env;
+use crate::session::ground::{Origin, project_of};
 
 /// How long a question to git may take, and a clone.
 const ASK: Duration = Duration::from_secs(5);
 const CLONE: Duration = Duration::from_mins(30);
-
-/// Where a project is cloned from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Origin {
-    pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
-}
-
-impl Origin {
-    /// The same for every way to write one address: over ssh or https, with `.git` or without.
-    #[must_use]
-    pub fn key(&self) -> String {
-        let url = self.url.trim();
-        let (host, path) = match url.split_once("://") {
-            Some((_, rest)) => rest.split_once('/').unwrap_or((rest, "")),
-            None => url.split_once(':').unwrap_or(("", url)),
-        };
-        let host = host.rsplit('@').next().unwrap_or(host);
-        let host = host.split(':').next().unwrap_or(host).to_lowercase();
-        let path = path.trim_matches('/');
-        format!("{host}/{}", path.strip_suffix(".git").unwrap_or(path))
-    }
-}
 
 /// A folder that a team can work in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,7 +51,7 @@ impl Project {
     }
 }
 
-fn person(env: &Env) -> Option<PathBuf> {
+pub(super) fn person(env: &Env) -> Option<PathBuf> {
     ["HOME", "USERPROFILE"]
         .iter()
         .find_map(|name| env.get(name))
@@ -109,7 +86,7 @@ fn said(folder: &Path, args: &[&str]) -> Option<String> {
     Some(ran.stdout.trim().to_owned())
 }
 
-fn git(folder: &Path, args: &[&str]) -> Option<String> {
+pub(super) fn git(folder: &Path, args: &[&str]) -> Option<String> {
     said(folder, args).filter(|said| !said.is_empty())
 }
 
@@ -125,6 +102,15 @@ fn without_login(url: &str) -> String {
     }
 }
 
+/// Where the repository in `folder` comes from.
+pub(super) fn origin_of(folder: &Path) -> Option<Origin> {
+    let url = git(folder, &["remote", "get-url", "origin"])?;
+    Some(Origin {
+        url: without_login(&url),
+        branch: git(folder, &["symbolic-ref", "--short", "HEAD"]),
+    })
+}
+
 /// What is known of `folder`; `None` when there is none.
 #[must_use]
 pub fn of(folder: &Path, env: &Env) -> Option<Project> {
@@ -135,18 +121,13 @@ pub fn of(folder: &Path, env: &Env) -> Option<Project> {
     let home = person(env)
         .and_then(|person| Some(real(folder).strip_prefix(real(&person)).ok()?.to_owned()))
         .map(|rest| format!("~/{}", rest.to_string_lossy()));
-    let url = git(folder, &["remote", "get-url", "origin"]).map(|url| without_login(&url));
-    let from = url.map(|url| Origin {
-        url,
-        branch: git(folder, &["symbolic-ref", "--short", "HEAD"]),
-    });
     let within = git(folder, &["rev-parse", "--show-prefix"]);
     let within = within.map_or_else(String::new, |at| at.trim_end_matches('/').to_owned());
     Some(Project {
         path: folder.to_owned(),
         home,
         within,
-        from,
+        from: origin_of(folder),
     })
 }
 
@@ -255,13 +236,15 @@ fn refused(from: &Origin, ran: &Ran) -> ApiError {
 }
 
 impl Sessions {
-    /// `GET projects`: every folder that a session worked in and that is there.
+    /// `GET projects`: every folder that a session worked in and that is there, but for those that
+    /// belong to one session alone.
     pub fn projects(&self) -> Reply {
         let folders: BTreeSet<PathBuf> = shelf::list(&self.home)
             .iter()
             .filter(|row| row.pointer("/opened/parent").is_none_or(Value::is_null))
             .filter_map(|row| row.pointer("/opened/cwd")?.as_str())
             .map(PathBuf::from)
+            .filter(|at| project_of(at).is_some())
             .collect();
         let all = side_by_side(folders.into_iter().collect(), |at: PathBuf| {
             of(&at, &self.env)

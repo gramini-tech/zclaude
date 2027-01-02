@@ -15,6 +15,7 @@ use crate::harness::seen::Seen;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::event::{Body, Event};
+use crate::session::ground::project_of;
 use crate::session::log::{self, LogError, Tail};
 use crate::session::options::Chosen;
 use crate::session::reading::{Glance, Missed, Reading as _, live};
@@ -154,6 +155,7 @@ fn row(home: &Home, dir: &Path, served: &HashMap<String, Answered>) -> Option<(u
     let answered = served.get(opened.id.as_str());
     let row = json!({
         "opened": opened, "now": now, "live": is_live, "place": place,
+        "project": project_of(&opened.cwd),
         "account": answered.and_then(|answered| answered.account.as_ref()),
         "takes": answered.and_then(|answered| answered.takes(home)),
     });

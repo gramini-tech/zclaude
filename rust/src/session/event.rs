@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::ask::Ask;
 use super::block::{Block, Unknown};
 use super::fleet::{Begun, Peer};
+use super::ground::Laid;
 use super::ids::{AskId, CallId, ItemId, PileId, RequestId, SessionId};
 use super::list::ListChange;
 use super::word::Word;
@@ -202,6 +203,9 @@ pub struct Opened {
     /// Its conversation in the inbox, where that was begun by the session whose work it goes on with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<String>,
+    /// What its machine did in the folder before it began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub laid: Option<Box<Laid>>,
 }
 
 impl Opened {
@@ -224,6 +228,7 @@ impl Opened {
             path: None,
             begun: None,
             room: None,
+            laid: None,
         }
     }
 
@@ -575,6 +580,7 @@ mod tests {
                 path: None,
                 begun: None,
                 room: None,
+                laid: None,
             }),
             Body::Window {
                 system: "a".into(),

@@ -86,6 +86,7 @@ fn opened() -> Body {
         path: None,
         begun: None,
         room: None,
+        laid: None,
     })
 }
 
@@ -615,7 +616,7 @@ fn commands_ask_what_the_session_can_do() {
     }
     let out = feed.type_text("/new\r");
     assert!(
-        matches!(&out[..], [Out::Open(body)] if body["cwd"] == "/w" && body["profile"] == "side"),
+        matches!(&out[..], [Out::Open(body)] if body["ground"]["project"] == "/w" && body["profile"] == "side"),
         "{out:?}"
     );
 }

@@ -27,11 +27,17 @@ fn the_machine_with_the_most_room_is_proposed_and_one_that_cannot_tell_comes_las
 }
 
 #[test]
-fn any_is_the_machine_with_the_most_room_unless_the_project_is_only_here() {
-    let all = |most: Value| json!({"machines": [{"id": "me"}, {"id": "lab"}], "most_room": most});
-    assert_eq!(elsewhere(&all(json!("lab")), false), Some("lab".into()));
-    for (most, is_bound) in [("lab", true), ("me", false)] {
-        assert_eq!(elsewhere(&all(json!(most)), is_bound), None, "{most}");
-    }
-    assert_eq!(elsewhere(&all(Value::Null), false), None);
+fn any_is_the_machine_with_the_most_room_among_those_that_can() {
+    let row = |id: &str, room: u32, github: Value| json!({"id": id, "up": true, "is": {"api": API, "room": room, "github": github}});
+    let all = json!({"machines": [
+        row("me", 1, json!(["den"])), row("lab", 3, json!([])), row("hall", 2, json!(["den"])),
+    ]});
+    let any = |can: fn(&Value) -> bool| roomiest(&all, can).map_err(|error| error.message);
+    assert_eq!(any(|_| true), Ok(Some("lab".into())));
+    assert_eq!(
+        any(|row| row["is"]["github"] == json!(["den"])),
+        Ok(Some("hall".into()))
+    );
+    assert_eq!(any(|row| row["id"] == "me"), Ok(None));
+    assert!(any(|_| false).unwrap_err().contains("No machine"));
 }

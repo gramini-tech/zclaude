@@ -11,22 +11,31 @@ use super::line::Line;
 use super::start::Target;
 use crate::model::api::ApiError;
 use crate::router::server::Router;
+use crate::router::sessions::ground::CODE;
 use crate::router::sessions::http::off;
-use crate::router::sessions::projects::{self, Origin, Project};
+use crate::router::sessions::projects::{self, Project};
+use crate::session::ground::{Ground, Origin};
 
 /// Where a team finds its project on the machine that it goes to.
+#[derive(Debug)]
 pub(super) struct Placed {
-    pub cwd: String,
-    /// Where it is cloned from, if it is not there.
-    pub from: Option<Origin>,
+    pub ground: Ground,
     /// What is only here.
     pub note: Option<String>,
 }
 
 impl Placed {
-    const fn at(cwd: String, from: Option<Origin>) -> Self {
-        let note = None;
-        Self { cwd, from, note }
+    pub(super) const fn on(ground: Ground) -> Self {
+        Self { ground, note: None }
+    }
+
+    fn at(project: String, from: Option<Origin>) -> Self {
+        Self::on(Ground::Known { project, from })
+    }
+
+    /// Whether it has to be there already, since nothing says where it comes from.
+    pub(super) const fn is_only_there(&self) -> bool {
+        matches!(self.ground, Ground::Known { from: None, .. })
     }
 }
 
@@ -41,7 +50,7 @@ fn is_at(project: &Project, folder: &str) -> bool {
 }
 
 /// Where `project` is, or goes, on a machine that has the projects `theirs`.
-fn place_of(project: &Project, theirs: &[Project]) -> Placed {
+pub(super) fn place_of(project: &Project, theirs: &[Project]) -> Placed {
     let join = |root: String| match project.within.as_str() {
         "" => root,
         within => format!("{root}/{within}"),
@@ -60,13 +69,36 @@ fn place_of(project: &Project, theirs: &[Project]) -> Placed {
     }
 }
 
-async fn projects_at(router: &Arc<Router>, target: &Target) -> Result<Vec<Project>, ApiError> {
+pub(super) async fn projects_at(
+    router: &Arc<Router>,
+    target: &Target,
+) -> Result<Vec<Project>, ApiError> {
     if let Some(line) = &target.line {
         let said = line.call("GET", "projects", &Value::Null).await?;
         return Ok(projects_in(&said));
     }
     let sessions = Arc::clone(sessions_of(router)?);
     Ok(projects_in(&off(move || sessions.projects()).await?))
+}
+
+/// Where the repository at `address` is on `target`, or goes.
+pub(super) async fn comes_from(
+    router: &Arc<Router>,
+    target: &Target,
+    address: String,
+) -> Result<Placed, ApiError> {
+    let from = Origin {
+        url: address,
+        branch: None,
+    };
+    let theirs = projects_at(router, target).await?;
+    let project = Project {
+        path: PathBuf::from(format!("{CODE}/{}", from.name())),
+        home: None,
+        within: String::new(),
+        from: Some(from),
+    };
+    Ok(place_of(&project, &theirs))
 }
 
 impl Links {
@@ -124,22 +156,29 @@ impl Links {
         if theirs.iter().any(|one| is_at(one, folder)) {
             return Ok(as_named);
         }
-        let known = self.known_elsewhere(target, folder).await;
-        Ok(known.map_or(as_named, |project| place_of(&project, &theirs)))
+        let known = self.known_elsewhere(&target.id, |one| is_at(one, folder));
+        let known = known.await;
+        Ok(known.map_or(as_named, |(_, project)| place_of(&project, &theirs)))
     }
 
-    /// The project that another machine than `target` has in `folder`.
-    async fn known_elsewhere(&self, target: &Target, folder: &str) -> Option<Project> {
-        let lines: Vec<Arc<Line>> = {
+    /// The project `that` another machine than `but` has, and the machine.
+    pub(super) async fn known_elsewhere(
+        &self,
+        but: &str,
+        that: impl Fn(&Project) -> bool,
+    ) -> Option<(String, Project)> {
+        let lines: Vec<(String, Arc<Line>)> = {
             let state = self.state();
-            let others = state.lines.iter().filter(|(id, _)| **id != target.id);
-            others.map(|(_, line)| Arc::clone(line)).collect()
+            let others = state.lines.iter().filter(|(id, _)| **id != *but);
+            others
+                .map(|(id, line)| (id.clone(), Arc::clone(line)))
+                .collect()
         };
-        for line in lines.iter().filter(|line| line.is_up()) {
+        for (id, line) in lines.iter().filter(|(_, line)| line.is_up()) {
             let said = line.call("GET", "projects", &Value::Null).await;
             let theirs = projects_in(&said.unwrap_or_default());
-            if let Some(found) = theirs.into_iter().find(|one| is_at(one, folder)) {
-                return Some(found);
+            if let Some(found) = theirs.into_iter().find(&that) {
+                return Some((id.clone(), found));
             }
         }
         None
@@ -168,10 +207,11 @@ mod tests {
             Some("git@example.com:a/shop.git"),
         );
         let same = project("/srv/shop", None, "", Some("https://example.com/a/shop"));
-        let place_of = |project: &Project, theirs: &[Project]| {
-            let Placed { cwd, from, .. } = super::place_of(project, theirs);
-            (cwd, from)
-        };
+        let place_of =
+            |project: &Project, theirs: &[Project]| match super::place_of(project, theirs).ground {
+                Ground::Known { project, from } => (project, from),
+                other => unreachable!("{other:?}"),
+            };
         assert_eq!(place_of(&web, &[same]), ("/srv/shop/web".into(), None));
         let (path, from) = place_of(&web, &[]);
         assert_eq!((path.as_str(), from), ("~/work/shop/web", web.from.clone()));

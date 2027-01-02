@@ -38,6 +38,7 @@
 pub mod book;
 mod browsers;
 mod calls;
+mod choosing;
 mod cloud;
 mod contents;
 mod copy;

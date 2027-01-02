@@ -9,6 +9,7 @@ use crate::model::time::{now_ms, span};
 use crate::model::view::Marks;
 use crate::ops::table::fit;
 use crate::session::called::{Called, meant, slug};
+use crate::session::ground::project_of;
 use crate::session::ids::SessionId;
 use crate::ui::pick::{Pick, Row};
 use crate::ui::prompt::{Io, run};
@@ -63,7 +64,6 @@ impl Main {
     /// One in which nothing was said is nothing to go back to.
     fn of(machine: &Machine, session: &Session, near: &Path, now_ms: i64) -> Option<Self> {
         let Session { opened, now } = session;
-        let project = opened.cwd.file_name().unwrap_or_default();
         (!now.title.is_empty()).then(|| Self {
             called: Called::of(opened.id.clone(), &now.title),
             machine: machine.label.clone(),
@@ -72,7 +72,7 @@ impl Main {
             away: away(machine, now_ms),
             is_near: machine.me && opened.cwd == near,
             title: now.title.lines().next().unwrap_or_default().to_owned(),
-            project: project.to_string_lossy().into_owned(),
+            project: project_of(&opened.cwd).unwrap_or_default(),
             state: now.state.clone(),
             at_ms: now.at_ms,
         })

@@ -15,22 +15,17 @@ use super::own::facts_of;
 use super::parcel::Packed;
 use super::{Links, roster};
 use crate::model::api::ApiError;
-use crate::model::env::Env;
 use crate::model::pool;
-use crate::model::spelling::slug;
 use crate::router::server::Router;
 use crate::router::sessions::http::off;
-use crate::router::sessions::projects::{Origin, whole};
-use crate::router::sessions::{Open, Sessions, shelf};
+use crate::router::sessions::{Open, Sessions, ground, shelf};
 use crate::session::block::Block;
 use crate::session::fleet::{Begun, Needs, Why};
+use crate::session::ground::Ground;
 use crate::session::ids::{OrderId, SessionId};
 use crate::session::order::What;
 use crate::session::wired::{asked, packed, unpacked};
 use crate::wire::made::{Author as Sender, NewTeam, Order, Started};
-
-/// Where one works that belongs to no project.
-const OWN: &str = "~/cdeck";
 
 /// What goes to the machine that is to do it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,9 +34,7 @@ pub(super) struct Team {
     pub tier: Option<String>,
     pub set: BTreeMap<String, Value>,
     pub title: String,
-    /// The folder there; `None`: an empty one of its own.
-    pub cwd: Option<PathBuf>,
-    pub from: Option<Origin>,
+    pub ground: Ground,
     pub needs: Needs,
     pub work: String,
     /// What goes along into the empty folder.
@@ -64,16 +57,6 @@ fn first_words(id: &SessionId, by: &SessionId, work: &str) -> Order {
     }
 }
 
-/// An empty folder for the session `id`.
-fn own_folder(env: &Env, title: &str, id: &SessionId) -> Result<PathBuf, ApiError> {
-    let short: String = id.as_str().chars().take(8).collect();
-    let own = PathBuf::from(format!("{OWN}/{}-{short}", slug(title)));
-    let own = whole(env, &own);
-    std::fs::create_dir_all(&own)
-        .map_err(|error| ApiError::invalid(format!("{}: {error}", own.display())))?;
-    Ok(own)
-}
-
 /// Its own id, who starts it, and what it is to do.
 fn read(new: &NewTeam) -> Result<(SessionId, SessionId, Team), Status> {
     let team: Team = unpacked(&new.brief).map_err(bad)?;
@@ -83,6 +66,35 @@ fn read(new: &NewTeam) -> Result<(SessionId, SessionId, Team), Status> {
         .filter(|ids| ids.iter().all(SessionId::is_safe))
         .ok_or_else(|| bad("that is no session"))?;
     Ok((id, by, team))
+}
+
+/// Open it, in the folder that is the answer.
+async fn open_for(
+    sessions: &Arc<Sessions>,
+    id: &SessionId,
+    begun: Begun,
+    team: Team,
+) -> Result<String, ApiError> {
+    let (sessions, id) = (Arc::clone(sessions), id.clone());
+    off(move || {
+        let shown = sessions.open(Open {
+            id,
+            ground: team.ground,
+            harness: Some(team.harness),
+            profile: None,
+            tier: team.tier,
+            image: None,
+            path: None,
+            room: None,
+            set: team.set,
+            born: None,
+            begun: Some(begun),
+            title: Some(team.title),
+        })?;
+        let cwd = shown.pointer("/opened/cwd").and_then(Value::as_str);
+        Ok(cwd.unwrap_or_default().to_owned())
+    })
+    .await
 }
 
 impl Links {
@@ -101,7 +113,11 @@ impl Links {
         // Not brought for nothing.
         self.has_now(router, &team.needs).await?;
         let folder = self.unpacks(machine, &id, &team).await.map_err(bad)?;
-        team.cwd = Some(folder.clone());
+        team.ground = Ground::Folder {
+            folder: folder.clone(),
+            fresh: false,
+            repository: None,
+        };
         let begun = self.begins(router, machine, (id, by), team).await;
         if begun.is_err() {
             pool::beside(move || drop(std::fs::remove_dir_all(folder)));
@@ -117,7 +133,12 @@ impl Links {
         team: &Team,
     ) -> Result<PathBuf, String> {
         let (env, title, of) = (self.env.clone(), team.title.clone(), id.clone());
-        let folder = off(move || own_folder(&env, &title, &of)).await;
+        let made = move || {
+            let own = ground::own(&env, &title, &of);
+            std::fs::create_dir_all(&own)?;
+            Ok(own)
+        };
+        let folder = off(made).await;
         let folder = folder.map_err(|error| error.message)?;
         self.lays(&machine.machine, &team.files, &folder).await?;
         Ok(folder)
@@ -138,7 +159,7 @@ impl Links {
             by: peer_of(machine, &by, &Why::Work),
             needs: team.needs.clone(),
         };
-        let cwd = self.open_for(sessions, &id, begun, team).await;
+        let cwd = open_for(sessions, &id, begun, team).await;
         let cwd = cwd.map_err(|error| bad(error.message))?;
         // It waits where there is no place yet, and is said as soon as there is one.
         self.hear(sessions, machine, &work).await?;
@@ -165,39 +186,5 @@ impl Links {
         })
         .await;
         lacks.map_or(Ok(()), |why| Err(Status::resource_exhausted(why)))
-    }
-
-    async fn open_for(
-        &self,
-        sessions: &Arc<Sessions>,
-        id: &SessionId,
-        begun: Begun,
-        team: Team,
-    ) -> Result<String, ApiError> {
-        let (env, sessions, id) = (self.env.clone(), Arc::clone(sessions), id.clone());
-        off(move || {
-            let cwd = match team.cwd {
-                Some(cwd) => cwd,
-                None => own_folder(&env, &team.title, &id)?,
-            };
-            let shown = sessions.open(Open {
-                id,
-                cwd,
-                from: team.from,
-                harness: Some(team.harness),
-                profile: None,
-                tier: team.tier,
-                image: None,
-                path: None,
-                room: None,
-                set: team.set,
-                born: None,
-                begun: Some(begun),
-                title: Some(team.title),
-            })?;
-            let cwd = shown.pointer("/opened/cwd").and_then(Value::as_str);
-            Ok(cwd.unwrap_or_default().to_owned())
-        })
-        .await
     }
 }

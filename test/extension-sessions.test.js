@@ -450,7 +450,7 @@ describe("the Sessions list", () => {
     assert.equal(editor.picks[1].choices[1].label, "two");
     const [{ method, path, body }] = state.daemon.calls;
     assert.deepEqual([method, path], ["POST", "start"]);
-    assert.deepEqual([HEX_ID.test(body.id), body.cwd, body.at], [true, "/work/two", ""]);
+    assert.deepEqual([HEX_ID.test(body.id), body.ground.project, body.at], [true, "/work/two", ""]);
     assert.equal(frameOf(editor.panels[0]), `${editor.link}#alone/session/${body.id}`);
     editor.answers.pick = () => null;
     await sessions();
@@ -491,7 +491,7 @@ describe("the Sessions list", () => {
     editor.answers.pick = (items) => items.find((one) => one.action === "new");
     editor.answers.input = "/somewhere/else";
     await sessions();
-    assert.equal(state.daemon.calls[0].body.cwd, "/somewhere/else");
+    assert.deepEqual(state.daemon.calls[0].body.ground, { is: "known", project: "/somewhere/else" });
   });
 
   it("a daemon without the list: a refresh hides the item, the command opens nothing and says nothing", async () => {

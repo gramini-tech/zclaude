@@ -37,6 +37,7 @@ use crate::router::sessions::http::off;
 use crate::router::sessions::{Following, Given, Open, Piece, Sessions};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event, Fault, Part, Stop, TurnEnd};
+use crate::session::ground::Ground;
 use crate::session::ids::{ItemId, OrderId, SessionId};
 use crate::session::log;
 use crate::session::options::MODE;
@@ -193,8 +194,7 @@ impl Host {
     ) -> Result<Task, Refused> {
         let open = Open {
             id: id.clone(),
-            cwd,
-            from: None,
+            ground: Ground::at(&cwd),
             harness: Some(login.agent.clone()),
             profile: Some(login.profile.clone()),
             tier: None,

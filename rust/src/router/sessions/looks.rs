@@ -16,6 +16,7 @@ pub(super) fn looked_up(sessions: &Arc<Sessions>, asked: Asked, query: Option<&s
     match asked {
         Asked::Harnesses => Ok(known()),
         Asked::Projects => sessions.projects(),
+        Asked::Folder => sessions.lies_at(&text(query, "at").unwrap_or_default()),
         Asked::Show(id) => sessions.show(&id),
         Asked::Commands(id) => sessions.commands(&id),
         Asked::Files(id) => sessions.files(&id, &text(query, "like").unwrap_or_default()),

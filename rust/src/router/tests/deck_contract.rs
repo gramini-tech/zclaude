@@ -250,7 +250,7 @@ impl Machine {
     }
 
     pub async fn open(&self, id: &str, harness: &str) {
-        let body = json!({"id": id, "cwd": self.work(), "harness": harness});
+        let body = json!({"id": id, "ground": {"is": "known", "project": self.work()}, "harness": harness});
         let (status, shown) = self.call("POST", "sessions", TOKEN, &body).await;
         assert_eq!(status, 200, "{shown}");
     }
@@ -705,7 +705,7 @@ async fn a_child_is_a_session_of_its_own_and_answers_its_parent_once() {
     let refused = orders(&machine, "b", &ticket, child, &What::Stop).await;
     assert!(refused.unwrap_err().to_string().contains("no child"));
     // A surface cannot pass a session off as a child.
-    let body = json!({"id": "c", "cwd": machine.work(), "parent": "a", "born": ["a", {}]});
+    let body = json!({"id": "c", "ground": {"is": "known", "project": machine.work()}, "parent": "a", "born": ["a", {}]});
     let (_, shown) = machine.call("POST", "sessions", TOKEN, &body).await;
     assert_eq!(shown["opened"]["parent"], Value::Null);
     // The person asks the child itself. That is not the parent's to hear, now or as it ends.
@@ -906,7 +906,7 @@ async fn a_projects_box_is_where_its_sessions_work_and_what_comes_of_them() {
     let room = |id: &str| Room::read(&home, &id.into()).map(|room| room.image);
     let whole = |id: &str| json!(Room::read(&home, &id.into()));
     machine.open("a", "native").await;
-    let body = json!({"id": "b", "cwd": machine.work(), "harness": "native", "image": "none"});
+    let body = json!({"id": "b", "ground": {"is": "known", "project": machine.work()}, "harness": "native", "image": "none"});
     let (_, shown) = machine.call("POST", "sessions", TOKEN, &body).await;
     assert_eq!((&shown["opened"]["image"], room("b")), (&Value::Null, None));
     // What the project says from now on is for the sessions that start from now on.
@@ -935,7 +935,7 @@ async fn a_projects_box_is_where_its_sessions_work_and_what_comes_of_them() {
     assert_eq!(room("d").as_deref(), Some("second"));
     // A name that podman would read as an option opens nothing.
     says("--privileged", true);
-    let body = json!({"id": "e", "cwd": machine.work(), "harness": "native"});
+    let body = json!({"id": "e", "ground": {"is": "known", "project": machine.work()}, "harness": "native"});
     let (status, said) = machine.call("POST", "sessions", TOKEN, &body).await;
     assert!(
         status == 400 && said.to_string().contains("privileged"),

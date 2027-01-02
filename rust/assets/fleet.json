@@ -232,7 +232,11 @@
           },
           "project": {
             "type": "string",
-            "description": "Its folder here (\".\" for yours), to work on it there from its remote; without it, an empty folder"
+            "description": "Its folder here (\".\" for yours), to work on it there from its remote; or the address of a repository. Without it, an empty folder"
+          },
+          "folder": {
+            "type": "string",
+            "description": "In place of `project`: a folder on that machine, whole or from ~/ on. It is made and put under git where it is not"
           },
           "files": {
             "type": "array",

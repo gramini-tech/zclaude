@@ -17,6 +17,7 @@ pub mod copy;
 pub mod daemon;
 pub mod event;
 pub mod fleet;
+pub mod ground;
 pub mod handoff;
 pub mod ids;
 pub mod journal;

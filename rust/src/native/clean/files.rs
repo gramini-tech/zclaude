@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::model::secret;
+
 use super::{Case, File, Found, Sort, every, is_prose, pattern};
 
 const UNASKED: Sort = Sort::doubtful("02.35", "document unasked");
@@ -35,12 +37,6 @@ pub fn unasked(case: &Case<'_>) -> Vec<Found> {
         .collect()
 }
 
-/// Keys as their makers print them: anything else that looks random may be a sum or an id.
-static KEYS: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bxox[abposr]-[A-Za-z0-9-]{10,}\b|\bAIza[0-9A-Za-z_\-]{35}\b|\bsk-ant-[A-Za-z0-9_\-]{20,}\b|\bsk-(?:proj-)?[A-Za-z0-9]{32,}\b|\b[rs]k_live_[0-9A-Za-z]{20,}\b",
-    )
-});
 static CONFLICT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:<{7} |={7}$|>{7} )"));
 
 /// What a file is or holds that never goes in.
@@ -68,7 +64,7 @@ fn of_a_line(file: &File<'_>, n: usize, line: &str) -> Option<Found> {
         let what = "the mark of a merge that was not finished: settle it";
         return Some(MERGE.at(file.path, n, what));
     }
-    (KEYS.is_match(line) && !file.is_test).then(|| {
+    (secret::is_in(line) && !file.is_test).then(|| {
         let what = "this looks like a key: take it out, and have it replaced if it was real";
         SECRET.at(file.path, n, what)
     })

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::container::Room;
+use super::event::Opened;
 use super::log;
 use super::pile::Piles;
 use crate::model::paths::Home;
@@ -23,6 +24,8 @@ pub const OUTPUTS: Duration = DAY.saturating_mul(7);
 pub struct Gone {
     pub sessions: usize,
     pub outputs: usize,
+    /// Where the sessions worked.
+    pub folders: Vec<PathBuf>,
 }
 
 /// How long ago something was written to the file; `None` where that cannot be told, so that it stays.
@@ -44,8 +47,8 @@ fn folders(home: &Home) -> Vec<PathBuf> {
 
 /// Whether the log is one the house keeps of a project: what a person undid there is not to be
 /// learned again, however long ago it was.
-fn is_house(dir: &Path) -> bool {
-    log::ends(dir, 0).is_ok_and(|(opened, _)| opened.harness == crate::house::HARNESS)
+fn is_house(opened: &Opened) -> bool {
+    opened.harness == crate::house::HARNESS
 }
 
 /// Remove what is older than it is kept. A session at work stays, whatever its age.
@@ -53,10 +56,12 @@ pub fn prune(home: &Home, now: SystemTime) -> Gone {
     let mut gone = Gone::default();
     for dir in folders(home) {
         let is_old = age(&dir.join(log::LOG), now).is_some_and(|age| age > LOGS);
-        if is_old && !log::is_live(&dir) && !is_house(&dir) {
+        let opened = log::ends(&dir, 0).ok().map(|(opened, _)| opened);
+        if is_old && !log::is_live(&dir) && !opened.as_ref().is_some_and(is_house) {
             match fs::remove_dir_all(&dir) {
                 Ok(()) => {
                     gone.sessions += 1;
+                    gone.folders.extend(opened.map(|opened| opened.cwd));
                     let id = dir.file_name().unwrap_or_default().to_string_lossy();
                     Room::forget(home, &id.as_ref().into());
                 }
@@ -104,7 +109,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::session::event::Opened;
     use crate::session::log::Writer;
 
     fn begin(home: &Home, id: &str, harness: &str) -> Writer {

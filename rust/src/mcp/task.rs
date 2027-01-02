@@ -23,6 +23,7 @@ use crate::model::paths::Home;
 use crate::native::cancel::Cancel;
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Body, Event, Part, TurnEnd, calls};
+use crate::session::ground::Ground;
 use crate::session::ids::ItemId;
 use crate::session::log;
 use crate::session::options::MODE;
@@ -302,6 +303,13 @@ fn login_with_room(
     })
 }
 
+fn failed(error: crate::model::api::ApiError) -> ToolResult {
+    ToolResult::error(match error.hint {
+        Some(hint) => format!("{} {hint}", error.message),
+        None => error.message,
+    })
+}
+
 /// Give the task to a new session on `login`, tell what it does, and return what it answered.
 fn converse(
     home: &Home,
@@ -311,12 +319,8 @@ fn converse(
     cancel: &Cancel,
     send: &UnboundedSender<News>,
 ) -> Result<String, ToolResult> {
-    let failed = |error: crate::model::api::ApiError| match error.hint {
-        Some(hint) => ToolResult::error(format!("{} {hint}", error.message)),
-        None => ToolResult::error(error.message),
-    };
     let open = json!({
-        "cwd": cwd, "harness": login.agent, "profile": login.profile, "set": { MODE: "plan" },
+        "ground": Ground::at(cwd), "harness": login.agent, "profile": login.profile, "set": { MODE: "plan" },
     });
     let mut talk = Talk::open(home, "mcp", open).map_err(failed)?;
     let _ = send.send(News::Opened(talk.clone()));

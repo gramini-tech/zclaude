@@ -16,6 +16,7 @@ use super::handed::told_by;
 use super::post::{By, Post, PostId, What};
 use crate::session::block::{Block, say_all};
 use crate::session::event::{Author, Body, Event, Opened, Part};
+use crate::session::ground::project_of;
 use crate::session::ids::ItemId;
 use crate::session::journal::still_of;
 use crate::session::reading::{TITLE, title_of};
@@ -139,7 +140,8 @@ impl Scribe {
         let what = What::Began {
             session: opened.id.clone(),
             title: self.title.clone(),
-            project: opened.cwd.to_string_lossy().into_owned(),
+            project: project_of(&opened.cwd),
+            laid: opened.laid.clone(),
             machine: opened.machine.clone(),
             from: from.or_else(|| opened.moved_from.as_ref().map(ToString::to_string)),
         };

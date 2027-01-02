@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::agui::OURS;
 use crate::agui::event::{Interrupt, Message, Object, VERSION};
 use crate::session::block::Block;
+use crate::session::ground::Laid;
 use crate::session::ids::{PileId, SessionId};
 pub use crate::session::ids::{PostId, RoomId};
 pub use crate::session::word::{How, PaperKind, Quote, Source};
@@ -152,7 +153,12 @@ pub enum What {
     Began {
         session: SessionId,
         title: String,
-        project: String,
+        /// None where it has a folder of its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        /// What its machine did in the folder before it began.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        laid: Option<Box<Laid>>,
         machine: String,
         /// The main agent or the session that it comes from.
         #[serde(default, skip_serializing_if = "Option::is_none")]

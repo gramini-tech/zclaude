@@ -27,6 +27,7 @@ use crate::model::cli::{CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::block::Block;
+use crate::session::ground::Ground;
 use crate::session::ids::SessionId;
 use crate::session::talk::Talk;
 use crate::ui::ansi::{CURSOR_HIDE, CURSOR_SHOW, cursor_to, cursor_up, width};
@@ -439,7 +440,7 @@ pub fn open(env: &Env, start: &Start) -> Outcome {
         &home,
         super::AT,
         json!({
-            "cwd": cwd, "harness": start.harness, "profile": start.profile, "tier": start.tier,
+            "ground": Ground::at(&cwd), "harness": start.harness, "profile": start.profile, "tier": start.tier,
         }),
     )?;
     if let Some(prompt) = &start.prompt {

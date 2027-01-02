@@ -144,8 +144,10 @@ pub fn is_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-static SECRET: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(\bsk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_|AKIA[0-9A-Z]{12,}|xox[abprs]-|-----BEGIN [A-Z ]*PRIVATE KEY|(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[A-Za-z0-9_/+.-]{8,})").ok()
+/// The beginning of a key, also of one that was cut short, and what stands after a word that says it
+/// is a secret: this text is committed.
+static GIVEN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"\b(?:sk-|gh[pousr]_|github_pat_|AKIA|xox[abprs]-)[A-Za-z0-9_-]{8,}|(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[A-Za-z0-9_/+.-]{8,}").ok()
 });
 static MAIL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}").ok());
@@ -222,7 +224,10 @@ impl Private {
     /// Why the text may not be committed; `None` when it may.
     #[must_use]
     pub fn refuses(&self, text: &str) -> Option<&'static str> {
-        if crate::model::logger::redact(text) != text || found(&SECRET, text) {
+        if crate::model::logger::redact(text) != text
+            || crate::model::secret::is_in(text)
+            || found(&GIVEN, text)
+        {
             Some("a secret")
         } else if found(&MAIL, text) {
             Some("a mail address")

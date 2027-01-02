@@ -6,6 +6,7 @@ mod asked;
 mod children;
 pub mod door;
 mod files;
+pub mod ground;
 mod hands;
 pub mod http;
 mod led;
@@ -48,6 +49,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, broadcast, watch};
 
+use self::ground::Ready;
 use crate::harness::seen::Seen;
 use crate::harness::{Delta, Place};
 use crate::link::facts::Memory;
@@ -61,6 +63,7 @@ use crate::native::team::Brief;
 use crate::session::container::{self, Room};
 use crate::session::event::{Author, Body, Fault, Opened};
 use crate::session::fleet::Begun;
+use crate::session::ground::Ground;
 use crate::session::ids::{ItemId, OrderId, SessionId};
 use crate::session::list::Added;
 use crate::session::log::{self, LogError, Tail, Writer};
@@ -73,7 +76,6 @@ use crate::session::worker::{self, Dial};
 use crate::wire::made::Fed;
 use line::Line;
 pub use line::Settled;
-use projects::Origin;
 pub use work::answer as answer_worker;
 pub use workers::spawn_worker;
 
@@ -128,10 +130,8 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Open {
     /// Chosen by the sender: the same twice is one session.
     pub id: SessionId,
-    /// `~/` in front is the person's folder on the machine that opens it.
-    pub cwd: std::path::PathBuf,
-    /// Where the project comes from, for a machine that does not have the folder.
-    pub from: Option<Origin>,
+    /// Where it works.
+    pub ground: Ground,
     pub harness: Option<String>,
     pub profile: Option<String>,
     pub tier: Option<String>,
@@ -245,11 +245,11 @@ impl Sessions {
             .and_then(|()| options::check(&known.options(Place::Headless), &set_in(&first)))
             .map_err(ApiError::invalid)?;
         first.extend(open.title.map(children::titled));
-        open.cwd = projects::folder(&self.env, &open.cwd, open.from.as_ref())?;
-        self.check_account(known.id(), open.profile.as_deref(), &open.cwd)?;
+        let Ready { cwd, laid } = self.ready(&open.id, open.ground)?;
+        self.check_account(known.id(), open.profile.as_deref(), &cwd)?;
         let works_in = match open.room {
             Some(room) => Some(room),
-            None => Room::of(&self.home, &self.env, &open.cwd, open.image.as_deref())
+            None => Room::of(&self.home, &self.env, &cwd, open.image.as_deref())
                 .map_err(ApiError::invalid)?,
         };
         if let Some(why) = works_in
@@ -265,7 +265,8 @@ impl Sessions {
             image: works_in.as_ref().map(|room| room.image.clone()),
             path: open.path,
             begun: open.begun,
-            ..self.born(&open.id, open.born, known.id(), open.cwd)?
+            laid: laid.told(),
+            ..self.born(&open.id, open.born, known.id(), cwd)?
         };
         match Writer::open(&self.home, opened) {
             // Only the first time: opened again, it is the same session, as it is by now.

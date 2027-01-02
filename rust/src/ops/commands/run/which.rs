@@ -9,6 +9,7 @@ use crate::model::api::Client;
 use crate::model::cli::CliError;
 use crate::model::paths::Home;
 use crate::model::spelling::real;
+use crate::session::ground::Ground;
 use crate::session::options::TIER;
 use crate::session::talk::Talk;
 
@@ -45,7 +46,7 @@ fn found(home: &Home, word: &str) -> Result<Talk, CliError> {
 fn opened(home: &Home, asked: &Asked) -> Result<Talk, CliError> {
     let cwd = std::env::current_dir()?;
     let open = json!({
-        "cwd": cwd, "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
+        "ground": Ground::at(&cwd), "harness": asked.on, "tier": asked.tier, "profile": asked.profile,
         "at": asked.at, "image": asked.image, "set": asked.set()?,
     });
     Talk::open(home, AT, open).map_err(CliError::from)

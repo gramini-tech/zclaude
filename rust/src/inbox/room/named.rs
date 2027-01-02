@@ -12,7 +12,7 @@ use crate::session::ids::SessionId;
 pub struct Began {
     pub session: SessionId,
     pub machine: String,
-    pub project: String,
+    pub project: Option<String>,
     pub from: Option<String>,
 }
 
@@ -25,6 +25,7 @@ impl Room {
                 project,
                 machine,
                 from,
+                ..
             } => {
                 let began = Began {
                     session: session.clone(),

@@ -20,6 +20,7 @@ use crate::model::pool;
 use crate::router::server::Router;
 use crate::session::block::Block;
 use crate::session::fleet::{Around, name_of};
+use crate::session::ground::project_of;
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::log;
 use crate::session::pile::Piles;
@@ -123,11 +124,6 @@ fn stands(post: &Post) -> String {
     format!("It stands in #{} as [{id}]: {who}.", post.room.0)
 }
 
-/// The last part of a folder's path.
-fn last_of(folder: &std::path::Path) -> Option<String> {
-    Some(folder.file_name()?.to_string_lossy().into_owned())
-}
-
 impl Links {
     /// What a main agent is told of the fleet by itself.
     pub(in crate::link) async fn around(&self, own: &SessionId) -> Result<Around, ApiError> {
@@ -138,7 +134,7 @@ impl Links {
         };
         let here = all.iter().find(|machine| machine.me);
         let session = here.and_then(|here| here.is.mains().find(|one| one.opened.id == *own));
-        let project = session.and_then(|one| last_of(&one.opened.cwd));
+        let project = session.and_then(|one| project_of(&one.opened.cwd));
         let near: Vec<String> = here
             .map(|here| here.label.clone())
             .into_iter()

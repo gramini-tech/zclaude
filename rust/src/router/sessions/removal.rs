@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::http::off;
-use super::{Reply, Sessions, locked};
+use super::{Reply, Sessions, ground, locked};
 use crate::model::api::ApiError;
 use crate::model::pool::beside;
 use crate::session::container::Room;
@@ -30,10 +30,11 @@ impl Sessions {
         }
         *last = Some(Instant::now());
         drop(last);
-        let home = self.home.clone();
+        let (home, env) = (self.home.clone(), self.env.clone());
         beside(move || {
             let began = Instant::now();
             let gone = retain::prune(&home, crate::model::time::system());
+            ground::leave(&home, &env, gone.folders);
             tracing::info!(
                 sessions = gone.sessions,
                 outputs = gone.outputs,
@@ -44,20 +45,24 @@ impl Sessions {
     }
 
     /// Remove a session and its children: their logs, file versions and outputs. The files of the
-    /// project stay as they are.
+    /// project stay as they are; a folder made for it alone goes where nothing lies in it.
     pub async fn remove(self: &Arc<Self>, id: &SessionId) -> Reply {
         let (sessions, of) = (Arc::clone(self), id.clone());
         let all = off(move || sessions.with_children(&of)).await?;
         for one in &all {
             self.let_go(one).await?;
         }
-        let (home, ids) = (self.home.clone(), all.clone());
+        let (sessions, ids) = (Arc::clone(self), all.clone());
         off(move || {
+            let home = &sessions.home;
+            let opened = ids.iter().filter_map(|id| sessions.opened(id).ok());
+            let folders: Vec<_> = opened.map(|opened| opened.cwd).collect();
             for id in &ids {
-                std::fs::remove_dir_all(log::dir_of(&home, id)?)
+                std::fs::remove_dir_all(log::dir_of(home, id)?)
                     .map_err(|error| ApiError::internal(error.to_string()))?;
-                Room::forget(&home, id);
+                Room::forget(home, id);
             }
+            ground::leave(home, &sessions.env, folders);
             Ok(())
         })
         .await?;

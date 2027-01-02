@@ -30,8 +30,9 @@ const API: &str = "/__cdeck/api/";
 
 /// What a browser may call, by the first word of the path and the way it is called. Accounts, keys,
 /// settings and the machines of the fleet are the console's.
-const OPEN: [(&str, &[Method]); 10] = [
+const OPEN: [(&str, &[Method]); 11] = [
     ("browsers", &[Method::GET, Method::POST]),
+    ("folder", &[Method::GET]),
     ("harnesses", &[Method::GET]),
     ("inbox", &[Method::GET, Method::POST]),
     ("machines", &[Method::GET]),
@@ -223,6 +224,7 @@ mod tests {
             ("POST", "sessions/t1/orders"),
             ("POST", "at/den/sessions/t1/orders"),
             ("GET", "at/den/stats"),
+            ("GET", "at/den/folder"),
             ("GET", "fleet"),
             ("GET", "browsers/me"),
             ("POST", "terminals/t1/line"),
@@ -238,6 +240,7 @@ mod tests {
             ("GET", "state"),
             ("POST", "machines"),
             ("DELETE", "sessions/t1"),
+            ("POST", "folder"),
             ("GET", "at/den"),
             ("GET", "at/den/profiles"),
             ("GET", "at/den/at/lab/sessions"),

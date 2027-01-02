@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::window::Hand;
 use super::{COPY_MAX, Deck, HELP, Out, osc52};
+use crate::session::ground::Ground;
 use crate::session::ids::SessionId;
 use crate::session::order::What;
 
@@ -67,7 +68,7 @@ impl Deck {
             return Vec::new();
         };
         vec![Out::Open(json!({
-            "id": SessionId::fresh(), "cwd": opened.cwd, "harness": opened.harness,
+            "id": SessionId::fresh(), "ground": Ground::at(&opened.cwd), "harness": opened.harness,
             "profile": opened.profile, "tier": opened.tier, "image": opened.image,
         }))]
     }

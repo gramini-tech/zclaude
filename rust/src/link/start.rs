@@ -9,12 +9,12 @@ use http::Request;
 use http_body_util::{BodyExt as _, Full};
 use serde_json::{Value, json};
 
+use super::choosing::Chosen;
 use super::line::Line;
 use super::{API, Links};
 use crate::model::api::{ApiError, ErrorKind, Reply};
 use crate::router::server::Router;
 use crate::router::sessions::http::off;
-use crate::router::sessions::projects::Project;
 
 /// In place of a machine's name: the one with the most room.
 pub const ANY: &str = "any";
@@ -25,6 +25,16 @@ pub(super) struct Target {
     pub label: String,
     /// `None`: this machine.
     pub line: Option<Arc<Line>>,
+}
+
+impl Target {
+    pub(super) const fn this() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            line: None,
+        }
+    }
 }
 
 /// The machine of the list with the most room, this one before others that have as much. One that
@@ -101,24 +111,22 @@ impl Links {
         };
         let at = open.remove("at");
         let at = at.as_ref().and_then(Value::as_str).unwrap_or_default();
-        let folder = open.get("cwd").and_then(Value::as_str);
-        let folder = folder.unwrap_or_default().trim().to_owned();
-        if folder.is_empty() {
-            return Err(ApiError::invalid("Name the folder to work in."));
-        }
-        let here = self.project_here(&folder).await?;
-        let target = self.target(at, here.as_ref())?;
-        let placed = self.place(router, &target, here.as_ref(), &folder).await?;
-        open.insert("cwd".to_owned(), json!(placed.cwd));
-        open.extend(placed.from.map(|from| ("from".to_owned(), json!(from))));
+        let ground = open.remove("ground").unwrap_or_default();
+        let ground = serde_json::from_value(ground)
+            .map_err(|error| ApiError::invalid(format!("Say where it is to work: {error}.")))?;
+        let Chosen {
+            target,
+            placed,
+            is_bound,
+        } = self.chosen(router, at, ground).await?;
+        open.insert("ground".to_owned(), json!(placed.ground));
         let open = Value::Object(open);
         let opened = match &target.line {
             Some(line) => line.call("POST", "sessions", &open).await,
             None => self.open_here(router, open).await,
         };
         let mut opened = opened.map_err(|error| {
-            let has_none = here.as_ref().is_some_and(|project| project.from.is_none());
-            if target.line.is_some() && has_none && error.kind == ErrorKind::Invalid {
+            if target.line.is_some() && is_bound && error.kind == ErrorKind::Invalid {
                 error.with_hint("The project has no remote here that it could be cloned from.")
             } else {
                 error
@@ -136,22 +144,20 @@ impl Links {
 
     /// The machine with the id `machine`.
     pub(super) fn target_of(&self, machine: &str) -> Result<Target, ApiError> {
-        self.target(machine, None)
+        self.target(machine, |_| true)
     }
 
-    fn target(&self, at: &str, here: Option<&Project>) -> Result<Target, ApiError> {
-        let this = Target {
-            id: String::new(),
-            label: String::new(),
-            line: None,
-        };
-        // Nothing to clone from: it can only work where it is.
-        let is_bound = here.is_some_and(|project| project.from.is_none());
+    /// The machine that `at` names; of `any`, the one with the most room among those that `can`.
+    pub(super) fn target(
+        &self,
+        at: &str,
+        can: impl Fn(&Value) -> bool,
+    ) -> Result<Target, ApiError> {
         let name = match at {
-            "" => return Ok(this),
-            ANY => match elsewhere(&self.machines(), is_bound) {
+            "" => return Ok(Target::this()),
+            ANY => match roomiest(&self.machines(), can)? {
                 Some(id) => id,
-                None => return Ok(this),
+                None => return Ok(Target::this()),
             },
             name => name.to_owned(),
         };
@@ -176,12 +182,22 @@ impl Links {
     }
 }
 
-/// The machine that `any` means, when that is another one than this. What is bound to its place
-/// stays there.
-fn elsewhere(all: &Value, is_bound: bool) -> Option<String> {
-    let most = all.get("most_room").filter(|_| !is_bound)?;
-    let is_here = Some(most) == all.pointer("/machines/0/id");
-    most.as_str().filter(|_| !is_here).map(ToOwned::to_owned)
+/// The machine that `any` means among those that `can`; `None` is this one.
+fn roomiest(all: &Value, can: impl Fn(&Value) -> bool) -> Result<Option<String>, ApiError> {
+    let rows = all.get("machines").and_then(Value::as_array);
+    let rows = rows.map_or(&[][..], Vec::as_slice);
+    let able: Vec<Value> = rows.iter().filter(|row| can(row)).cloned().collect();
+    let this = rows.first();
+    match with_most_room(&able) {
+        Some(most) if Some(most) != this => {
+            let id = most.get("id").and_then(Value::as_str);
+            Ok(id.map(ToOwned::to_owned))
+        }
+        None if !this.is_some_and(can) => {
+            Err(ApiError::conflict("No machine that is on can do that."))
+        }
+        _ => Ok(None),
+    }
 }
 
 #[cfg(test)]

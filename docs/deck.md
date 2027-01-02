@@ -1,6 +1,6 @@
 # The deck: what cdeck is for
 
-One person leads many coding teams on many machines. They see what each team does, answer what it asks, take over
+One person leads many teams on many machines. They see what each team does, answer what it asks, take over
 when they want to, and trust what it reports without having watched it.
 
 Everything in this repository serves that sentence. A change that serves none of the lines below is discussed before it
@@ -10,7 +10,7 @@ is built.
 
 | Word        | Meaning                                                                                        |
 | ----------- | ---------------------------------------------------------------------------------------------- |
-| **Team**    | one session on one project, with its children: the lead you talk to and its members            |
+| **Team**    | one session on one project, or on work that needs none, with its children: the lead you talk to and its members            |
 | **Machine** | a computer of yours that runs the daemon                                                       |
 | **Ask**     | a question, an approval or a plan that needs you                                               |
 | **Deck**    | the one view over all machines, teams and asks; any of your machines shows it, none is special |

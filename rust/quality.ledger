@@ -137,9 +137,9 @@ src/acp/asks.rs words: cognitive = 19.0
 src/acp/bridge.rs Bridge: nom = 57.0
 src/acp/bridge.rs Bridge: wmc = 138.0
 src/acp/mod.rs Editor: nom = 21.0
-src/acp/mod.rs Editor: wmc = 46.0
-src/acp/mod.rs Editor::answer: abc = 53.7
-src/acp/mod.rs Editor::answer: halstead.effort = 71120.5
+src/acp/mod.rs Editor: wmc = 45.0
+src/acp/mod.rs Editor::answer: abc = 48.6
+src/acp/mod.rs Editor::answer: halstead.effort = 57288.7
 src/acp/mod.rs Editor::answer: nexits = 10.0
 src/acp/mod.rs VIOLATION logic + calls  in Editor::answer
 src/acp/setup.rs VIOLATION logic + calls  in apply
@@ -481,9 +481,7 @@ src/launch/table_build.rs rebuild: halstead.effort = 93201.0
 src/link/keeper.rs Links: wmc = 44.0
 src/link/line.rs Line: nom = 25.0
 src/link/mod.rs VIOLATION logic + calls  in handed_on
-src/link/start.rs Links::start: abc = 40.3
-src/link/start.rs Links::start: halstead.effort = 79222.2
-src/link/start.rs Links::start: nexits = 6.0
+src/link/start.rs Links::start: halstead.effort = 53765.1
 src/link/start.rs SRP_STRUCTURAL SLM  in Links::open_here
 src/link/start.rs VIOLATION logic + calls  in Line::call
 src/link/tls.rs SRP_STRUCT Pinned: LCOM4=2
@@ -504,7 +502,7 @@ src/mcp/register.rs VIOLATION logic + calls  in targets
 src/mcp/register.rs VIOLATION logic + calls  in unset_server
 src/mcp/server.rs serve: cognitive = 16.0
 src/mcp/server.rs serve: halstead.effort = 54679.9
-src/mcp/task.rs converse: halstead.effort = 71059.2
+src/mcp/task.rs converse: halstead.effort = 60644.6
 src/mcp/task.rs converse: nargs = 6.0
 src/mcp/task.rs run: halstead.effort = 68540.6
 src/model/active.rs SRP_STRUCT Accounts: LCOM4=2
@@ -1066,7 +1064,7 @@ src/router/sessions/mod.rs Following::next: halstead.effort = 65656.5
 src/router/sessions/mod.rs Sessions: nom = 30.0
 src/router/sessions/mod.rs Sessions: wmc = 60.0
 src/router/sessions/mod.rs Sessions::open: abc = 44.1
-src/router/sessions/mod.rs Sessions::open: halstead.effort = 83740.9
+src/router/sessions/mod.rs Sessions::open: halstead.effort = 79085.2
 src/router/sessions/mod.rs Sessions::open: nexits = 9.0
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::check_account
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::holder

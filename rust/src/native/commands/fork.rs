@@ -103,6 +103,7 @@ fn made_over(mut events: Vec<Event>, id: &SessionId, folder: Option<&Path>) -> V
                     // It takes nothing over: the original is still there.
                     moved_from: None,
                     room: None,
+                    laid: None,
                     cwd: folder.unwrap_or(&opened.cwd).to_owned(),
                     ..opened.clone()
                 }

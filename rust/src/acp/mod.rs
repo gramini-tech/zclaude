@@ -25,6 +25,7 @@ use crate::model::cli::{Outcome, Parsed, exit};
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::session::ask::Ask;
+use crate::session::ground::Ground;
 use crate::session::ids::SessionId;
 use bridge::Bridge;
 use wire::{Fail, Wire};
@@ -222,12 +223,7 @@ impl Editor {
             "authenticate" => Ok(json!({})),
             "session/new" => {
                 let id = SessionId::fresh();
-                let mut open = self.start.clone();
-                if let Some(open) = open.as_object_mut() {
-                    open.insert("id".to_owned(), json!(id));
-                    open.insert("cwd".to_owned(), json!(text(params, "cwd")));
-                }
-                client()?.post("sessions", &open)?;
+                client()?.post("sessions", &opening(&self.start, &id, params))?;
                 let bridge = self.follow(id.clone(), params, false)?;
                 Ok(json!({ "sessionId": id, "configOptions": bridge.settings() }))
             }
@@ -326,6 +322,17 @@ fn asked_below(listed: &Value, root: &SessionId) -> Vec<(SessionId, Ask)> {
         }
     }
     found
+}
+
+/// What opens a new session in the editor's folder.
+fn opening(start: &Value, id: &SessionId, params: &Value) -> Value {
+    let mut open = start.clone();
+    if let Some(open) = open.as_object_mut() {
+        let ground = Ground::at(Path::new(text(params, "cwd")));
+        open.insert("id".to_owned(), json!(id));
+        open.insert("ground".to_owned(), json!(ground));
+    }
+    open
 }
 
 /// The sessions a person can go on with, `cwd`'s alone where one is named.

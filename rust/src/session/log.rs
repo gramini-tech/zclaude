@@ -474,6 +474,7 @@ pub(crate) mod testkit {
             path: None,
             begun: None,
             room: None,
+            laid: None,
         }
     }
 }

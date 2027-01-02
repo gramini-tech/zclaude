@@ -10,6 +10,8 @@ pub enum Asked {
     Harnesses,
     /// The folders that teams worked in, and where each comes from.
     Projects,
+    /// What a folder is, before a session begins in it.
+    Folder,
     Open,
     Show(SessionId),
     Order(SessionId),
@@ -56,6 +58,7 @@ impl Asked {
         Some(match (method.as_str(), parts.as_slice()) {
             ("GET", ["harnesses"]) => Self::Harnesses,
             ("GET", ["projects"]) => Self::Projects,
+            ("GET", ["folder"]) => Self::Folder,
             ("POST", ["sessions"]) => Self::Open,
             ("GET", ["sessions", id]) => Self::Show((*id).into()),
             ("DELETE", ["sessions", id]) => Self::Remove((*id).into()),
@@ -102,6 +105,7 @@ impl Asked {
             self,
             Self::Harnesses
                 | Self::Projects
+                | Self::Folder
                 | Self::Show(_)
                 | Self::Commands(_)
                 | Self::Files(_)

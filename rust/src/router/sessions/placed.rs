@@ -11,6 +11,7 @@ use crate::native::team::Start;
 use crate::router::placing::{self, Placed, Wanted};
 use crate::session::container::{NONE, Room};
 use crate::session::event::Opened;
+use crate::session::ground::Ground;
 use crate::session::ids::SessionId;
 use crate::session::log;
 use crate::session::options::{self, Chosen};
@@ -66,8 +67,7 @@ impl Sessions {
     ) -> Reply {
         let mut opened = self.open(Open {
             id: start.id,
-            cwd: from.cwd,
-            from: None,
+            ground: Ground::at(&from.cwd),
             harness: Some(from.harness),
             profile: from.profile,
             tier: Some(placed.tier.clone()),

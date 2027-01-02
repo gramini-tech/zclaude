@@ -15,6 +15,9 @@ The program, its folder, its variables, its services and its extension are calle
 - **A terminal on any machine, and a way for agents to get `sudo` done.** The browser deck opens [your own shell](docs/terminals.md) on every machine of the fleet, and it goes on when you close the page or cdeck
   is updated. When an agent of Native wants to run something with `sudo`, you get a question with the whole command and the files that it names; you run it with your password, change it or refuse, and
   the agent hears how it ended. In a terminal the same question hands your window to the command. `!sudo …` works there now, and `/terminal` opens a shell on the session's machine.
+- **A session can begin anywhere.** It can work in a project that you have, in one that is fetched by its address, in a new folder that the machine makes and puts under git, with a new repository on GitHub if you
+  want one, or in no project at all: for a question, a plan, a text or something to do on a machine it gets a folder of its own. What looks like a key stays out of the first check-in, and you are
+  told what did. `GET folder?at=` says what a folder is before anything is made; `POST sessions` and `POST start` take `ground` in place of `cwd` and `from`.
 - **Each machine says what is wrong with it**: memory or disk nearly used up (also a disk that will be full within three days at yesterday's pace), programs that agents
   looked for and did not find, an older cdeck than the others have, and what it could not bring in step with the fleet. Every session shows what it has cost at list price,
   its children counted in; for that each daemon fetches the public price list of models.dev once a day.

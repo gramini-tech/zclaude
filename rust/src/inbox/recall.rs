@@ -75,8 +75,8 @@ impl Found {
         let more = if at < words.len() { " …" } else { "" };
         let words = words.get(..at).unwrap_or_default();
         let ago = span(now_ms.saturating_sub(self.post.at_ms));
-        let project = self.from.iter().map(|from| format!(" in {}", from.project));
-        let project: String = project.collect();
+        let project = self.from.as_ref().and_then(|from| from.project.as_ref());
+        let project = project.map_or_else(String::new, |project| format!(" in {project}"));
         let id = super::handed::short(&self.post.id);
         let channel = self.channel.name();
         format!("[{id}] #{channel}, {who}{project}, {ago} ago:\n{words}{more}")

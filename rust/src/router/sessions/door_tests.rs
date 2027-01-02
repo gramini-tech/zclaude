@@ -10,6 +10,7 @@ use crate::model::paths::Home;
 use crate::model::pool::blocking;
 use crate::native::team::Brief;
 use crate::session::event::{Author, Body};
+use crate::session::ground::Ground;
 use crate::session::list::Added;
 use crate::wire::made::Fed;
 
@@ -156,8 +157,7 @@ impl Machine {
         };
         let open = Open {
             id: id.into(),
-            cwd: self.dir.path().to_owned(),
-            from: None,
+            ground: Ground::at(self.dir.path()),
             harness: Some("native".into()),
             profile: None,
             tier: None,
@@ -309,4 +309,22 @@ async fn a_start_is_over_once_its_worker_says_what_it_does() {
     // Long before a start that says nothing counts no more.
     let is_let_in = machine.workers.has(last, Duration::from_secs(2));
     assert_eq!((has_first, is_early, is_let_in), (true, false, true));
+}
+
+#[tokio::test]
+async fn a_session_opened_twice_keeps_the_folder_it_was_given_first() {
+    let machine = Machine::small();
+    let open = |ground| {
+        let id = SessionId::from("t1");
+        machine.sessions.ready(&id, ground).unwrap().cwd
+    };
+    machine.open("t1", None);
+    let other = machine.dir.path().join("other");
+    let fresh = Ground::Folder {
+        folder: other.clone(),
+        fresh: true,
+        repository: None,
+    };
+    assert_eq!(open(fresh), machine.dir.path());
+    assert!(!other.exists());
 }

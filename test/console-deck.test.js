@@ -306,7 +306,7 @@ test("deck: a new session is started on the machine that is chosen, and its page
   fold.byTag("FORM")[0].dispatch("submit");
   await settled();
   const [start, say] = calls.filter(([method]) => method === "POST");
-  assert.deepEqual([start[1], start[2].cwd, start[2].at], ["/start", "/w/fw", "id-lab"]);
+  assert.deepEqual([start[1], start[2].ground, start[2].at], ["/start", { is: "known", project: "/w/fw" }, "id-lab"]);
   assert.equal(say[1], `/at/id-lab/sessions/${start[2].id}/orders`, "the prompt goes to where the session is");
   assert.match(read(fold), /lab works without 1 commit/u);
   assert.equal(opened.length, 0, "the page stays until that was read");

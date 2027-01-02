@@ -1,6 +1,6 @@
 # cdeck
 
-One command deck from which one person leads many coding teams on many machines, answers what they ask and trusts
+One command deck from which one person leads many teams on many machines, answers what they ask and trusts
 what they report. Read [docs/deck.md](docs/deck.md) before you design anything here: every change names the line of it
 that it serves.
 

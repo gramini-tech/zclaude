@@ -305,7 +305,7 @@ async fn a_team_on_another_machine_is_led_from_here() {
     b.sees(&a.id(), is_up).await;
     let at = |path: &str| format!("at/{there}/{path}");
 
-    let open = json!({"id": "t1", "cwd": b.machine.work(), "harness": "native"});
+    let open = json!({"id": "t1", "ground": {"is": "known", "project": b.machine.work()}, "harness": "native"});
     let (status, shown) = a.machine.call("POST", &at("sessions"), TOKEN, &open).await;
     assert_eq!(status, 200, "{shown}");
     let say = json!({"id": "p1", "at": "deck", "do": "say",
@@ -470,7 +470,7 @@ async fn a_machine_that_nobody_can_dial_is_led_over_a_line_that_it_dialled() {
     b.sees(&there, |row| row["up"] == true).await;
     assert_eq!(b.member().addresses, Vec::<String>::new());
     a.sees(&there, is_up).await;
-    let open = json!({"id": "t1", "cwd": b.machine.work(), "harness": "native"});
+    let open = json!({"id": "t1", "ground": {"is": "known", "project": b.machine.work()}, "harness": "native"});
     let path = format!("at/{there}/sessions");
     let (status, shown) = a.machine.call("POST", &path, TOKEN, &open).await;
     assert_eq!(status, 200, "{shown}");
@@ -734,7 +734,7 @@ async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
     let shop = person(&a).join("work/shop");
     git_in(&shop, &["commit", "--quiet", "--allow-empty", "-m", "two"]);
     let start = async |on: &Joined, id: &str, folder: Value, at: &str| {
-        let open = json!({"id": id, "cwd": folder, "at": at, "harness": "native"});
+        let open = json!({"id": id, "ground": {"is": "known", "project": folder}, "at": at, "harness": "native"});
         on.machine.call("POST", "start", TOKEN, &open).await
     };
 
@@ -759,7 +759,8 @@ async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
     write_state(&a.home, a.relay.to);
     let (home, folder, at) = (a.home.clone(), shop.clone(), there.clone());
     let told = crate::model::pool::begin(move || {
-        let open = json!({"cwd": folder, "at": at, "harness": "native"});
+        let open =
+            json!({"ground": {"is": "known", "project": folder}, "at": at, "harness": "native"});
         let first = Talk::open(&home, "terminal", open).unwrap();
         assert!(first.note.as_deref().unwrap().contains("1 commit"));
         let (machine, _) = first
@@ -808,4 +809,82 @@ async fn a_new_team_goes_to_the_machine_that_is_chosen_with_its_project() {
     a.sees(&a.id(), |row| row["is"]["api"].is_u64()).await;
     let (_, all) = a.machine.call("GET", "machines", TOKEN, &Value::Null).await;
     assert!(all["most_room"].is_string(), "{all}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_is_put_where_its_ground_can_be_made_or_found() {
+    use crate::router::sessions::projects::tests::repository;
+    let (a, b) = two(true).await;
+    a.sees(&b.id(), is_up).await;
+    b.sees(&a.id(), is_up).await;
+    let person = |one: &Joined| one.home.root().parent().unwrap().to_owned();
+    let url = repository(&person(&a));
+    std::fs::create_dir(person(&a).join("notes")).unwrap();
+    let start = async |on: &Joined, id: &str, ground: Value, at: &str| {
+        let open = json!({"id": id, "ground": ground, "at": at, "harness": "native"});
+        on.machine.call("POST", "start", TOKEN, &open).await
+    };
+    let known = |project: &str| json!({"is": "known", "project": project});
+    for (id, folder) in [("t1", "~/work/shop"), ("t2", "~/notes")] {
+        let (status, shown) = start(&a, id, known(folder), "").await;
+        assert_eq!(status, 200, "{shown}");
+    }
+
+    // By its name alone, from a machine that does not have it.
+    let (status, shown) = start(&b, "t3", known("notes"), "any").await;
+    assert_eq!(
+        (status, &shown["at"]["id"]),
+        (200, &json!(a.id())),
+        "{shown}"
+    );
+    let (status, shown) = start(&b, "t4", known("shop"), "").await;
+    assert_eq!(status, 200, "{shown}");
+    assert!(person(&b).join("work/shop/web/a.txt").is_file());
+    let (status, why) = start(&b, "t5", known("nothing"), "any").await;
+    assert_eq!(status, 404, "{why}");
+
+    // By its address, which another folder has already.
+    let address = json!({"is": "address", "address": url});
+    let (status, shown) = start(&a, "t6", address, "").await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(
+        shown["opened"]["cwd"],
+        json!(person(&a).join("work/shop")),
+        "it is not fetched twice"
+    );
+
+    // What is new is made where it can be, and told.
+    let repository = json!({"owner": "den", "name": "tides"});
+    let fresh =
+        json!({"is": "folder", "folder": "~/code/tides", "fresh": true, "repository": repository});
+    let (status, why) = start(&a, "t7", fresh, "any").await;
+    assert_eq!(status, 409, "nobody is signed in to GitHub there: {why}");
+    let (status, shown) = start(&a, "t8", json!({"is": "none", "called": "The coast"}), "").await;
+    assert_eq!(status, 200, "{shown}");
+    let opened = &shown["opened"];
+    let (cwd, why) = (&opened["cwd"], &opened["laid"]["failed"]["why"]);
+    assert!(cwd.as_str().unwrap().contains("cdeck/the-coast-"), "{cwd}");
+    let why = why.as_str().unwrap();
+    assert!(
+        why.contains("no git"),
+        "the daemon of this test finds none: {why}"
+    );
+    let all = a
+        .machine
+        .call("GET", "sessions", TOKEN, &Value::Null)
+        .await
+        .1;
+    let called = |id: &str| {
+        let rows = all["teams"].as_array().or_else(|| all.as_array()).unwrap();
+        let row = rows.iter().find(|row| row["opened"]["id"] == id).unwrap();
+        row["project"].clone()
+    };
+    assert_eq!((called("t2"), called("t8")), (json!("notes"), Value::Null));
+    let path = "folder?at=~/code/tides";
+    let (status, place) = b
+        .machine
+        .call("GET", &format!("at/{}/{path}", a.id()), TOKEN, &Value::Null)
+        .await;
+    assert_eq!((status, &place["is"]), (200, &json!("free")), "{place}");
 }

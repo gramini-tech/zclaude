@@ -129,7 +129,7 @@ async function newSession() {
   const id = freshId();
   const { ok, reply } = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: "cdeck: starting the session" },
-    () => ask("POST", "start", { id, cwd, at: place.at }, "start a session"),
+    () => ask("POST", "start", { id, ground: { is: "known", project: cwd }, at: place.at }, "start a session"),
   );
   if (!ok) return;
   if (reply?.note) tell(reply.note);

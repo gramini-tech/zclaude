@@ -2,6 +2,7 @@
 //! child: it lives on by itself, and its last words come back to who started it.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -12,16 +13,18 @@ use super::fit::choose;
 use super::letters::sessions_of;
 use super::newcomer::Team;
 use super::parcel::Packed;
-use super::placing::Placed;
+use super::placing::{Placed, comes_from};
 use super::roster::Machine;
 use super::start::Target;
 use super::{Links, roster, who};
 use crate::model::api::ApiError;
 use crate::model::disk::GIGABYTE;
+use crate::native::fetched::is_address;
 use crate::router::server::Router;
 use crate::session::block::size;
 use crate::session::event::Opened;
 use crate::session::fleet::{Needs, name_of};
+use crate::session::ground::Ground;
 use crate::session::ids::SessionId;
 use crate::session::options::{Chosen, EFFORT, MODE};
 use crate::session::reading::OUTCOME;
@@ -43,7 +46,10 @@ pub(super) struct Wanted {
     #[serde(default)]
     needs: Needs,
     /// A folder of the project that it is to work in, as it is called here.
+    /// Or the address of a repository.
     project: Option<String>,
+    /// A folder on the machine that it goes to, made there where it is not.
+    folder: Option<PathBuf>,
     /// Files and folders of its starter's that go along.
     #[serde(default)]
     files: Vec<String>,
@@ -83,10 +89,14 @@ impl Wanted {
                 return Err(ApiError::invalid(format!("`{name}` is empty.")));
             }
         }
-        if self.project.is_some() && !self.files.is_empty() {
+        let is_placed = self.project.is_some() || self.folder.is_some();
+        if is_placed && !self.files.is_empty() {
             return Err(ApiError::invalid(
-                "`files` go into an empty folder: leave out `project`, or bring them there by a commit.",
+                "`files` go into an empty folder: leave out `project` and `folder`, or bring them there by a commit.",
             ));
+        }
+        if self.project.is_some() && self.folder.is_some() {
+            return Err(ApiError::invalid("Name `project` or `folder`."));
         }
         Ok(())
     }
@@ -131,14 +141,13 @@ struct Starter {
 
 impl Starter {
     /// What goes to the machine that is to do it: it works as its starter does.
-    fn team(&self, wanted: &Wanted, placed: Option<&Placed>) -> Team {
+    fn team(&self, wanted: &Wanted, placed: &Placed) -> Team {
         Team {
             harness: self.opened.harness.clone(),
             tier: self.chosen.tier.clone(),
             set: set_as(&self.chosen),
             title: wanted.outcome.clone(),
-            cwd: placed.map(|placed| placed.cwd.as_str().into()),
-            from: placed.and_then(|placed| placed.from.clone()),
+            ground: placed.ground.clone(),
             needs: wanted.needs.clone(),
             work: wanted.work(),
             files: self.files.clone(),
@@ -216,38 +225,58 @@ impl Links {
         (starter, wanted): (&Starter, &Wanted),
     ) -> Result<String, No> {
         let target = self.target_of(&machine.id)?;
-        let placed = match &wanted.project {
-            Some(project) => {
-                let folder = starter.opened.cwd.join(project);
-                let folder = folder.to_string_lossy();
-                Some(self.placed(router, &target, &folder).await?)
-            }
-            None => None,
-        };
+        let placed = self.place_for(router, &target, (starter, wanted)).await?;
         let new = NewTeam {
             id: id.0.clone(),
             by: Some(Sender {
                 session: starter.opened.id.0.clone(),
                 ..Sender::default()
             }),
-            brief: packed(&starter.team(wanted, placed.as_ref())),
+            brief: packed(&starter.team(wanted, &placed)),
         };
-        let has_no_source = placed.as_ref().is_some_and(|placed| placed.from.is_none());
         let cwd = match self.begin_at(router, &target, new).await {
-            Err(No::Failed(error)) if has_no_source => {
+            Err(No::Failed(error)) if placed.is_only_there() => {
                 return Err(No::Failed(error.with_hint(BRING)));
             }
             begun => begun?,
         };
-        let note = placed.and_then(|placed| placed.note);
         Ok(format!(
             "{} has the work, in {cwd} on {} ({}). It goes on by itself, and its last words come to you when it is done, also after your turn has ended: do not wait for it.{}{}",
             name_of(&machine.label, id.as_str()),
             machine.label,
             who::has(machine),
             went_along(&starter.files),
-            note.map_or_else(String::new, |note| format!("\n{note}"))
+            placed
+                .note
+                .map_or_else(String::new, |note| format!("\n{note}"))
         ))
+    }
+
+    /// Where it works at `target`.
+    async fn place_for(
+        &self,
+        router: &Arc<Router>,
+        target: &Target,
+        (starter, wanted): (&Starter, &Wanted),
+    ) -> Result<Placed, ApiError> {
+        match (&wanted.project, &wanted.folder) {
+            (Some(address), _) if is_address(address) => {
+                comes_from(router, target, address.clone()).await
+            }
+            (Some(project), _) => {
+                let folder = starter.opened.cwd.join(project);
+                self.placed(router, target, &folder.to_string_lossy()).await
+            }
+            // A repository on GitHub is for the person to ask for.
+            (None, Some(folder)) => Ok(Placed::on(Ground::Folder {
+                folder: folder.clone(),
+                fresh: false,
+                repository: None,
+            })),
+            (None, None) => Ok(Placed::on(Ground::None {
+                called: Some(wanted.outcome.clone()),
+            })),
+        }
     }
 
     /// Have it begun at `target`; the folder that it works in there.

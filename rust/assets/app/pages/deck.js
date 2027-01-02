@@ -181,15 +181,15 @@ function sessionForm(actions, machines, most) {
 
   async function submit(event) {
     event.preventDefault();
-    const cwd = folder.value.trim();
-    if (!cwd) {
+    const project = folder.value.trim();
+    if (!project) {
       say("Name the folder to work in.", true);
       return;
     }
     start.disabled = true;
     say("starting… (a project that is not there yet is cloned first)");
     try {
-      const asked = { id: draft.id, cwd, at: where.value, ...(harness.value && { harness: harness.value }) };
+      const asked = { id: draft.id, ground: { is: "known", project }, at: where.value, ...(harness.value && { harness: harness.value }) };
       const { at, note: told } = await actions.api.post("/start", asked);
       const prompt = words.value.trim();
       if (prompt) {
