@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+
+- `cdeck self doctor` names one version when yours is the newest. Right after an update it had said "0.8.1 is the newest (0.8.0)", with the number of the last lookup in brackets.
+
 ## 0.8.1
 
 - The look "Ask cdeck what is wrong" of a machine types `cdeck self doctor`. It had typed `cdeck doctor`, which Claude Code answers for itself.

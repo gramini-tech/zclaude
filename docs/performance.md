@@ -19,8 +19,8 @@ Apple-silicon MacBook Pro, 2 Jan 2027, with other work running on it:
 | CPU while idle (30 s window)                            | about zero | 0.02 s                          |
 | Start to listening                                      | 50 ms      | 11.6 ms                         |
 | Release binary                                          | 13.5 MB    | 18.7 MB, over its budget        |
-| Release binary, static for Linux                        | 18 MB      | 25.0 MB, over its budget        |
-| Release binary for Windows                              | 21.5 MB    | 32.1 MB, over its budget        |
+| Release binary, static for Linux                        | 18 MB      | 25.2 MB, over its budget        |
+| Release binary for Windows                              | 21.5 MB    | 32.3 MB, over its budget        |
 | A session's worker, from the order to its first request | 60 ms      | 45.1 ms                         |
 | A session's worker, idle                                | 25 MB      | 20.2 MB                         |
 | A session's worker, while a reply streams               | 40 MB      | 21.5 MB                         |

@@ -17,12 +17,7 @@ pub fn newer_release(home: &Home, env: &Env, current: &str) -> Value {
             format!("{l} is available (this is {current})"),
             Some("`cdeck self update`"),
         ),
-        Some(l) => check(
-            "release",
-            "ok",
-            format!("{current} is the newest ({l})"),
-            None,
-        ),
+        Some(_) => check("release", "ok", format!("{current} is the newest"), None),
         None => check(
             "release",
             "ok",
