@@ -3,12 +3,13 @@
 //! account exists and then once a day, reduced to those facts, and kept as one small file in the
 //! cdeck home's cache folder, written whole or not at all. Offline the last file serves.
 //!
-//! The raw file is some fifteen megabytes of `JSON` and is never kept: it is read provider by
-//! provider, so the daemon holds one provider at a time, and what is written is a fraction of it.
+//! The raw file is many megabytes of `JSON` and is never held whole: it is read as it comes in, one
+//! model at a time, and what is written is a fraction of it.
 //! A request for it carries a generic agent and nothing else of this machine.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -202,8 +203,7 @@ pub fn due(home: &Home, now_ms: f64) -> bool {
 /// The file could not be read, was cut short, or held no model: the last file is kept, and the
 /// message says which.
 pub fn refresh(home: &Home, url: &str, now_ms: f64) -> Result<usize, String> {
-    let text = download(url)?;
-    let (providers, models) = compile(&text)?;
+    let (providers, models) = compile(BufReader::new(download(url)?))?;
     let file = File {
         version: VERSION,
         source: url.to_owned(),
@@ -228,9 +228,9 @@ pub type Providers = BTreeMap<String, BTreeMap<String, Facts>>;
 ///
 /// # Errors
 ///
-/// The file is cut short, is not `JSON`, or holds no model.
-pub fn compile(text: &str) -> Result<(Providers, usize), String> {
-    let mut reader = serde_json::Deserializer::from_str(text);
+/// The file did not come whole, is not `JSON`, or holds no model.
+pub fn compile(from: impl Read) -> Result<(Providers, usize), String> {
+    let mut reader = serde_json::Deserializer::from_reader(from);
     let reading = reader
         .deserialize_map(Reading::default())
         .map_err(|error| format!("the models.dev file is cut short or not JSON ({error})"))?;
@@ -373,15 +373,15 @@ fn held() -> &'static Held {
     HELD.get_or_init(Held::default)
 }
 
-fn download(url: &str) -> Result<String, String> {
+/// The source as it comes in, so that nobody has to hold all of it.
+fn download(url: &str) -> Result<reqwest::blocking::Response, String> {
     let client = web::waiting()
         .timeout(FETCH_TIMEOUT)
         .user_agent(AGENT)
         .build();
     let asked = client
         .and_then(|client| client.get(url).send())
-        .and_then(reqwest::blocking::Response::error_for_status)
-        .and_then(reqwest::blocking::Response::text);
+        .and_then(reqwest::blocking::Response::error_for_status);
     asked.map_err(|error| {
         format!(
             "models.dev could not be read ({}); the last file serves",
@@ -395,7 +395,18 @@ fn download(url: &str) -> Result<String, String> {
 
 #[derive(Deserialize)]
 struct SourceProvider {
-    models: Option<BTreeMap<String, SourceModel>>,
+    models: Option<BTreeMap<String, Known>>,
+}
+
+/// A model of the source, reduced to its facts as soon as it is read.
+#[derive(Deserialize)]
+#[serde(from = "SourceModel")]
+struct Known(Facts);
+
+impl From<SourceModel> for Known {
+    fn from(model: SourceModel) -> Self {
+        Self(model.facts())
+    }
 }
 
 #[derive(Deserialize)]
@@ -481,7 +492,7 @@ impl<'de> Visitor<'de> for Reading {
                 .and_then(|provider| provider.models)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(id, model)| (id, model.facts()))
+                .map(|(id, model)| (id, model.0))
                 .filter(|(_, facts)| *facts != Facts::default())
                 .collect();
             out.models += models.len();
@@ -703,7 +714,11 @@ mod tests {
         assert_eq!(mode, 0o600);
         assert!(!due(&home, 1_797_000_000_000.0 + DAY_MS - 1.0));
         assert!(due(&home, 1_797_000_000_000.0 + DAY_MS));
-        assert!(compile("{}").is_err() && compile("[]").is_err() && compile("").is_err());
+        assert!(
+            [&b"{}"[..], b"[]", b""]
+                .into_iter()
+                .all(|text| compile(text).is_err())
+        );
     }
 
     #[test]

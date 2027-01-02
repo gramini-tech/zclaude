@@ -33,6 +33,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -206,8 +207,11 @@ def api(home: Path, port: int, path: str, body: dict | None = None) -> dict:
         data=None if body is None else json.dumps(body).encode(),
         headers={"authorization": f"Bearer {token}", "content-type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=30) as reply:  # noqa: S310 (loopback)
-        return json.load(reply)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:  # noqa: S310 (loopback)
+            return json.load(reply)
+    except urllib.error.HTTPError as refused:
+        raise RuntimeError(f"{path}: {refused.code} {refused.read().decode()}") from refused
 
 
 def worker_pid(session: str) -> int | None:
@@ -249,9 +253,10 @@ def worker_rows(home: Path, port: int, upstream: int) -> list[tuple[str, str, st
     account = {"name": "gate", "provider": "local", "createdAt": "2026-12-25T00:00:00.000Z", "server": server}
     (home / "profiles.json").write_text(json.dumps({"version": 2, "profiles": {"gate": account}}))
     time.sleep(1)
+    ground = {"is": "known", "project": str(work.resolve())}
     # The first session after an install unpacks the built-in skills, once. The one after it is the everyday start.
     for name in (first, session):
-        api(home, port, "sessions", {"id": name, "cwd": str(work.resolve()), "harness": "native", "tier": "T4"})
+        api(home, port, "sessions", {"id": name, "ground": ground, "harness": "native", "tier": "T4"})
         start_ms, _ = said_and_ended(home, port, name, "one")
     pid = worker_pid(session)
     if pid is None:

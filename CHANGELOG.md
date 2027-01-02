@@ -91,6 +91,7 @@ The program, its folder, its variables, its services and its extension are calle
   names the reason for its recommendation, and an agent takes one back that has settled itself. With `cdeck fleet drive` all of
   it lies sealed in your Google Drive too, and a new machine that picks the fleet up has the whole chat. The screens for it come later;
   [docs/inbox.md](docs/inbox.md) has the calls.
+- The daemon reads the daily list of models and prices as it comes in. It had held all of it at once, and then kept 52 MB; now it is 27.
 - **Channels in the inbox, for what belongs to no single session.** What you say in `#all` reaches every main agent with its next request. Agents write what others need to know into `#memory`, and each new
   one begins with its titles; what you should look at when you have time goes to `#user-notes`. `#decisions`, `#papers` and `#trouble` gather your answers, the documents for your review and what stands
   still from all conversations. An agent searches the notes and decisions before it asks you again. [docs/inbox.md](docs/inbox.md#channels) says who writes and who is told.

@@ -72,7 +72,7 @@
               <pre><code id="cmd-curl">curl -fsSL https://gramini-tech.github.io/cdeck/install | bash</code></pre>
               <button class="copy" type="button" data-copy="cmd-curl">Copy</button>
               <p class="hint">
-                macOS or Linux, arm64 or x86_64. Downloads one binary of about 6.2 MB, checks its SHA-256 against the
+                macOS or Linux, arm64 or x86_64. Downloads one binary, checks its SHA-256 against the
                 release, and installs Claude Code if you do not have it.
               </p>
             </div>
@@ -284,34 +284,34 @@ cdeck fleet drive                    # keep a sealed copy in your own Google Dri
           the server, rustls for upstream) and one binary, with no runtime beside it.
           <code>rust/bench/gate10.py</code> measures it against a fake Anthropic API that streams replies in chunks,
           comparing requests through the daemon with requests made directly. Measured on an Apple-silicon MacBook Pro,
-          21 Dec 2026:
+          2 Jan 2027:
         </p>
         <ul class="grid stats">
           <li>
-            <strong>0.056 ms</strong>
-            <span>added to the first byte of a reply, median; 0.404 ms at the 99th percentile</span>
+            <strong>0.16 ms</strong>
+            <span>added to the first byte of a reply, median; 0.71 ms at the 99th percentile</span>
           </li>
           <li>
-            <strong>9.0 MB</strong>
+            <strong>27 MB</strong>
             <span>
-              resident memory idle, 12.3 MB with 20 replies streaming at once. The router this one replaced held about
+              resident memory idle, 31 MB with 20 replies streaming at once. The router this one replaced held about
               155 MB
             </span>
           </li>
           <li>
-            <strong>0.00 s</strong>
+            <strong>0.02 s</strong>
             <span
-              >CPU while idle over a 20 second window: the daemon re-ranks on events and timers, never on a poll</span
+              >CPU while idle over a 30 second window: the daemon re-ranks on events and timers, never on a poll</span
             >
           </li>
           <li>
-            <strong>7.5 ms</strong>
+            <strong>12 ms</strong>
             <span>from start to listening</span>
           </li>
           <li>
-            <strong>6.2 MB</strong>
+            <strong>18.8 MB</strong>
             <span
-              >the release binary on macOS, one file (7.7 MB static on Linux); link-time and size optimisation keep it
+              >the release binary on macOS, one file (25 MB static on Linux); link-time and size optimisation keep it
               small</span
             >
           </li>
