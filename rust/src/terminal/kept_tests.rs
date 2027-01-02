@@ -3,6 +3,7 @@ use std::convert::Infallible;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use super::*;
@@ -17,6 +18,7 @@ const SOON: Duration = Duration::from_secs(10);
 struct Daemon {
     all: Arc<Terminals>,
     at: String,
+    ends: oneshot::Sender<()>,
     serves: JoinHandle<()>,
 }
 
@@ -45,16 +47,20 @@ fn terminals(spawn: Box<Spawn>) -> Arc<Terminals> {
     Terminals::new("key".to_owned(), spawn, Box::new(|_| ()), tells)
 }
 
-/// A daemon at `port`, or anywhere, whose terminals have the `sudo` of `dir`.
-async fn daemon(port: u16, dir: &std::path::Path) -> Daemon {
-    let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+/// A daemon at `listener`, whose terminals have the `sudo` of `dir`.
+fn daemon(listener: TcpListener, dir: &std::path::Path) -> Daemon {
     let at = format!("http://{}", listener.local_addr().unwrap());
     let spawn = spawn_here(at.clone(), sudo_in(dir));
     let all = terminals(spawn);
     let of = Arc::clone(&all);
+    let (ends, mut ended) = oneshot::channel();
     let serves = tokio::spawn(async move {
         let mut lines = tokio::task::JoinSet::new();
-        while let Ok((stream, _)) = listener.accept().await {
+        loop {
+            let (stream, _) = tokio::select! {
+                new = listener.accept() => new.unwrap(),
+                _ = &mut ended => break,
+            };
             let of = Arc::clone(&of);
             lines.spawn(async move {
                 let service = service_fn(|request| answers(Arc::clone(&of), request));
@@ -62,8 +68,15 @@ async fn daemon(port: u16, dir: &std::path::Path) -> Daemon {
                 let _ = line.await;
             });
         }
+        // While one of them is open, macOS gives the address to nobody else.
+        lines.shutdown().await;
     });
-    Daemon { all, at, serves }
+    Daemon {
+        all,
+        at,
+        ends,
+        serves,
+    }
 }
 
 async fn opens(all: &Arc<Terminals>) -> String {
@@ -79,11 +92,11 @@ async fn opens(all: &Arc<Terminals>) -> String {
 }
 
 impl Daemon {
-    /// It goes, with every line to it.
-    async fn stops(self) -> u16 {
-        self.serves.abort();
-        let _ = self.serves.await;
-        self.at.rsplit(':').next().unwrap().parse().unwrap()
+    /// It goes, with every line to it. Where it was.
+    async fn stops(self) -> String {
+        self.ends.send(()).unwrap();
+        self.serves.await.unwrap();
+        self.at.trim_start_matches("http://").to_owned()
     }
 
     /// Look at `id` from byte `after` on, and type `keys`, of which `at` bytes were typed before.
@@ -128,14 +141,16 @@ async fn until(drawn: &mut Streaming<Drawn>, wanted: &str) -> u64 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_runs_goes_on_while_the_daemon_is_replaced() {
     let dir = tempfile::tempdir().unwrap();
-    let first = daemon(0, dir.path()).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let first = daemon(listener, dir.path());
     let id = opens(&first.all).await;
     let script = "for n in 1 2 3 4; do sleep 0.3; echo \"step-$n\"; done; echo \"end-$?\"\n";
     let mut drawn = first.looks(&id, 0, (0, script)).await;
     let at = until(&mut drawn, "step-1").await;
-    let port = first.stops().await;
+    let at_the_same = first.stops().await;
 
-    let second = daemon(port, dir.path()).await;
+    let listener = TcpListener::bind(at_the_same).await.unwrap();
+    let second = daemon(listener, dir.path());
     let mut held = second.all.lines.held.subscribe();
     let back = held.wait_for(|held| held.contains_key(&id));
     drop(
