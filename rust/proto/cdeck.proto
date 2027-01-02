@@ -18,6 +18,8 @@ service Fleet {
   rpc Send(Order) returns (Outcome);
   // A new main agent there.
   rpc Start(NewTeam) returns (Started);
+  // A session of the sender's that goes on there. Asked first whether it can, before it stops.
+  rpc Arrive(NewTeam) returns (Started);
   // To the leader: something of the store changed.
   rpc Change(Entries) returns (Head);
   // The sealed store, where it is newer than the one named.

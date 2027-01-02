@@ -29,7 +29,7 @@ const COMMAND_GROUPS: [&str; 21] = [
     "fleet",
 ];
 
-const VALUE_FLAGS: [(&str, &str); 27] = [
+const VALUE_FLAGS: [(&str, &str); 28] = [
     ("--at", "at"),
     ("--on", "on"),
     ("--harness", "harness"),
@@ -47,6 +47,7 @@ const VALUE_FLAGS: [(&str, &str); 27] = [
     ("--log-level", "logLevel"),
     ("--stand-in", "stand-in"),
     ("--tier", "tier"),
+    ("--to", "to"),
     ("--log-file", "logFile"),
     ("--model", "model"),
     ("--subagent-model", "subagentModel"),

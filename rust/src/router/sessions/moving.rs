@@ -1,69 +1,79 @@
-//! A team's work goes on in a new session, on another harness or account: because the one it has
-//! is full, or down, or will not do it. The old session stays as it was.
+//! A team's work goes on in a new session, on another harness, account or machine: because the one it
+//! has is full, or down, or will not do it. The old session stays as it was.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Given, Sessions};
-use crate::harness::seen;
+mod leaving;
+
+use self::leaving::going;
+pub use self::leaving::{Leaving, elsewhere};
+use super::Sessions;
 use crate::harness::{self, Place};
 use crate::model::api::{ApiError, Reply};
-use crate::session::block::Block;
 use crate::session::container::Room;
-use crate::session::event::{Author, Body, Event, Opened};
-use crate::session::handoff;
-use crate::session::ids::{ItemId, OrderId, SessionId};
+use crate::session::event::{Body, Opened};
+use crate::session::ids::SessionId;
 use crate::session::log::{self, Writer};
-use crate::session::options::{self, Chosen};
-use crate::session::order::What;
-use crate::session::reading::{Glance, live, read};
-
-/// How long the old session may take to stop.
-const STOPS: Duration = Duration::from_secs(20);
-const LOOK: Duration = Duration::from_millis(50);
-/// Said to the new one when the work was broken off.
-const GO_ON: &str = "Go on with the work from where it was left.";
+use crate::session::options::{self};
 
 /// What a surface sends to move a session.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Move {
     /// The new session, chosen by the sender: the same twice is one move.
     pub id: SessionId,
     #[serde(default)]
     pub at: String,
+    /// The machine that it goes to, by its id or name; without it, this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     pub harness: Option<String>,
     pub profile: Option<String>,
     pub tier: Option<String>,
 }
 
-/// What a new session starts with.
-struct Going {
-    opened: Opened,
-    /// The wakes of the old one, or the items that stand for them.
-    kept: Vec<Body>,
-    can_wake: bool,
-    was_unfinished: bool,
-}
-
 impl Sessions {
+    /// Have the session's work go on here in another one.
     pub async fn go_elsewhere(self: &Arc<Self>, from: &SessionId, to: Move) -> Reply {
-        let (id, at, old) = (to.id.clone(), to.at.clone(), from.clone());
-        let going = self.beside(move |all| all.going(&old, &to)).await?;
-        if going.was_unfinished || !going.kept.is_empty() {
-            self.stop_and_wait(from, &at).await?;
+        if to.to.is_some() {
+            return Err(ApiError::invalid(
+                "This machine is in no fleet, so there is no other to go to.",
+            ));
         }
-        let goes_on = going.was_unfinished || (going.can_wake && !going.kept.is_empty());
-        let (from, new) = (from.clone(), id.clone());
-        let arriving = move |all: &Arc<Self>| {
-            // With what it did while it was being stopped.
-            let (from, events) = all.whole(&from)?;
-            all.begin(going, &from, &events)?;
-            all.show(&new)
-        };
-        let shown = self.beside(arriving).await?;
+        let (old, wanted) = (from.clone(), to.clone());
+        let going = self
+            .beside(move |all| {
+                let (opened, events) = all.whole(&old)?;
+                all.opened_for(&opened, None, &wanted)?;
+                Ok::<_, ApiError>(going(&opened, &events, &wanted))
+            })
+            .await?;
+        let leaving = self.left(from, going, &to.at).await?;
+        let room = Room::read(&self.home, from);
+        self.arrives(leaving, to, room).await
+    }
+
+    /// Whether the work of `old` could go on here as `to` says.
+    pub fn could_arrive(&self, old: &Opened, to: &Move) -> Result<(), ApiError> {
+        self.opened_for(old, None, to).map(drop)
+    }
+
+    /// Go on here with what another session left, in the container `room`.
+    pub async fn arrives(
+        self: &Arc<Self>,
+        leaving: Leaving,
+        to: Move,
+        room: Option<Room>,
+    ) -> Reply {
+        let (id, goes_on) = (to.id.clone(), leaving.goes_on);
+        let shown = self.beside(move |all| {
+            let opened = all.opened_for(&leaving.old, leaving.tier, &to)?;
+            all.begin(opened, leaving.first, room.as_ref())?;
+            all.show(&to.id)
+        });
+        let shown = shown.await?;
         (self.changed)(json!({ "kind": "session", "id": id }));
         if goes_on {
             self.want_worker(&id, &self.line(&id)).await;
@@ -71,31 +81,8 @@ impl Sessions {
         Ok(shown)
     }
 
-    /// What would go to the new session as the old one is now.
-    fn going(&self, from: &SessionId, to: &Move) -> Result<Going, ApiError> {
-        let (old, events) = self.whole(from)?;
-        let opened = self.opened_for(&old, read::<Chosen>(&events), to)?;
-        let can_wake = harness::find(&opened.harness).is_some_and(|h| h.can(Place::Headless).wakes);
-        let laters = Glance::of(live(&events)).laters().clone();
-        Ok(Going {
-            opened,
-            kept: laters
-                .into_values()
-                .map(|later| handoff::wake(later, can_wake))
-                .collect(),
-            can_wake,
-            was_unfinished: handoff::is_unfinished(&events),
-        })
-    }
-
-    /// Who a session is, and all of its events with nothing pointing elsewhere.
-    fn whole(&self, id: &SessionId) -> Result<(Opened, Vec<Event>), ApiError> {
-        let events = seen::read(&self.home, &self.env, id)?;
-        Ok((self.opened(id)?, events))
-    }
-
     /// What opens the new session. Refused before anything is stopped when it could not work.
-    fn opened_for(&self, old: &Opened, had: Chosen, to: &Move) -> Result<Opened, ApiError> {
+    fn opened_for(&self, old: &Opened, had: Option<String>, to: &Move) -> Result<Opened, ApiError> {
         options::check_tier(to.tier.as_deref()).map_err(ApiError::invalid)?;
         if to.id == old.id {
             return Err(ApiError::invalid("A session cannot move to itself."));
@@ -125,44 +112,13 @@ impl Sessions {
             parent: old.parent.clone(),
             moved_from: Some(old.id.clone()),
             profile,
-            tier: to.tier.clone().or(had.tier),
+            tier: to.tier.clone().or(had),
             ..old.again(to.id.clone(), known.id())
         })
     }
 
-    /// Two at work on one folder would undo each other's work.
-    async fn stop_and_wait(self: &Arc<Self>, id: &SessionId, at: &str) -> Result<(), ApiError> {
-        let by = Author::Owner { at: at.to_owned() };
-        let until = Instant::now() + STOPS;
-        let mut is_told = false;
-        while Instant::now() < until {
-            let whole = id.clone();
-            let read = move |all: &Arc<Self>| log::read(&all.home, &whole, 0);
-            let glance = Glance::of(live(&self.beside(read).await?));
-            if glance.is_closed() || (glance.unanswered().is_empty() && glance.laters().is_empty())
-            {
-                return Ok(());
-            }
-            if !is_told {
-                let stop = Given {
-                    id: OrderId::fresh(),
-                    at: at.to_owned(),
-                    what: What::Stop,
-                };
-                // What it says to that does not matter; that its turn ends does.
-                let _ = self.order(id, by.clone(), stop).await?;
-                is_told = true;
-            }
-            tokio::time::sleep(LOOK).await;
-        }
-        Err(ApiError::conflict(
-            "The session is still at work and did not stop, so nothing was moved.",
-        ))
-    }
-
     /// Write the new session's first events. One that was begun before gets those it lacks.
-    fn begin(&self, going: Going, from: &Opened, events: &[Event]) -> Result<(), ApiError> {
-        let opened = going.opened;
+    fn begin(&self, opened: Opened, first: Vec<Body>, room: Option<&Room>) -> Result<(), ApiError> {
         let id = opened.id.clone();
         let moved_from = opened.moved_from.clone();
         let mut writer = match Writer::open(&self.home, opened) {
@@ -172,20 +128,11 @@ impl Sessions {
             Err(error) => return Err(error.into()),
         };
         let there = writer.read()?;
-        let first = there.first().map(|event| &event.body);
-        if !matches!(first, Some(Body::Opened(first)) if first.moved_from == moved_from) {
+        let begins = there.first().map(|event| &event.body);
+        if !matches!(begins, Some(Body::Opened(begins)) if begins.moved_from == moved_from) {
             return Err(ApiError::conflict(format!("{id} is another session.")));
         }
-        let mut first = handoff::left_by(from, events);
-        first.extend(going.kept);
-        if going.was_unfinished {
-            first.push(Body::Said {
-                id: ItemId::from(format!("go on from {}", from.id).as_str()),
-                by: Author::Harness,
-                content: vec![Block::text(GO_ON)],
-            });
-        }
-        if let Some(room) = Room::read(&self.home, &from.id) {
+        if let Some(room) = room {
             room.keep(&self.home, &id)
                 .map_err(|error| ApiError::internal(error.to_string()))?;
         }

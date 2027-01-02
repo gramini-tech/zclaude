@@ -53,6 +53,14 @@ impl Fleet for Door {
         Ok(Response::new(started.await?))
     }
 
+    async fn arrive(&self, new: Request<NewTeam>) -> Answer<Started> {
+        let machine = self.line.peer();
+        let arrived = self
+            .links
+            .takes_in(&self.router, &machine, new.into_inner());
+        Ok(Response::new(arrived.await?))
+    }
+
     async fn change(&self, changed: Request<Entries>) -> Answer<Head> {
         let sealed = changed.into_inner().sealed.to_vec();
         let head = self.links.takes_changes(&self.router, sealed).await?;

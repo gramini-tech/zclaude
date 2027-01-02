@@ -12,7 +12,7 @@ Start Claude Code                                                  cdeck help st
 Give a prompt to a session of its own                              cdeck help run
   cdeck run "<prompt>"          the answer on standard output; the session can be gone on with
   cdeck resume [<session>]      go into a session of any machine, picked or named
-  cdeck move <session>          its work goes on, on another harness or account
+  cdeck move <session>          its work goes on, on another machine, harness or account
   cdeck remember|rules|house    what this project has taught, kept for the next session
   cdeck slop [<commit>]         what is not clean in a change: code, comments, tests and texts
 
@@ -156,11 +156,15 @@ const RUN: &str = r#"Give a prompt to a session of its own
                                   such as Zed or a JetBrains IDE, which starts this itself:
                                   `cdeck setup editor --acp` puts it there
 
-  cdeck move <session> [--on <harness>] [--as <account>] [--tier T]
+  cdeck move <session> [--to <machine>] [--on <harness>] [--as <account>] [--tier T]
                                 a new session goes on with its work: with all you said, the open
                                   list and how it went last. The old one is stopped if it was at
                                   work, and stays readable. For an account that is full, a
-                                  provider that is down or a model that will not do it
+                                  provider that is down or a model that will not do it. --to takes
+                                  it to another machine with the commits that are not pushed and
+                                  what is not committed; what git ignores stays and is named. The
+                                  folder there is the same project's, or one beside it where that
+                                  has work of its own
 
   cdeck slop [staged | <commit> | <from>..<to>] [--for "<request>"] [--json]
                                 what a change holds that nobody asked for or would write: comments

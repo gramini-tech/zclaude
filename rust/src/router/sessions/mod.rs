@@ -3,6 +3,7 @@
 //! events come out, and a worker is started when there is something for one to do.
 
 mod asked;
+pub mod bundle;
 mod children;
 pub mod door;
 mod files;
@@ -15,7 +16,7 @@ mod line;
 mod lists;
 mod login;
 mod looks;
-mod moving;
+pub mod moving;
 mod peers;
 pub mod piles;
 mod placed;

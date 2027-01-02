@@ -14,6 +14,7 @@ use super::passes::ENTER;
 use super::terminals::{AREA, hear_who, is_about};
 use crate::model::api::ApiError;
 use crate::router::server::{Body, Router, api, json_body, said};
+use crate::router::sessions::Sessions;
 use crate::router::sessions::http::{Asked, answer as about_sessions};
 use crate::wire::made::fleet_server::FleetServer;
 use crate::wire::over::{answered, is_call};
@@ -51,6 +52,21 @@ impl Links {
     }
 }
 
+impl Links {
+    /// A call about a session here, which may go on on another machine.
+    pub(crate) async fn about_a_session(
+        self: &Arc<Self>,
+        router: &Arc<Router>,
+        (sessions, asked): (&Arc<Sessions>, Asked),
+        request: Request<Incoming>,
+    ) -> Response<Body> {
+        match asked {
+            Asked::Move(id) => self.moves(router, &id, request).await,
+            asked => about_sessions(sessions, asked, request).await,
+        }
+    }
+}
+
 /// What another machine may ask of this one. `fleet`: what answers its calls; `None` where a page of this machine named it itself.
 pub async fn answer(
     router: &Arc<Router>,
@@ -62,23 +78,21 @@ pub async fn answer(
     if fleet.is_some() {
         hear_who(&mut request);
     }
-    let terminals = path
-        .strip_prefix("/__cdeck/api/")
-        .filter(|rest| is_about(rest));
-    if let Some(rest) = terminals {
-        let (_, rest) = rest.split_once('/').unwrap_or_default();
+    let asked = path.strip_prefix("/__cdeck/api/").unwrap_or_default();
+    if is_about(asked) {
+        let (_, rest) = asked.split_once('/').unwrap_or_default();
         return links.about_terminals(router, rest, request).await;
     }
     if let Some(fleet) = fleet.filter(|_| is_call(&request)) {
         return answered(fleet, request).await;
     }
-    if let Some(sessions) = &router.sessions
-        && let Some(asked) = Asked::of(request.method(), &path)
-        && asked.worker_of().is_none()
-    {
-        return about_sessions(sessions, asked, request).await;
+    let about = Asked::of(request.method(), &path).filter(|asked| asked.worker_of().is_none());
+    if let Some((sessions, asked)) = router.sessions.as_ref().zip(about) {
+        return links
+            .about_a_session(router, (sessions, asked), request)
+            .await;
     }
-    if let Some(rest) = path.strip_prefix("/__cdeck/api/fleet/")
+    if let Some(rest) = asked.strip_prefix("fleet/")
         && request.method() == Method::POST
     {
         return match json_body(request).await {
@@ -87,11 +101,9 @@ pub async fn answer(
             Err(refused) => refused,
         };
     }
-    match (request.method(), path.as_str()) {
+    match (request.method(), asked) {
         // What its teams did, and what they used: both are read where they work.
-        (&Method::GET, "/__cdeck/api/sessions" | "/__cdeck/api/stats") => {
-            api(router, request, &path).await
-        }
+        (&Method::GET, "sessions" | "stats") => api(router, request, &path).await,
         _ => said(Err(ApiError::not_found(
             "another machine cannot ask that here",
         ))),

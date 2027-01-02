@@ -29,12 +29,14 @@
 //! | [`inbox`] | what is said between the person and the sessions, on every machine |
 //! | [`facts`] | what this machine is and has room for |
 //! | [`start`], [`placing`] | a new team, on the machine that has room for it, and its project there |
+//! | `moves`, `arrivals` | a session that goes on on another machine, with the work in its folder |
 //! | [`together`], [`who`], [`letters`] | what a main agent sees of the others, and what they write to each other |
 //! | [`team`], [`newcomer`], [`fit`], [`roster`] | one that a main agent starts, on the machine that has what it needs |
 //!
 //! A machine asks another on a line that either of them dialled. One that nobody can dial (behind
 //! NAT, or listening to itself alone) is given its orders on lines that it dialled itself.
 
+mod arrivals;
 pub mod book;
 mod browsers;
 mod calls;
@@ -64,6 +66,7 @@ mod lead;
 mod leave;
 mod letters;
 pub mod line;
+mod moves;
 mod murmur;
 mod newcomer;
 mod offsite;
@@ -114,6 +117,7 @@ use crate::model::router_state::hostname;
 use crate::router::server::{Body, Router, said};
 use crate::router::sessions::http::Asked;
 use crate::router::sessions::piles::Shows;
+use crate::router::sessions::shelf;
 use book::Peer;
 use join::Joining;
 use key::Public;
@@ -256,6 +260,7 @@ impl Links {
             mark(row, leader.as_deref(), kept.as_deref());
         }
         facts::say_who_is_behind(&mut all);
+        without_moved(&mut all);
         // What a surface proposes for a new team.
         let most = start::with_most_room(&all).and_then(|row| row.get("id").cloned());
         json!({ "api": API, "machines": all, "most_room": most, "you": self.you() })
@@ -309,6 +314,20 @@ fn mark(row: &mut Value, leader: Option<&str>, kept: Option<&Kept>) {
     row["leads"] = json!(leader == Some(&*id));
     let note = kept.and_then(|kept| kept.held.entries.get(&Kind::Note.of(id)));
     row["note"] = note.unwrap_or_default();
+}
+
+/// Leave out the sessions that went on as others, on whichever machine.
+fn without_moved(machines: &mut [Value]) {
+    let teams = machines
+        .iter()
+        .filter_map(|row| row.pointer("/is/teams")?.as_array());
+    let moved = shelf::moved(teams.flatten());
+    let lists = machines
+        .iter_mut()
+        .filter_map(|row| row.pointer_mut("/is/teams")?.as_array_mut());
+    for teams in lists {
+        teams.retain(|row| !shelf::went_on(row, &moved));
+    }
 }
 
 /// The same call as the other machine reads it.

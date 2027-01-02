@@ -1070,7 +1070,6 @@ src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::check_account
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::holder
 src/router/sessions/mod.rs VIOLATION logic + calls  in Sessions::open
 src/router/sessions/moving.rs Sessions::begin: nexits = 6.0
-src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::begin
 src/router/sessions/moving.rs VIOLATION logic + calls  in Sessions::opened_for
 src/router/sessions/projects.rs clone: halstead.effort = 51212.0
 src/router/sessions/projects.rs clone: nexits = 8.0

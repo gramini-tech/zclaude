@@ -14,7 +14,7 @@ use crate::router::server::Router;
 use crate::router::sessions::ground::CODE;
 use crate::router::sessions::http::off;
 use crate::router::sessions::projects::{self, Project};
-use crate::session::ground::{Ground, Origin};
+use crate::session::ground::{Ground, Origin, project_of};
 
 /// Where a team finds its project on the machine that it goes to.
 #[derive(Debug)]
@@ -40,13 +40,30 @@ impl Placed {
 }
 
 /// The projects a machine named.
-fn projects_in(said: &Value) -> Vec<Project> {
+pub(super) fn projects_in(said: &Value) -> Vec<Project> {
     let all = said.get("projects").cloned().unwrap_or_default();
     serde_json::from_value(all).unwrap_or_default()
 }
 
 fn is_at(project: &Project, folder: &str) -> bool {
     project.path == Path::new(folder) || project.home.as_deref() == Some(folder)
+}
+
+/// The root of `project` on a machine that has the projects `theirs`; `None` where it is not there.
+pub(super) fn root_there(project: &Project, theirs: &[Project]) -> Option<String> {
+    let key = project.from.as_ref()?.key();
+    let is_same = |one: &&Project| one.from.as_ref().is_some_and(|from| from.key() == key);
+    theirs.iter().find(is_same).map(Project::root)
+}
+
+/// Where its root goes on a machine that does not have it: to the same place in the person's folder.
+pub(super) fn root_to_be(project: &Project) -> String {
+    let root = project.root();
+    if project.home.is_some() {
+        return root;
+    }
+    let name = project_of(Path::new(&root)).unwrap_or_default();
+    format!("{CODE}/{name}")
 }
 
 /// Where `project` is, or goes, on a machine that has the projects `theirs`.
@@ -60,12 +77,9 @@ pub(super) fn place_of(project: &Project, theirs: &[Project]) -> Placed {
         let whole = || project.path.to_string_lossy().into_owned();
         return Placed::at(there.unwrap_or_else(whole), None);
     };
-    let same = theirs
-        .iter()
-        .find(|one| one.from.as_ref().is_some_and(|f| f.key() == from.key()));
-    match same {
-        Some(one) => Placed::at(join(one.root()), None),
-        None => Placed::at(join(project.root()), Some(from.clone())),
+    match root_there(project, theirs) {
+        Some(root) => Placed::at(join(root), None),
+        None => Placed::at(join(root_to_be(project)), Some(from.clone())),
     }
 }
 
@@ -215,6 +229,8 @@ mod tests {
         assert_eq!(place_of(&web, &[same]), ("/srv/shop/web".into(), None));
         let (path, from) = place_of(&web, &[]);
         assert_eq!((path.as_str(), from), ("~/work/shop/web", web.from.clone()));
+        let apart = project("/srv/shop", None, "", Some("https://example.com/a/shop"));
+        assert_eq!(place_of(&apart, &[]).0, "~/code/shop");
         let plain = project("/Users/a/notes", Some("~/notes"), "", None);
         assert_eq!(place_of(&plain, &[web]), ("~/notes".into(), None));
     }

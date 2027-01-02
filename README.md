@@ -764,6 +764,7 @@ cdeck run --allow "Bash(make *)" "..."   # ... with a leave for this once; --den
 cdeck sessions                           # what is open, and the ids; the start of an id is enough
 cdeck resume                             # pick a session of any machine and go into it; Ctrl-C twice leaves it at work
 cdeck move 3f2a --as personal            # another account or harness goes on with its work
+cdeck move 3f2a --to lab                 # ... another machine, with what is not pushed and not committed
 cdeck run --at lab "..."                 # ... on another of your machines; "--at any" takes the one with the most room
 cdeck machines                           # your other machines: reached or not, their room, what waits there
 cdeck resume lab/parser                  # straight into one: by its first words or the start of its id, its machine in front

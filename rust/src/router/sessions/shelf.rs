@@ -2,7 +2,7 @@
 //! then on only where it grew; what was read is kept in memory alone, and can be thrown away. A
 //! long log that was never read is shown by its end until it has been.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -186,19 +186,34 @@ fn catch_up(home: &Home, dirs: Vec<PathBuf>) {
     });
 }
 
-/// Without those that went on as another, unless something still happens in them.
-fn without_moved(all: Vec<Value>) -> Vec<Value> {
-    let moved: HashSet<String> = all
-        .iter()
-        .filter_map(|row| row.pointer("/opened/moved_from")?.as_str())
-        .map(str::to_owned)
-        .collect();
-    let is_over = |row: &Value| {
-        let id = row.pointer("/opened/id").and_then(Value::as_str);
-        let state = row.pointer("/now/state").and_then(Value::as_str);
-        id.is_some_and(|id| moved.contains(id)) && !matches!(state, Some("working" | "waiting"))
-    };
-    all.into_iter().filter(|row| !is_over(row)).collect()
+/// The sessions that went on as one of `all`.
+#[must_use]
+pub fn moved<'a>(all: impl IntoIterator<Item = &'a Value>) -> BTreeSet<String> {
+    let from = all
+        .into_iter()
+        .filter_map(|row| row.pointer("/opened/moved_from")?.as_str());
+    from.map(str::to_owned).collect()
+}
+
+/// Whether the session of `row` is among the `moved`, and nothing happens in it any more.
+#[must_use]
+pub fn went_on(row: &Value, moved: &BTreeSet<String>) -> bool {
+    let id = row.pointer("/opened/id").and_then(Value::as_str);
+    id.is_some_and(|id| moved.contains(id)) && !is_at_work(row)
+}
+
+/// Whether something happens in the session of `row`, or waits for the person.
+#[must_use]
+pub fn is_at_work(row: &Value) -> bool {
+    let state = row.pointer("/now/state").and_then(Value::as_str);
+    matches!(state, Some("working" | "waiting"))
+}
+
+/// Without those that went on as another.
+fn without_moved(mut all: Vec<Value>) -> Vec<Value> {
+    let moved = moved(&all);
+    all.retain(|row| !went_on(row, &moved));
+    all
 }
 
 /// The programs that commands of the sessions here did not find since `from_ms`, each with how many

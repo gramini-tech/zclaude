@@ -111,6 +111,12 @@ pub(super) fn origin_of(folder: &Path) -> Option<Origin> {
     })
 }
 
+/// `path` as every system reads it.
+fn slashed(path: &Path) -> String {
+    let names = path.iter().map(|name| name.to_string_lossy());
+    names.collect::<Vec<_>>().join("/")
+}
+
 /// What is known of `folder`; `None` when there is none.
 #[must_use]
 pub fn of(folder: &Path, env: &Env) -> Option<Project> {
@@ -120,7 +126,7 @@ pub fn of(folder: &Path, env: &Env) -> Option<Project> {
     let real = |at: &Path| crate::model::spelling::real(at).unwrap_or_else(|_| at.to_owned());
     let home = person(env)
         .and_then(|person| Some(real(folder).strip_prefix(real(&person)).ok()?.to_owned()))
-        .map(|rest| format!("~/{}", rest.to_string_lossy()));
+        .map(|rest| format!("~/{}", slashed(&rest)));
     let within = git(folder, &["rev-parse", "--show-prefix"]);
     let within = within.map_or_else(String::new, |at| at.trim_end_matches('/').to_owned());
     Some(Project {

@@ -139,7 +139,8 @@ fn below(folder: &Path, shut: &Path, named: &str) -> Result<Vec<PathBuf>, String
     Ok(found.filter(|file| !file.starts_with(shut)).collect())
 }
 
-fn packed(folder: &Path, file: &Path) -> io::Result<Packed> {
+/// `file` of `folder` as it goes on its way.
+pub(super) fn packed(folder: &Path, file: &Path) -> io::Result<Packed> {
     let (sha, len) = sum(file)?;
     let names = file.strip_prefix(folder).unwrap_or(file).components();
     let names: Vec<_> = names
@@ -200,15 +201,20 @@ impl Links {
         let (folder, named) = (folder.to_owned(), named.to_vec());
         let shut = self.home.root().to_owned();
         let all = pool::blocking(move || pack(&folder, &shut, &named)).await?;
+        Ok(self.offers(of, all))
+    }
+
+    /// Have the files `all`, each of which lies somewhere here, ready for the session `of`.
+    pub(super) fn offers(&self, of: &SessionId, all: Vec<(Packed, PathBuf)>) -> Parcel<'_> {
         let paths = all
             .iter()
             .map(|(one, file)| (one.sha.clone(), file.clone()));
         self.ready.all().insert(of.clone(), paths.collect());
-        Ok(Parcel {
+        Parcel {
             files: all.into_iter().map(|(one, _)| one).collect(),
             of: of.clone(),
             ready: &self.ready,
-        })
+        }
     }
 
     /// What this machine has with the hash `sha`, for one that asks.

@@ -18,6 +18,9 @@ The program, its folder, its variables, its services and its extension are calle
 - **A session can begin anywhere.** It can work in a project that you have, in one that is fetched by its address, in a new folder that the machine makes and puts under git, with a new repository on GitHub if you
   want one, or in no project at all: for a question, a plan, a text or something to do on a machine it gets a folder of its own. What looks like a key stays out of the first check-in, and you are
   told what did. `GET folder?at=` says what a folder is before anything is made; `POST sessions` and `POST start` take `ground` in place of `cwd` and `from`.
+- **A session moves to another machine**, in the middle of its work: `cdeck move 3f2a --to lab`. The commits that are not pushed and everything that is not committed go along and lie there as they did here,
+  new and deleted files too; what git ignores stays, and is named. A folder there that has work of its own is left alone, and the session gets one beside it. When the other machine does not take it, the session goes on
+  where it was.
 - **Each machine says what is wrong with it**: memory or disk nearly used up (also a disk that will be full within three days at yesterday's pace), programs that agents
   looked for and did not find, an older cdeck than the others have, and what it could not bring in step with the fleet. Every session shows what it has cost at list price,
   its children counted in; for that each daemon fetches the public price list of models.dev once a day.

@@ -27,6 +27,14 @@ fn short(id: &str) -> String {
     }
 }
 
+/// A folder beside `folder`, for the work of the session `id`.
+#[must_use]
+pub fn beside(folder: &Path, id: &SessionId) -> PathBuf {
+    let mut named = folder.as_os_str().to_owned();
+    named.push(format!("-{}", short(id.as_str())));
+    named.into()
+}
+
 fn is_short(end: &str) -> bool {
     let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
     end.len() == SHORT && end.bytes().all(is_hex)
@@ -74,6 +82,15 @@ impl Origin {
         let host = host.split(':').next().unwrap_or(host).to_lowercase();
         let path = path.trim_matches('/');
         format!("{host}/{}", path.strip_suffix(".git").unwrap_or(path))
+    }
+
+    /// The same without a branch: the one that the remote has for its own.
+    #[must_use]
+    pub fn anywhere(&self) -> Self {
+        Self {
+            url: self.url.clone(),
+            branch: None,
+        }
     }
 
     /// What the repository is called.

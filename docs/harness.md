@@ -414,7 +414,7 @@ or 502.
 | `GET sessions/{id}`                |                                                                                                                                                                                                               | `opened`, `now`, `can`, `place`, `live`, `account`, `options` (with the value each has now)                                                                                                                                                                                                                                                                                                                                            |
 | `DELETE sessions/{id}`             |                                                                                                                                                                                                               | `removed`: the ids, its children with it. 409 while it works, waits or is open in a window                                                                                                                                                                                                                                                                                                                                  |
 | `POST sessions/{id}/orders`        | `id`, `at`, `do` and its fields                                                                                                                                                                               | `{"taken":true}`; `false` when nobody took it within 10 s and it still waits                                                                                                                                                                                                                                                                                                                                                |
-| `POST sessions/{id}/move`          | `id` of the new one, `at`, `harness?`, `profile?`, `tier?`                                                                                                                                                    | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work                                                                                                                                                                                                                                                                                                                 |
+| `POST sessions/{id}/move`          | `id` of the new one, `at`, `to?`: a machine, `harness?`, `profile?`, `tier?`                                                                                                                                                    | the new session, as `show`; mode, effort and tier go along. The old one is stopped first when it is at work. On another machine also `at` and `note`, what git ignores and stayed ("To another machine", below)                                                                                                                                                                                                                                                                                                                 |
 | `GET sessions/{id}/events?after=N` |                                                                                                                                                                                                               | a stream, below                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `GET sessions/{id}/ui?after=N` | | the same session in AG-UI, below |
 | `POST sessions/{id}/ag-ui` | `RunAgentInput` of AG-UI 1.0, 32 MB at most | the standard's own call: one run as a stream, below |
@@ -463,6 +463,22 @@ that hold keys, and one inside another repository. When the session is removed, 
 lie in it.
 
 An agent that starts a session by `fleet` names a `project`, which may be an address, or a `folder`; it cannot ask for a repository on GitHub.
+
+### To another machine
+
+`POST sessions/{id}/move` with `to`, which `cdeck move <session> --to <machine>` sends, has a session go on elsewhere:
+
+1. The other machine is asked first, while the session is still at work: whether it has the harness, the account and the container, and it fetches the project if it does not have it.
+2. The session stops here.
+3. What the remote does not have goes along as one git bundle: the commits that are not pushed, and one more with everything that is not committed. That one is made with a list of files of its own,
+   so your folder and what you had chosen for a commit stay as they are. There it is taken apart again, and the changes lie in the folder uncommitted, on the same branch.
+4. The new session, `moved_from` the old one, begins there with what you said, the open list and how it went last, and goes on by itself if the work was broken off.
+
+It works in the folder that the machine has of the same project, if that has nothing of its own (it is clean, or as it was when this work left it), nobody works in it, and its branch holds no other commits.
+Otherwise it gets a folder beside that, `<project>-<8 letters>`. What git ignores stays and is named in `note`; changes inside a submodule or another repository in the folder stay too. A folder that is not
+under git, and one with an unfinished merge or rebase, are refused before anything stops. A project without a remote goes with its whole history.
+
+If the other machine refuses at the third step or later, the old session is told why and goes on. If the line breaks there and nobody can say whether the new one began, the old one stands still and the answer says so.
 
 ### A new team on a machine
 

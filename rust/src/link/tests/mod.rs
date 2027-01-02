@@ -11,6 +11,8 @@ mod inbox;
 #[cfg(unix)]
 mod machines;
 #[cfg(unix)]
+mod moves;
+#[cfg(unix)]
 mod starter;
 #[cfg(unix)]
 pub(crate) mod terminals;

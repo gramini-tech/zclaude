@@ -105,7 +105,10 @@ pub(crate) async fn called(
         Some((_, asked)) if asked.worker_of().is_some() => {
             send(StatusCode::FORBIDDEN, &json!({ "error": WORKERS }))
         }
-        Some((sessions, asked)) => about_a_session(sessions, asked, request).await,
+        Some(about) => match &router.links {
+            Some(links) => links.about_a_session(router, about, request).await,
+            None => about_a_session(about.0, about.1, request).await,
+        },
         None => beyond(router, request, path).await,
     }
 }
