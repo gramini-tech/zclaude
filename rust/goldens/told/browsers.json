@@ -6,7 +6,8 @@
       "since_ms": 1767312000000,
       "seen_ms": 1767312000000,
       "until_ms": null,
-      "me": true
+      "me": true,
+      "rings": null
     }
   ],
   "has_code": true,

@@ -118,6 +118,7 @@ mod tests {
             title: String::new(),
             body: String::new(),
             to: String::new(),
+            room: String::new(),
             waits,
             came_ms,
         }

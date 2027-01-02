@@ -59,6 +59,7 @@ pub fn notice(key: &str) -> Notice {
         title: "shop on lab asks".to_owned(),
         body: "Drop the old table?".to_owned(),
         to: "#session/m1/s1".to_owned(),
+        room: "s1".to_owned(),
         waits: true,
         came_ms: None,
     }
@@ -138,7 +139,7 @@ async fn the_browser_reads_the_notice_and_nobody_on_the_way_does() {
     let said: serde_json::Value = serde_json::from_slice(&browser.reads(&body)).unwrap();
     assert_eq!(
         said,
-        json!({"key":"ask/1","title":"shop on lab asks","body":"Drop the old table?","to":"#session/m1/s1"})
+        json!({"key":"ask/1","title":"shop on lab asks","body":"Drop the old table?","to":"#session/m1/s1","room":"s1"})
     );
 }
 

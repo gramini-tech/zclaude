@@ -31,6 +31,8 @@ pub struct Notice {
     pub body: String,
     /// The place on the page that it is about.
     pub to: String,
+    /// The conversation that it stands in.
+    pub room: String,
     /// Something stands still until you answer.
     #[serde(skip)]
     pub waits: bool,
@@ -224,6 +226,7 @@ fn read_row(read: &mut Read, machine: &Value, (row, talk): (&Value, Talk), now: 
             title: format!("{team} on {label} {}", told.does),
             body: short(told.body),
             to: format!("#session/{place}"),
+            room: lead_of(row).to_owned(),
             waits: told.waits,
             came_ms: told.is_news.then_some(told.since),
         };

@@ -13,6 +13,8 @@ mod machines;
 #[cfg(unix)]
 mod moves;
 #[cfg(unix)]
+mod rings;
+#[cfg(unix)]
 mod starter;
 #[cfg(unix)]
 pub(crate) mod terminals;

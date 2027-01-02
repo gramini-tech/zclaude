@@ -31,8 +31,10 @@ impl Links {
         }
         let out = move |entries: &Entries| {
             let gone = entries.taken_out(&label_there);
-            // It had the key of the six digits too: the owner makes another one.
-            vec![(Kind::Gone.of(id), Some(gone)), (Kind::Code.alone(), None)]
+            // It had the key of the six digits too, and the one that signs the notices: the owner
+            // makes another of the first, and the next browser that asks gets another of the second.
+            let (code, push) = (Kind::Code.alone(), Kind::Push.alone());
+            vec![(Kind::Gone.of(id), Some(gone)), (code, None), (push, None)]
         };
         let had_code = self.has_code();
         let done = self.with_store(router, move |store| store.change(out));

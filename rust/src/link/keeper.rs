@@ -61,7 +61,7 @@ fn on<F: Future<Output = ()> + Send + 'static>(
 }
 
 /// Everything that goes on beside the lines, for as long as it is held.
-fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 13] {
+fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 14] {
     [
         on(links, router, Links::tell_of_itself),
         on(links, router, Links::share),
@@ -75,6 +75,7 @@ fn begun(links: &Arc<Links>, router: &Arc<Router>) -> [Task; 13] {
         on(links, router, Links::carry_letters),
         on(links, router, Links::keeps_the_inbox),
         on(links, router, Links::keeps_the_relay),
+        on(links, router, Links::ring_the_browsers),
         on(links, router, |links, _| {
             take_over(links.home.clone(), links.env.clone())
         }),

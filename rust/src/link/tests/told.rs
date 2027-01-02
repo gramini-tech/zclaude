@@ -11,7 +11,7 @@ use super::browser::{Post as Relay, deck_with, key_of, own, tries};
 use super::machines::Joined;
 use crate::afar::testkit::Browser;
 use crate::agui::event::Role;
-use crate::fleet::code::step_at;
+use crate::fleet::code::{Code, step_at};
 use crate::inbox::chat::Chat;
 use crate::inbox::post::{By, Post, What};
 use crate::inbox::scribe::{Scribe, message};
@@ -302,11 +302,13 @@ fn holds(name: &str, told: &Value) {
 }
 
 /// A browser that was let in at `at`.
-async fn let_in(relay: &Relay, at: &Joined, digits: &str, step: u64) -> (Browser, String) {
+pub(super) async fn let_in(relay: &Relay, at: &Joined, code: &Code) -> (Browser, String) {
+    let step = step_at(now_ms());
+    let digits = code.digits(step).unwrap();
     let (other, own) = (key_of(at), own());
     let key = crate::model::paths::hex(&own.public);
     let mut page = relay.browser(&other, &own).await;
-    assert_eq!(tries(&mut page, &other, step, digits).await["is"], "in");
+    assert_eq!(tries(&mut page, &other, step, &digits).await["is"], "in");
     (page, key)
 }
 
@@ -355,9 +357,7 @@ pub(super) async fn furnishes(at: &Joined) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_the_page_is_told_is_what_its_own_tests_read() {
     let (relay, at, code) = deck_with(model()).await;
-    let step = step_at(now_ms());
-    let digits = code.digits(step).unwrap();
-    let (mut page, key) = let_in(&relay, &at, &digits, step).await;
+    let (mut page, key) = let_in(&relay, &at, &code).await;
 
     furnishes(&at).await;
     let work = at.machine.work();

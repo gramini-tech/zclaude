@@ -21,7 +21,7 @@
 //! | [`murmur`] | the news between two machines |
 //! | [`own`] | what this machine says of itself |
 //! | [`relayed`], [`page`] | the way through the relay, and a browser that comes in on it |
-//! | [`enter`], [`browsers`] | how one is let in, and which were |
+//! | [`enter`], [`browsers`], `rings` | how one is let in, which were, and how each is told something while it is closed |
 //! | `passes` | a terminal window that has given the six digits |
 //! | [`lead`] | whether it leads |
 //! | [`door`], [`served`] | what another machine may call here, over gRPC, and for a page |
@@ -80,6 +80,7 @@ mod placing;
 mod relayed;
 mod renew;
 mod renewal;
+mod rings;
 pub(crate) mod roster;
 pub mod served;
 pub mod settle;

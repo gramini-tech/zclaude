@@ -7,6 +7,7 @@
 //! | [`notices`] | what is worth telling, read from the deck |
 //! | [`turns`] | what each device is told of that now, and what waits |
 //! | [`push`] | how it reaches a browser that is not open |
+//! | [`rings`] | the same for a browser of the browser deck, which the whole fleet knows |
 //!
 //! A browser installs a page and lets it notify over `https` alone. The daemon speaks none: what
 //! gives it an `https` address (Tailscale, a proxy of your own) is set up by `cdeck setup phone`.
@@ -14,6 +15,7 @@
 pub mod devices;
 pub mod notices;
 pub mod push;
+pub mod rings;
 pub mod turns;
 
 use std::sync::Arc;
@@ -28,19 +30,20 @@ use serde_json::{Value, json};
 use crate::inbox::post::RoomId;
 use crate::inbox::room::Room;
 use crate::model::api::{ApiError, ErrorKind};
+use crate::model::p256::Signer;
 use crate::model::time::now_ms;
 use crate::router::control::{Principal, cookies, page_id, send};
 use crate::router::server::{Body, Router, json_body, said};
 use devices::telling::Told;
 use devices::{CODE_MS, Devices, Entered};
-use notices::{Notice, Talk};
+use notices::{Notice, Read, Talk};
 use push::{Address, Fault};
 use turns::Wish;
 
 /// Changes come in bursts; the deck is read once after each.
 const BURST: Duration = Duration::from_secs(2);
 /// With nothing due, a change is what is waited for.
-const LONG: Duration = Duration::from_hours(1);
+pub(crate) const LONG: Duration = Duration::from_hours(1);
 /// The pauses before a push service that did not answer is asked again.
 const AGAIN: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(60)];
 
@@ -242,19 +245,28 @@ fn set_front(devices: &Devices, body: &Value) -> Result<Value, ApiError> {
 }
 
 /// Whether a notice reaches `at`: a first one.
-async fn greet(router: &Router, at: &Address) -> Result<(), ApiError> {
-    let signer = router.control.devices.signer().map_err(|e| kept(&e))?;
+pub(crate) async fn greet(
+    client: &reqwest::Client,
+    signer: &Signer,
+    at: &Address,
+) -> Result<(), ApiError> {
     let hello = Notice {
         key: "hello".to_owned(),
         title: "cdeck".to_owned(),
         body: "You are told here when a team needs you.".to_owned(),
         to: "#sessions".to_owned(),
+        room: String::new(),
         waits: true,
         came_ms: None,
     };
-    push::send(&router.client, &signer, at, &hello)
+    push::send(client, signer, at, &hello)
         .await
         .map_err(|fault| ApiError::new(ErrorKind::Upstream, fault.to_string()))
+}
+
+async fn greet_from(router: &Router, at: &Address) -> Result<(), ApiError> {
+    let signer = router.control.devices.signer().map_err(|e| kept(&e))?;
+    greet(&router.client, &signer, at).await
 }
 
 /// Tell the page's browser from now on, once a first notice has reached it. A page that was only
@@ -272,7 +284,7 @@ pub(crate) async fn subscribe(
         devices.tell(me, Some(at), wish).map_err(|e| kept(&e))?;
         return Ok(None);
     }
-    greet(router, &at).await?;
+    greet_from(router, &at).await?;
     let (entered, name) = if let Some(me) = me {
         (None, me)
     } else {
@@ -305,7 +317,7 @@ pub async fn watch(router: Arc<Router>) {
 }
 
 /// Until a team changed, and those that changed with it.
-async fn moved(events: &mut tokio::sync::broadcast::Receiver<Value>) {
+pub(crate) async fn moved(events: &mut tokio::sync::broadcast::Receiver<Value>) {
     use tokio::sync::broadcast::error::RecvError;
     loop {
         match events.recv().await {
@@ -326,8 +338,14 @@ async fn moved(events: &mut tokio::sync::broadcast::Receiver<Value>) {
     ) {}
 }
 
-/// Read the deck once and tell what is new in it. How long until something more is due.
-pub(crate) fn round(router: &Arc<Router>, devices: &Arc<Devices>, now: i64) -> Option<Duration> {
+/// What is worth telling at a moment, and until when the person is taken to be at a screen.
+pub struct Seen {
+    pub(crate) read: Read,
+    when: (i64, Option<i64>),
+}
+
+/// Read the deck once.
+pub(crate) fn look(router: &Router, now: i64) -> Option<Seen> {
     let links = router.links.as_ref()?;
     let deck = links.machines();
     let chat = links.inbox();
@@ -336,8 +354,15 @@ pub(crate) fn round(router: &Arc<Router>, devices: &Arc<Devices>, now: i64) -> O
         let talk = chat.as_ref().and_then(|chat| chat.room(&room, talk_of));
         talk.unwrap_or_default()
     };
-    let read = notices::read(&deck, &talk, now);
-    let when = (now, notices::at_a_screen(&deck, now));
+    Some(Seen {
+        read: notices::read(&deck, &talk, now),
+        when: (now, notices::at_a_screen(&deck, now)),
+    })
+}
+
+/// Look once and tell what is new. How long until something more is due.
+pub(crate) fn round(router: &Arc<Router>, devices: &Arc<Devices>, now: i64) -> Option<Duration> {
+    let Seen { read, when } = look(router, now)?;
     let (new, next_ms) = match devices.turns(|wish, told| wish.turn(told, &read, when)) {
         Ok(turns) => turns,
         Err(error) => {
@@ -362,37 +387,40 @@ fn talk_of(room: &Room) -> Talk {
     }
 }
 
-fn wait(ms: i64) -> Duration {
+pub(crate) fn wait(ms: i64) -> Duration {
     Duration::from_millis(ms.max(0).unsigned_abs())
 }
 
-async fn deliver(router: Arc<Router>, devices: Arc<Devices>, to: Told, notice: Notice) {
-    let signer = match devices.signer() {
-        Ok(signer) => signer,
-        Err(error) => return devices.arrived(&to.name, Err(error.to_string())),
-    };
+/// Have `notice` brought to `at`; a push service that did not answer is asked again.
+pub(crate) async fn carries(
+    client: &reqwest::Client,
+    signer: &Signer,
+    at: &Address,
+    notice: &Notice,
+) -> Result<(), Fault> {
     let mut pauses = AGAIN.iter();
     loop {
-        let went = push::send(&router.client, &signer, &to.at, &notice).await;
-        match went {
-            Ok(()) => return devices.arrived(&to.name, Ok(())),
-            Err(Fault::Gone) => {
-                tracing::info!(device = %to.name, "its browser takes no more notices");
-                if let Err(error) = devices.tell_no_more(&to.name) {
-                    tracing::warn!(%error, "a device could not be written");
+        match (push::send(client, signer, at, notice).await, pauses.next()) {
+            (Err(Fault::Later(_)), Some(pause)) => tokio::time::sleep(*pause).await,
+            (went, _) => {
+                if let Err(why) = &went {
+                    tracing::warn!(%why, "a notice did not arrive");
                 }
-                return devices.arrived(&to.name, Err(Fault::Gone.to_string()));
+                return went;
             }
-            Err(Fault::Later(why)) => match pauses.next() {
-                Some(pause) => tokio::time::sleep(*pause).await,
-                None => return failed(&devices, &to.name, why),
-            },
-            Err(Fault::Refused(why)) => return failed(&devices, &to.name, why),
         }
     }
 }
 
-fn failed(devices: &Devices, name: &str, why: String) {
-    tracing::warn!(device = name, why, "a notice did not arrive");
-    devices.arrived(name, Err(why));
+async fn deliver(router: Arc<Router>, devices: Arc<Devices>, to: Told, notice: Notice) {
+    let went = match devices.signer() {
+        Ok(signer) => carries(&router.client, &signer, &to.at, &notice).await,
+        Err(error) => Err(Fault::Later(error.to_string())),
+    };
+    if went == Err(Fault::Gone)
+        && let Err(error) = devices.tell_no_more(&to.name)
+    {
+        tracing::warn!(%error, "a device could not be written");
+    }
+    devices.arrived(&to.name, went.map_err(|why| why.to_string()));
 }

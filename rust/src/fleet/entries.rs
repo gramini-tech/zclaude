@@ -49,11 +49,13 @@ pub enum Kind {
     Code,
     /// A browser that was let in, by its public key.
     Browser,
+    /// What signs the notices of the fleet, and under a browser's key where and when it is told them.
+    Push,
     /// Of a later version than this one: kept and passed on.
     Unknown,
 }
 
-const NAMED: [(Kind, &str); 21] = [
+const NAMED: [(Kind, &str); 22] = [
     (Kind::Name, "name"),
     (Kind::Member, "member"),
     (Kind::Gone, "gone"),
@@ -75,6 +77,7 @@ const NAMED: [(Kind, &str); 21] = [
     (Kind::Seal, "seal"),
     (Kind::Code, "code"),
     (Kind::Browser, "browser"),
+    (Kind::Push, "push"),
 ];
 
 /// `login/work`, or `router` of which there is one.

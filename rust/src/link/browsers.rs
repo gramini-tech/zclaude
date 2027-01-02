@@ -19,10 +19,11 @@ use crate::fleet::entries::Kind;
 use crate::model::api::{ApiError, Reply};
 use crate::model::paths::hex;
 use crate::model::time::now_ms;
+use crate::phone::rings;
 use crate::router::server::{Body, Router, json_body, said};
 
 impl Links {
-    /// `GET browsers`, `GET browsers/me`, `POST browsers/open`, `POST browsers/remove` `{browser}`.
+    /// `GET browsers`, `GET browsers/me`, `GET` and `POST browsers/rings`, `POST browsers/open`, `POST browsers/remove` `{browser}`.
     /// `rest` is what follows `browsers`.
     pub(super) async fn about_browsers(
         self: &Arc<Self>,
@@ -39,6 +40,8 @@ impl Links {
         said(match (&method, rest, me) {
             (&Method::GET, "", me) => Ok(self.browsers(me.as_deref())),
             (&Method::GET, "me", Some(me)) => Ok(self.knows(&me)),
+            (&Method::GET, "rings", Some(_)) => self.key_of_notices(router).await,
+            (&Method::POST, "rings", Some(me)) => self.is_to_ring(router, &me, body).await,
             (&Method::POST, "open", _) => self.opens_to_new_ones(router).await,
             (&Method::POST, "remove", _) => self.puts_out(router, text(&body, "browser")).await,
             _ => Err(ApiError::not_found("no such endpoint")),
@@ -54,6 +57,7 @@ impl Links {
             json!({
                 "id": key, "called": browser.called, "since_ms": browser.since_ms,
                 "seen_ms": browser.seen_ms, "until_ms": browser.until_ms, "me": me == Some(&key),
+                "rings": self.rings_of(&key).as_ref().map(rings::said),
             })
         });
         let code = self.code();
@@ -94,11 +98,12 @@ impl Links {
         let browser = key.and_then(|key| {
             let kept = self.kept()?;
             let browser = kept.held.entries.browser(key, now_ms())?;
-            Some((Kind::Browser.of(key), browser))
+            Some((key, browser))
         });
         let (key, browser) =
             browser.ok_or_else(|| ApiError::not_found("There is no such browser."))?;
-        let done = self.change(router, vec![(key, None)]).await;
+        let gone = vec![(Kind::Browser.of(key), None), (Kind::Push.of(key), None)];
+        let done = self.change(router, gone).await;
         done.map_err(ApiError::internal)?;
         self.signs_browsers_out().await;
         Ok(json!({ "removed": browser.called }))

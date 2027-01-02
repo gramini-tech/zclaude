@@ -105,6 +105,9 @@ which surface), at most every 30 seconds. A main agent sees it first of all when
 
 Each phone and browser is told by itself, so one with quiet hours does not keep another from ringing. One that you turn on is told what comes from then on.
 
+A browser at the browser deck rings by the same rules. The machine that leads the fleet tells it, and what it was told is in the fleet's store, so the next one that leads goes on from there. All of them
+sign with one key. Taking a machine out of the fleet makes that key void: each browser rings again once its page was open.
+
 ## Pictures and files
 
 A picture that you put into a message, and a file or a paper that an agent shows you, is kept under the hash of its content in `~/.cdeck/fleet/inbox/piles` on the machine where it was
