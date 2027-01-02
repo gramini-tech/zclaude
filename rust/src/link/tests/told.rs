@@ -33,7 +33,7 @@ const THEN: u64 = 1_767_225_600_000;
 const NOW: u64 = 1_767_312_000_000;
 
 /// A model that makes a list, and then asks.
-fn model() -> String {
+pub(super) fn model() -> String {
     let list = json!({ "add": [
         { "text": "Read the dates as UTC", "kind": "development" },
         { "text": "Warn when both are given", "kind": "development" },
@@ -121,7 +121,13 @@ fn works(talk: &mut Talk<'_>) {
     talk.logs(replied("r1", "**2.1 m**, as measured at the pier."));
     talk.logs(ended(&["p1"], &json!("done")));
     talk.logs(said("p2", "Plan the export"));
-    for (text_of, pile) in [("Ready to read.", "h01"), ("With your comment.", "h02")] {
+    let first = "# Export\n\n## What comes out\n\nOne table for each month, with the **height** at noon.\n\n## Steps\n\n1. Read the months\n2. Write the tables\n";
+    let second = first.replace(
+        "2. Write the tables",
+        "2. Write the tables, and a line for each year",
+    );
+    for (text_of, plan) in [("Ready to read.", first), ("With your comment.", &*second)] {
+        let pile = talk.chat.piles().keep(plan.as_bytes()).unwrap();
         talk.logs(json!({ "event": "rang", "text": text_of,
             "paper": { "kind": "plan", "title": "Export", "path": "plans/export.md", "pile": pile } }));
     }
@@ -327,6 +333,25 @@ fn gits(at: &Path) {
     }
 }
 
+/// What there is at `at` for a page to show: a folder with changes in it, a conversation that holds all that one can, a
+/// session with a list and a question, and a note.
+pub(super) async fn furnishes(at: &Joined) {
+    let work = at.machine.work();
+    std::fs::create_dir_all(work.join("src")).unwrap();
+    gits(&work);
+    std::fs::write(work.join("a.txt"), "other").unwrap();
+    std::fs::write(work.join("new.txt"), "new").unwrap();
+    holds_a_talk(&at.links().inbox_or().unwrap());
+    at.machine.open("t2", "native").await;
+    let say = json!({ "id": "o1", "at": "browser", "text": "Read the dates" });
+    assert_eq!(at.writes("t2", say).await.0, 200);
+    at.machine.read("t2", 0, is("asked")).await;
+    let note = json!({ "id": "n1", "at": "browser", "title": "lab has no jq", "text": "Use python there" });
+    assert_eq!(at.writes("memory", note).await.0, 200);
+    at.talk("t2", |talk| talk["head"]["open"][0].is_object())
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_the_page_is_told_is_what_its_own_tests_read() {
     let (relay, at, code) = deck_with(model()).await;
@@ -334,25 +359,13 @@ async fn what_the_page_is_told_is_what_its_own_tests_read() {
     let digits = code.digits(step).unwrap();
     let (mut page, key) = let_in(&relay, &at, &digits, step).await;
 
+    furnishes(&at).await;
     let work = at.machine.work();
-    std::fs::create_dir(work.join("src")).unwrap();
-    gits(&work);
-    std::fs::write(work.join("a.txt"), "other").unwrap();
-    std::fs::write(work.join("new.txt"), "new").unwrap();
-    holds_a_talk(&at.links().inbox_or().unwrap());
-    at.machine.open("t2", "native").await;
-    let say = json!({ "id": "o1", "at": "browser", "text": "Read the dates" });
-    assert_eq!(page.call("POST", "inbox/t2", &say).await.0, 200);
-    at.machine.read("t2", 0, is("asked")).await;
-    let note = json!({ "id": "n1", "at": "browser", "title": "lab has no jq", "text": "Use python there" });
-    assert_eq!(page.call("POST", "inbox/memory", &note).await.0, 200);
     // What a machine is comes apart from what works there.
     let has_asked = |row: &Value| {
         row["is"]["teams"][0]["now"]["state"] == "waiting" && row["is"]["cores"].is_u64()
     };
     at.sees(&at.id(), has_asked).await;
-    at.talk("t2", |talk| talk["head"]["open"][0].is_object())
-        .await;
     let tells_of_it = |talk: &Value| talk["head"]["last"]["text"].to_string().contains("let in");
     at.talk("trouble", tells_of_it).await;
     let wanted = json!({ "folder": work, "cols": 90, "rows": 20 });

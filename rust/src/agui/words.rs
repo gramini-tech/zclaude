@@ -90,8 +90,11 @@ fn told(key: &str, value: &Value, text: &str) -> String {
     if !text.is_empty() {
         return text.to_owned();
     }
-    let block = serde_json::from_value::<Block>(value.clone());
-    block.map_or_else(|_| String::new(), |block| block.say())
+    // Most of what is told is for programs. Something to show says which kind of thing it is.
+    let block = value
+        .get("kind")
+        .and_then(|_| serde_json::from_value::<Block>(value.clone()).ok());
+    block.map_or_else(String::new, |block| block.say())
 }
 
 /// The words of a rewind. `undoes`: it went back to before another one.
@@ -155,4 +158,27 @@ pub fn fault(fault: &Fault) -> String {
         .join("\n")
         .trim_end()
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::told;
+
+    #[test]
+    fn what_is_told_for_programs_has_no_words_and_what_is_to_be_shown_has_its_own() {
+        assert_eq!(
+            told("facts", &json!({ "path": "a.rs", "lines": 3 }), ""),
+            ""
+        );
+        assert_eq!(
+            told("note", &json!({ "kind": "text", "text": "Read it" }), ""),
+            "Read it"
+        );
+        assert_eq!(
+            told("note", &json!({ "lines": 3 }), "Three lines"),
+            "Three lines"
+        );
+    }
 }

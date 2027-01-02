@@ -53,9 +53,9 @@
       "id": "doctor",
       "name": "Ask cdeck what is wrong",
       "icon": "spanner",
-      "macos": "cdeck doctor",
-      "linux": "cdeck doctor",
-      "windows": "cdeck doctor"
+      "macos": "cdeck self doctor",
+      "linux": "cdeck self doctor",
+      "windows": "cdeck self doctor"
     }
   ]
 }

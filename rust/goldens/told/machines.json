@@ -95,7 +95,7 @@
             "id": "doctor",
             "name": "Ask cdeck what is wrong",
             "icon": "spanner",
-            "command": "cdeck doctor"
+            "command": "cdeck self doctor"
           }
         ],
         "teams": [

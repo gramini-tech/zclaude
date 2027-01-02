@@ -13,6 +13,9 @@ use crate::harness::Place;
 use crate::model::paths::Home;
 use crate::model::pool;
 
+mod ends;
+pub use ends::ends;
+
 pub const LOG: &str = "log.jsonl";
 const LOCK: &str = "writer.lock";
 /// Its process id. Windows lets nobody read a file that somebody else has locked.
@@ -29,7 +32,7 @@ pub enum LogError {
     /// Another process has the session open.
     #[error("session {id} is held by process {pid}")]
     Held { id: String, pid: String },
-    #[error("there is no session {0}")]
+    #[error("This machine has no record of the session {0}.")]
     Missing(String),
     #[error("{0:?} cannot be a session's name")]
     BadName(String),
@@ -46,6 +49,16 @@ pub fn dir_of(home: &Home, id: &SessionId) -> Result<PathBuf, LogError> {
     } else {
         Err(LogError::BadName(id.0.clone()))
     }
+}
+
+/// The log in the folder `dir` of a session, where there is one.
+fn log_in(dir: &Path) -> Result<PathBuf, LogError> {
+    let path = dir.join(LOG);
+    let id = || dir.file_name().unwrap_or_default().to_string_lossy();
+    let is_there = path.is_file();
+    is_there
+        .then_some(path)
+        .ok_or_else(|| LogError::Missing(id().into_owned()))
 }
 
 /// The one writer of a session.
@@ -83,9 +96,7 @@ impl Writer {
     /// Go on with a session that exists.
     pub fn resume(home: &Home, id: &SessionId) -> Result<Self, LogError> {
         let dir = dir_of(home, id)?;
-        if !dir.join(LOG).is_file() {
-            return Err(LogError::Missing(id.0.clone()));
-        }
+        log_in(&dir)?;
         Self::attach(dir, id)
     }
 
@@ -246,10 +257,7 @@ pub fn hold_outside(home: &Home, id: &SessionId) -> Result<File, LogError> {
 
 /// The events after number `after`, oldest first.
 pub fn read(home: &Home, id: &SessionId, after: u64) -> Result<Vec<Event>, LogError> {
-    let path = dir_of(home, id)?.join(LOG);
-    if !path.is_file() {
-        return Err(LogError::Missing(id.0.clone()));
-    }
+    let path = log_in(&dir_of(home, id)?)?;
     read_file(&path, after)
 }
 
@@ -277,12 +285,7 @@ pub struct Tail {
 impl Tail {
     /// The lines after event `after` of session `id`.
     pub fn of(home: &Home, id: &SessionId, after: u64) -> Result<Self, LogError> {
-        let path = dir_of(home, id)?.join(LOG);
-        if path.is_file() {
-            Self::after(path, after)
-        } else {
-            Err(LogError::Missing(id.0.clone()))
-        }
+        Self::after(log_in(&dir_of(home, id)?)?, after)
     }
 
     fn after(path: PathBuf, after: u64) -> Result<Self, LogError> {
@@ -366,40 +369,6 @@ fn broken(path: &Path, line: u64, why: &str) -> LogError {
         line,
         why: why.to_owned(),
     }
-}
-
-/// The first event and the last ones, from the log's two ends: enough to list a session without
-/// reading all of it. The tail starts at the first whole line in the last `bytes`.
-pub fn ends(dir: &Path, bytes: u64) -> Result<(Opened, Vec<Event>), LogError> {
-    let path = dir.join(LOG);
-    let mut file = File::open(&path)?;
-    let mut first = String::new();
-    BufReader::new(&file).read_line(&mut first)?;
-    let opened: Event =
-        serde_json::from_str(&first).map_err(|e| broken(&path, 1, &e.to_string()))?;
-    let Body::Opened(opened) = opened.body else {
-        return Err(broken(&path, 1, "it does not open the session"));
-    };
-    let len = file.metadata()?.len();
-    let from = len.saturating_sub(bytes);
-    file.seek(SeekFrom::Start(from))?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail)?;
-    let whole = if from == 0 {
-        tail.as_slice()
-    } else {
-        let start = tail
-            .iter()
-            .position(|b| *b == b'\n')
-            .map_or(tail.len(), |at| at + 1);
-        tail.get(start..).unwrap_or_default()
-    };
-    let events = whole
-        .split_inclusive(|b| *b == b'\n')
-        .filter(|line| line.last() == Some(&b'\n'))
-        .filter_map(|line| serde_json::from_slice(line).ok())
-        .collect();
-    Ok((opened, events))
 }
 
 /// Drop a last line that a killed writer did not finish. Answers how many lines are left.
@@ -490,6 +459,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path());
         (dir, home)
+    }
+
+    #[test]
+    fn a_session_that_is_not_here_is_called_missing_however_it_is_read() {
+        let (_dir, home) = home();
+        let id = SessionId::from("s9");
+        let all = [
+            ends(&dir_of(&home, &id).unwrap(), 0).err(),
+            read(&home, &id, 0).err(),
+            Tail::of(&home, &id, 0).err(),
+            Writer::resume(&home, &id).err(),
+        ];
+        for why in all {
+            assert!(
+                matches!(&why, Some(LogError::Missing(id)) if id == "s9"),
+                "{why:?}"
+            );
+        }
     }
 
     fn said(text: &str) -> Body {

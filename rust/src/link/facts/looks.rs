@@ -55,6 +55,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_they_ask_of_cdeck_is_its_own_and_not_passed_on_to_a_harness() {
+        for os in ["macos", "linux", "windows"] {
+            for command in ALL.iter().filter_map(|look| look.on(os)) {
+                let argv: Vec<_> = command.split(' ').map(str::to_owned).collect();
+                if let Some(("cdeck", rest)) =
+                    argv.split_first().map(|(name, rest)| (&**name, rest))
+                {
+                    let parsed = crate::model::cli::parse(rest).unwrap();
+                    assert_ne!(parsed.command, "launch", "{command}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_system_has_its_own_and_one_without_a_card_is_not_sent_to_look_at_it() {
         let ids = |os: &str, has_gpu| {
             let all = of(os, has_gpu);

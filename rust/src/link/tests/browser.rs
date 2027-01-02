@@ -15,6 +15,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
 use super::machines::{Joined, QUICK, bring_in, is_up};
+use super::told::furnishes;
 use crate::afar::cpace::Given;
 use crate::afar::noise::{Pair, public_of};
 use crate::afar::testkit::{Browser, begins, proves};
@@ -403,6 +404,24 @@ async fn machines_that_cannot_dial_each_other_meet_at_the_relay() {
     );
 }
 
+/// Files of the kinds that a page shows each in a way of its own.
+fn writes_files(work: &std::path::Path) {
+    std::fs::create_dir(work.join("src")).unwrap();
+    let all = [
+        (
+            "README.md",
+            "# Tides\n\nReads the *heights*:\n\n- as a table\n- as a line\n\n| month | m |\n| --- | --- |\n| May | 2.1 |\n",
+        ),
+        (
+            "src/read.rs",
+            "/// The height at noon.\npub fn read(line: &str) -> Option<f64> {\n    line.split(',').nth(1)?.parse().ok()\n}\n",
+        ),
+    ];
+    for (name, text) in all {
+        std::fs::write(work.join(name), text).unwrap();
+    }
+}
+
 /// A machine for the browsers of the page's own test, which starts this: at the deck of `CDECK_TEST_DECK`,
 /// until the file `CDECK_TEST_SAYS`, in which it says the key for codes, is gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -414,7 +433,7 @@ async fn a_machine_stands_at_a_real_relay() {
     ) else {
         panic!("the page's own test starts this with a deck");
     };
-    let (at, code) = with_a_code(model()).await;
+    let (at, code) = with_a_code(super::told::model()).await;
     let asked = web_client().get(format!("{address}/cdeck.json"));
     let asked = asked.send().await.unwrap();
     let text = asked.text().await.unwrap();
@@ -425,6 +444,8 @@ async fn a_machine_stands_at_a_real_relay() {
     };
     signs_in_at(&at, place);
     at.fleet(|is| is["relay"]["up"] == true).await;
+    writes_files(&at.machine.work());
+    furnishes(&at).await;
     at.machine.open("t1", "native").await;
     std::fs::write(&says, code.key()).unwrap();
     while std::path::Path::new(&says).exists() {

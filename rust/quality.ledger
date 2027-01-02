@@ -381,7 +381,6 @@ src/house/mod.rs House::undo: abc = 46.5
 src/house/mod.rs House::undo: cognitive = 17.0
 src/house/mod.rs House::undo: halstead.effort = 112807.5
 src/house/mod.rs House::undo: nexits = 7.0
-src/house/mod.rs VIOLATION logic + calls  in House::open
 src/house/mod.rs VIOLATION logic + calls  in House::remember
 src/house/mod.rs VIOLATION logic + calls  in Model::answer
 src/house/mod.rs sort_wanted: nexits = 7.0
@@ -1206,14 +1205,9 @@ src/session/journal.rs Journal: nom = 30.0
 src/session/log.rs ARCHITECTURE layer session ↛ harness via crate::harness::Place: layer import rule
 src/session/log.rs VIOLATION logic + calls  in Tail::after
 src/session/log.rs VIOLATION logic + calls  in Tail::from
-src/session/log.rs VIOLATION logic + calls  in Tail::of
 src/session/log.rs VIOLATION logic + calls  in Writer::open
-src/session/log.rs VIOLATION logic + calls  in Writer::resume
-src/session/log.rs VIOLATION logic + calls  in ends
-src/session/log.rs VIOLATION logic + calls  in read
 src/session/log.rs VIOLATION logic + calls  in read_file
 src/session/log.rs Writer::attach: nexits = 8.0
-src/session/log.rs ends: nexits = 7.0
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Models: layer import rule

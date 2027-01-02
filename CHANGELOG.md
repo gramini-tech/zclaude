@@ -1,5 +1,11 @@
 # Changelog
 
+## Next
+
+- The look "Ask cdeck what is wrong" of a machine types `cdeck self doctor`. It had typed `cdeck doctor`, which Claude Code answers for itself.
+- A session that a machine has no record of is named in words, where the system's own error had come through.
+- A program that reads sessions over AG-UI no longer gets "something this version cannot show" for what cdeck writes down for itself.
+
 ## 0.8.0: zclaude is now cdeck
 
 The program, its folder, its variables, its services and its extension are called cdeck. So is the repository, now
