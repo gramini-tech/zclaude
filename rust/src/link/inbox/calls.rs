@@ -100,25 +100,30 @@ fn presence(up: bool, now: &roster::Now) -> Value {
     json!({ "state": state, "item": now.item, "status": now.status, "at_ms": now.at_ms })
 }
 
-/// The posts of the inbox as they come, each with what is known by then of the one it is about.
+/// The posts of the inbox as they come, each with what is known by then of the one it is about, and
+/// with its conversation as a list shows it.
 struct Live {
     chat: Arc<Chat>,
     inbox: Inbox,
     new: broadcast::Receiver<Arc<Post>>,
 }
 
-impl Live {
-    fn told(&self, post: &Post) -> Bytes {
-        let about = post.what.about().unwrap_or(&post.id);
-        let of = self.chat.room(&post.room, |room| room.about(about, now()));
-        let told = json!({ "room": post.room, "post": post, "of": about, "about": of });
-        format!("data: {told}\n\n").into()
-    }
+/// A post as whoever watches gets it.
+fn told(chat: &Chat, post: &Post) -> Bytes {
+    let about = post.what.about().unwrap_or(&post.id);
+    let known = chat.room(&post.room, |room| room.about(about, now()));
+    let head = chat.head(&post.room, now()).map(|(head, _)| head);
+    let told = json!({
+        "room": post.room, "post": post, "of": about, "about": known, "head": head,
+    });
+    format!("data: {told}\n\n").into()
+}
 
+impl Live {
     async fn next(mut self) -> Option<(Bytes, Self)> {
         let told = tokio::select! {
             post = self.new.recv() => match post {
-                Ok(post) => self.told(&post),
+                Ok(post) => told(&self.chat, &post),
                 // It has to read what it shows again.
                 Err(RecvError::Lagged(_)) => Bytes::from_static(b"event: again\ndata: {}\n\n"),
                 Err(RecvError::Closed) => return None,

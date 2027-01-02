@@ -8,7 +8,7 @@ use crate::inbox::post::PostId;
 
 impl Room {
     /// Whether the person has decided the question that `id` asks, or looked `id` through.
-    fn is_decided(&self, id: &PostId) -> bool {
+    pub(super) fn is_decided(&self, id: &PostId) -> bool {
         let became = self.marks.get(id).and_then(|marks| marks.became.as_ref());
         became.is_some()
     }

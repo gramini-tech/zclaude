@@ -203,8 +203,11 @@ impl Links {
         if !is_ok(&counted) {
             return Ok(counted);
         }
-        // The next call comes before the news of the one that leads.
-        let browser = Browser::new(name_of(&wish.called), wish.foreign, now_ms());
+        // The next call comes before the news of the one that leads. It is the same entry, so it has
+        // the same time: with another one it would be told as a second browser.
+        let at_ms = counted.get("at_ms").and_then(Value::as_i64);
+        let at_ms = at_ms.unwrap_or_else(now_ms);
+        let browser = Browser::new(name_of(&wish.called), wish.foreign, at_ms);
         let entry = vec![(Kind::Browser.of(key), Some(json!(browser)))];
         self.change(router, entry)
             .await
@@ -246,9 +249,10 @@ impl Links {
                 let Some(code) = entries.get::<Code>(&Kind::Code.alone()) else {
                     return Vec::new();
                 };
-                match counts.changes(&code, now_ms()) {
+                let now = now_ms();
+                match counts.changes(&code, now) {
                     Ok(changes) => {
-                        went_so = went("ok");
+                        went_so = json!({ "is": "ok", "at_ms": now });
                         changes
                     }
                     Err(why) => {

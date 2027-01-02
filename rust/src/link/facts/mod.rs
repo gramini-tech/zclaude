@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 mod github;
 mod gpu;
 mod lasting;
-mod looks;
+pub(super) mod looks;
 mod wrong;
 
 pub use crate::model::disk::Room as Memory;

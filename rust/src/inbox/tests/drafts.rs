@@ -173,6 +173,50 @@ fn a_plan_is_commented_on_goes_back_as_a_whole_and_its_next_version_stands_under
 }
 
 #[test]
+fn a_plan_waits_until_it_is_looked_through_or_its_conversation_is_put_away() {
+    let mut told = Told::new();
+    told.says("p1", "Plan it");
+    let waits = |told: &Told| {
+        let open = told.head()["open"].as_array().unwrap().clone();
+        let one = |open: &Value| (open["is"].clone(), open["post"].clone());
+        open.iter().map(one).collect::<Vec<_>>()
+    };
+    let one = |post: &Post| (json!("paper"), json!(post.id));
+    let first = told.logs(Body::Rang(plan("Ready."))).remove(0);
+    assert_eq!(waits(&told), [one(&first)]);
+    let next = told.logs(Body::Rang(plan("Second."))).remove(0);
+    assert_eq!(waits(&told), [one(&next)], "the newest stands for it");
+    let mut report = plan("Found out.");
+    let paper = report.paper.as_mut().unwrap();
+    paper.kind = crate::inbox::post::PaperKind::Report;
+    paper.path = "report.md".into();
+    told.logs(Body::Rang(report));
+    assert_eq!(waits(&told).len(), 1, "a report asks for nothing");
+
+    let put = |id: &str, archived: bool, at_ms: u64| {
+        let room = crate::inbox::post::Kept {
+            archived,
+            ..Default::default()
+        };
+        Post {
+            at_ms,
+            ..written(id, What::Room { room })
+        }
+    };
+    told.chat.post(vec![put("k1", true, NOW)]).unwrap();
+    assert_eq!(waits(&told), []);
+    told.chat.post(vec![put("k2", false, NOW + 1)]).unwrap();
+    let went = What::Became {
+        of: next.id.clone(),
+        version: 2,
+        how: How::Done,
+    };
+    assert_eq!(waits(&told), [one(&next)]);
+    told.chat.post(vec![written("r1", went)]).unwrap();
+    assert_eq!(waits(&told), []);
+}
+
+#[test]
 fn what_is_said_of_a_plan_tells_its_agent_how_to_come_back_to_it() {
     let mut told = Told::new();
     told.says("p1", "Plan it");

@@ -11,6 +11,7 @@ mod marks;
 pub mod named;
 mod notes;
 pub mod seen;
+mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;

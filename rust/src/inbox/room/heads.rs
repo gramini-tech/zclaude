@@ -2,9 +2,9 @@
 
 use serde::Serialize;
 
-use super::asks::Open;
 use super::named::Began;
-use super::{Rank, Room, Sort, first_line};
+use super::waits::Open;
+use super::{Room, Sort, first_line};
 use crate::inbox::post::{By, Kept, Post, RoomId};
 
 /// A conversation in which nothing happened for so long, and nothing is open, is put away.
@@ -43,7 +43,7 @@ pub struct Head {
     #[serde(flatten)]
     pub kept: Kept,
     pub unread: usize,
-    /// The longest first.
+    /// What waits for the person, the longest wait first.
     pub open: Vec<Open>,
     /// Since when the oldest of the person's messages has no answer.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,12 +134,9 @@ impl Room {
     /// How it is kept: put away once it `is_done`, where the person said so
     /// after its last words, or it has been quiet for long.
     fn kept_now(&self, now: u64, is_done: bool) -> Kept {
-        let last_ms = self.last.as_ref().map_or(0, |((at_ms, _), ..)| *at_ms);
         let mut kept = self.kept();
-        let is_put = |(rank, kept): &(Rank, Kept)| kept.archived && rank.0 >= last_ms;
-        let is_put_away = self.kept.as_ref().is_some_and(is_put);
-        let is_quiet = now.saturating_sub(last_ms) > QUIET_MS && !kept.pinned;
-        kept.archived = is_done && (is_quiet || is_put_away);
+        let is_quiet = now.saturating_sub(self.last_ms()) > QUIET_MS && !kept.pinned;
+        kept.archived = is_done && (is_quiet || self.is_put_away());
         kept
     }
 

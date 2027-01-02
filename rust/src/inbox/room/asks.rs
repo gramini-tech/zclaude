@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
+use super::waits::Open;
 use super::{Rank, Room, first_line, name_of};
 use crate::agui::OURS;
 use crate::agui::event::Interrupt;
@@ -88,19 +89,6 @@ impl Question {
     }
 }
 
-/// A question that waits for the person.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Open {
-    pub id: String,
-    pub post: PostId,
-    pub at_ms: u64,
-    pub say: String,
-    /// All of the session waits for it.
-    pub stops: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub until_ms: Option<u64>,
-}
-
 /// A field of the ask that the question was made from.
 fn asked<'a>(interrupt: &'a Interrupt, field: &str) -> Option<&'a serde_json::Value> {
     interrupt.metadata.as_ref()?.get(OURS)?.get(field)
@@ -124,11 +112,12 @@ impl Room {
     }
 
     /// The questions that nobody has answered.
-    pub(super) fn open(&self) -> Vec<Open> {
-        let open = self.questions.iter().filter_map(|(id, question)| {
+    pub(super) fn open_questions(&self) -> impl Iterator<Item = Open> {
+        self.questions.iter().filter_map(|(id, question)| {
             let (post, at_ms, interrupt) = question.asked.as_ref()?;
             let is_open = question.settled() == Settled::Open && !self.is_gone(post);
             is_open.then(|| Open {
+                is: interrupt.reason.clone(),
                 id: id.clone(),
                 post: post.clone(),
                 at_ms: *at_ms,
@@ -136,10 +125,7 @@ impl Room {
                 stops: asked(interrupt, "stops").and_then(|stops| stops.as_str()) == Some("all"),
                 until_ms: asked(interrupt, "until_ms").and_then(serde_json::Value::as_u64),
             })
-        });
-        let mut open: Vec<Open> = open.collect();
-        open.sort_by_key(|open| open.at_ms);
-        open
+        })
     }
 
     /// The questions of `session` among them.
@@ -149,7 +135,7 @@ impl Room {
             let stands = self.lines.get(post).and_then(|line| line.stands.as_ref());
             stands.is_some_and(|stands| stands.session == *session)
         };
-        let open = self.open().into_iter().filter(|open| is_of(&open.post));
+        let open = self.open_questions().filter(|open| is_of(&open.post));
         open.map(|open| open.id).collect()
     }
 
