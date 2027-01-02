@@ -64,6 +64,8 @@ fn nobody() -> ApiError {
 /// What is wanted of a new one.
 #[derive(Deserialize)]
 struct Wanted {
+    /// Given by who wants to look at it before the answer is there.
+    id: Option<String>,
     session: Option<String>,
     folder: Option<String>,
     /// The question of the session that it is to answer. What runs is what that says, never what comes
@@ -136,7 +138,8 @@ async fn opened(
         serde_json::from_value(body).map_err(|error| ApiError::invalid(error.to_string()))?;
     let sessions = router.sessions.as_ref();
     let sessions = sessions.ok_or_else(|| ApiError::not_found("There are no sessions here."))?;
-    all.open(given(sessions, wanted, by).await?).await
+    let id = wanted.id.clone();
+    all.open(given(sessions, wanted, by).await?, id).await
 }
 
 /// What the holder of a new terminal is given. Of a question of the session's both the command and the

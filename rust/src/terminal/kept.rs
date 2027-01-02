@@ -196,6 +196,7 @@ impl Deck for At {
         &self,
         typed: Request<Streaming<Typed>>,
     ) -> Result<Response<Self::TerminalStream>, Status> {
+        self.all.lines.comes(&self.id).await;
         let (viewer, comes) = self.all.waits.looks(&self.id, typed.into_inner());
         let told = self.all.lines.tells(&self.id, told::Is::Serve(viewer));
         let drawn = tokio::time::timeout(told.map_or(Duration::ZERO, |()| COMES), comes).await;

@@ -1,11 +1,15 @@
 //! The lines of the holders that the daemon has now: which terminals there are, and how each is.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
 use crate::wire::made::{Facts, Told, told};
+
+/// So long somebody waits who looks at a terminal that is not there.
+const OPENS: Duration = Duration::from_secs(2);
 
 pub(super) struct Lines {
     pub held: watch::Sender<BTreeMap<String, Line>>,
@@ -26,6 +30,14 @@ impl Lines {
             held: watch::Sender::default(),
             changed,
         }
+    }
+
+    /// Wait until `id` is there. Whoever opens one looks at it with the same breath, and a holder dials
+    /// again after the daemon was started anew.
+    pub(super) async fn comes(&self, id: &str) {
+        let mut held = self.held.subscribe();
+        let comes = held.wait_for(|held| held.contains_key(id));
+        let _ = tokio::time::timeout(OPENS, comes).await;
     }
 
     /// Say something to the holder of `id`. `None`: there is none.

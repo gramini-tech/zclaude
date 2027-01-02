@@ -74,7 +74,7 @@ async fn opens(all: &Arc<Terminals>) -> String {
         rows: 24,
         ..Given::default()
     };
-    let row = all.open(given).await.unwrap();
+    let row = all.open(given, None).await.unwrap();
     row["id"].as_str().unwrap().to_owned()
 }
 

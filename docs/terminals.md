@@ -28,7 +28,7 @@ All under `/__cdeck/api/`, and under `/__cdeck/api/at/{machine}/` for another ma
 | Call | What it does |
 |---|---|
 | `GET terminals` | those of the machine: `id`, `folder`, `session`, `command`, `by`, `since_ms`, `locked`, `viewers`, `runs` (the program in front), `ended` |
-| `POST terminals` `{session?, folder?, ask?, command?, admin?, cols, rows}` | opens one, in the folder of that session, in `folder`, or at home. With `ask`, a question of that session, it runs what the question says; otherwise with `command` what you give it, and the session hears how that ended. `admin` opens a shell with administrator rights |
+| `POST terminals` `{id?, session?, folder?, ask?, command?, admin?, cols, rows}` | opens one, in the folder of that session, in `folder`, or at home. With `ask`, a question of that session, it runs what the question says; otherwise with `command` what you give it, and the session hears how that ended. `admin` opens a shell with administrator rights. Who gives an `id` of 16 hex digits can look at it at once, and gets the same one when it asks again |
 | `POST terminals/enter` `{digits}` | `{pass}`, for a terminal window |
 | `POST terminals/{id}/unlock` `{password?}` | opens `sudo` in it: `{open, refused}`. Without a password it says whether one is needed |
 | `DELETE terminals/{id}` | hangs up, and ends what goes on after 2 s: `{still}` names what runs as somebody else and could not be ended |

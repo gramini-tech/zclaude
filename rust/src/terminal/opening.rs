@@ -14,23 +14,28 @@ use crate::model::api::{ApiError, Reply};
 const COMES: Duration = Duration::from_secs(10);
 
 impl Terminals {
-    /// Open one as `given` says, unless there is one already for the question that it is to answer.
-    pub async fn open(self: &Arc<Self>, given: Given) -> Reply {
+    /// Open one as `given` says, unless there is one already for the question that it is to answer, or
+    /// with the id `named`. Who names it can look at it at once, and may ask twice.
+    pub async fn open(self: &Arc<Self>, given: Given, named: Option<String>) -> Reply {
+        let is_id = |id: &String| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        if !named.as_ref().is_none_or(is_id) {
+            return Err(ApiError::invalid("The id of a terminal is 16 hex digits."));
+        }
         let _alone = self.opens.lock().await;
         let asked = given.asked.as_ref().map(|asked| &asked.id);
-        let there = asked.and_then(|ask| {
-            let id = self.lines.of_ask(ask)?;
-            Some(row(&id, &self.facts(&id)?))
-        });
-        let new = there.is_none().then(|| self.begin(given));
+        let there = asked.and_then(|ask| self.lines.of_ask(ask));
+        let there = there.as_ref().or(named.as_ref());
+        let there = there.and_then(|id| Some(row(id, &self.facts(id)?)));
+        let new = there
+            .is_none()
+            .then(|| self.begin(given, named.unwrap_or_else(fresh)));
         OptionFuture::from(new)
             .await
             .unwrap_or_else(|| there.ok_or_else(|| ApiError::internal("the terminal is gone")))
     }
 
     /// Open one as `given` says, and wait until it is there.
-    async fn begin(self: &Arc<Self>, given: Given) -> Reply {
-        let id = fresh();
+    async fn begin(self: &Arc<Self>, given: Given, id: String) -> Reply {
         tracing::info!(
             terminal = id,
             by = given.by,

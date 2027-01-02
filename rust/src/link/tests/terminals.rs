@@ -188,13 +188,17 @@ async fn a_browser_types_into_a_terminal_of_another_machine_and_nobody_else_has_
 
     let there = b.id();
     let all = format!("at/{there}/terminals");
-    let wanted = json!({ "folder": b.machine.work(), "cols": 90, "rows": 20 });
-    let (status, opened) = page.call("POST", &all, &wanted).await;
-    assert_eq!(status, 200, "{opened}");
-    let id = opened["id"].as_str().unwrap().to_owned();
-    assert_eq!(opened["by"], "Safari on iPhone", "{opened}");
+    let wanted = |id: &str| json!({ "id": id, "folder": b.machine.work(), "cols": 90, "rows": 20 });
+    assert_eq!(page.call("POST", &all, &wanted("../x")).await.0, 400);
+    // Who names it looks at it before it is there, and has one however often it is asked for.
+    let id = "00112233445566ff".to_owned();
     let one = format!("{all}/{id}");
     let looks = looks(&mut page, &one).await;
+    for _ in 0..2 {
+        let (status, opened) = page.call("POST", &all, &wanted(&id)).await;
+        assert_eq!((status, &opened["id"]), (200, &json!(id)), "{opened}");
+        assert_eq!(opened["by"], "Safari on iPhone", "{opened}");
+    }
     types(&mut page, looks, 0, "echo $((40 + 2)) in $(ls)\n").await;
     until(&mut page, looks, "42 in a.txt").await;
     let (_, list) = page.call("GET", &all, &NOBODY).await;
