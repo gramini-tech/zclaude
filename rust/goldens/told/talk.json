@@ -1,0 +1,515 @@
+{
+  "id": "s1",
+  "head": {
+    "title": "How high is the tide at noon?",
+    "agent": {
+      "session": "s1",
+      "machine": "here",
+      "project": "tides",
+      "from": null
+    },
+    "loud": "all",
+    "pinned": false,
+    "archived": false,
+    "unread": 8,
+    "open": [
+      {
+        "is": "paper",
+        "id": "s1#7",
+        "post": "s1#7",
+        "at_ms": 1767226020000,
+        "say": "Export",
+        "stops": false
+      },
+      {
+        "is": "permission",
+        "id": "q2",
+        "post": "ask.q2",
+        "at_ms": 1767226320000,
+        "say": "May it write there?",
+        "stops": true
+      },
+      {
+        "is": "run",
+        "id": "q3",
+        "post": "ask.q3",
+        "at_ms": 1767226380000,
+        "say": "It wants to run a command as root",
+        "stops": true
+      }
+    ],
+    "owed_ms": 1767229252000,
+    "last": {
+      "at_ms": 1767229252000,
+      "by": {
+        "by": "you",
+        "at": "browser"
+      },
+      "text": "Say when the **export** is there"
+    }
+  },
+  "upto": [
+    [
+      "x0",
+      1767312000000,
+      1
+    ]
+  ],
+  "posts": [
+    {
+      "agui": "1.0",
+      "id": "p1",
+      "room": "s1",
+      "at_ms": 1767225720000,
+      "by": {
+        "by": "you",
+        "at": "terminal"
+      },
+      "what": "message",
+      "message": {
+        "id": "p1",
+        "role": "user",
+        "content": "How high is the tide at noon?"
+      },
+      "about": {
+        "is": [
+          "read"
+        ],
+        "answer": "s1#4"
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "s1.began",
+      "room": "s1",
+      "at_ms": 1767225720000,
+      "by": {
+        "by": "harness"
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 2
+      },
+      "what": "began",
+      "session": "s1",
+      "title": "How high is the tide at noon?",
+      "project": "tides",
+      "machine": "here",
+      "about": {}
+    },
+    {
+      "agui": "1.0",
+      "id": "s1#4",
+      "room": "s1",
+      "at_ms": 1767225840000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "thread": "p1",
+      "answers": [
+        "p1"
+      ],
+      "stands": {
+        "session": "s1",
+        "seq": 4
+      },
+      "what": "message",
+      "message": {
+        "id": "s1#4",
+        "role": "assistant",
+        "content": "**2.1 m**, as measured at the pier."
+      },
+      "about": {
+        "is": [
+          "unread"
+        ],
+        "signs": {
+          "you": "good"
+        }
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "p2",
+      "room": "s1",
+      "at_ms": 1767225900000,
+      "by": {
+        "by": "you",
+        "at": "terminal"
+      },
+      "what": "message",
+      "message": {
+        "id": "p2",
+        "role": "user",
+        "content": "Plan the export"
+      },
+      "about": {
+        "is": [
+          "read"
+        ],
+        "answer": "s1#14"
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "s1#6",
+      "room": "s1",
+      "at_ms": 1767225960000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 6
+      },
+      "what": "paper",
+      "kind": "plan",
+      "title": "Export",
+      "summary": "Ready to read.",
+      "path": "plans/export.md",
+      "version": 1,
+      "pile": "h01",
+      "about": {
+        "is": [
+          "unread"
+        ],
+        "next": "s1#7"
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "s1#7",
+      "room": "s1",
+      "at_ms": 1767226020000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "thread": "s1#6",
+      "stands": {
+        "session": "s1",
+        "seq": 7
+      },
+      "what": "paper",
+      "kind": "plan",
+      "title": "Export",
+      "summary": "With your comment.",
+      "path": "plans/export.md",
+      "version": 2,
+      "pile": "h02",
+      "before": "s1#6",
+      "about": {
+        "is": [
+          "unread"
+        ]
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "s1#8",
+      "room": "s1",
+      "at_ms": 1767226080000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 8
+      },
+      "what": "card",
+      "key": "results",
+      "blocks": [
+        {
+          "kind": "table",
+          "columns": [
+            {
+              "label": "month"
+            },
+            {
+              "label": "height"
+            }
+          ],
+          "rows": [
+            [
+              "May",
+              "2.1"
+            ]
+          ]
+        }
+      ],
+      "about": {}
+    },
+    {
+      "agui": "1.0",
+      "id": "s1#9",
+      "room": "s1",
+      "at_ms": 1767226140000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "quotes": [
+        {
+          "of": {
+            "from": "file",
+            "path": "src/read.rs"
+          },
+          "lines": [
+            3,
+            4
+          ],
+          "text": "fn read()"
+        }
+      ],
+      "stands": {
+        "session": "s1",
+        "seq": 9
+      },
+      "what": "message",
+      "message": {
+        "id": "s1#9",
+        "role": "assistant",
+        "content": "The file is there."
+      },
+      "about": {
+        "is": [
+          "unread"
+        ]
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "ask.q1",
+      "room": "s1",
+      "at_ms": 1767226200000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 10
+      },
+      "what": "interrupt",
+      "interrupt": {
+        "id": "q1",
+        "reason": "question",
+        "message": "Which port?",
+        "responseSchema": {
+          "type": "string"
+        },
+        "metadata": {
+          "cdeck": {
+            "id": "q1",
+            "from": "s1",
+            "title": "Which port?",
+            "want": {
+              "kind": "text"
+            },
+            "undoable": false,
+            "stops": "all"
+          }
+        }
+      },
+      "about": {
+        "is": [
+          "unread"
+        ],
+        "question": {
+          "is": "answered",
+          "by": "you",
+          "at_ms": 1767226260000,
+          "say": "8080",
+          "value": "8080"
+        }
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "ask.q2",
+      "room": "s1",
+      "at_ms": 1767226320000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 12
+      },
+      "what": "interrupt",
+      "interrupt": {
+        "id": "q2",
+        "reason": "permission",
+        "message": "May it write there?",
+        "responseSchema": {
+          "oneOf": [
+            {
+              "type": "object",
+              "title": "Once",
+              "description": "cp a /srv/a",
+              "properties": {
+                "allow": {
+                  "const": 0
+                }
+              },
+              "required": [
+                "allow"
+              ]
+            },
+            {
+              "type": "object",
+              "title": "No",
+              "properties": {
+                "deny": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "deny"
+              ]
+            }
+          ]
+        },
+        "metadata": {
+          "cdeck": {
+            "id": "q2",
+            "from": "s1",
+            "title": "May it write there?",
+            "want": {
+              "kind": "permit",
+              "grants": [
+                {
+                  "label": "Once",
+                  "what": "cp a /srv/a",
+                  "scope": "once"
+                }
+              ]
+            },
+            "undoable": false,
+            "stops": "all"
+          }
+        }
+      },
+      "about": {
+        "is": [
+          "unread"
+        ],
+        "question": {
+          "is": "open"
+        }
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "ask.q3",
+      "room": "s1",
+      "at_ms": 1767226380000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 13
+      },
+      "what": "interrupt",
+      "interrupt": {
+        "id": "q3",
+        "reason": "run",
+        "message": "It wants to run a command as root\n\n```bash\nsudo apt install jq\n```\n\nIn `/work/tides`.\n\nfix.sh\n```\necho\n```",
+        "metadata": {
+          "cdeck": {
+            "id": "q3",
+            "from": "s1",
+            "title": "It wants to run a command as root",
+            "want": {
+              "kind": "run",
+              "command": "sudo apt install jq",
+              "folder": "/work/tides",
+              "files": [
+                {
+                  "path": "fix.sh",
+                  "text": "echo",
+                  "sum": "00"
+                }
+              ]
+            },
+            "undoable": false,
+            "stops": "all"
+          }
+        }
+      },
+      "about": {
+        "is": [
+          "unread"
+        ],
+        "question": {
+          "is": "open"
+        }
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "s1#14",
+      "room": "s1",
+      "at_ms": 1767226440000,
+      "by": {
+        "by": "harness"
+      },
+      "thread": "p2",
+      "answers": [
+        "p2"
+      ],
+      "stands": {
+        "session": "s1",
+        "seq": 14
+      },
+      "what": "error",
+      "message": "The disk is full.",
+      "about": {
+        "is": [
+          "unread"
+        ]
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "p3",
+      "room": "s1",
+      "at_ms": 1767226500000,
+      "by": {
+        "by": "you",
+        "at": ""
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 15
+      },
+      "what": "did",
+      "say": "/model",
+      "about": {}
+    },
+    {
+      "agui": "1.0",
+      "id": "p4",
+      "room": "s1",
+      "at_ms": 1767229252000,
+      "by": {
+        "by": "you",
+        "at": "browser"
+      },
+      "what": "message",
+      "message": {
+        "id": "p4",
+        "role": "user",
+        "content": "Say when the **export** is there"
+      },
+      "about": {}
+    }
+  ],
+  "more": false
+}

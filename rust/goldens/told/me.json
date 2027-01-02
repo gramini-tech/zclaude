@@ -1,0 +1,15 @@
+{
+  "me": "b1",
+  "fleet": {
+    "id": "x2",
+    "name": "den"
+  },
+  "machines": [
+    {
+      "id": "m1",
+      "label": "den",
+      "key": "c1",
+      "always_on": true
+    }
+  ]
+}

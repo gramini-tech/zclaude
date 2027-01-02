@@ -398,7 +398,7 @@ const FLEET: &str = r"Share one set of accounts among your machines
 
   A sign-in is made once, on any machine, and one of them renews it. All of it lies on each machine
   sealed to the keys of the fleet's machines, and in your own Firestore only if you say so:
-  https://gramini.com/privacy/zclaude
+  https://gramini.com/privacy/cdeck
 ";
 
 const SETUP: &str = r"Connect cdeck to this machine

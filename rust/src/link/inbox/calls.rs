@@ -27,7 +27,7 @@ use crate::model::time::now_ms;
 use crate::router::server::{Body, json_body, said};
 use crate::router::sessions::BEAT;
 use crate::router::sessions::http::{events, number, text};
-use crate::router::sessions::piles::taken_in;
+use crate::router::sessions::piles::taken_along;
 use crate::session::ids::PileId;
 
 /// What a call asks; the rest of its path says it.
@@ -176,7 +176,7 @@ impl Links {
         match asked {
             Asked::File(pile) => self.opens_file(&chat, pile, &request).await,
             Asked::Changes(of) => said(self.changes_of(&chat, &of).await),
-            Asked::Keep => said(taken_in(chat.piles(), request).await),
+            Asked::Keep => said(taken_along(chat.piles(), request).await),
             Asked::Events => events(Ok(live(chat, self.inbox.subscribe()))),
             Asked::Write(written) => match json_body(request).await {
                 Ok(body) => said(self.writes_down(chat, written, body).await),

@@ -274,7 +274,7 @@ async fn nothing_that_is_said_in_the_inbox_goes_to_anybody_outside_the_fleet() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_picture_goes_along_to_the_machine_of_the_session_and_opens_on_both() {
+async fn what_goes_along_gets_to_the_machine_of_the_session_and_opens_on_both() {
     let (a, b) = two(true).await;
     let there = b.id();
     a.sees(&there, is_up).await;
@@ -284,11 +284,17 @@ async fn a_picture_goes_along_to_the_machine_of_the_session_and_opens_on_both() 
     let picture = b"\x89PNG\r\n\x1a\nand more".to_vec();
     let (status, kept) = a.sends(picture.clone()).await;
     assert_eq!(status, 200, "{kept}");
-    assert_eq!(a.sends(b"plain".to_vec()).await.0, 400, "no picture");
+    assert_eq!(kept["is_seen"], true);
+    let (_, plain) = a.sends(b"one,two".to_vec()).await;
+    assert_eq!(
+        (&plain["is_seen"], &plain["len"]),
+        (&json!(false), &json!(7))
+    );
     let pile = kept["pile"].as_str().unwrap().to_owned();
     let content = json!([
         { "kind": "text", "text": "What is this?" },
         { "kind": "image", "pile": pile, "alt": "a sign" },
+        { "kind": "file", "file": { "to": "file", "path": "rows.csv" }, "pile": plain["pile"], "len": 7 },
     ]);
     assert_eq!(
         a.writes("t2", json!({ "id": "p1", "content": content }))
@@ -306,4 +312,13 @@ async fn a_picture_goes_along_to_the_machine_of_the_session_and_opens_on_both() 
         assert_eq!(got, (200, picture.clone()), "{path}");
     }
     assert_eq!(a.opens("inbox/files/h00").await.0, 404);
+    // What is no picture lies there as a file, under its own name.
+    let said = b.said_by("owner", "t2");
+    let blocks = said.iter().filter_map(|one| one["content"].as_array());
+    let path = blocks
+        .flatten()
+        .find_map(|one| one["file"]["path"].as_str());
+    let path = std::path::Path::new(path.unwrap());
+    assert!(path.ends_with("2/rows.csv"), "{}", path.display());
+    assert_eq!(std::fs::read(path).unwrap(), b"one,two");
 }

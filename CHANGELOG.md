@@ -2,14 +2,15 @@
 
 ## 0.8.0: zclaude is now cdeck
 
-The program, its folder, its variables, its services and its extension are called cdeck. The repository's address stays.
+The program, its folder, its variables, its services and its extension are called cdeck. So is the repository, now
+`gramini-tech/cdeck`; the old address of it leads there.
 
 - **Fleets.** Your machines form a fleet with a name: `cdeck fleet home` on each, one yes on a machine that is in it, and six digits that both show. `cdeck fleet add <host>`
   does it over ssh. The deck over all machines rests on that now and needs no sync vault: machines that shared one have to join a fleet once. `cdeck fleet note` tells
   every main agent what it has to know about a machine. `cdeck machines remove` takes a machine out of the fleet.
-- **Your fleet can be reached from a browser away from home.** You host a [relay of your own](docs/hosting.md) at Cloudflare and sign in there with Google; a browser that was never
-  there gives the six digits of your authenticator app once (`cdeck fleet code`), and `cdeck fleet browsers` lists those that were let in and puts one out. What goes through is sealed between
-  the browser and your machine. Machines that cannot reach each other use the same way.
+- **A fleet can be reached from a browser away from home**, through the browser deck, a hosted page that is in development and not part of this repository. What goes through it is sealed between
+  the browser and your machine, and a browser that was never there gives the six digits of your authenticator app once (`cdeck fleet code`); `cdeck fleet browsers` lists those that were let in and
+  puts one out. Machines that cannot reach each other use the same way.
 - **`cdeck resume` goes into any session of any machine.** It lists them all, this folder's first, and narrows the list as you type; `cdeck resume parser` goes
   straight to the one that works on that. `/resume` inside a session does the same, where it had known the sessions of its own machine only. It takes the place of `cdeck attach`.
 - **A terminal on any machine, and a way for agents to get `sudo` done.** The browser deck opens [your own shell](docs/terminals.md) on every machine of the fleet, and it goes on when you close the page or cdeck

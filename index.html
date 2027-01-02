@@ -9,14 +9,14 @@
       content="Claude Code keeps one login. cdeck runs your accounts side by side, shows what is left on each, and carries a session across them when a five-hour limit hits."
     />
     <meta name="color-scheme" content="dark light" />
-    <link rel="canonical" href="https://gramini-tech.github.io/zclaude/" />
+    <link rel="canonical" href="https://gramini-tech.github.io/cdeck/" />
     <link rel="icon" href="site/favicon.svg" type="image/svg+xml" />
     <meta property="og:title" content="cdeck: run Claude Code on more than one account" />
     <meta
       property="og:description"
       content="Two Claude plans you can only use one at a time, and a five-hour limit that stops you. cdeck runs every account at once and keeps a session going across them. Open source, MIT."
     />
-    <meta property="og:url" content="https://gramini-tech.github.io/zclaude/" />
+    <meta property="og:url" content="https://gramini-tech.github.io/cdeck/" />
     <meta property="og:type" content="website" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -42,7 +42,7 @@
           <a href="#commands">Commands</a>
           <a href="#limits">Limits</a>
           <a href="#faq">FAQ</a>
-          <a href="https://github.com/gramini-tech/zclaude">GitHub</a>
+          <a href="https://github.com/gramini-tech/cdeck">GitHub</a>
         </nav>
       </div>
     </header>
@@ -69,7 +69,7 @@
             <label for="tab-source" role="tab">cargo</label>
 
             <div class="panel" data-for="tab-curl">
-              <pre><code id="cmd-curl">curl -fsSL https://gramini-tech.github.io/zclaude/install | bash</code></pre>
+              <pre><code id="cmd-curl">curl -fsSL https://gramini-tech.github.io/cdeck/install | bash</code></pre>
               <button class="copy" type="button" data-copy="cmd-curl">Copy</button>
               <p class="hint">
                 macOS or Linux, arm64 or x86_64. Downloads one binary of about 6.2 MB, checks its SHA-256 against the
@@ -80,7 +80,7 @@
               <pre><code id="cmd-release">cdeck self install</code></pre>
               <button class="copy" type="button" data-copy="cmd-release">Copy</button>
               <p class="hint">
-                Each <a href="https://github.com/gramini-tech/zclaude/releases">release</a> carries one binary per
+                Each <a href="https://github.com/gramini-tech/cdeck/releases">release</a> carries one binary per
                 platform and a SHA256SUMS file: macOS (arm64, x86_64), Linux (static musl, arm64, x86_64) and Windows
                 (x86_64, <code>cdeck-x86_64-pc-windows-msvc.exe</code>). Check the download against the sums, put it on
                 your PATH and run the command above. On Windows, keep the <code>.exe</code> on your PATH: that is the
@@ -88,7 +88,7 @@
               </p>
             </div>
             <div class="panel" data-for="tab-source">
-              <pre><code id="cmd-source">git clone https://github.com/gramini-tech/zclaude.git &amp;&amp; cd cdeck &amp;&amp; cargo build --release --manifest-path rust/Cargo.toml &amp;&amp; rust/target/release/cdeck self install</code></pre>
+              <pre><code id="cmd-source">git clone https://github.com/gramini-tech/cdeck.git &amp;&amp; cd cdeck &amp;&amp; cargo build --release --manifest-path rust/Cargo.toml &amp;&amp; rust/target/release/cdeck self install</code></pre>
               <button class="copy" type="button" data-copy="cmd-source">Copy</button>
               <p class="hint">From source, with a recent Rust toolchain. Nothing else is built or installed.</p>
             </div>
@@ -239,7 +239,7 @@ cdeck router route opus work         # the hard turns stay on Claude</code></pre
           room lapse than earliest deadline alone, most room first, round robin and least loaded, as little as a planner
           that knows the next six hours, and stalled least in two sets of weeks out of three.
           <code>cdeck router status</code> shows the order and when each window resets. The tables are in
-          <a href="https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md">docs/ranking.md</a>.
+          <a href="https://github.com/gramini-tech/cdeck/blob/main/docs/ranking.md">docs/ranking.md</a>.
         </p>
         <h3 id="router-risk">Before you turn it on: the risk to your accounts</h3>
         <p>
@@ -327,7 +327,7 @@ cdeck fleet cloud deck.example.com   # keep a sealed copy in your own Firestore<
           order is a snapshot swapped in whole. A streamed reply is forwarded frame by frame as it arrives. Quota
           readings from every response are written at most when a window moves by a point, off the request path. The
           budgets and the gates are in
-          <a href="https://github.com/gramini-tech/zclaude/blob/main/docs/performance.md">docs/performance.md</a>.
+          <a href="https://github.com/gramini-tech/cdeck/blob/main/docs/performance.md">docs/performance.md</a>.
         </p>
       </section>
 
@@ -540,8 +540,8 @@ cdeck fleet cloud deck.example.com   # keep a sealed copy in your own Firestore<
         </ul>
         <p class="cta">
           <a class="cta-main" href="#install">Install it</a>
-          <a href="https://github.com/gramini-tech/zclaude">Read the source</a>
-          <a href="https://github.com/gramini-tech/zclaude#readme">Full documentation</a>
+          <a href="https://github.com/gramini-tech/cdeck">Read the source</a>
+          <a href="https://github.com/gramini-tech/cdeck#readme">Full documentation</a>
         </p>
       </section>
 
@@ -703,7 +703,7 @@ cdeck fleet cloud deck.example.com   # keep a sealed copy in your own Firestore<
           <summary>How do I remove it?</summary>
           <p>
             <code>cdeck self uninstall</code>, or
-            <code>curl -fsSL https://gramini-tech.github.io/zclaude/install | bash -s -- --uninstall</code> if the
+            <code>curl -fsSL https://gramini-tech.github.io/cdeck/install | bash -s -- --uninstall</code> if the
             command is already gone. It takes out cdeck, the scheduled renewal and the VS Code item. Note that it also
             signs every profile out, because each profile's login lives outside <code>~/.cdeck</code> and has to be
             removed by name; <code>--keep-config</code> keeps the profiles and their logins. Your original Claude Code
@@ -725,10 +725,10 @@ cdeck fleet cloud deck.example.com   # keep a sealed copy in your own Firestore<
     <footer class="foot">
       <div class="wrap foot-inner">
         <p>
-          <strong>cdeck</strong> · MIT License · <a href="https://github.com/gramini-tech/zclaude">GitHub</a> ·
-          <a href="https://github.com/gramini-tech/zclaude#readme">README</a> ·
-          <a href="https://github.com/gramini-tech/zclaude/blob/main/CHANGELOG.md">Changelog</a> ·
-          <a href="https://github.com/gramini-tech/zclaude/issues">Report an issue</a>
+          <strong>cdeck</strong> · MIT License · <a href="https://github.com/gramini-tech/cdeck">GitHub</a> ·
+          <a href="https://github.com/gramini-tech/cdeck#readme">README</a> ·
+          <a href="https://github.com/gramini-tech/cdeck/blob/main/CHANGELOG.md">Changelog</a> ·
+          <a href="https://github.com/gramini-tech/cdeck/issues">Report an issue</a>
         </p>
         <p class="fine">
           Independent project, not affiliated with or endorsed by Anthropic or Z.ai. Claude Code is a product of

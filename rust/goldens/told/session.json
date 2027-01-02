@@ -1,0 +1,239 @@
+{
+  "opened": {
+    "format": 1,
+    "version": "0.8.0",
+    "id": "t2",
+    "root": "t2",
+    "machine": "den",
+    "cwd": "/home/me/work",
+    "harness": "native"
+  },
+  "now": {
+    "state": "waiting",
+    "title": "Read the dates",
+    "asks": [
+      {
+        "id": "x1",
+        "from": "t2",
+        "title": "Which format?",
+        "why": [
+          {
+            "kind": "text",
+            "text": "Both readers are there."
+          }
+        ],
+        "want": {
+          "kind": "form",
+          "fields": [
+            {
+              "key": "answer",
+              "label": "Which format?",
+              "is": {
+                "kind": "choice",
+                "options": [
+                  {
+                    "value": "CSV",
+                    "label": "CSV",
+                    "help": "One file"
+                  },
+                  {
+                    "value": "JSON",
+                    "label": "JSON"
+                  }
+                ],
+                "many": false,
+                "free": true
+              },
+              "required": true
+            }
+          ]
+        },
+        "recommended": {
+          "answer": "CSV"
+        },
+        "because": "It is the smaller one.",
+        "undoable": false,
+        "stops": "all",
+        "at_ms": 1767312000000,
+        "words": "Both readers are there."
+      }
+    ],
+    "open": 3,
+    "closed": 0,
+    "urgent": 0,
+    "errored": 0,
+    "late": 0,
+    "item": "Warn when both are given",
+    "status": null,
+    "status_ms": 1767312000000,
+    "assumed": [],
+    "last": "",
+    "room": null,
+    "wakes_ms": null,
+    "children": 0,
+    "at_ms": 1767312000000,
+    "seq": 24
+  },
+  "live": true,
+  "can": {
+    "steer": "at_next_tool",
+    "rewind": "talk_and_files",
+    "asks": "all",
+    "compact": true,
+    "wakes": true,
+    "commands": true,
+    "runs": true,
+    "gate": "us"
+  },
+  "options": [
+    {
+      "key": "tier",
+      "label": "Model",
+      "is": {
+        "kind": "choice",
+        "options": [
+          {
+            "value": "T1",
+            "label": "T1",
+            "help": "fable"
+          },
+          {
+            "value": "T2",
+            "label": "T2",
+            "help": "opus"
+          },
+          {
+            "value": "T3",
+            "label": "T3",
+            "help": "sonnet"
+          },
+          {
+            "value": "T4",
+            "label": "T4",
+            "help": "haiku"
+          },
+          {
+            "value": "T5",
+            "label": "T5"
+          }
+        ],
+        "many": false
+      },
+      "required": false,
+      "help": "How strong. In the middle of a session the next request reads the conversation anew."
+    },
+    {
+      "key": "effort",
+      "label": "Effort",
+      "is": {
+        "kind": "choice",
+        "options": [
+          {
+            "value": "low",
+            "label": "low"
+          },
+          {
+            "value": "medium",
+            "label": "medium"
+          },
+          {
+            "value": "high",
+            "label": "high"
+          },
+          {
+            "value": "xhigh",
+            "label": "xhigh"
+          },
+          {
+            "value": "max",
+            "label": "max"
+          }
+        ],
+        "many": false
+      },
+      "required": false,
+      "help": "How hard it thinks. In the middle of a session the next request reads the conversation anew."
+    },
+    {
+      "key": "mode",
+      "label": "Mode",
+      "is": {
+        "kind": "choice",
+        "options": [
+          {
+            "value": "plan",
+            "label": "plan",
+            "help": "Reads, and changes nothing but its plan"
+          },
+          {
+            "value": "ask",
+            "label": "ask",
+            "help": "Asks before it changes a file"
+          },
+          {
+            "value": "edits",
+            "label": "edits",
+            "help": "Changes files; asks before it goes further"
+          },
+          {
+            "value": "auto",
+            "label": "auto",
+            "help": "A model checks what goes further, and you are asked where none can"
+          },
+          {
+            "value": "bypass",
+            "label": "bypass",
+            "help": "Never asks"
+          }
+        ],
+        "many": false
+      },
+      "required": false,
+      "help": "How much it may do without asking."
+    },
+    {
+      "key": "within",
+      "label": "Time limit in minutes",
+      "is": {
+        "kind": "number",
+        "min": 1.0,
+        "step": 1.0
+      },
+      "required": false,
+      "help": "For what is asked next. It is told how much is left, and leaves what works before the end."
+    },
+    {
+      "key": "turns",
+      "label": "Replies at most",
+      "is": {
+        "kind": "number",
+        "min": 1.0,
+        "step": 1.0
+      },
+      "required": false,
+      "help": "For each request, from now on. The last one is for its answer."
+    },
+    {
+      "key": "folders",
+      "label": "More folders",
+      "is": {
+        "kind": "text",
+        "lines": 3
+      },
+      "required": false,
+      "help": "Whole paths, one a line. It may read and write there too, and uses the skills and roles in them."
+    },
+    {
+      "key": "settings",
+      "label": "Settings",
+      "is": {
+        "kind": "text",
+        "lines": 5
+      },
+      "required": false,
+      "help": "A JSON object as in a settings file, for this session alone; `mcpServers` and `appendSystemPrompt` count in it too."
+    }
+  ],
+  "place": "headless",
+  "account": "here"
+}

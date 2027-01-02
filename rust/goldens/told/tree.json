@@ -1,0 +1,22 @@
+{
+  "entries": [
+    {
+      "kind": "folder",
+      "name": "src",
+      "size": 64,
+      "ignored": false
+    },
+    {
+      "kind": "file",
+      "name": "a.txt",
+      "size": 5,
+      "ignored": false
+    },
+    {
+      "kind": "file",
+      "name": "new.txt",
+      "size": 3,
+      "ignored": false
+    }
+  ]
+}

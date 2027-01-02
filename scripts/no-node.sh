@@ -1,8 +1,7 @@
 #!/bin/sh
-# Nothing that runs needs Node (owner, 26 Dec 2026 and 1 Jan 2027): no program, hook or instruction runs it or its
-# package managers. `ui/`, the browser deck, is built with it by scripts/ui.sh, on the machine that puts it on line.
-# Other JavaScript is checked on what VS Code carries (scripts/vscode-js.sh). `--self-test` plants lines and files
-# and must see them.
+# Nothing here needs Node (owner, 26 Dec 2026 and 1 Jan 2027): no program, script, hook or instruction runs it or its package
+# managers, and the only package.json is the one VS Code reads. JavaScript that has to be checked runs on what VS
+# Code carries (scripts/vscode-js.sh). `--self-test` plants a line and must see it.
 set -eu
 # Backquotes are looked for, never run.
 # shellcheck disable=SC2016
@@ -12,17 +11,6 @@ if [ "${1:-}" = --self-test ]; then
   done
   printf '%s\n' 'const http = require("node:http");' 'the root node of a tree' | sh "$0" --lines ||
     { echo "it refuses what is no use of Node" && exit 1; }
-  printf '%s\n' extension/package.json ui/package.json ui/apps/deck/package.json ui/pnpm-lock.yaml | sh "$0" --files ||
-    { echo "it refuses what ui/ is built from" && exit 1; }
-  for file in package.json site/package.json rust/ui/package.json; do
-    printf '%s\n' "$file" | sh "$0" --files >/dev/null && echo "it does not see: $file" && exit 1
-  done
-  exit 0
-fi
-# The files of Node's that stand outside of where they may.
-strays() { grep -E '(^|/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|\.nvmrc)$' | grep -vE '^(extension/package\.json$|ui/)'; }
-if [ "${1:-}" = --files ]; then
-  if strays; then exit 1; fi
   exit 0
 fi
 # shellcheck disable=SC2016
@@ -32,13 +20,14 @@ if [ "${1:-}" = --lines ]; then
   exit 0
 fi
 found=$(
-  git ls-files | strays || true
+  git ls-files | grep -E '(^|/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|\.nvmrc)$' |
+    grep -v '^extension/package\.json$' || true
   git grep -nIE "$uses" -- install scripts .githooks containers docs README.md CLAUDE.md extension site index.html \
-    rust/build.rs rust/build ':!scripts/no-node.sh' ':!scripts/ui.sh' || true
+    rust/build.rs rust/build ':!scripts/no-node.sh' || true
   # A program started from Rust.
   git grep -nE 'Command::new\("(node|npm|npx)"|npm install -g' -- rust/src || true
 )
 [ -z "$found" ] && exit 0
 printf '%s\n' "$found"
-echo "the lines above need Node; only ui/ may, through scripts/ui.sh"
+echo "the lines above need Node; nothing here may"
 exit 1

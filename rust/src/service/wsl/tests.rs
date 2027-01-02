@@ -156,7 +156,7 @@ fn a_bare_distribution_gets_systemd_the_programs_and_cdeck() {
         at("apt-get install -y"),
         at("-u root --exec loginctl enable-linger ada"),
         at("systemctl --user start dbus.socket"),
-        at("https://gramini-tech.github.io/zclaude/install"),
+        at("https://gramini-tech.github.io/cdeck/install"),
     ];
     assert!(order.is_sorted(), "{order:?}");
     assert!(ready.notes.is_empty(), "{:?}", ready.notes);

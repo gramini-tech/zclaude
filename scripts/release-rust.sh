@@ -21,7 +21,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUST_DIR="$ROOT/rust"
-REPO="gramini-tech/zclaude"
+REPO="gramini-tech/cdeck"
 TARGETS=(
   aarch64-apple-darwin
   x86_64-apple-darwin

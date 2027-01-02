@@ -18,7 +18,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The repository releases are published to.
-pub const REPO: &str = "gramini-tech/zclaude";
+pub const REPO: &str = "gramini-tech/cdeck";
 /// The checksum file every release carries.
 pub const SUMS_ASSET: &str = "SHA256SUMS";
 const DEFAULT_API: &str = "https://api.github.com";

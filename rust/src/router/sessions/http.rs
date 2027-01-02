@@ -72,10 +72,7 @@ pub async fn answer(
             Err(error) => said(Err(error)),
         },
         Asked::Events(id) => events(sessions.follow(&id, reached(&request))),
-        Asked::Ui(id) => {
-            let after = number(request.uri().query(), "after");
-            events(sessions.view(&id, after).await)
-        }
+        Asked::Ui(id) => shown(sessions, &id, &request).await,
         Asked::Run(id) => led(sessions, &id, request).await,
         Asked::File(id) => file(sessions, id, &request).await,
         Asked::Pile(id, pile) => match sessions.piles(&id) {
@@ -87,6 +84,17 @@ pub async fn answer(
             Err(refused) => refused,
         },
     }
+}
+
+/// The session in AG-UI, from where its front end is, or its last events alone.
+async fn shown(
+    sessions: &Arc<Sessions>,
+    id: &SessionId,
+    request: &Request<Incoming>,
+) -> Response<Body> {
+    let query = request.uri().query();
+    let most = text(query, "most").and_then(|most| most.parse().ok());
+    events(sessions.view(id, number(query, "after"), most).await)
 }
 
 /// A file of the session's folder. Whoever holds it as it is gets no second copy.

@@ -114,7 +114,7 @@ pub fn permission_mode(home: &Home) -> &'static str {
 /// The key `cdeck mode` keeps its choice under.
 const MODE_KEY: &str = "CDECK_PERMISSION_MODE";
 
-const FILE_HEADER: &str = "# managed by cdeck (https://github.com/gramini-tech/zclaude)\n# Model choices for Claude Code on the Z.ai GLM Coding Plan.\n# Credentials never live here; this file is safe to commit.";
+const FILE_HEADER: &str = "# managed by cdeck (https://github.com/gramini-tech/cdeck)\n# Model choices for Claude Code on the Z.ai GLM Coding Plan.\n# Credentials never live here; this file is safe to commit.";
 
 /// The mode after `mode`, for a switch that cycles (Node's `nextPermissionMode`).
 #[must_use]

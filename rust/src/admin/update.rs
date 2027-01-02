@@ -38,7 +38,7 @@ impl From<UpdateError> for ApiError {
         let message = error.to_string();
         match error {
             UpdateError::Release(ReleaseError::NoRelease) => Self::not_found(message)
-                .with_hint("Releases are published to github.com/gramini-tech/zclaude."),
+                .with_hint("Releases are published to github.com/gramini-tech/cdeck."),
             UpdateError::Release(ReleaseError::UnsupportedPlatform { .. })
             | UpdateError::Checkout => Self::invalid(message)
                 .with_hint("Update a source build with `git pull` and `cargo build --release`."),

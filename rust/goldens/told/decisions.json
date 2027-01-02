@@ -1,0 +1,76 @@
+{
+  "id": "decisions",
+  "head": {
+    "title": "decisions",
+    "loud": "all",
+    "pinned": false,
+    "archived": false,
+    "unread": 1,
+    "open": [],
+    "last": {
+      "at_ms": 1767226200000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "text": "Which port?"
+    }
+  },
+  "upto": [
+    [
+      "x0",
+      1767312000000,
+      1
+    ]
+  ],
+  "posts": [
+    {
+      "agui": "1.0",
+      "id": "ask.q1",
+      "room": "s1",
+      "at_ms": 1767226200000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "stands": {
+        "session": "s1",
+        "seq": 10
+      },
+      "what": "interrupt",
+      "interrupt": {
+        "id": "q1",
+        "reason": "question",
+        "message": "Which port?",
+        "responseSchema": {
+          "type": "string"
+        },
+        "metadata": {
+          "cdeck": {
+            "id": "q1",
+            "from": "s1",
+            "title": "Which port?",
+            "want": {
+              "kind": "text"
+            },
+            "undoable": false,
+            "stops": "all"
+          }
+        }
+      },
+      "about": {
+        "is": [
+          "unread"
+        ],
+        "question": {
+          "is": "answered",
+          "by": "you",
+          "at_ms": 1767226260000,
+          "say": "8080",
+          "value": "8080"
+        }
+      }
+    }
+  ],
+  "more": false
+}

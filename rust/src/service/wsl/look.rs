@@ -146,7 +146,7 @@ pub fn installer() -> String {
         r#"
 export XDG_RUNTIME_DIR="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"
 export CDECK_INSTALL_REF=v{}
-script=$(curl -fsSL https://gramini-tech.github.io/zclaude/install) || exit 1
+script=$(curl -fsSL https://gramini-tech.github.io/cdeck/install) || exit 1
 printf '%s\n' "$script" | bash
 "#,
         env!("CARGO_PKG_VERSION")

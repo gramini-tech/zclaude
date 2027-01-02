@@ -1,0 +1,13 @@
+{
+  "git": true,
+  "files": [
+    {
+      "path": "a.txt",
+      "git": "M"
+    },
+    {
+      "path": "new.txt",
+      "git": "?"
+    }
+  ]
+}

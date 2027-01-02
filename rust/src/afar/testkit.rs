@@ -1,4 +1,4 @@
-//! The browser's end of a line, for tests: what `ui/packages/line` does, said step by step.
+//! The browser's end of a line, for tests: what the page does, said step by step.
 
 #![allow(clippy::must_use_candidate, clippy::missing_panics_doc)]
 

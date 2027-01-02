@@ -58,7 +58,7 @@ async fn has_made(by: &Cloud, id: &str, mark: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs Firebase's emulator: sh scripts/ui.sh rules"]
+#[ignore = "needs Firebase's emulator, with the rules of the page"]
 async fn of_two_machines_exactly_one_makes_a_claim_and_none_takes_it_away() {
     let is = signed_in(OWNERS[0], true).await;
     let fleet = fresh(For::File).unwrap();
@@ -77,7 +77,7 @@ async fn of_two_machines_exactly_one_makes_a_claim_and_none_takes_it_away() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs Firebase's emulator: sh scripts/ui.sh rules"]
+#[ignore = "needs Firebase's emulator, with the rules of the page"]
 async fn a_file_of_any_size_comes_back_as_it_was_and_leaves_nothing_behind() {
     let is = signed_in(OWNERS[1], true).await;
     let fleet = fresh(For::File).unwrap();
@@ -110,7 +110,7 @@ async fn a_file_of_any_size_comes_back_as_it_was_and_leaves_nothing_behind() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs Firebase's emulator: sh scripts/ui.sh rules"]
+#[ignore = "needs Firebase's emulator, with the rules of the page"]
 async fn nobody_else_gets_in_and_a_later_sign_in_shuts_out_the_earlier_ones() {
     let old = store(&signed_in(OWNERS[2], true).await, "f").await;
     old.begins().await.unwrap();

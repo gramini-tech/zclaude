@@ -1,0 +1,17 @@
+{
+  "terminals": [
+    {
+      "id": "e1",
+      "folder": "/home/me/work",
+      "session": "",
+      "command": "",
+      "ask": "",
+      "by": "Safari on iPhone",
+      "since_ms": 1767312000000,
+      "locked": false,
+      "viewers": 0,
+      "runs": "zsh",
+      "ended": null
+    }
+  ]
+}

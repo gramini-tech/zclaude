@@ -13,7 +13,7 @@ pub(in crate::afar) fn key(of: &Value, name: &str) -> Key {
     bytes(of[name].as_str().unwrap()).try_into().unwrap()
 }
 
-/// The end that begins, as the browser has it in `ui/packages/line`.
+/// The end that begins, as the browser has it.
 pub(in crate::afar) struct Begun {
     shake: Shake,
     own: Pair,

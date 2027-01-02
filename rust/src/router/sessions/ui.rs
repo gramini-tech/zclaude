@@ -152,17 +152,19 @@ impl Sessions {
     }
 
     /// The session in AG-UI: a run and the snapshots of what was said after event `after` and of
-    /// its state, then what happens.
+    /// its state, then what happens. `most`: of a long session no more than its last so many events.
     pub async fn view(
         &self,
         id: &SessionId,
         after: u64,
+        most: Option<u64>,
     ) -> Result<impl Stream<Item = Bytes> + Send + use<>, ApiError> {
         let record = self.record(id);
         let reading = record.clone();
         let (teller, screen) = pool::blocking(move || reading.screen()).await?;
         let viewer = self.viewer(record, teller)?;
-        let first = viewer.sent(&screen.again(after));
+        let from = most.map_or(0, |most| viewer.teller.seq().saturating_sub(most));
+        let first = viewer.sent(&screen.again(after.max(from)));
         let rest = stream::unfold(viewer, async |viewer| {
             let (told, viewer) = viewer.next().await?;
             Some((viewer.sent(&told), viewer))

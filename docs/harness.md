@@ -886,9 +886,10 @@ gone). Words of a reply on the way come as `event: live` with `{"item","text"}`,
 50 ms together. A `replied` has `used`, where the provider counted: `model`, `input` (neither read from its cache nor written to it), `cached`, `written`, `written_for_an_hour` and `output`, in tokens.
 `: alive` comes every 15 s. After a cut, ask again with the last number you have (or send `Last-Event-ID`).
 
-### `ui?after=N`
+### `ui?after=N&most=M`
 
 The session in [AG-UI 1.0](https://docs.ag-ui.com/spec/1.0), for whatever shows it, as server-sent events with an AG-UI event in each `data:`.
+With `most`, a long session begins at its last `M` events, however small `N` is.
 It opens with `RUN_STARTED`, a `MESSAGES_SNAPSHOT` of what came after event `N` and a `STATE_SNAPSHOT`, then goes on with what
 happens. An older question that is open, or was answered since, is in that snapshot too. The number in `id:` is that of the last event of the log that was told.
 Nothing of this is stored; `agui/tell.rs` makes it from the log, and the same log always gives the same messages.

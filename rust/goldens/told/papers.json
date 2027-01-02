@@ -1,0 +1,57 @@
+{
+  "id": "papers",
+  "head": {
+    "title": "papers",
+    "loud": "all",
+    "pinned": false,
+    "archived": false,
+    "unread": 1,
+    "open": [],
+    "last": {
+      "at_ms": 1767226020000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "text": "Export"
+    }
+  },
+  "upto": [
+    [
+      "x0",
+      1767312000000,
+      1
+    ]
+  ],
+  "posts": [
+    {
+      "agui": "1.0",
+      "id": "s1#7",
+      "room": "s1",
+      "at_ms": 1767226020000,
+      "by": {
+        "by": "agent",
+        "session": "s1"
+      },
+      "thread": "s1#6",
+      "stands": {
+        "session": "s1",
+        "seq": 7
+      },
+      "what": "paper",
+      "kind": "plan",
+      "title": "Export",
+      "summary": "With your comment.",
+      "path": "plans/export.md",
+      "version": 2,
+      "pile": "h02",
+      "before": "s1#6",
+      "about": {
+        "is": [
+          "unread"
+        ]
+      }
+    }
+  ],
+  "more": false
+}

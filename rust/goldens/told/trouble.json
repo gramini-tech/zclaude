@@ -1,0 +1,72 @@
+{
+  "id": "trouble",
+  "head": {
+    "title": "trouble",
+    "loud": "all",
+    "pinned": false,
+    "archived": false,
+    "unread": 2,
+    "open": [],
+    "last": {
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "harness"
+      },
+      "text": "Safari on iPhone was let in. If that was not you, remove it: `cdeck fleet browsers remove`."
+    }
+  },
+  "upto": [
+    [
+      "x0",
+      1767312000000,
+      1
+    ]
+  ],
+  "posts": [
+    {
+      "agui": "1.0",
+      "id": "s1#14",
+      "room": "s1",
+      "at_ms": 1767226440000,
+      "by": {
+        "by": "harness"
+      },
+      "thread": "p2",
+      "answers": [
+        "p2"
+      ],
+      "stands": {
+        "session": "s1",
+        "seq": 14
+      },
+      "what": "error",
+      "message": "The disk is full.",
+      "about": {
+        "is": [
+          "unread"
+        ]
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "browser-b1-1767312000000",
+      "room": "trouble",
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "harness"
+      },
+      "what": "message",
+      "message": {
+        "id": "browser-b1-1767312000000",
+        "role": "system",
+        "content": "Safari on iPhone was let in. If that was not you, remove it: `cdeck fleet browsers remove`."
+      },
+      "about": {
+        "is": [
+          "unread"
+        ]
+      }
+    }
+  ],
+  "more": false
+}

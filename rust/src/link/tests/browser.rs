@@ -385,16 +385,16 @@ async fn machines_that_cannot_dial_each_other_meet_at_the_relay() {
     );
 }
 
-/// A machine for the browsers of `ui/tools/line.mjs`, which starts this: at the deck of `CDECK_TEST_DECK`,
+/// A machine for the browsers of the page's own test, which starts this: at the deck of `CDECK_TEST_DECK`,
 /// until the file `CDECK_TEST_SAYS`, in which it says the key for codes, is gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "sh scripts/ui.sh line"]
+#[ignore = "the page's own test starts it"]
 async fn a_machine_stands_at_a_real_relay() {
     let (Ok(address), Ok(says)) = (
         std::env::var("CDECK_TEST_DECK"),
         std::env::var("CDECK_TEST_SAYS"),
     ) else {
-        panic!("sh scripts/ui.sh line starts this with a deck");
+        panic!("the page's own test starts this with a deck");
     };
     let (at, code) = with_a_code(model()).await;
     let asked = web_client().get(format!("{address}/cdeck.json"));

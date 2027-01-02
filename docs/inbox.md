@@ -141,7 +141,7 @@ All are under `/__cdeck/api/` and need a sign-in at this machine.
 | `POST inbox/{room}/{post}/answer` | `value`, or `text` where words will do |
 | `POST inbox/{room}/{paper}/review` | `go`: true to go ahead, false to send it back; `text`: your words |
 | `GET inbox/{room}/{paper}/changes` | what is different from the version before, line by line |
-| `POST inbox/files` | a picture or a PDF, up to 3.7 MB; the answer is the block for `content` |
+| `POST inbox/files` | a file of any kind, up to 20 MB: `pile` and `len` for its block in `content`, and `is_seen` where a model can take it in as it is (a picture or a PDF up to 3.7 MB). Its agent gets any other as a file of its own |
 | `GET inbox/files/{pile}` | a picture or a file of the chat |
 | `POST inbox/{room}/{post}/{edit,sign,later,remove}` | `text`; `sign`; `until_ms`; nothing |
 | `POST inbox/here` | `at`: you are at that surface now |

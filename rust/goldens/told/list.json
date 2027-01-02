@@ -1,0 +1,70 @@
+{
+  "upto": 24,
+  "at_work": true,
+  "rows": [
+    {
+      "id": "i1",
+      "owner": null,
+      "text": "Settle what is wanted",
+      "kind": "product",
+      "rank": 5,
+      "state": "new",
+      "why": null,
+      "status": null,
+      "status_ms": null,
+      "since_ms": 1767312000000,
+      "spent_ms": 0,
+      "within_ms": 1800000,
+      "check": null,
+      "words": null,
+      "needs": [],
+      "tries": 0,
+      "effort": null,
+      "attempt": 1
+    },
+    {
+      "id": "i2",
+      "owner": null,
+      "text": "Read the dates as UTC",
+      "kind": "development",
+      "rank": 5,
+      "state": "blocked",
+      "why": "needs i1",
+      "status": null,
+      "status_ms": null,
+      "since_ms": 1767312000000,
+      "spent_ms": 0,
+      "within_ms": 1800000,
+      "check": null,
+      "words": null,
+      "needs": [
+        "i1"
+      ],
+      "tries": 0,
+      "effort": null,
+      "attempt": 1
+    },
+    {
+      "id": "i3",
+      "owner": null,
+      "text": "Warn when both are given",
+      "kind": "development",
+      "rank": 5,
+      "state": "blocked",
+      "why": "needs i1",
+      "status": null,
+      "status_ms": null,
+      "since_ms": 1767312000000,
+      "spent_ms": 0,
+      "within_ms": 1800000,
+      "check": null,
+      "words": null,
+      "needs": [
+        "i1"
+      ],
+      "tries": 0,
+      "effort": null,
+      "attempt": 1
+    }
+  ]
+}

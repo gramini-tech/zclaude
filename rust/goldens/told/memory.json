@@ -1,0 +1,48 @@
+{
+  "id": "memory",
+  "head": {
+    "title": "memory",
+    "loud": "all",
+    "pinned": false,
+    "archived": false,
+    "unread": 0,
+    "open": [],
+    "notes": 1,
+    "last": {
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "you",
+        "at": "browser"
+      },
+      "text": "lab has no jq"
+    }
+  },
+  "upto": [
+    [
+      "x0",
+      1767312000000,
+      1
+    ]
+  ],
+  "posts": [
+    {
+      "agui": "1.0",
+      "id": "n1",
+      "room": "memory",
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "you",
+        "at": "browser"
+      },
+      "what": "note",
+      "title": "lab has no jq",
+      "message": {
+        "id": "n1",
+        "role": "user",
+        "content": "Use python there"
+      },
+      "about": {}
+    }
+  ],
+  "more": false
+}

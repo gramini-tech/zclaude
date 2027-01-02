@@ -1,0 +1,199 @@
+{
+  "api": 1,
+  "machines": [
+    {
+      "id": "m1",
+      "label": "den",
+      "me": true,
+      "up": true,
+      "seen_ms": 1767312000000,
+      "why": null,
+      "is": {
+        "api": 1,
+        "version": "0.8.0",
+        "os": "linux",
+        "arch": "x86_64",
+        "cores": 8,
+        "load": 1.5,
+        "memory": {
+          "total": 64000000000,
+          "free": 20000000000
+        },
+        "gpus": [
+          {
+            "name": "RTX 4090",
+            "memory": {
+              "total": 24000000000,
+              "free": 6000000000
+            },
+            "busy": 75
+          }
+        ],
+        "disk": {
+          "total": 64000000000,
+          "free": 20000000000
+        },
+        "always_on": true,
+        "programs": [
+          "cargo",
+          "git"
+        ],
+        "harnesses": [
+          "claude-code",
+          "native"
+        ],
+        "github": [
+          "me",
+          "us"
+        ],
+        "room": 3,
+        "wrong": [
+          {
+            "grade": "warn",
+            "text": "The disk is nearly full",
+            "look": "disk"
+          }
+        ],
+        "looks": [
+          {
+            "id": "processors",
+            "name": "What uses the processors",
+            "icon": "stopwatch",
+            "command": "ps -eo pid,pcpu,etime,args --sort=-pcpu | cut -c1-120 | head -6"
+          },
+          {
+            "id": "memory",
+            "name": "What uses the memory",
+            "icon": "stack",
+            "command": "ps -eo pid,pmem,rss,args --sort=-rss | cut -c1-120 | head -6"
+          },
+          {
+            "id": "disk",
+            "name": "What fills the disk",
+            "icon": "folder",
+            "command": "du -xhd 2 ~ 2>/dev/null | sort -rh | head"
+          },
+          {
+            "id": "gpu",
+            "name": "What the GPU does",
+            "icon": "cube",
+            "command": "nvidia-smi"
+          },
+          {
+            "id": "services",
+            "name": "Services that failed",
+            "icon": "warning",
+            "command": "systemctl --failed; systemctl --user --failed"
+          },
+          {
+            "id": "log",
+            "name": "Last lines of cdeck's log",
+            "icon": "list-alt",
+            "command": "journalctl --user -u cdeck-router -n 20 --no-pager"
+          },
+          {
+            "id": "doctor",
+            "name": "Ask cdeck what is wrong",
+            "icon": "spanner",
+            "command": "cdeck doctor"
+          }
+        ],
+        "teams": [
+          {
+            "opened": {
+              "format": 1,
+              "version": "0.8.0",
+              "id": "t2",
+              "root": "t2",
+              "machine": "den",
+              "cwd": "/home/me/work",
+              "harness": "native"
+            },
+            "now": {
+              "state": "waiting",
+              "title": "Read the dates",
+              "asks": [
+                {
+                  "id": "x1",
+                  "from": "t2",
+                  "title": "Which format?",
+                  "why": [
+                    {
+                      "kind": "text",
+                      "text": "Both readers are there."
+                    }
+                  ],
+                  "want": {
+                    "kind": "form",
+                    "fields": [
+                      {
+                        "key": "answer",
+                        "label": "Which format?",
+                        "is": {
+                          "kind": "choice",
+                          "options": [
+                            {
+                              "value": "CSV",
+                              "label": "CSV",
+                              "help": "One file"
+                            },
+                            {
+                              "value": "JSON",
+                              "label": "JSON"
+                            }
+                          ],
+                          "many": false,
+                          "free": true
+                        },
+                        "required": true
+                      }
+                    ]
+                  },
+                  "recommended": {
+                    "answer": "CSV"
+                  },
+                  "because": "It is the smaller one.",
+                  "undoable": false,
+                  "stops": "all",
+                  "at_ms": 1767312000000,
+                  "words": "Both readers are there."
+                }
+              ],
+              "open": 3,
+              "closed": 0,
+              "urgent": 0,
+              "errored": 0,
+              "late": 0,
+              "item": "Warn when both are given",
+              "status": null,
+              "status_ms": 1767312000000,
+              "assumed": [],
+              "last": "",
+              "room": null,
+              "wakes_ms": null,
+              "children": 0,
+              "at_ms": 1767312000000,
+              "seq": 24
+            },
+            "live": true,
+            "place": "headless",
+            "project": "work",
+            "account": "here",
+            "takes": null,
+            "spent": {
+              "usd": 0.0,
+              "more": true
+            }
+          }
+        ]
+      },
+      "leads": true,
+      "note": null
+    }
+  ],
+  "most_room": "m1",
+  "you": {
+    "ms": 1767312000000,
+    "at": "browser"
+  }
+}

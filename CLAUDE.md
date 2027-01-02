@@ -10,8 +10,10 @@ that it serves.
 - The fleet shares its logins; a refresh token is used only by the machine that holds its claim (docs/fleet.md). Never write another program's
   credential store beyond the token of the moment in a cdeck profile.
 - Ask what a harness, tool, surface or driver can do, never which one it is.
-- Nothing that runs needs Node. `ui/`, the browser deck, is built with it, by `sh scripts/ui.sh check|build`. The extension's and the console's JavaScript is checked and tested with what VS Code
+- Nothing here needs Node. The extension's and the console's JavaScript is checked and tested with what VS Code
   carries (`sh scripts/vscode-js.sh check|test`).
+- The browser deck, a page, is closed and lives in a private repository. No file, test data or address of it comes in here. What it
+  and the daemon agree on is here: `rust/proto`, `rust/goldens/told`, `rust/goldens/line`.
 - The commit hook (`git config core.hooksPath .githooks`) holds the static rules.
   Tests run once, by impact, when a batch is finished.
 - `rust/quality.ledger` lists the breaches that were there before the complexity gate, and only shrinks: in a function

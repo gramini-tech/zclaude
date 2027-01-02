@@ -1,0 +1,185 @@
+{
+  "rooms": [
+    {
+      "id": "s1",
+      "presence": null,
+      "title": "How high is the tide at noon?",
+      "agent": {
+        "session": "s1",
+        "machine": "here",
+        "project": "tides",
+        "from": null
+      },
+      "loud": "all",
+      "pinned": false,
+      "archived": false,
+      "unread": 8,
+      "open": [
+        {
+          "is": "paper",
+          "id": "s1#7",
+          "post": "s1#7",
+          "at_ms": 1767226020000,
+          "say": "Export",
+          "stops": false
+        },
+        {
+          "is": "permission",
+          "id": "q2",
+          "post": "ask.q2",
+          "at_ms": 1767226320000,
+          "say": "May it write there?",
+          "stops": true
+        },
+        {
+          "is": "run",
+          "id": "q3",
+          "post": "ask.q3",
+          "at_ms": 1767226380000,
+          "say": "It wants to run a command as root",
+          "stops": true
+        }
+      ],
+      "owed_ms": 1767229252000,
+      "last": {
+        "at_ms": 1767229252000,
+        "by": {
+          "by": "you",
+          "at": "browser"
+        },
+        "text": "Say when the **export** is there"
+      }
+    },
+    {
+      "id": "t2",
+      "presence": {
+        "state": "waiting",
+        "item": "Warn when both are given",
+        "status": null,
+        "at_ms": 1767312000000
+      },
+      "title": "Read the dates",
+      "agent": {
+        "session": "t2",
+        "machine": "den",
+        "project": "work",
+        "from": null
+      },
+      "loud": "all",
+      "pinned": false,
+      "archived": false,
+      "unread": 1,
+      "open": [
+        {
+          "is": "question",
+          "id": "x1",
+          "post": "ask.x1",
+          "at_ms": 1767312000000,
+          "say": "Which format?",
+          "stops": true
+        }
+      ],
+      "owed_ms": 1767312000000,
+      "last": {
+        "at_ms": 1767312000000,
+        "by": {
+          "by": "agent",
+          "session": "t2"
+        },
+        "text": "Which format?"
+      }
+    },
+    {
+      "id": "trouble",
+      "presence": null,
+      "title": "trouble",
+      "loud": "all",
+      "pinned": false,
+      "archived": false,
+      "unread": 2,
+      "open": [],
+      "last": {
+        "at_ms": 1767312000000,
+        "by": {
+          "by": "harness"
+        },
+        "text": "Safari on iPhone was let in. If that was not you, remove it: `cdeck fleet browsers remove`."
+      }
+    },
+    {
+      "id": "decisions",
+      "presence": null,
+      "title": "decisions",
+      "loud": "all",
+      "pinned": false,
+      "archived": false,
+      "unread": 1,
+      "open": [],
+      "last": {
+        "at_ms": 1767226200000,
+        "by": {
+          "by": "agent",
+          "session": "s1"
+        },
+        "text": "Which port?"
+      }
+    },
+    {
+      "id": "papers",
+      "presence": null,
+      "title": "papers",
+      "loud": "all",
+      "pinned": false,
+      "archived": false,
+      "unread": 1,
+      "open": [],
+      "last": {
+        "at_ms": 1767226020000,
+        "by": {
+          "by": "agent",
+          "session": "s1"
+        },
+        "text": "Export"
+      }
+    },
+    {
+      "id": "memory",
+      "presence": null,
+      "title": "memory",
+      "loud": "all",
+      "pinned": false,
+      "archived": false,
+      "unread": 0,
+      "open": [],
+      "notes": 1,
+      "last": {
+        "at_ms": 1767312000000,
+        "by": {
+          "by": "you",
+          "at": "browser"
+        },
+        "text": "lab has no jq"
+      }
+    },
+    {
+      "id": "all",
+      "presence": null,
+      "title": "all",
+      "loud": "all",
+      "pinned": false,
+      "archived": false,
+      "unread": 0,
+      "open": []
+    },
+    {
+      "id": "user-notes",
+      "presence": null,
+      "title": "user-notes",
+      "loud": "all",
+      "pinned": false,
+      "archived": false,
+      "unread": 0,
+      "open": []
+    }
+  ]
+}

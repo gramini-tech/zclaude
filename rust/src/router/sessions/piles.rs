@@ -22,30 +22,54 @@ const LOCKED_IN: &str = "sandbox allow-scripts allow-popups allow-popups-to-esca
 /// refused once is refused with every later request.
 const IMAGE_MAX: usize = 3_700_000;
 
+/// The largest file that goes along with a message. The whole fleet keeps the chat, and so each of them.
+const FILE_MAX: usize = 20_000_000;
+
 /// Keep an image or a PDF that a surface sends for what is said next; the answer names it.
 pub async fn taken_in(piles: Piles, request: Request<Incoming>) -> Reply {
-    let bytes = Limited::new(request.into_body(), IMAGE_MAX).collect().await;
-    let bytes = bytes.map_err(|_| too_large())?.to_bytes();
+    let bytes = sent(request, IMAGE_MAX).await?;
     off(move || Ok(json!({ "pile": kept(&piles, &bytes)? }))).await
 }
 
-fn too_large() -> ApiError {
-    ApiError::invalid(format!("It is larger than {} MB.", IMAGE_MAX / 1_000_000))
+/// The same for a file of any kind, which an agent gets as one of its own. `is_seen`: a model can take
+/// it in as it is.
+pub async fn taken_along(piles: Piles, request: Request<Incoming>) -> Reply {
+    let bytes = sent(request, FILE_MAX).await?;
+    off(move || {
+        let is_seen = bytes.len() <= IMAGE_MAX && kind_of(&bytes).is_some();
+        Ok(json!({ "pile": laid(&piles, &bytes)?, "len": bytes.len(), "is_seen": is_seen }))
+    })
+    .await
+}
+
+async fn sent(request: Request<Incoming>, max: usize) -> Result<Bytes, ApiError> {
+    let bytes = Limited::new(request.into_body(), max).collect().await;
+    bytes
+        .map(http_body_util::Collected::to_bytes)
+        .map_err(|_| too_large(max))
+}
+
+fn too_large(max: usize) -> ApiError {
+    ApiError::invalid(format!("It is larger than {} MB.", max / 1_000_000))
         .with_hint("Make it smaller, or name its file in the prompt.")
+}
+
+fn laid(piles: &Piles, bytes: &[u8]) -> Result<PileId, ApiError> {
+    let pile = piles.keep(bytes);
+    pile.map_err(|error| ApiError::internal(format!("It was not kept: {error}")))
 }
 
 /// The same for one that is here whole.
 pub(super) fn kept(piles: &Piles, bytes: &[u8]) -> Result<PileId, ApiError> {
     if bytes.len() > IMAGE_MAX {
-        return Err(too_large());
+        return Err(too_large(IMAGE_MAX));
     }
     if kind_of(bytes).is_none() {
         return Err(ApiError::invalid(
             "A model takes images (PNG, JPEG, GIF, WebP) and PDFs, and this is neither.",
         ));
     }
-    let pile = piles.keep(bytes);
-    pile.map_err(|error| ApiError::internal(format!("It was not kept: {error}")))
+    laid(piles, bytes)
 }
 
 fn no_pile(pile: &PileId) -> ApiError {

@@ -16,7 +16,7 @@ use crate::ui::wizard;
 /// Where cdeck is on the other machine: installed (a shell over ssh often reads no profile), or by
 /// its name (Windows).
 const THERE: [&str; 2] = ["\"$HOME/.cdeck/bin/cdeck\"", "cdeck"];
-const INSTALL: &str = "curl -fsSL https://gramini-tech.github.io/zclaude/install | bash";
+const INSTALL: &str = "curl -fsSL https://gramini-tech.github.io/cdeck/install | bash";
 /// Long enough to type a password or to accept a new host.
 const ANSWER: Duration = Duration::from_secs(120);
 const INSTALLING: Duration = Duration::from_secs(600);

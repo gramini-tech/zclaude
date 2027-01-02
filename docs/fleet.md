@@ -106,7 +106,7 @@ changes the login in both and leaves what Claude Code keeps beside it, such as t
 
 ## In Firestore
 
-`cdeck fleet cloud <address>` signs the fleet in at your [browser deck](hosting.md), once for all machines. From then on the leader keeps one copy of the store in the
+`cdeck fleet cloud <address>` signs the fleet in at the browser deck, once for all machines. From then on the leader keeps one copy of the store in the
 Firestore of that project, gathering changes for 30 seconds. It is also sealed to a key
 that only the passphrase opens (scrypt), by which a machine that picks the fleet up lets itself in; it then replaces the copy with one that it can open.
 
@@ -117,7 +117,7 @@ people/{you}/fleets/{fleet}/files/{id}            the store, claims, shared file
 people/{you}/fleets/{fleet}/files/{id}/parts/{n}  pieces of 900 KB where one does not fit into a document
 ```
 
-Google can read the fleet's name, and how large each file is and when it came. The code is `rust/src/fleet/cloud`, the rules are `ui/apps/relay/firestore.rules.template`.
+Google can read the fleet's name, and how large each file is and when it came. The code is `rust/src/fleet/cloud`.
 
 Only the leader writes there, so only it knows how the copy stands. It tells the others, and every machine shows the same: kept, or why not. What a fault means for the logins:
 
@@ -132,7 +132,7 @@ The shared files and the [inbox](inbox.md) lie there as well, sealed to a key th
 
 ## A browser
 
-The [browser deck](hosting.md) reaches the fleet through a relay, a small program at Cloudflare to which every machine holds a socket, outwards, so none needs an open port. It passes packets between
+The browser deck reaches the fleet through a relay, a small program at Cloudflare to which every machine holds a socket, outwards, so none needs an open port. It passes packets between
 the machines and browsers of one Google account, writes who each one is from, and can read none. Each socket ends after an hour and is dialled again, which also puts out whoever may not come in any more.
 
 On it, a browser opens a line to one machine with Noise (`IK_25519_AESGCM_SHA256`), to the key that it knows for that machine and to no other. The line carries HTTP as it is, in pieces that
@@ -148,8 +148,6 @@ Two machines that cannot dial each other use the same relay, with their usual li
 | What | Where |
 |---|---|
 | the line and the relay's client in Rust | `rust/src/afar/` |
-| the same for the browser | `ui/packages/line/` |
-| the relay | `ui/apps/relay/` |
 | letting a browser in | `rust/src/link/enter.rs`, `rust/src/fleet/code.rs` |
 
 ## Taking a machine out

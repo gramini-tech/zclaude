@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cdeck installer for a fresh machine (macOS or Linux, arm64 or x86_64).
 #
-#   curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
+#   curl -fsSL https://gramini-tech.github.io/cdeck/install | bash
 #
 # cdeck is one binary. What this does, in order:
 #   1. Downloads the binary for this platform from the GitHub release and
@@ -42,7 +42,7 @@
 #                                             everything cdeck put on the machine.
 set -euo pipefail
 
-REPO="gramini-tech/zclaude"
+REPO="gramini-tech/cdeck"
 CDECK_HOME="${CDECK_HOME:-$HOME/.cdeck}"
 BIN_DIR="$CDECK_HOME/bin"
 BIN="$BIN_DIR/cdeck"

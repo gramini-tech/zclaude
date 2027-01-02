@@ -33,7 +33,7 @@ The line of column titles has the router (a click turns it on or off), the roles
 in use, and the fleet (a click opens its page), then refresh, add an account, the console and the menu. Sentences
 appear under the accounts only when something needs you. Which account each kind of work goes to next,
 and by when an account must start being spent, is in the console and `cdeck router status`; [how
-cdeck chooses an account](https://github.com/gramini-tech/zclaude/blob/main/docs/ranking.md) explains
+cdeck chooses an account](https://github.com/gramini-tech/cdeck/blob/main/docs/ranking.md) explains
 it.
 
 Clicking the item opens a menu in sections:
@@ -51,7 +51,7 @@ After a switch, sessions already open move to the new account at their next turn
 reload: the wrapper `cdeck setup shims` installs relays each panel's claude and ends it there, and
 the panel's next message starts a new claude on the new account, resuming the same transcript.
 
-Your machines share their accounts as a [fleet](https://github.com/gramini-tech/zclaude#sessions-that-stay-native-and-the-deck). When one
+Your machines share their accounts as a [fleet](https://github.com/gramini-tech/cdeck#sessions-that-stay-native-and-the-deck). When one
 asks to join, a notification shows its name and six digits, with **Accept** and **Refuse**: accept it only if its own screen shows the
 same digits. On the machine that joins, the editor asks whether they are the same.
 
@@ -124,11 +124,11 @@ This extension never sees a login or a key: the daemon has them.
 
 ## What it needs
 
-The Rust [cdeck](https://github.com/gramini-tech/zclaude) on the machine, with its daemon running
+The Rust [cdeck](https://github.com/gramini-tech/cdeck) on the machine, with its daemon running
 (`cdeck setup services` installs it as a service; `cdeck router serve` runs it in a terminal):
 
 ```sh
-curl -fsSL https://gramini-tech.github.io/zclaude/install | bash
+curl -fsSL https://gramini-tech.github.io/cdeck/install | bash
 ```
 
 When the daemon running has no API (a cdeck older than the Rust one) the item says so and offers
@@ -163,5 +163,5 @@ needs no binary, only the daemon.
 
 ## Licence
 
-MIT, © 2026 Gramini Labs. Part of [cdeck](https://github.com/gramini-tech/zclaude), built by
+MIT, © 2026 Gramini Labs. Part of [cdeck](https://github.com/gramini-tech/cdeck), built by
 [Gramini Labs](https://gramini.com).

@@ -114,12 +114,22 @@ impl Links {
             .filter_map(Packed::pile)
             .collect();
         self.lays(machine, &missing, piles.folder()).await?;
-        let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
-        let of: String = id.0.chars().map(plain).collect();
-        let folder = dir.join(GIVEN).join(of);
-        let laid = pool::blocking(move || laid_out(&piles, &folder, content)).await;
+        let laid = laid_beside(dir, &id.0, content).await;
         laid.map_err(|why| why.to_string())
     }
+}
+
+/// The files of `content`, which lie with the session in `dir`, each as one that it may change;
+/// `content` with where they are now. `id`: the order that brings them.
+pub(super) async fn laid_beside(
+    dir: PathBuf,
+    id: &str,
+    content: Vec<Block>,
+) -> io::Result<Vec<Block>> {
+    let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+    let of: String = id.chars().map(plain).collect();
+    let folder = dir.join(GIVEN).join(of);
+    pool::blocking(move || laid_out(&Piles::of(&dir), &folder, content)).await
 }
 
 #[cfg(test)]

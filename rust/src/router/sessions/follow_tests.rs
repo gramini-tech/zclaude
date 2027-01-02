@@ -110,7 +110,7 @@ async fn a_front_end_is_told_where_a_session_stands_and_then_what_happens() {
     said("i1", "first");
     said("i2", "second");
     let sessions = sessions_in(dir.path());
-    let mut stream = Box::pin(sessions.view(&id, 2).await.unwrap());
+    let mut stream = Box::pin(sessions.view(&id, 2, None).await.unwrap());
 
     let first = told(&stream.next().await.unwrap());
     let kinds: Vec<&str> = first

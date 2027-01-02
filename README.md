@@ -8,7 +8,7 @@ what every session does, answer what it asks and give it work, from a terminal, 
   <img src="site/logo.svg" alt="cdeck" width="560">
 </p>
 
-<p align="center"><a href="https://gramini-tech.github.io/zclaude/">gramini-tech.github.io/zclaude</a></p>
+<p align="center"><a href="https://gramini-tech.github.io/cdeck/">gramini-tech.github.io/cdeck</a></p>
 
 Every command, with the options each takes, is in `cdeck help` and `cdeck help <topic>` (start, run,
 switch, account, usage, router, fleet, setup, self). This page explains how it all works.
@@ -125,11 +125,11 @@ Pick one. All of them end with a `cdeck` command on your PATH. Claude accounts n
 puts in where it is missing. Every other account works without it, on Native.
 
 ```sh
-curl -fsSL https://gramini-tech.github.io/zclaude/install | bash   # macOS or Linux, arm64 or x86_64
+curl -fsSL https://gramini-tech.github.io/cdeck/install | bash   # macOS or Linux, arm64 or x86_64
 ```
 
 **A release binary.** Each release on
-[github.com/gramini-tech/zclaude/releases](https://github.com/gramini-tech/zclaude/releases) carries
+[github.com/gramini-tech/cdeck/releases](https://github.com/gramini-tech/cdeck/releases) carries
 one binary per platform and a `SHA256SUMS` file: `cdeck-aarch64-apple-darwin`,
 `cdeck-x86_64-apple-darwin`, `cdeck-x86_64-unknown-linux-musl`, `cdeck-aarch64-unknown-linux-musl`
 and `cdeck-x86_64-pc-windows-msvc.exe`. Download the one for your machine, check it against
@@ -140,7 +140,7 @@ not run; [then `cdeck setup wsl`](#a-windows-machine).
 **From source.** A recent Rust toolchain, then:
 
 ```sh
-git clone https://github.com/gramini-tech/zclaude.git cdeck && cd cdeck
+git clone https://github.com/gramini-tech/cdeck.git && cd cdeck
 cargo build --release --manifest-path rust/Cargo.toml
 rust/target/release/cdeck self install
 ```
@@ -157,7 +157,7 @@ it finds VS Code it offers the status bar item, and installs it silently when th
 user unit on Linux). Most commands read or change the machine's state through that daemon (the
 account order, usage, sessions, profiles), so keep it running: without it they refuse, naming
 `cdeck setup services`. Re-running the installer updates cdeck in place, and
-`curl -fsSL https://gramini-tech.github.io/zclaude/install | bash -s -- --uninstall` removes
+`curl -fsSL https://gramini-tech.github.io/cdeck/install | bash -s -- --uninstall` removes
 everything (the binary, the command, the PATH line, `~/.cdeck`, the stored Z.ai keys and each
 profile's Claude Code login; `--keep-config` keeps `~/.cdeck`).
 
@@ -1482,7 +1482,7 @@ profile in needs a browser and so a terminal.
 - **A project's `.cdeck/` folder is committed**, so nothing goes into it that holds a secret, a name, a mail address or a
   path of yours. What fails that check stays on the machine.
 - **In your Firestore**, where you turned that on, are the fleet's store, its shared files and the inbox, sealed. Google can read the fleet's name, sizes and times. [The cdeck privacy
-  policy](https://gramini.com/privacy/zclaude) says what sits where. Secrets are masked in every log
+  policy](https://gramini.com/privacy/cdeck) says what sits where. Secrets are masked in every log
   line and error message.
 
 ## Performance
@@ -1583,5 +1583,7 @@ Claude Code is a product of Anthropic; GLM and the GLM Coding Plan are products 
 
 ## License
 
-MIT, © 2026 Gramini Labs. See [LICENSE](LICENSE). What cdeck took from others is in
+MIT, © 2026 Gramini Labs. See [LICENSE](LICENSE). That covers everything here: the program with its web console, and the
+VS Code extension. The browser deck, a hosted page that leads a fleet from any browser, is a product of its own: closed source,
+in development, and nothing here needs it. What cdeck took from others is in
 [THIRD_PARTY.md](THIRD_PARTY.md).

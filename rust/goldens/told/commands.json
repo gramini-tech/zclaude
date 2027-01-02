@@ -1,0 +1,221 @@
+{
+  "commands": [
+    {
+      "name": "help",
+      "about": "What you can call up here"
+    },
+    {
+      "name": "btw",
+      "about": "Ask something on the side: the work goes on, and the conversation does not grow by it",
+      "takes": "<question>"
+    },
+    {
+      "name": "recap",
+      "about": "In a sentence or two: what this is about, how far it is and what comes next"
+    },
+    {
+      "name": "goal",
+      "about": "Work on until this is so, as a look at the results or a command shows it",
+      "takes": "<what is to be so> | check <command> | clear"
+    },
+    {
+      "name": "context",
+      "about": "What fills the model's window"
+    },
+    {
+      "name": "usage",
+      "about": "What this session and its children have used, and what for"
+    },
+    {
+      "name": "status",
+      "about": "What this session is: model, account, folder, version"
+    },
+    {
+      "name": "agents",
+      "about": "The children: what each is to bring about, how it stands, and how such work has gone here"
+    },
+    {
+      "name": "list",
+      "about": "What is to be done, by whom and how it stands; with an item, all that happened to it",
+      "takes": "[item]"
+    },
+    {
+      "name": "tasks",
+      "about": "What runs in the background, and the wakes to come"
+    },
+    {
+      "name": "diff",
+      "about": "Every file that this session and its children have changed"
+    },
+    {
+      "name": "compact",
+      "about": "Fold the conversation up to make room",
+      "takes": "[what to keep]"
+    },
+    {
+      "name": "fork",
+      "about": "Copy the conversation into a session of its own, to try something else",
+      "takes": "[name]"
+    },
+    {
+      "name": "cd",
+      "about": "Go on with the conversation in another folder, as a session of its own",
+      "takes": "<folder>"
+    },
+    {
+      "name": "add-dir",
+      "about": "Let this session read and write in another folder too, and use the skills and roles there",
+      "takes": "[folder]"
+    },
+    {
+      "name": "rename",
+      "about": "Give this session a name",
+      "takes": "<name>"
+    },
+    {
+      "name": "export",
+      "about": "Write the conversation to a file, as Markdown",
+      "takes": "[file]"
+    },
+    {
+      "name": "model",
+      "about": "How strong a model works here",
+      "takes": "[T1 to T5]"
+    },
+    {
+      "name": "effort",
+      "about": "How hard it thinks",
+      "takes": "[how hard]"
+    },
+    {
+      "name": "mode",
+      "about": "What it may do without asking",
+      "takes": "[mode]"
+    },
+    {
+      "name": "permissions",
+      "about": "What is allowed, asked about and refused here"
+    },
+    {
+      "name": "hooks",
+      "about": "The hooks that run here, and whose they are"
+    },
+    {
+      "name": "memory",
+      "about": "The instructions and notes that a session starts from"
+    },
+    {
+      "name": "skills",
+      "about": "The skills that are there"
+    },
+    {
+      "name": "mcp",
+      "about": "The MCP servers, and how each stands; add one, sign in to it, or switch it here",
+      "takes": "[add | remove | login | logout | reconnect | enable | disable <name>]"
+    },
+    {
+      "name": "plugin",
+      "about": "What comes with skills, hooks and servers of its own: what is here, and more from a marketplace, a repository or a folder",
+      "takes": "[add | find | about | update | remove | enable | disable | set] <name>"
+    },
+    {
+      "name": "remember",
+      "about": "Keep this for every session of the project",
+      "takes": "<what>"
+    },
+    {
+      "name": "rules",
+      "about": "What the project has taught, and how often each rule held"
+    },
+    {
+      "name": "house",
+      "about": "What was learned here by itself, and what that cost",
+      "takes": "[sort | undo <id>]"
+    },
+    {
+      "name": "copy",
+      "about": "Copy the last reply, or an earlier one",
+      "takes": "[how many back]"
+    },
+    {
+      "name": "rewind",
+      "about": "Go back to before an earlier prompt, files and all"
+    },
+    {
+      "name": "android",
+      "about": "Build an app, run it in the Android emulator or on a connected phone and use it: launch, read the screen, tap, type, screenshots, logs."
+    },
+    {
+      "name": "arch-review",
+      "about": "Deep, adversarial architecture and code review that builds a committed foundation in .vr-review/ (profile, requirements, decision ledger, plans timeline, kernel, per-lens documents, findings, cover…",
+      "takes": "[deep|standard|triage] [paths...] | align <plan.md>"
+    },
+    {
+      "name": "code-review",
+      "about": "Have fresh eyes look for what is wrong in a change: /code-review [what] [--fix]."
+    },
+    {
+      "name": "distributed_caps",
+      "about": "Inventory of the user's own machines on their Tailscale network (CPU, memory, disk, GPU, tools, total and free now) and a picker for where to run a job."
+    },
+    {
+      "name": "finish",
+      "about": "Close the batch in hand with evidence, before anything is called done."
+    },
+    {
+      "name": "handover",
+      "about": "Write what a successor needs, so that nothing is acted on from memory."
+    },
+    {
+      "name": "incident",
+      "about": "Find and write down the cause of a failure before anything is changed to fix it."
+    },
+    {
+      "name": "init",
+      "about": "Write or tidy up the project's CLAUDE.md with what the code does not say by itself."
+    },
+    {
+      "name": "ios",
+      "about": "Build an app, run it in the iOS Simulator and use it: launch, read the screen, tap, type, screenshots, logs."
+    },
+    {
+      "name": "loop",
+      "about": "Do a piece of work again and again: /loop 5m <what>, /loop <what> every morning at 9, or without a time at your own pace."
+    },
+    {
+      "name": "patent",
+      "about": "Find, evidence and prepare the owner's patentable work in any project (hardware, firmware, software, AI and models, mechanical design, conceptual work) from the owner's own record (session messages…"
+    },
+    {
+      "name": "patent-builder",
+      "about": "Find, evidence and prepare the owner's patentable work in any project (hardware, firmware, software, AI and models, mechanical design, conceptual work) from the owner's own record (session messages…"
+    },
+    {
+      "name": "plan",
+      "about": "Write a detailed, project-grounded implementation plan for a feature or requirement, kept in the project's plans/ from its first draft, with the thesis on why it works or falls and the record of wh…"
+    },
+    {
+      "name": "retro",
+      "about": "Turn the patterns of a costly stretch of work into guards."
+    },
+    {
+      "name": "review",
+      "about": "Deep, adversarial architecture and code review that builds a committed foundation in .vr-review/ (profile, requirements, decision ledger, plans timeline, kernel, per-lens documents, findings, cover…",
+      "takes": "[deep|standard|triage] [paths...] | align <plan.md>"
+    },
+    {
+      "name": "security-review",
+      "about": "Look for holes that a change opens, and prove each one: /security-review [what].",
+      "takes": "[files, a commit, a range or a branch]"
+    },
+    {
+      "name": "simplify",
+      "about": "Make a change simpler without changing what it does: /simplify [what].",
+      "takes": "[files, a commit or a range]"
+    },
+    {
+      "name": "where",
+      "about": "Inventory of the user's own machines on their Tailscale network (CPU, memory, disk, GPU, tools, total and free now) and a picker for where to run a job."
+    }
+  ]
+}

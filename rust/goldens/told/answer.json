@@ -1,0 +1,75 @@
+{
+  "room": "s1",
+  "post": {
+    "agui": "1.0",
+    "id": "o3",
+    "room": "s1",
+    "at_ms": 1767312000000,
+    "by": {
+      "by": "you",
+      "at": "phone"
+    },
+    "thread": "ask.q2",
+    "what": "resume",
+    "interrupt_id": "q2",
+    "payload": {
+      "allow": 0
+    },
+    "say": "Once"
+  },
+  "of": "ask.q2",
+  "about": {
+    "is": [
+      "unread"
+    ],
+    "question": {
+      "is": "answered",
+      "by": "you",
+      "at_ms": 1767312000000,
+      "say": "Once",
+      "value": {
+        "allow": 0
+      }
+    }
+  },
+  "head": {
+    "title": "How high is the tide at noon?",
+    "agent": {
+      "session": "s1",
+      "machine": "here",
+      "project": "tides",
+      "from": null
+    },
+    "loud": "all",
+    "pinned": false,
+    "archived": false,
+    "unread": 8,
+    "open": [
+      {
+        "is": "paper",
+        "id": "s1#7",
+        "post": "s1#7",
+        "at_ms": 1767226020000,
+        "say": "Export",
+        "stops": false
+      },
+      {
+        "is": "run",
+        "id": "q3",
+        "post": "ask.q3",
+        "at_ms": 1767226380000,
+        "say": "It wants to run a command as root",
+        "stops": true
+      }
+    ],
+    "owed_ms": 1767229252000,
+    "last": {
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "you",
+        "at": "browser"
+      },
+      "text": "Say when it is done"
+    }
+  }
+}

@@ -1,4 +1,4 @@
-# managed by cdeck (https://github.com/gramini-tech/zclaude)
+# managed by cdeck (https://github.com/gramini-tech/cdeck)
 # Model choices for Claude Code on the Z.ai GLM Coding Plan.
 # Credentials never live here; this file is safe to commit.
 CDECK_PERMISSION_MODE=edits

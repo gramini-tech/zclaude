@@ -1,0 +1,151 @@
+{
+  "opened": {
+    "format": 1,
+    "version": "0.8.0",
+    "id": "t2",
+    "root": "t2",
+    "machine": "den",
+    "cwd": "/home/me/work",
+    "harness": "native"
+  },
+  "now": {
+    "state": "waiting",
+    "title": "Read the dates",
+    "asks": [
+      {
+        "id": "x1",
+        "from": "t2",
+        "title": "Which format?",
+        "why": [
+          {
+            "kind": "text",
+            "text": "Both readers are there."
+          }
+        ],
+        "want": {
+          "kind": "form",
+          "fields": [
+            {
+              "key": "answer",
+              "label": "Which format?",
+              "is": {
+                "kind": "choice",
+                "options": [
+                  {
+                    "value": "CSV",
+                    "label": "CSV",
+                    "help": "One file"
+                  },
+                  {
+                    "value": "JSON",
+                    "label": "JSON"
+                  }
+                ],
+                "many": false,
+                "free": true
+              },
+              "required": true
+            }
+          ]
+        },
+        "recommended": {
+          "answer": "CSV"
+        },
+        "because": "It is the smaller one.",
+        "undoable": false,
+        "stops": "all",
+        "at_ms": 1767312000000,
+        "words": "Both readers are there."
+      }
+    ],
+    "open": 3,
+    "closed": 0,
+    "urgent": 0,
+    "errored": 0,
+    "late": 0,
+    "item": "Warn when both are given",
+    "status": null,
+    "status_ms": 1767312000000,
+    "assumed": [],
+    "last": "",
+    "room": null,
+    "wakes_ms": null,
+    "children": 0
+  },
+  "set": {
+    "tier": null,
+    "effort": null,
+    "mode": null,
+    "turns": null,
+    "folders": [],
+    "within": null
+  },
+  "list": [
+    {
+      "id": "i1",
+      "owner": null,
+      "text": "Settle what is wanted",
+      "kind": "product",
+      "rank": 5,
+      "state": "new",
+      "why": null,
+      "status": null,
+      "status_ms": null,
+      "since_ms": 1767312000000,
+      "within_ms": 1800000,
+      "check": null,
+      "words": null,
+      "needs": [],
+      "tries": 0,
+      "effort": null,
+      "attempt": 1
+    },
+    {
+      "id": "i2",
+      "owner": null,
+      "text": "Read the dates as UTC",
+      "kind": "development",
+      "rank": 5,
+      "state": "blocked",
+      "why": "needs i1",
+      "status": null,
+      "status_ms": null,
+      "since_ms": 1767312000000,
+      "within_ms": 1800000,
+      "check": null,
+      "words": null,
+      "needs": [
+        "i1"
+      ],
+      "tries": 0,
+      "effort": null,
+      "attempt": 1
+    },
+    {
+      "id": "i3",
+      "owner": null,
+      "text": "Warn when both are given",
+      "kind": "development",
+      "rank": 5,
+      "state": "blocked",
+      "why": "needs i1",
+      "status": null,
+      "status_ms": null,
+      "since_ms": 1767312000000,
+      "within_ms": 1800000,
+      "check": null,
+      "words": null,
+      "needs": [
+        "i1"
+      ],
+      "tries": 0,
+      "effort": null,
+      "attempt": 1
+    }
+  ],
+  "edited": 19,
+  "children": {},
+  "turn": true,
+  "held": [],
+  "undone": []
+}

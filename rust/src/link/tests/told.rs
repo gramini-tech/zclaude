@@ -1,4 +1,4 @@
-//! What the browser deck is told. The page's own tests (`ui/packages/state/test`) make its state out of
+//! What the browser deck is told. The page's own tests make its state out of
 //! these records, so an answer that changes here is seen to fit there.
 
 use std::cell::RefCell;
@@ -25,7 +25,7 @@ use crate::session::log::testkit::opened;
 
 /// Set to write down what is told now instead of comparing with it.
 const RECORD: &str = "CDECK_RECORD_TOLD";
-const FOLDER: &str = "../ui/packages/state/test/told";
+const FOLDER: &str = "goldens/told";
 const NOBODY: Value = Value::Null;
 /// The first hour of 2026, when the conversation `s1` is held, and the moment that every time of the
 /// test itself is written down as.
@@ -404,15 +404,15 @@ async fn what_the_page_is_told_is_what_its_own_tests_read() {
     holds("state", &steady.value(&told["snapshot"]));
 }
 
-type Told = futures_util::stream::BoxStream<'static, reqwest::Result<bytes::Bytes>>;
+pub(super) type Told = futures_util::stream::BoxStream<'static, reqwest::Result<bytes::Bytes>>;
 
-async fn stream(at: &Joined, path: &str) -> Told {
+pub(super) async fn stream(at: &Joined, path: &str) -> Told {
     let request = at.machine.request("GET", path, TOKEN);
     Box::pin(request.send().await.unwrap().bytes_stream())
 }
 
 /// The first of what a stream tells that `is_it`.
-async fn first(mut told: Told, is_it: impl Fn(&Value) -> bool) -> Value {
+pub(super) async fn first(mut told: Told, is_it: impl Fn(&Value) -> bool) -> Value {
     use futures_util::StreamExt as _;
     let mut held = String::new();
     let heard = async {

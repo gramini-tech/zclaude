@@ -102,8 +102,8 @@ pub async fn answer(
         };
     }
     match (request.method(), asked) {
-        // What its teams did, and what they used: both are read where they work.
-        (&Method::GET, "sessions" | "stats") => api(router, request, &path).await,
+        // What its teams did, what they used, and what changes there: all three are read where they work.
+        (&Method::GET, "sessions" | "stats" | "events") => api(router, request, &path).await,
         _ => said(Err(ApiError::not_found(
             "another machine cannot ask that here",
         ))),

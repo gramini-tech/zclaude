@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use futures_util::future::OptionFuture;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::agui::event::Role;
@@ -12,6 +13,7 @@ use crate::inbox::handed::{self, Handed, telling};
 use crate::inbox::post::{By, Post, PostId, What};
 use crate::inbox::scribe::message;
 use crate::link::Links;
+use crate::link::enclosed::laid_beside;
 use crate::link::inbox::is_open;
 use crate::model::pool;
 use crate::model::time::now_ms;
@@ -100,13 +102,38 @@ impl Links {
             if !self.has_here(one.session()) {
                 continue;
             }
-            if self.gives_files(chat, one.session(), one.content()).await {
-                hand(sessions, chat, &post, one).await;
-            } else {
+            if !self.gives_files(chat, one.session(), one.content()).await {
                 is_done = false;
+                continue;
             }
+            hand(sessions, chat, &post, self.beside(one).await).await;
         }
         is_done
+    }
+
+    /// Words with files: each as one that the session can open and change, under the name that the
+    /// person's has.
+    async fn beside(&self, one: Handed) -> Handed {
+        let Handed::Words {
+            session,
+            order: id,
+            content,
+        } = one
+        else {
+            return one;
+        };
+        let has_files = content.iter().any(|one| matches!(one, Block::File { .. }));
+        let dir = log::dir_of(&self.home, &session).ok().filter(|_| has_files);
+        let laid = OptionFuture::from(dir.map(|dir| laid_beside(dir, &id, content.clone()))).await;
+        let laid = laid.transpose().unwrap_or_else(|error| {
+            tracing::error!(%error, "the files of a message are only in its pile");
+            None
+        });
+        Handed::Words {
+            session,
+            order: id,
+            content: laid.unwrap_or(content),
+        }
     }
 }
 

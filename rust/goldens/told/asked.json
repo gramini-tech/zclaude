@@ -1,0 +1,189 @@
+{
+  "id": "t2",
+  "head": {
+    "title": "Read the dates",
+    "agent": {
+      "session": "t2",
+      "machine": "den",
+      "project": "work",
+      "from": null
+    },
+    "loud": "all",
+    "pinned": false,
+    "archived": false,
+    "unread": 1,
+    "open": [
+      {
+        "is": "question",
+        "id": "x1",
+        "post": "ask.x1",
+        "at_ms": 1767312000000,
+        "say": "Which format?",
+        "stops": true
+      }
+    ],
+    "owed_ms": 1767312000000,
+    "last": {
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "agent",
+        "session": "t2"
+      },
+      "text": "Which format?"
+    }
+  },
+  "upto": [
+    [
+      "x0",
+      1767312000000,
+      1
+    ]
+  ],
+  "posts": [
+    {
+      "agui": "1.0",
+      "id": "o1",
+      "room": "t2",
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "you",
+        "at": "browser"
+      },
+      "what": "message",
+      "message": {
+        "id": "o1",
+        "role": "user",
+        "content": "Read the dates"
+      },
+      "about": {
+        "is": [
+          "read"
+        ]
+      }
+    },
+    {
+      "agui": "1.0",
+      "id": "t2.began",
+      "room": "t2",
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "harness"
+      },
+      "stands": {
+        "session": "t2",
+        "seq": 2
+      },
+      "what": "began",
+      "session": "t2",
+      "title": "Read the dates",
+      "project": "work",
+      "machine": "den",
+      "about": {}
+    },
+    {
+      "agui": "1.0",
+      "id": "ask.x1",
+      "room": "t2",
+      "at_ms": 1767312000000,
+      "by": {
+        "by": "agent",
+        "session": "t2"
+      },
+      "stands": {
+        "session": "t2",
+        "seq": 24
+      },
+      "what": "interrupt",
+      "interrupt": {
+        "id": "x1",
+        "reason": "question",
+        "message": "Which format?\n\nBoth readers are there.\n\nRecommended: CSV. It is the smaller one.",
+        "responseSchema": {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "oneOf": [
+                    {
+                      "const": "CSV",
+                      "title": "CSV",
+                      "description": "One file"
+                    },
+                    {
+                      "const": "JSON",
+                      "title": "JSON",
+                      "description": ""
+                    }
+                  ]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Which format?"
+            }
+          },
+          "required": [
+            "answer"
+          ]
+        },
+        "metadata": {
+          "cdeck": {
+            "id": "x1",
+            "from": "t2",
+            "title": "Which format?",
+            "why": [
+              {
+                "kind": "text",
+                "text": "Both readers are there."
+              }
+            ],
+            "want": {
+              "kind": "form",
+              "fields": [
+                {
+                  "key": "answer",
+                  "label": "Which format?",
+                  "is": {
+                    "kind": "choice",
+                    "options": [
+                      {
+                        "value": "CSV",
+                        "label": "CSV",
+                        "help": "One file"
+                      },
+                      {
+                        "value": "JSON",
+                        "label": "JSON"
+                      }
+                    ],
+                    "many": false,
+                    "free": true
+                  },
+                  "required": true
+                }
+              ]
+            },
+            "recommended": {
+              "answer": "CSV"
+            },
+            "because": "It is the smaller one.",
+            "undoable": false,
+            "stops": "all"
+          }
+        }
+      },
+      "about": {
+        "is": [
+          "unread"
+        ],
+        "question": {
+          "is": "open"
+        }
+      }
+    }
+  ],
+  "more": false
+}

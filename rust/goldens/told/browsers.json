@@ -1,0 +1,14 @@
+{
+  "browsers": [
+    {
+      "id": "b1",
+      "called": "Safari on iPhone",
+      "since_ms": 1767312000000,
+      "seen_ms": 1767312000000,
+      "until_ms": null,
+      "me": true
+    }
+  ],
+  "has_code": true,
+  "closed_until_ms": null
+}

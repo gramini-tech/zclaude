@@ -13,6 +13,7 @@ use crate::fleet::entries::{Entries, Key, Kind};
 use crate::fleet::keys::Keys;
 use crate::fleet::members::Member;
 use crate::fleet::store::{Sealed, Store};
+use crate::link::tests::told::{first, stream};
 use crate::link::{API, Links, Pace};
 use crate::model::api::Ctx;
 use crate::model::env::Env;
@@ -305,9 +306,13 @@ async fn a_team_on_another_machine_is_led_from_here() {
     b.sees(&a.id(), is_up).await;
     let at = |path: &str| format!("at/{there}/{path}");
 
+    let changes = stream(&a, &at("events")).await;
     let open = json!({"id": "t1", "ground": {"is": "known", "project": b.machine.work()}, "harness": "native"});
     let (status, shown) = a.machine.call("POST", &at("sessions"), TOKEN, &open).await;
     assert_eq!(status, 200, "{shown}");
+    // What changes there is told here while it does.
+    let is_it = |told: &Value| told["kind"] == "session" && told["id"] == "t1";
+    first(changes, is_it).await;
     let say = json!({"id": "p1", "at": "deck", "do": "say",
         "content": [{"kind": "text", "text": "What is here?"}]});
     let (status, said) = a

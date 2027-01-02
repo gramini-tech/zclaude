@@ -1,5 +1,5 @@
 //! What is said on a line: calls, each a stream of its own, in pieces that take turns. Both ends have
-//! the same list: `ui/packages/line/src/frames.ts`.
+//! the same list.
 //!
 //! ```text
 //! stream (4 bytes) | kind (1 byte) | the rest
