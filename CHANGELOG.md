@@ -7,6 +7,9 @@
 - A browser at the browser deck can ring while its page is closed: for questions, papers and failures, and if you want for teams that have finished. Whichever machine leads the fleet tells it.
 - When the relay of the browser deck does not answer, a browser on a machine of the fleet that was let in before leads the fleet from that machine itself (Chrome and Firefox).
 - Whoever opens a terminal may choose its id (16 hex digits). Asking twice opens one terminal, and it can be looked at before the answer is there, so it stands on the screen at once.
+- The work of a long session opens at once. Whoever looked at one that runs in Claude Code for weeks had waited up to 20 seconds and was sent megabytes, because all of its record was read; now only
+  the part that is shown is (15 ms for a session of 100,000 events), and a browser brings what came before as you go up.
+- The search over everything that was ever said answers ten times as fast: 20 to 30 ms for 150,000 posts.
 - A program that reads sessions over AG-UI no longer gets "something this version cannot show" for what cdeck writes down for itself.
 
 ## 0.8.0: zclaude is now cdeck

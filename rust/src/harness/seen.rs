@@ -3,6 +3,9 @@
 
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
+use std::sync::LazyLock;
+
+use memchr::memmem::Finder;
 
 use super::Harness;
 use crate::model::env::Env;
@@ -12,7 +15,13 @@ use crate::session::ids::SessionId;
 use crate::session::log::{self, LogError};
 
 /// What every pointing line of a log holds.
-const SEEN: &[u8] = b"\"event\":\"seen\"";
+static SEEN: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new(b"\"event\":\"seen\""));
+
+/// Whether a line of a log only points to one of another harness's record.
+#[must_use]
+pub fn points(line: &[u8]) -> bool {
+    SEEN.find(line).is_some()
+}
 
 pub struct Seen {
     harness: Option<&'static dyn Harness>,
@@ -48,7 +57,7 @@ impl Seen {
     /// as it is: that something happened there is still true.
     #[must_use]
     pub fn line(&mut self, line: Vec<u8>) -> Vec<u8> {
-        if !line.windows(SEEN.len()).any(|w| w == SEEN) {
+        if !points(&line) {
             return line;
         }
         let Ok(event) = serde_json::from_slice::<Event>(&line) else {

@@ -39,3 +39,23 @@ fn last_of(file: &mut File, bytes: u64) -> io::Result<Vec<Event>> {
         .filter_map(|line| serde_json::from_slice(line).ok())
         .collect())
 }
+
+/// The number of the last event in the log of `dir`.
+pub fn last_seq(dir: &Path) -> Result<u64, LogError> {
+    let mut file = File::open(log_in(dir)?)?;
+    let mut tails = ever_more(file.metadata()?.len()).map(|bytes| last_of(&mut file, bytes));
+    let found = tails.find_map(|tail| tail.map(|events| number_of_the_last(&events)).transpose());
+    Ok(found.transpose()?.unwrap_or_default())
+}
+
+/// How much of a log of `len` bytes is read for its last event, until one is found: a line can be
+/// long, and the last one may not be whole yet.
+fn ever_more(len: u64) -> impl Iterator<Item = u64> {
+    std::iter::successors(Some(1 << 12), move |bytes| {
+        (*bytes < len).then(|| bytes * 16)
+    })
+}
+
+fn number_of_the_last(events: &[Event]) -> Option<u64> {
+    events.last().map(|event| event.seq)
+}

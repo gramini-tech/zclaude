@@ -61,6 +61,9 @@ For comparison, the Node router cdeck replaced held about 155 MB resident.
 - **Shared settings cost microseconds.** Profiles share one global settings file and history through links; the
   check that a profile is in step is a few `stat` calls (about 75 µs at launch). The daemon's watcher folds a change
   made inside one profile back into the global file and pushes it to the rest within about 150 ms of the last write.
+- **A long past is not read for a short answer.** Of a session only the events that are shown are read whole; of those before them it is read where the session stands. So the last 120 events of 100,000 take
+  15 ms. The inbox has the posts of a conversation by their places in its books, and a search parses only the lines that hold the words: 150,000 posts in 25 ms. Two tests hold both under 60 ms
+  (`every_answer_to_the_browser_deck_is_there_within_60_ms`, `a_part_of_a_hundred_thousand_events_is_there_within_60_ms`; with `--release -- --ignored`).
 - **A small binary.** The release profile builds for size, with fat link-time optimisation, one codegen unit and
   stripped symbols. The request path (hyper, h2, http, tokio, rustls) is built a step faster, and serde_json at full
   speed, because a whole conversation passes through it. The console's files and the provider table are carried packed,

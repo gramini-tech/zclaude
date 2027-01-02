@@ -279,6 +279,29 @@ fn what_was_said_is_found_by_its_words_and_by_who_said_it() {
     assert_eq!(found(words("nowhere")), Vec::<String>::new());
 }
 
+#[test]
+fn of_many_that_are_found_the_newest_hundred_come_in_whatever_order_they_were_written() {
+    let told = Told::new();
+    let post = |at: u64| {
+        let id = format!("p{at:03}");
+        let what = words(&id, "Seen from the Lighthouse");
+        Post {
+            at_ms: NOW + at,
+            ..written(&id, what)
+        }
+    };
+    // Each number below 151 once, far from its neighbours.
+    let mixed = (0..151).map(|n| post(n * 58 % 151));
+    told.chat.post(mixed.collect()).unwrap();
+    let wanted = Wanted {
+        words: "LIGHT".into(),
+        ..Wanted::default()
+    };
+    let found = told.chat.search(&wanted).unwrap();
+    let found: Vec<u64> = found.iter().map(|post| post.at_ms - NOW).collect();
+    assert_eq!(found, (51..151).rev().collect::<Vec<_>>());
+}
+
 /// Make the file at `path` look `days` old.
 fn ages(path: &std::path::Path, days: i64) {
     let then = in_files(now_ms() - days * 24 * 60 * 60 * 1000);

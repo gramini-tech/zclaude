@@ -6,6 +6,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use memchr::memmem;
+
 use super::event::{Body, Event, Opened};
 use super::ids::SessionId;
 use super::pile::Piles;
@@ -14,7 +16,7 @@ use crate::model::paths::Home;
 use crate::model::pool;
 
 mod ends;
-pub use ends::ends;
+pub use ends::{ends, last_seq};
 
 pub const LOG: &str = "log.jsonl";
 const LOCK: &str = "writer.lock";
@@ -40,6 +42,12 @@ pub enum LogError {
     Broken { id: String, line: u64, why: String },
     #[error(transparent)]
     Io(#[from] io::Error),
+}
+
+/// Whether a line of a log is an answer to a question.
+#[must_use]
+pub fn answers(line: &[u8]) -> bool {
+    memmem::find(line, br#""event":"answered""#).is_some()
 }
 
 /// The folder of a session; the caller has checked the id or gets it from us.
@@ -328,27 +336,36 @@ impl Tail {
     /// The next line as it is in the file, without its end; `None` when there is no whole one yet.
     pub fn line(&mut self) -> Result<Option<Vec<u8>>, LogError> {
         let mut line = Vec::new();
-        let read = self.reader.read_until(b'\n', &mut line)?;
+        Ok(self.line_into(&mut line)?.then_some(line))
+    }
+
+    /// The same into `line`, in place of what is there; whether there was one.
+    pub fn line_into(&mut self, line: &mut Vec<u8>) -> Result<bool, LogError> {
+        line.clear();
+        let read = self.reader.read_until(b'\n', line)?;
         if line.pop() != Some(b'\n') {
             // The end, or a line that is not finished (and may be taken back): from its start again.
             if read > 0 {
                 self.reader.seek(SeekFrom::Start(self.at))?;
             }
-            return Ok(None);
+            return Ok(false);
         }
         self.at += read as u64;
         self.seq += 1;
-        Ok(Some(line))
+        Ok(true)
     }
 
     pub fn event(&mut self) -> Result<Option<Event>, LogError> {
-        let Some(line) = self.line()? else {
-            return Ok(None);
-        };
-        let event: Event = serde_json::from_slice(&line)
+        let line = self.line()?;
+        line.map(|line| self.event_in(&line)).transpose()
+    }
+
+    /// The event of the `line` that was taken last.
+    pub fn event_in(&self, line: &[u8]) -> Result<Event, LogError> {
+        let event: Event = serde_json::from_slice(line)
             .map_err(|error| broken(&self.path, self.seq, &error.to_string()))?;
         if event.seq == self.seq {
-            Ok(Some(event))
+            Ok(event)
         } else {
             Err(broken(
                 &self.path,

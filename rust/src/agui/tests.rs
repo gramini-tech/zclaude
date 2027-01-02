@@ -96,6 +96,33 @@ fn a_viewer_that_comes_at_any_event_sees_what_the_others_see() {
     }
 }
 
+/// Of a long session the events before the last ones are not told.
+#[test]
+fn a_reader_that_begins_late_is_told_what_the_others_see_of_it() {
+    for events in [log(), read(include_str!("tests/back.jsonl"))] {
+        let whole = screen(told(&events, 1));
+        for from in 0..events.len() {
+            let mut teller = Teller::of(&"s".into());
+            let upto = |event: &Event| {
+                let upto = usize::try_from(event.seq).unwrap();
+                events[..upto].to_vec()
+            };
+            let (past, rest) = events.split_at(from);
+            for event in past {
+                teller.past(event, &|| upto(event));
+            }
+            teller.begins();
+            for event in rest {
+                teller.event(event, &|| upto(event));
+            }
+            let mine = screen(teller.take());
+            let seen = |of: &Screen| of.again(events[from].seq - 1)[1].clone();
+            assert_eq!(seen(&mine).is, seen(&whole).is, "from {from}");
+            assert_eq!(mine.state(), whole.state(), "from {from}");
+        }
+    }
+}
+
 /// While nobody was there, one more event happened.
 #[test]
 fn a_viewer_that_was_cut_off_at_any_event_goes_on_to_the_same() {

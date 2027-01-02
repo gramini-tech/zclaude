@@ -22,6 +22,7 @@ mod peers;
 pub mod piles;
 mod placed;
 pub mod projects;
+mod record;
 pub mod removal;
 mod reports;
 mod resume;

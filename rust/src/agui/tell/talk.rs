@@ -28,6 +28,8 @@ pub(super) struct Talk {
     asks: BTreeMap<AskId, Ask>,
     /// The events that went back: one that goes back to one of them undoes it.
     rewinds: BTreeSet<u64>,
+    /// The questions that were asked before anything was told, each with its event.
+    asked: BTreeMap<AskId, Event>,
 }
 
 impl Talk {
@@ -35,6 +37,35 @@ impl Talk {
         for told in self.replies.word(delta) {
             stream.say(told);
         }
+    }
+
+    /// Keep what has to be known of an event that is not told.
+    pub(super) fn past(&mut self, event: &Event) {
+        match &event.body {
+            Body::Asked(ask) => {
+                self.asked.insert(ask.id.clone(), event.clone());
+            }
+            Body::Answered { ask, .. } => {
+                self.asked.remove(ask);
+            }
+            Body::Rewound { .. } => {
+                self.rewinds.insert(event.seq);
+            }
+            _ => {}
+        }
+    }
+
+    /// `calls` were begun before anything was told.
+    pub(super) fn still_run<'a>(&mut self, calls: impl Iterator<Item = &'a CallId>) {
+        self.calls.extend(calls.cloned());
+    }
+
+    /// The questions among those events that nobody had answered, the oldest first.
+    pub(super) fn still_asked(&mut self) -> Vec<Event> {
+        let asked = std::mem::take(&mut self.asked).into_values();
+        let mut asked: Vec<Event> = asked.collect();
+        asked.sort_by_key(|event| event.seq);
+        asked
     }
 
     pub(super) fn event(&mut self, event: &Event, list: &List, stream: &mut Stream) {

@@ -189,9 +189,8 @@ impl Sessions {
         let asked = self.heeds(id, input).await?;
         let record = self.record(id);
         let reading = record.clone();
-        let (teller, screen) = pool::blocking(move || reading.screen()).await?;
-        let after = teller.seq().saturating_sub(STRETCH);
-        let viewer = self.viewer(record, teller)?;
+        let (after, teller, screen) = pool::blocking(move || reading.late(STRETCH, 0)).await?;
+        let viewer = self.viewer(record, after, teller)?;
         let mut led = Led::of(asked, screen, after);
         let first = viewer.sent(&led.take(Vec::new()));
         let rest = stream::unfold(goes_on(led, viewer), async |run| {
@@ -207,7 +206,7 @@ impl Sessions {
     async fn heeds(self: &Arc<Self>, id: &SessionId, input: Input) -> Result<Asked, ApiError> {
         let (record, piles) = (self.record(id), self.piles(id)?);
         let (input, wants) = pool::blocking(move || {
-            let (teller, screen) = record.screen()?;
+            let (teller, screen) = record.screen(0)?;
             let wants = Wants::of(&input, (&teller, &screen), &piles)?;
             Ok::<_, ApiError>((input, wants))
         })
