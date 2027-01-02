@@ -12,6 +12,10 @@ The program, its folder, its variables, its services and its extension are calle
   the browser and your machine. Machines that cannot reach each other use the same way.
 - **`cdeck resume` goes into any session of any machine.** It lists them all, this folder's first, and narrows the list as you type; `cdeck resume parser` goes
   straight to the one that works on that. `/resume` inside a session does the same, where it had known the sessions of its own machine only. It takes the place of `cdeck attach`.
+- **A terminal on any machine, and a way for agents to get `sudo` done.** The browser deck opens [your own shell](docs/terminals.md) on every machine of the fleet, and it goes on when you close the page or cdeck
+  is updated. When an agent of Native wants to run something with `sudo`, you get a question with the whole command and the files that it names; you run it with your password, change it or refuse, and
+  the agent hears how it ended. In a terminal the same question hands your window to the command. `!sudo …` works there now, and `/terminal` opens a shell on the session's machine.
+- On macOS the commands of agents can no longer open the terminal windows that you have open.
 - **You are told before a sign-in ends.** Anthropic ends one about four weeks after you made it, and nothing that renews its token puts that off. VS Code says so four days ahead,
   `cdeck fleet` shows how long each has left, and `cdeck fleet sign-in` goes through those that are about to end as well. A code from Anthropic's page that it does not know in the
   first moment is given twice more; the sign-in had ended there.

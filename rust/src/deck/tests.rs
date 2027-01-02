@@ -406,6 +406,39 @@ fn a_permission_is_answered_by_a_digit_and_not_by_what_was_typed_ahead() {
 }
 
 #[test]
+fn what_needs_a_password_is_shown_whole_and_goes_to_a_terminal() {
+    let mut feed = Feed::new(plain());
+    feed.push(said("p1", "go"));
+    let want = json!({
+        "kind": "run", "command": "sudo sh fix.sh\u{202e}", "folder": "/w", "led_by_files": "",
+        "files": [{ "path": "/w/fix.sh", "text": "echo one\necho two", "sum": "" }],
+    });
+    let want: Want = serde_json::from_value(want).unwrap();
+    let ask = Ask::new("s1".into(), "Run it?", want);
+    let id = ask.id.clone();
+    feed.push(Body::Asked(ask));
+    let printed = feed.scrollback.join("\n");
+    for shown in ["sudo sh fix.sh<U+202E>", "/w/fix.sh", "echo two"] {
+        assert!(printed.contains(shown), "{printed}");
+    }
+    feed.wait();
+    let out = feed.type_text("1");
+    let [Out::Terminal(Hand::Asked { of, ask, command })] = &out[..] else {
+        panic!("{out:?}");
+    };
+    assert_eq!((of.as_str(), ask, &*command.folder), ("s1", &id, "/w"));
+    assert!(feed.live().contains("Run it?"), "open until it has begun");
+
+    let mut feed = Feed::new(plain());
+    feed.deck
+        .msg(Msg::Shown(json!({ "can": { "runs": true } })), feed.now);
+    let own = |command: &str| vec![Out::Terminal(Hand::Own(command.to_owned()))];
+    assert_eq!(feed.type_text("!sudo true\r"), own("sudo true"));
+    assert_eq!(feed.type_text("/terminal\r"), [Out::Terminal(Hand::Shell)]);
+    assert_eq!(order_of(&feed.type_text("!ls\r")).1["do"], "run");
+}
+
+#[test]
 fn a_question_answered_elsewhere_goes_and_says_by_whom() {
     let mut feed = Feed::new(plain());
     feed.push(said("p1", "go"));

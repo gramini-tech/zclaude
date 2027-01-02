@@ -63,6 +63,36 @@ impl Drop for RawMode {
     }
 }
 
+/// The terminal is somebody else's for as long as this lives, and then a prompt's again.
+pub struct Lent(());
+
+impl Lent {
+    /// As it was before the prompts.
+    #[must_use]
+    pub fn as_found() -> Self {
+        let _ = crossterm::terminal::disable_raw_mode();
+        Self(())
+    }
+
+    /// For one who takes every key and draws every byte as it is.
+    #[must_use]
+    pub fn whole() -> Self {
+        let lent = Self::as_found();
+        let _ = crossterm::terminal::enable_raw_mode();
+        lent
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        let _ = crossterm::terminal::disable_raw_mode();
+        if let Ok(raw) = RawMode::for_prompt() {
+            // The mode is put back by the guard that the whole screen holds.
+            std::mem::forget(raw);
+        }
+    }
+}
+
 /// What was typed or piped in within `till`: `None` when nothing came, empty once the input is
 /// closed. Windows has no `poll` on the console, so one thread reads stdin for the whole process and
 /// hands each read over; a caller that stops waiting loses nothing, the next one gets it.

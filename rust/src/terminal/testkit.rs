@@ -4,9 +4,12 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::holder::{Given, holds};
+use super::given::Given;
+use super::here::Page;
+use super::holder::holds;
 use super::kept::Spawn;
 use crate::model::env::Env;
+use crate::wire::made::{Keys, Typed, View, typed};
 
 /// Answers as `sudo` does, and has no more rights than the test. Its password is `right`.
 const SUDO: &str = r#"#!/bin/sh
@@ -32,6 +35,19 @@ pub(crate) fn sudo_in(dir: &Path) -> PathBuf {
     at
 }
 
+/// The first program in a terminal, which unlocks with `sudo`.
+pub(crate) fn first_with(sudo: &Path) -> Vec<OsString> {
+    let of_test = [
+        "--ignored",
+        "--exact",
+        "--nocapture",
+        "terminal::within::tests::be_the_first_program",
+    ];
+    let program = std::env::current_exe().unwrap();
+    let named = std::iter::once(program.into()).chain(of_test.map(OsString::from));
+    named.chain([sudo.into()]).collect()
+}
+
 /// What starts a terminal for the daemon at `daemon`.
 pub(crate) fn spawn_here(daemon: String, sudo: PathBuf) -> Box<Spawn> {
     Box::new(move |given| {
@@ -39,17 +55,7 @@ pub(crate) fn spawn_here(daemon: String, sudo: PathBuf) -> Box<Spawn> {
             daemon: daemon.clone(),
             ..given
         };
-        let of_test = [
-            "--ignored",
-            "--exact",
-            "--nocapture",
-            "terminal::within::tests::be_the_first_program",
-        ];
-        let program = std::env::current_exe().unwrap();
-        let first = std::iter::once(program.into())
-            .chain(of_test.map(OsString::from))
-            .chain([sudo.clone().into()]);
-        let first = first.collect();
+        let first = first_with(&sudo);
         let home = sudo.parent().unwrap().to_string_lossy().into_owned();
         Box::pin(async move {
             let env = Env::from_pairs([("SHELL", "/bin/sh"), ("HOME", &home)]);
@@ -57,4 +63,25 @@ pub(crate) fn spawn_here(daemon: String, sudo: PathBuf) -> Box<Spawn> {
             held.map_err(std::io::Error::other)
         })
     })
+}
+
+/// Type `keys` into the terminal that `page` looks at. What it drew until it ended, and its code.
+pub(crate) fn typed_into(mut page: Page, keys: &'static str) -> (String, i32) {
+    let says = |is| page.typed.blocking_send(Typed { is: Some(is) }).unwrap();
+    says(typed::Is::View(View {
+        viewer: "me".to_owned(),
+        ..View::default()
+    }));
+    says(typed::Is::Keys(Keys {
+        at: 0,
+        typed: keys.into(),
+    }));
+    let mut drawn = String::new();
+    loop {
+        let next = page.drawn.blocking_recv().unwrap();
+        drawn.push_str(&String::from_utf8_lossy(&next.drawn));
+        if let Some(code) = next.ended {
+            return (drawn, code);
+        }
+    }
 }

@@ -9,6 +9,18 @@ pub const PROGRAM: &str = "/usr/bin/sandbox-exec";
 /// process run. It writes no file that its caller names.
 const FREE: [&str; 1] = ["/bin/ps"];
 
+/// The terminals that are open now. Another program of the same account can read what is typed into
+/// one, a password too. What opens a terminal for itself gets a new one and goes on working.
+pub fn terminals() -> Vec<PathBuf> {
+    let there = std::fs::read_dir("/dev").into_iter().flatten().flatten();
+    let named = there.map(|entry| entry.path()).filter(|path| {
+        let name = path.file_name().and_then(|name| name.to_str());
+        let number = name.and_then(|name| name.strip_prefix("ttys"));
+        number.is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
+    });
+    named.collect()
+}
+
 /// The rules; of two that fit, the later counts. Paths have their links resolved: the system
 /// judges the real path.
 #[must_use]

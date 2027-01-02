@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::future::OptionFuture;
 
-use super::holder::Given;
+use super::given::Given;
 use super::kept::{Terminals, fresh, gone, row};
 use super::ticket;
 use crate::model::api::{ApiError, Reply};
@@ -42,10 +42,16 @@ impl Terminals {
             ..given
         };
         let mut held = self.lines.held.subscribe();
-        let mut runs = tokio::spawn((self.spawn)(given));
+        let runs = tokio::spawn((self.spawn)(given));
+        // One that ended well may have left it to another, as on Windows.
+        let fails = async {
+            if matches!(runs.await, Ok(Ok(()))) {
+                std::future::pending::<()>().await;
+            }
+        };
         let came = tokio::select! {
             came = held.wait_for(|held| held.contains_key(&id)) => came.is_ok(),
-            _ = &mut runs => false,
+            () = fails => false,
             () = tokio::time::sleep(COMES) => false,
         };
         if !came {

@@ -1,5 +1,6 @@
 //! The terminals of this machine, for a person who has shown that they are one: a browser that was let
-//! in with a code, here or on the line of another machine of the fleet. The router's token opens none:
+//! in with a code, here or on the line of another machine of the fleet, or a terminal window whose person has
+//! just given the digits. The router's token opens none:
 //! every routed window of Claude Code has it in its environment, and so has what an agent starts there.
 
 use std::sync::Arc;
@@ -17,7 +18,7 @@ use crate::model::time::now_ms;
 use crate::router::server::{Body, Router, json_body, said};
 use crate::router::sessions::Sessions;
 use crate::session::ids::{AskId, SessionId};
-use crate::terminal::holder::{Asked, Given};
+use crate::terminal::given::{Asked, Given};
 use crate::terminal::kept::{Terminals, looked_at};
 use crate::wire::over::is_call;
 
@@ -68,6 +69,11 @@ struct Wanted {
     /// The question of the session that it is to answer. What runs is what that says, never what comes
     /// with the call.
     ask: Option<String>,
+    /// What the person themselves wants run there, where it is no answer to a question.
+    command: Option<String>,
+    /// A shell with administrator rights, which begins once the password is given.
+    #[serde(default)]
+    admin: bool,
     cols: u32,
     rows: u32,
 }
@@ -151,6 +157,7 @@ async fn given(sessions: &Arc<Sessions>, wanted: Wanted, by: String) -> Result<G
         })
     });
     let (folder, asked) = OptionFuture::from(run).await.transpose()?.unzip();
+    let asked = asked.or_else(|| wanted.command.map(Asked::by_the_person));
     let of = (!session.is_empty()).then_some(of);
     let folder = sessions.folder_for(of, folder.or(wanted.folder)).await?;
     Ok(Given {
@@ -160,6 +167,7 @@ async fn given(sessions: &Arc<Sessions>, wanted: Wanted, by: String) -> Result<G
         rows: wanted.rows,
         asked,
         session,
+        is_root: wanted.admin,
         ..Given::default()
     })
 }

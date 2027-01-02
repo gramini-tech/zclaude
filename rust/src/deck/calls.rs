@@ -9,7 +9,8 @@ use super::run::Dial;
 use super::{AT, Msg};
 use crate::model::api::{Client, ErrorKind};
 use crate::model::paths::Home;
-use crate::session::ids::{PileId, SessionId};
+use crate::session::ids::{OrderId, PileId, SessionId};
+use crate::session::order::What;
 
 /// One call for the thread that talks to the daemon.
 pub(super) enum Job {
@@ -106,4 +107,15 @@ fn ordered(dial: &Dial, to: &SessionId, order: &Value, back: &Sender<Back>) -> M
         order: id.to_owned(),
         result,
     }
+}
+
+/// `what` as an order that the person gives here, and its number.
+pub(super) fn order_of(what: &What) -> (String, Value) {
+    let id = OrderId::fresh();
+    let mut order = serde_json::to_value(what).unwrap_or_default();
+    if let Some(fields) = order.as_object_mut() {
+        fields.insert("id".to_owned(), json!(id));
+        fields.insert("at".to_owned(), json!(AT));
+    }
+    (id.0, order)
 }

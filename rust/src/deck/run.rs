@@ -19,6 +19,7 @@ use serde_json::json;
 
 use super::calls::{Back, Job, worker};
 use super::resume::Way;
+use super::window::{Hand, Seat as Window};
 use super::{Deck, Msg, Out};
 use crate::host::live;
 use crate::model::api::{ApiError, Client};
@@ -30,7 +31,7 @@ use crate::session::ids::SessionId;
 use crate::session::talk::Talk;
 use crate::ui::ansi::{CURSOR_HIDE, CURSOR_SHOW, cursor_to, cursor_up, width};
 use crate::ui::blocks::Look;
-use crate::ui::prompt::Terminal;
+use crate::ui::prompt::{Io, Terminal};
 use crate::ui::terminal::Colour;
 use crate::ui::theme::Theme;
 
@@ -141,6 +142,8 @@ struct Screen {
     to_back: Sender<Back>,
     /// When the daemon was last told that somebody is here.
     used: Option<Instant>,
+    /// What the person wants done in this window.
+    hand: Option<Hand>,
     /// The name of a session that the person wants to go to.
     wanted: Option<String>,
     /// That session, once it is reached: this screen ends and one on it follows.
@@ -179,6 +182,7 @@ impl Screen {
             back,
             to_back,
             used: None,
+            hand: None,
             wanted: None,
             next: None,
         }
@@ -233,6 +237,10 @@ impl Screen {
                     self.wanted = Some(name);
                     continue;
                 }
+                Out::Terminal(hand) => {
+                    self.hand = Some(hand);
+                    continue;
+                }
                 Out::Raw(bytes) => {
                     raw.push_str(&bytes);
                     continue;
@@ -247,6 +255,23 @@ impl Screen {
             }
         }
         false
+    }
+
+    /// Do that in this window, and say on the screen what came of it.
+    fn does(&mut self, hand: Hand, io: &mut Io<'_>) {
+        let way = Way {
+            machine: self.there.way.machine.clone(),
+            id: self.deck.id().clone(),
+        };
+        let window = Window {
+            home: &self.home,
+            way: &way,
+            folder: self.there.folder().to_owned(),
+        };
+        let said = window.does(hand, io).unwrap_or_else(Some);
+        if let Some(said) = said {
+            self.deck.print_note(&said);
+        }
     }
 
     /// The last line: where the person goes, or how they come back.
@@ -296,6 +321,10 @@ fn takes_line(screen: &mut Screen, line: &str, out: &mut dyn Write) -> std::io::
     let mut raw = String::new();
     let leaves = screen.act(outs, &mut raw);
     out.write_all(raw.as_bytes())?;
+    if screen.hand.take().is_some() {
+        let why = "That needs the whole window. Leave out `--plain`, or use the browser deck.";
+        screen.deck.say_notice(why, Instant::now());
+    }
     Ok(screen.goes(None)? || leaves)
 }
 

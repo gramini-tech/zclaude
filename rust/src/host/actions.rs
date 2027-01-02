@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use serde_json::Value;
+
 use crate::model::api::Client;
 
 /// One line of the menu.
@@ -42,8 +44,8 @@ impl Action {
                 },
             ),
             Self::RoutingOff => (client.routing_off(), "routing off".to_owned()),
-            Self::Off => (client.kill_switch_off(), "cdeck is off".to_owned()),
-            Self::On => (client.kill_switch_on(), "cdeck is on".to_owned()),
+            Self::Off => (client.post("off", &Value::Null), "cdeck is off".to_owned()),
+            Self::On => (client.post("on", &Value::Null), "cdeck is on".to_owned()),
             Self::Use { name } => (
                 client.use_account(name),
                 format!("new sessions start on {name}"),

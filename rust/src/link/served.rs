@@ -10,6 +10,7 @@ use hyper::body::Incoming;
 use super::Links;
 use super::door::Door;
 use super::enter::ENTERS;
+use super::passes::ENTER;
 use super::terminals::{AREA, hear_who, is_about};
 use crate::model::api::ApiError;
 use crate::router::server::{Body, Router, api, json_body, said};
@@ -22,9 +23,10 @@ impl Links {
     pub async fn called(
         self: &Arc<Self>,
         router: &Arc<Router>,
-        request: Request<Incoming>,
+        mut request: Request<Incoming>,
         path: &str,
     ) -> Response<Body> {
+        self.knows_by_pass(&mut request);
         let rest = path.strip_prefix("/__cdeck/api/").unwrap_or_default();
         let (area, rest) = rest.split_once('/').unwrap_or((rest, ""));
         match (request.method(), area, rest.split_once('/')) {
@@ -35,6 +37,9 @@ impl Links {
             },
             (_, "fleet", _) => self.about_the_fleet(router, rest, request).await,
             (_, "inbox", _) => self.about_the_inbox(rest, request).await,
+            (&Method::POST, AREA, _) if rest == ENTER => {
+                self.lets_a_window_in(router, request).await
+            }
             (_, AREA, _) => self.about_terminals(router, rest, request).await,
             (_, "browsers", _) => self.about_browsers(router, rest, request).await,
             (_, "at", Some((machine, rest))) => {

@@ -38,7 +38,7 @@ struct Shown {
 
 /// Which digits it has, and what it is.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Wish {
+pub(super) struct Wish {
     step: u64,
     called: String,
     /// On a computer that is not its person's.
@@ -49,9 +49,11 @@ struct Wish {
 /// What the machine that leads is asked about the digits of one step.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "do")]
-enum Counts {
+pub(super) enum Counts {
     /// They are about to be tried.
     Tries { step: u64 },
+    /// They were right, and opened a terminal.
+    Uses { step: u64 },
     /// They were right: let the browser with this key in.
     LetsIn { key: String, wish: Wish },
 }
@@ -68,7 +70,7 @@ fn not(why: Not) -> Value {
     }
 }
 
-fn is_ok(said: &Value) -> bool {
+pub(super) fn is_ok(said: &Value) -> bool {
     said.get("is") == Some(&json!("ok"))
 }
 
@@ -88,6 +90,7 @@ impl Counts {
     fn changes(self, code: &Code, now: i64) -> Result<Vec<(Key, Option<Value>)>, Not> {
         let (code, browser) = match self {
             Self::Tries { step } => (code.tried(step, now)?, None),
+            Self::Uses { step } => (code.used(step, now)?, None),
             Self::LetsIn { key, wish } => {
                 let browser = Browser::new(name_of(&wish.called), wish.foreign, now);
                 (code.used(wish.step, now)?, Some((key, browser)))
@@ -210,7 +213,7 @@ impl Links {
     }
 
     /// Ask the machine that leads, which may be this one.
-    async fn counted(self: &Arc<Self>, router: &Arc<Router>, counts: Counts) -> Reply {
+    pub(super) async fn counted(self: &Arc<Self>, router: &Arc<Router>, counts: Counts) -> Reply {
         if self.leads() {
             return self.counts(router, counts).await;
         }

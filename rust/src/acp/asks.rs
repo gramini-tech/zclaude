@@ -17,7 +17,7 @@ mod written;
 const OWN: &str = "_own";
 const DENY: &str = "deny";
 /// Where a command that wants a terminal can be run.
-const ELSEWHERE: &str = "Run it from the browser deck, where it gets a terminal. Here you can only say no, with your next message.";
+const ELSEWHERE: &str = "Run it from the browser deck or with `cdeck resume`, where it gets a terminal. Here you can only say no, with your next message.";
 
 /// How a question is put.
 #[derive(Debug, Clone, PartialEq)]
@@ -249,15 +249,7 @@ pub(super) fn words(ask: &Ask) -> String {
             });
         }
         Want::Text => out.push_str("\n\nYour next message is the answer."),
-        Want::Run(run) => {
-            let asked = Block::Code {
-                text: run.command.clone(),
-                lang: Some("bash".to_owned()),
-                at: None,
-            };
-            let asked = markdown(&asked, false);
-            out.extend(["\n\n", &asked, "\n\n", ELSEWHERE]);
-        }
+        Want::Run(_) => out.extend(["\n\n", ELSEWHERE]),
         Want::Other(_) => out.push_str("\n\nAnswer it in `cdeck open`."),
     }
     out

@@ -256,11 +256,9 @@ impl Fence {
             #[cfg(any(target_os = "macos", test))]
             How::Seatbelt => {
                 let roots: Vec<&PathBuf> = self.roots().collect();
-                vec![
-                    seatbelt::PROGRAM.into(),
-                    "-p".into(),
-                    seatbelt::profile(&roots, &self.shut, &self.hidden, &self.home).into(),
-                ]
+                let hidden = [self.hidden.clone(), seatbelt::terminals()].concat();
+                let profile = seatbelt::profile(&roots, &self.shut, &hidden, &self.home);
+                vec![seatbelt::PROGRAM.into(), "-p".into(), profile.into()]
             }
             #[cfg(not(any(target_os = "macos", test)))]
             How::Seatbelt => return command,
@@ -588,7 +586,25 @@ mod tests {
             home,
             shut: vec![inside.join("shut")],
         };
+        // A window of the person, and what opens a terminal for itself.
+        let window = crate::native::keep::pty::open(
+            portable_pty::CommandBuilder::new("cat"),
+            crate::native::keep::pty::size(80, 24),
+        );
+        let window = window.unwrap();
+        let name = window.master.tty_name().unwrap();
+        let listens = format!("exec 3< {}", name.display());
+        let types = format!("echo x > {}", name.display());
+        let python = "python3 -c 'import pty,sys; sys.exit(pty.spawn([\"sh\", \"-c\", \"tty > /dev/null\"]))'";
         for (script, may) in [
+            (listens.as_str(), false),
+            (types.as_str(), false),
+            (
+                "script -q /dev/null sh -c 'echo x > $(tty)' < /dev/null",
+                true,
+            ),
+            ("expect -c 'spawn sh -c tty; expect ttys; exit 0'", true),
+            (python, true),
             ("echo x > in/a", true),
             ("mkdir in/shut", false),
             ("echo x > /dev/null", true),

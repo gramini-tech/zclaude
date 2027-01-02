@@ -15,22 +15,24 @@ mod rows;
 pub mod run;
 mod told;
 pub mod view;
+mod window;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use self::asks::{Panel, Pressed, words};
 use self::compose::{Composer, Do, Focus, Input, Moment, TWICE, Table};
 use self::offer::{Did, Offer};
 use self::view::View;
+use self::window::Hand;
 use crate::agui::event::Event;
 use crate::host::live::Live;
 use crate::session::ask::{self, Ask, Choice, Field, FieldKind, Want};
 use crate::session::block::Block;
-use crate::session::ids::{AskId, OrderId, PileId, SessionId};
+use crate::session::ids::{AskId, PileId, SessionId};
 use crate::session::order::What;
 use crate::ui::blocks::Look;
 use crate::ui::keys::{Keypress, Name};
@@ -87,6 +89,8 @@ pub enum Out {
     Open(Value),
     /// Go to the session of this name on any machine; without one, to the one that is picked.
     Resume(String),
+    /// Something that the person does in a terminal.
+    Terminal(Hand),
     /// Fetch an output of the session, by its number.
     Show(PileId),
     /// What can be called up in the session.
@@ -195,8 +199,8 @@ pub fn osc52(text: &str) -> String {
 const HELP: &str = "Enter send (while it works: steer) · Alt-Enter or Ctrl-J new line · Up, Down history\n\
 Esc clear; twice while it works: stop · Ctrl-C stop, or twice to leave · Ctrl-D leave · Ctrl-] or Alt-Z menu\n\
 1-9 answer a question · Tab on an empty line: back to the question\n\
-/ names a command and @ a file: arrows choose, Tab puts it in · ! runs a command of your own\n\
-/new /resume /rewind /model /compact /copy /help · /show 12: all of output #12 · the other /names are the session's own (/help lists them)\n\
+/ names a command and @ a file: arrows choose, Tab puts it in · ! runs a command of your own, also with sudo · /terminal a shell there\n\
+/new /resume /rewind /model /compact /copy /terminal /help · /show 12: all of output #12 · the other /names are the session's own (/help lists them)\n\
 Leaving never ends the session.";
 
 pub struct Deck {
@@ -400,6 +404,7 @@ impl Deck {
         if self.ask.is_none()
             && let Some((ask, child)) = open.into_iter().next()
         {
+            self.shows_whole(&ask);
             self.ask = Some(Panel::new(ask, child));
             if self.own.is_none() {
                 self.focused = self.composer.is_empty();
@@ -441,19 +446,9 @@ impl Deck {
     }
 
     fn order(to: &SessionId, what: &What) -> (String, Out) {
-        let id = OrderId::fresh();
-        let mut order = serde_json::to_value(what).unwrap_or_default();
-        if let Some(fields) = order.as_object_mut() {
-            fields.insert("id".to_owned(), json!(id));
-            fields.insert("at".to_owned(), json!(AT));
-        }
-        (
-            id.0,
-            Out::Order {
-                to: to.clone(),
-                order,
-            },
-        )
+        let (id, order) = calls::order_of(what);
+        let to = to.clone();
+        (id, Out::Order { to, order })
     }
 
     fn own_order(&self, what: &What) -> Out {
@@ -541,8 +536,8 @@ impl Deck {
                 self.focused = true;
                 self.appeared = None;
             }
-            Do::ToComposer if self.own.is_some() => self.drop_own(),
-            Do::ToComposer => self.focused = false,
+            Do::ToComposer if self.panel_mut().is_some_and(Panel::goes_back) => {}
+            Do::ToComposer => self.drop_own(),
             _ => {}
         }
     }
@@ -566,7 +561,7 @@ impl Deck {
         }
         let mut out = Vec::new();
         if let Some(panel) = &self.ask
-            && matches!(panel.ask.want, Want::Permit { .. })
+            && matches!(panel.ask.want, Want::Permit { .. } | Want::Run(_))
         {
             out.extend(self.answer(ask::deny(""), now));
         }
@@ -588,6 +583,7 @@ impl Deck {
         };
         match panel.key(keypress) {
             Pressed::Answer(value) => self.answer(value, now),
+            Pressed::Run => self.runs_asked(),
             // Words typed at a choice are meant for the session.
             Pressed::Pass => {
                 if self.own.is_some() {
@@ -620,11 +616,7 @@ impl Deck {
             ask: panel.ask.id.clone(),
             value,
         };
-        let to = if panel.child {
-            panel.ask.from.clone()
-        } else {
-            self.id.clone()
-        };
+        let to = self.asker(&panel);
         if let Some(said) = said {
             let text = format!("? {}: {said} (you)", panel.ask.title);
             self.print_note(&text);
@@ -721,14 +713,6 @@ impl Deck {
         self.sends(text, &What::Say { content })
     }
 
-    /// A command of the person's own.
-    fn run(&mut self, command: &str) -> Out {
-        let what = What::Run {
-            command: command.to_owned(),
-        };
-        self.sends(&format!("! {command}"), &what)
-    }
-
     /// Order something, and show `text` until the log does.
     fn sends(&mut self, text: &str, what: &What) -> Out {
         self.composer.remember(text);
@@ -758,6 +742,7 @@ impl Deck {
                 let pressed = self.panel_mut().map(|p| p.answer_line(trimmed));
                 match pressed {
                     Some(Pressed::Answer(value)) => self.answer(value, now),
+                    Some(Pressed::Run) => self.runs_asked(),
                     Some(Pressed::Redraw | Pressed::Nothing) => Vec::new(),
                     Some(Pressed::Pass) | None => {
                         self.composer.set(trimmed);

@@ -11,6 +11,7 @@ use sha2::{Digest as _, Sha256};
 use super::words::refused;
 use super::{Ask, Want};
 use crate::model::paths::hex;
+use crate::session::block::{Block, Ref};
 
 /// So much of a file is shown with the question.
 const SHOWN: usize = 32 << 10;
@@ -66,17 +67,85 @@ impl Named {
         })
     }
 
+    fn shown(&self) -> Vec<Block> {
+        let text = (!self.text.is_empty()).then(|| code(&self.text, None, Some(&self.path)));
+        // The last character may have been cut with the rest.
+        let why = match self.text.len() {
+            0 => Some("has no text to show"),
+            n if n + 4 > SHOWN => Some("is longer; only its start is shown"),
+            _ => None,
+        };
+        let why = why.map(|why| Block::text(format!("`{}` {why}.", self.path)));
+        text.into_iter().chain(why).collect()
+    }
+
     fn is_as_shown(&self) -> bool {
         Self::of(Path::new(&self.path)).is_some_and(|now| now == *self)
     }
 }
 
 impl Command {
+    /// One that names no files.
+    #[must_use]
+    pub const fn bare(command: String, folder: String) -> Self {
+        Self {
+            command,
+            folder,
+            files: Vec::new(),
+            led_by_files: String::new(),
+        }
+    }
+
     /// The first of its files that is not what the person has read.
     #[must_use]
     pub fn changed(&self) -> Option<&str> {
         let changed = self.files.iter().find(|file| !file.is_as_shown());
         changed.map(|file| file.path.as_str())
+    }
+}
+
+/// `text`, in which what would not show has its number in its place: it could hide what runs.
+fn with_hidden_shown(text: &str) -> String {
+    let shown = text.chars().map(|c| match c {
+        '\n' | '\t' => c.to_string(),
+        c if c.is_control() || is_unseen(c) => format!("<U+{:04X}>", u32::from(c)),
+        c => c.to_string(),
+    });
+    shown.collect()
+}
+
+/// Whether `c` is drawn as nothing, or turns the direction of what follows.
+const fn is_unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+fn code(text: &str, lang: Option<&str>, at: Option<&str>) -> Block {
+    Block::Code {
+        text: with_hidden_shown(text),
+        lang: lang.map(str::to_owned),
+        at: at.map(|path| Ref::File {
+            path: path.to_owned(),
+            line: None,
+        }),
+    }
+}
+
+impl Command {
+    /// All that runs, as far as it is known: the command, where, and the files that it names.
+    #[must_use]
+    pub fn shown(&self) -> Vec<Block> {
+        let whole = code(&self.command, Some("bash"), None);
+        let place = Block::text(format!("In `{}`.", self.folder));
+        let files = self.files.iter().flat_map(Named::shown);
+        let led = Some(&self.led_by_files).filter(|program| !program.is_empty());
+        let led = led.map(|program| {
+            let text =
+                format!("`{program}` does what the project's files say, which is not shown here.");
+            Block::text(text)
+        });
+        let all = [whole, place].into_iter().chain(files).chain(led);
+        all.collect()
     }
 }
 

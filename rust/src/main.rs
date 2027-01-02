@@ -114,8 +114,8 @@ fn process_of_ours(argv: &[String], env: &Env) -> Option<std::process::ExitCode>
         [first, run, root] if first == "house" && run == "--run" => {
             Box::new(move || cdeck::house::start::main(std::path::Path::new(root), env))
         }
-        [first] if first == cdeck::terminal::holder::VERB => {
-            Box::new(move || cdeck::terminal::holder::main(env))
+        [first, rest @ ..] if first == cdeck::terminal::holder::VERB => {
+            Box::new(move || cdeck::terminal::holder::main(rest, env))
         }
         _ => return None,
     };

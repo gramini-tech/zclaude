@@ -532,7 +532,8 @@ the one before it; on the page you mark the text. Fifteen more are skills that c
 Native, among them `/init` (writes the project's instruction file, with commands that it has tried), `/simplify`, `/security-review`,
 `/code-review` and `/loop`.
 
-`!command` is the person's own command. It runs in the session's folder, outside the write fence and unjudged, since a person typed it; what it
+`!command` is the person's own command. It runs in the session's folder, outside the write fence and unjudged, since a person typed it. One with
+`sudo` in it gets [a terminal](terminals.md#from-a-terminal-window), and `/terminal` opens one without a command. What it
 prints is shown and is told to the model, which answers it. With `respondToBashCommands: false` in the settings it is told with the next
 prompt instead. An agent cannot send one, and a harness that cannot do it (`can.runs`) refuses the order.
 

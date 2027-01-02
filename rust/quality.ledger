@@ -185,12 +185,12 @@ src/admin/release.rs VIOLATION logic + calls  in save_hashed
 src/admin/release.rs fetch_for_linux: nexits = 8.0
 src/admin/update.rs VIOLATION logic + calls  in smoke_test
 src/admin/update.rs update_binary: nexits = 6.0
-src/deck/asks.rs Panel: nom = 49.0
-src/deck/asks.rs Panel: wmc = 149.0
+src/deck/asks.rs Panel: nom = 44.0
+src/deck/asks.rs Panel: wmc = 134.0
 src/deck/asks.rs Panel::choices: halstead.effort = 143585.9
 src/deck/asks.rs Panel::key: cognitive = 21.0
 src/deck/asks.rs Panel::key: cyclomatic = 23.0
-src/deck/asks.rs Panel::key: halstead.effort = 90173.7
+src/deck/asks.rs Panel::key: halstead.effort = 89498.1
 src/deck/asks.rs Panel::open_field: halstead.effort = 81107.5
 src/deck/asks.rs Panel::rows: halstead.effort = 69064.5
 src/deck/asks.rs VIOLATION logic + calls  in Panel::open
@@ -203,9 +203,9 @@ src/deck/compose.rs Table::decide: halstead.effort = 58837.3
 src/deck/drawn.rs Deck::footer: halstead.effort = 69827.7
 src/deck/drawn.rs Deck::screen: abc = 52.7
 src/deck/drawn.rs Deck::screen: halstead.effort = 116802.3
-src/deck/mod.rs <file>: loc.ploc = 673.0
-src/deck/mod.rs Deck: nom = 62.0
-src/deck/mod.rs Deck: wmc = 167.0
+src/deck/mod.rs <file>: loc.ploc = 659.0
+src/deck/mod.rs Deck: nom = 61.0
+src/deck/mod.rs Deck: wmc = 166.0
 src/deck/mod.rs SRP_STRUCT Deck: LCOM4=1
 src/deck/mod.rs VIOLATION logic + calls  in Deck::answer
 src/deck/view.rs VIOLATION logic + calls  in View::take
@@ -508,8 +508,8 @@ src/mcp/task.rs converse: halstead.effort = 71059.2
 src/mcp/task.rs converse: nargs = 6.0
 src/mcp/task.rs run: halstead.effort = 68540.6
 src/model/active.rs SRP_STRUCT Accounts: LCOM4=2
-src/model/api.rs Client: nom = 37.0
-src/model/api.rs Client: wmc = 46.0
+src/model/api.rs Client: nom = 36.0
+src/model/api.rs Client: wmc = 45.0
 src/model/api.rs Client::follow: nexits = 8.0
 src/model/api.rs VIOLATION logic + calls  in Call::at
 src/model/cli.rs SRP_STRUCT Parsed: LCOM4=3
@@ -611,7 +611,7 @@ src/native/facts.rs VIOLATION logic + calls  in Sources::read
 src/native/fence/landlock.rs restrict: nexits = 6.0
 src/native/fence/mod.rs Fence::new: halstead.effort = 65345.6
 src/native/fence/mod.rs Fence::new: nargs = 6.0
-src/native/fence/mod.rs SRP_MODULE lines = 345.0
+src/native/fence/mod.rs SRP_MODULE lines = 343.0
 src/native/files.rs Files: nom = 23.0
 src/native/files.rs VIOLATION logic + calls  in differs
 src/native/files.rs VIOLATION logic + calls  in folder_of

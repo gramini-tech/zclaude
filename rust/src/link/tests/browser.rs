@@ -249,7 +249,7 @@ pub(super) async fn tries(page: &mut Browser, other: &[u8; 32], step: u64, digit
 }
 
 /// A machine whose fleet has an authenticator.
-async fn with_a_code(model: String) -> (Joined, Code) {
+pub(super) async fn with_a_code(model: String) -> (Joined, Code) {
     let at = Joined::with(model, (true, QUICK), &[]).await;
     at.fleet(|is| is["leader"].is_string()).await;
     let (status, made) = at.order("code", json!({})).await;

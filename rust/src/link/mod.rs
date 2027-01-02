@@ -22,6 +22,7 @@
 //! | [`own`] | what this machine says of itself |
 //! | [`relayed`], [`page`] | the way through the relay, and a browser that comes in on it |
 //! | [`enter`], [`browsers`] | how one is let in, and which were |
+//! | `passes` | a terminal window that has given the six digits |
 //! | [`lead`] | whether it leads |
 //! | [`door`], [`served`] | what another machine may call here, over gRPC, and for a page |
 //! | [`pace`] | how often, how long |
@@ -69,6 +70,7 @@ pub mod own;
 mod pace;
 mod page;
 mod parcel;
+mod passes;
 mod pick;
 mod placing;
 mod relayed;
@@ -88,7 +90,7 @@ mod usage;
 mod who;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -153,6 +155,7 @@ pub struct Links {
     gate: Semaphore,
     folder: Mutex<offsite::Folder>,
     way: Mutex<relayed::Way>,
+    passes: passes::Passes,
     turns: renew::Turns,
     /// One session is started here at a time for the main agents, each after a look at what is left.
     starting: tokio::sync::Mutex<()>,
@@ -202,6 +205,7 @@ impl Links {
             gate: Semaphore::new(gate::MOST_AT_THE_GATE),
             folder: Mutex::default(),
             way: Mutex::default(),
+            passes: passes::Passes::default(),
             turns: renew::Turns::default(),
             starting: tokio::sync::Mutex::default(),
             ready: parcel::Ready::default(),

@@ -4,9 +4,12 @@
 //! | | |
 //! |---|---|
 //! | [`holder`] | `cdeck terminal-holder`, a program for each terminal, which outlives the daemon |
+//! | [`here`] | the same, held by the window that the person sits at |
 //! | [`within`] | `cdeck terminal-run`, the first program in a terminal: it unlocks `sudo` there |
 //! | [`kept`] | the daemon's side: which terminals there are, and the line between each and who looks |
+//! | [`given`] | what one is opened for, and what is started in it |
 //! | `opening` | a new one |
+//! | `elevated` | administrator rights on Windows |
 //! | `front` | the programs in a terminal by name, and the end of all of them |
 //! | `drawing` | what was drawn, and what a page that lacks some of it gets |
 //! | `held` | the program in the terminal, what it drew and what was typed |
@@ -17,8 +20,13 @@
 //! The daemon passes on what is typed and drawn and keeps none of it.
 
 mod drawing;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod elevated;
 mod front;
+pub mod given;
 mod held;
+pub mod here;
 pub mod holder;
 pub mod kept;
 mod lines;
@@ -33,8 +41,9 @@ mod waiting;
 pub mod within;
 #[cfg(windows)]
 #[path = "within_windows.rs"]
-mod within;
+pub mod within;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -49,13 +58,30 @@ pub fn ticket(key: &str, id: &str) -> String {
     format!("cdt_{id}.{}", crate::model::paths::hex(&mac))
 }
 
+/// The first program in a terminal: this one again.
+pub fn first() -> std::io::Result<Vec<OsString>> {
+    Ok(vec![std::env::current_exe()?.into(), within::VERB.into()])
+}
+
 /// What the first program in a terminal is to start.
 #[derive(Serialize, Deserialize)]
 struct Start {
     argv: Vec<String>,
     folder: PathBuf,
-    /// Not before `sudo` is unlocked.
+    /// Not before `sudo` is unlocked; on Windows, as an administrator.
     waits: bool,
+}
+
+impl Start {
+    fn begins(&self) -> std::io::Result<tokio::process::Child> {
+        let Some((program, args)) = self.argv.split_first() else {
+            return Err(std::io::Error::other("no program"));
+        };
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let mut command = crate::native::shell_env::command(program.as_ref(), &args);
+        command.current_dir(&self.folder);
+        tokio::process::Command::from(command).spawn()
+    }
 }
 
 /// How `sudo` is in a terminal.

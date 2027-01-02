@@ -90,12 +90,8 @@ fn told_to_go() -> Arc<AtomicBool> {
 fn suspend() {
     #[cfg(unix)]
     {
-        let _ = crossterm::terminal::disable_raw_mode();
+        let _lent = terminal::Lent::as_found();
         let _ = nix::sys::signal::raise(nix::sys::signal::Signal::SIGTSTP);
-        if let Ok(raw) = terminal::RawMode::for_prompt() {
-            // The mode is put back by the guard that the whole screen holds.
-            std::mem::forget(raw);
-        }
     }
 }
 
@@ -152,11 +148,27 @@ impl Driver {
     }
 
     fn pause(&mut self, out: &mut dyn Write) -> std::io::Result<()> {
-        self.painter.wipe(out, &[])?;
-        out.write_all(PASTE_OFF.as_bytes())?;
-        out.flush()?;
+        self.clears(&[], out)?;
         suspend();
         out.write_all(PASTE_ON.as_bytes())
+    }
+
+    /// Take the screen off the terminal, so that something else can have it.
+    fn clears(&mut self, finished: &[String], out: &mut dyn Write) -> std::io::Result<()> {
+        self.painter.wipe(out, finished)?;
+        out.write_all(PASTE_OFF.as_bytes())?;
+        out.flush()
+    }
+
+    /// Do what the person wants done in this window, and come back.
+    fn hands_over(&mut self, screen: &mut Screen, io: &mut Io<'_>) -> std::io::Result<()> {
+        let Some(hand) = screen.hand.take() else {
+            return Ok(());
+        };
+        let finished = screen.deck.drain();
+        self.clears(&finished, io.out)?;
+        screen.does(hand, io);
+        io.out.write_all(PASTE_ON.as_bytes())
     }
 
     /// Whether to leave after `input`.
@@ -164,19 +176,20 @@ impl Driver {
         &mut self,
         input: Input,
         screen: &mut Screen,
-        out: &mut dyn Write,
+        io: &mut Io<'_>,
     ) -> std::io::Result<bool> {
         if input == Input::Suspend {
-            self.pause(out)?;
+            self.pause(io.out)?;
             return Ok(false);
         }
         let outs = screen.deck.input(input, Instant::now());
         if outs.contains(&Out::Menu) && self.menu.is_none() {
-            self.open_menu(screen, out)?;
+            self.open_menu(screen, io.out)?;
         }
         let mut raw = String::new();
         let leaves = screen.act(outs, &mut raw);
-        out.write_all(raw.as_bytes())?;
+        io.out.write_all(raw.as_bytes())?;
+        self.hands_over(screen, io)?;
         Ok(leaves)
     }
 
@@ -202,7 +215,7 @@ impl Driver {
         }
         let mut leaves = false;
         for input in self.inputs(typed, screen, io.out)? {
-            leaves |= self.takes(input, screen, io.out)?;
+            leaves |= self.takes(input, screen, io)?;
         }
         leaves |= screen.goes(Some(&mut *io))?;
         self.paint(screen, io.out)?;

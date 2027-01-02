@@ -2,6 +2,9 @@
 //! text. The same panel serves the session's asks and the screen's own pickers, so there is one
 //! way to choose. An answer is checked by `Ask::check`, the one checker.
 
+mod filling;
+mod running;
+
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -22,6 +25,8 @@ pub enum Pressed {
     Nothing,
     Redraw,
     Answer(Value),
+    /// Run what is asked for, in a terminal.
+    Run,
     /// Not the question's: it is the composer's.
     Pass,
 }
@@ -157,7 +162,8 @@ impl Panel {
             }
             Want::Form { .. } => self.open_field(),
             Want::Text => self.typing = true,
-            Want::Run(_) | Want::Other(_) => {}
+            Want::Run(_) => self.offers_to_run(),
+            Want::Other(_) => {}
         }
     }
 
@@ -254,7 +260,7 @@ impl Panel {
                 Name::Return | Name::Enter => {
                     let several = match self.current().map(|f| &f.is) {
                         Some(FieldKind::Text { lines }) => *lines > 1,
-                        _ => self.ask.want == Want::Text,
+                        _ => matches!(self.ask.want, Want::Text | Want::Run(_)),
                     };
                     if several {
                         self.editor.insert("\n");
@@ -347,76 +353,9 @@ impl Panel {
                 }
                 _ => Pressed::Nothing,
             },
+            Want::Run(_) => self.chose_to_run(),
             _ => Pressed::Nothing,
         }
-    }
-
-    /// What was typed, as the value the field asks for.
-    fn submit(&mut self, text: &str) -> Pressed {
-        let Some(field) = self.current().cloned() else {
-            return if text.trim().is_empty() {
-                Pressed::Nothing
-            } else {
-                Pressed::Answer(json!(text))
-            };
-        };
-        if text.trim().is_empty() {
-            return self.accept(field.now);
-        }
-        match &field.is {
-            FieldKind::Number { .. } => match text.trim().parse::<f64>() {
-                Ok(n) if n.is_finite() => self.accept(Some(json!(n))),
-                _ => {
-                    self.wrong = Some(format!("{}: this is a number", field.label));
-                    Pressed::Redraw
-                }
-            },
-            FieldKind::Choice {
-                options,
-                many: true,
-                ..
-            } => {
-                let mut all: Vec<String> = self
-                    .ticked
-                    .iter()
-                    .filter_map(|n| options.get(*n).map(|o| o.value.clone()))
-                    .collect();
-                all.push(text.to_owned());
-                self.accept(Some(json!(all)))
-            }
-            FieldKind::Date | FieldKind::Path => self.accept(Some(json!(text.trim()))),
-            _ => self.accept(Some(json!(text))),
-        }
-    }
-
-    /// Take the field's value and go to the next, or answer when it was the last.
-    fn accept(&mut self, value: Option<Value>) -> Pressed {
-        let Some(field) = self.current().cloned() else {
-            return Pressed::Nothing;
-        };
-        let mut one = self.ask.clone();
-        one.want = Want::Form {
-            fields: vec![field.clone()],
-        };
-        let given: Map<String, Value> = value
-            .iter()
-            .map(|v| (field.key.clone(), v.clone()))
-            .collect();
-        if let Err(wrong) = one.check(&Value::Object(given)) {
-            self.wrong = Some(wrong);
-            return Pressed::Redraw;
-        }
-        self.wrong = None;
-        if let Some(value) = value {
-            self.values.insert(field.key, value);
-        }
-        self.field += 1;
-        if self.current().is_some() {
-            self.open();
-            return Pressed::Redraw;
-        }
-        self.field -= 1;
-        Pressed::Answer(Value::Object(self.values.clone()))
     }
 
     fn title(&self, look: Look, waiting: usize) -> Vec<String> {
@@ -672,8 +611,33 @@ mod tests {
     }
 
     #[test]
+    fn what_wants_running_runs_only_by_its_own_key_and_can_be_changed() {
+        let mut panel = Panel::new(ask(runs()), false);
+        let key = |panel: &mut Panel, name| panel.key(&named(name));
+        assert_eq!(key(&mut panel, Name::Return), Pressed::Redraw);
+        assert!(panel.is_typing(), "the reason for No");
+        assert!(panel.goes_back() && !panel.goes_back());
+        assert_eq!(panel.key(&typed('1')), Pressed::Run);
+        assert_eq!(panel.key(&typed('2')), Pressed::Redraw);
+        panel.key(&typed('x'));
+        let changed = json!({ "command": "sudo make installx" });
+        assert_eq!(key(&mut panel, Name::Return), Pressed::Answer(changed));
+        let mut panel = Panel::new(ask(runs()), false);
+        assert_eq!(panel.answer_line("3"), Pressed::Redraw);
+        let why = Pressed::Answer(ask::deny("not now"));
+        assert_eq!(panel.answer_line("not now"), why);
+    }
+
+    fn runs() -> Want {
+        let command = json!({
+            "kind": "run", "command": "sudo make install", "folder": "/w", "led_by_files": "make",
+        });
+        serde_json::from_value(command).unwrap()
+    }
+
+    #[test]
     fn every_ask_kind_fits_in_every_look() {
-        let mut all = vec![ask(grants()), ask(Want::Text)];
+        let mut all = vec![ask(grants()), ask(Want::Text), ask(runs())];
         all.push(ask(serde_json::from_value(json!({"kind":"sign"})).unwrap()));
         all.extend(kinds().into_iter().map(|is| {
             ask(Want::Form {

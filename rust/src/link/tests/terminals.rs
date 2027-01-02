@@ -1,21 +1,86 @@
 //! A browser at a terminal of a machine that it is not connected to, and everybody else, who gets none.
 
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
 use bytes::{Buf as _, Bytes};
 use prost::Message as _;
 use serde_json::{Value, json};
 
-use super::browser::{deck, deck_with, key_of, own, tries};
+use super::browser::{deck, deck_with, key_of, own, tries, with_a_code};
 use super::machines::{Joined, bring_in, is_up};
 use crate::afar::frames::{Ask, Frame, What};
 use crate::afar::testkit::Browser;
 use crate::fleet::code::step_at;
 use crate::model::testkit::{Answer, Requests, http_server};
 use crate::model::time::now_ms;
-use crate::router::tests::deck_contract::{TOKEN, is, reply};
+use crate::router::tests::deck_contract::{TOKEN, is, model, reply};
 use crate::terminal::ticket;
 use crate::wire::made::{Drawn, Keys, Size, Typed, View, typed};
 
 const NOBODY: Value = Value::Null;
+
+/// Two machines of a fleet that has an authenticator, for a window at the first one.
+pub(crate) struct Two {
+    /// The daemon of the first one.
+    pub(crate) address: SocketAddr,
+    /// The second one, by its id.
+    pub(crate) there: String,
+    /// A folder on it with one file, `a.txt`.
+    pub(crate) work: PathBuf,
+    pub(crate) digits: String,
+    _machines: (Joined, Joined),
+}
+
+pub(crate) async fn two_with_digits() -> Two {
+    let (a, code) = with_a_code(model()).await;
+    let b = Joined::new(true).await;
+    bring_in(&a, &b).await;
+    a.sees(&b.id(), is_up).await;
+    Two {
+        address: a.machine.url.trim_start_matches("http://").parse().unwrap(),
+        there: b.id(),
+        work: b.machine.work(),
+        digits: code.digits(step_at(now_ms())).unwrap(),
+        _machines: (a, b),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn digits_are_good_for_one_pass_and_the_pass_for_terminals_alone() {
+    let (at, code) = with_a_code(model()).await;
+    let enter = async |digits: &str| {
+        let given = json!({ "digits": digits });
+        at.machine
+            .call("POST", "terminals/enter", TOKEN, &given)
+            .await
+    };
+    let list = async |pass: &str, path: &str, token: &str| {
+        let asked = at.machine.request("GET", path, token);
+        let asked = asked.header("x-cdeck-pass", pass).send().await;
+        asked.unwrap().status().as_u16()
+    };
+    assert_eq!(enter("000000").await.0, 403);
+    let digits = code.digits(step_at(now_ms())).unwrap();
+    let (status, given) = enter(&digits).await;
+    assert_eq!(status, 200, "{given}");
+    let pass = given["pass"].as_str().unwrap();
+    assert_eq!(enter(&digits).await.0, 409, "they were used");
+    assert_eq!(list(pass, "terminals", TOKEN).await, 200);
+    assert_eq!(list("", "terminals", TOKEN).await, 403);
+    assert_eq!(
+        list(&pass.replace(['0', '1'], "2"), "terminals", TOKEN).await,
+        403
+    );
+    // It says that a person is there, and is no key to the API.
+    assert_eq!(list(pass, "terminals", "").await, 401);
+    for _ in 0..8 {
+        enter("000000").await;
+    }
+    let (status, said) = enter("000000").await;
+    assert_eq!(status, 403, "{said}");
+    assert!(said.to_string().contains("None are taken for"), "{said}");
+}
 
 fn framed(is: typed::Is) -> What {
     let text = Typed { is: Some(is) }.encode_to_vec();

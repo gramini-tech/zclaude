@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::process::Child;
 use tokio::signal::unix::{SignalKind, signal};
 
 use super::{Lock, Start};
@@ -190,7 +189,7 @@ async fn here(socket: &Path, holder: i32, sudo: &Path) -> Result<i32> {
     let _interrupts = signal(SignalKind::interrupt())?;
     let _quits = signal(SignalKind::quit())?;
     until_open(&mut side, sudo, start.waits).await?;
-    let mut child = started(&start)?;
+    let mut child = start.begins()?;
     tokio::select! {
         status = child.wait() => status.map(group::code),
         why = unlocks_as_asked(&mut side, sudo) => Err(why),
@@ -208,12 +207,6 @@ async fn until_open(side: &mut Side, sudo: &Path, is_needed: bool) -> Result<()>
         lock = next_lock(side, sudo).await?;
     }
     Ok(())
-}
-
-fn started(start: &Start) -> Result<Child> {
-    let (program, args) = start.argv.split_first().ok_or_else(|| bad("no program"))?;
-    let mut command = tokio::process::Command::new(program);
-    command.args(args).current_dir(&start.folder).spawn()
 }
 
 /// Unlock it as often as that is asked for. Without a holder there is no terminal either, whose end

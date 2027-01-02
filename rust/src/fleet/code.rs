@@ -107,15 +107,23 @@ impl Code {
         Some(format!("{number:0DIGITS$}"))
     }
 
+    /// The step that `typed` are the digits of: that of now, or the one before or after. Where they are of
+    /// none, the last step that they could have been of, which is the one to count the try for: the digits
+    /// of now may have been used, and a try for those counts as none.
+    pub fn near(&self, now_ms: i64, typed: &str) -> Result<u64, u64> {
+        let now = step_at(now_ms);
+        let is_its = |step: &u64| {
+            let digits = self.digits(*step).unwrap_or_default();
+            cipher::is_same(digits.as_bytes(), typed.as_bytes())
+        };
+        let all: Vec<u64> = (now.saturating_sub(1)..=now + 1).filter(is_its).collect();
+        all.last().copied().ok_or(now + 1)
+    }
+
     /// Whether `typed` are the digits of now, or of the step before or after.
     #[must_use]
     pub fn is_shown_at(&self, now_ms: i64, typed: &str) -> bool {
-        let now = step_at(now_ms);
-        let near = now.saturating_sub(1)..=now + 1;
-        let digits = near.filter_map(|step| self.digits(step));
-        digits.fold(false, |so_far, digits| {
-            so_far | cipher::is_same(digits.as_bytes(), typed.as_bytes())
-        })
+        self.near(now_ms, typed).is_ok()
     }
 
     /// Until when nobody new is let in, if that is so.

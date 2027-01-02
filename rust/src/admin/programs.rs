@@ -28,7 +28,6 @@ pub fn run(argv: &[String]) -> Option<ExitCode> {
         "fence" => crate::native::fence::main(&given()),
         #[cfg(unix)]
         crate::session::container::roots::VERB => crate::session::container::roots::main(&given()),
-        #[cfg(unix)]
         crate::terminal::within::VERB => crate::terminal::within::main(rest),
         _ => return None,
     };

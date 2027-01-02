@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tonic::{Request, Response, Status, Streaming};
 
-use super::holder::{Given, VERB};
+use super::given::Given;
+use super::holder::VERB;
 use super::lines::{Line, Lines};
 use super::ticket;
 use super::told::{Word, words};

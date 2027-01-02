@@ -56,6 +56,11 @@ impl There {
         })
     }
 
+    /// Where it works, on its machine.
+    pub(super) fn folder(&self) -> &Path {
+        &self.opened.cwd
+    }
+
     /// The words that start its own program on it again, when that draws its own screen and nobody
     /// sits at it.
     pub(super) fn window(&self) -> Option<Vec<String>> {

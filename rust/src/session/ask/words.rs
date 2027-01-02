@@ -15,7 +15,11 @@ impl Ask {
             let choice = self.say(advised);
             Block::text(format!("Recommended: {choice}. {}", self.because))
         });
-        self.why.iter().cloned().chain(advice).collect()
+        let run = match &self.want {
+            Want::Run(command) => command.shown(),
+            _ => Vec::new(),
+        };
+        self.why.iter().cloned().chain(run).chain(advice).collect()
     }
 
     /// The answer that `words` give, where this asks for one thing. An option is known by its label.

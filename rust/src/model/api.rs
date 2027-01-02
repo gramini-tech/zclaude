@@ -305,6 +305,8 @@ pub struct Client {
     token: String,
     /// What a path is put after: `at/<machine>/` where another machine is meant.
     at: String,
+    /// The line of each call that says what it got for the six digits, if it has given them.
+    pass: String,
     timeout: Duration,
 }
 
@@ -320,6 +322,7 @@ impl Client {
             address: SocketAddr::from(([127, 0, 0, 1], state.port)),
             token: state.token,
             at: String::new(),
+            pass: String::new(),
             timeout: Duration::from_secs(30),
         })
     }
@@ -331,6 +334,7 @@ impl Client {
             address,
             token: token.to_owned(),
             at: String::new(),
+            pass: String::new(),
             timeout: Duration::from_secs(30),
         }
     }
@@ -364,16 +368,6 @@ impl Client {
         self.post("router/off", &Value::Null)
     }
 
-    /// `POST off`: the kill switch (every claude on the default login).
-    pub fn kill_switch_off(&self) -> Reply {
-        self.post("off", &Value::Null)
-    }
-
-    /// `POST on`: the kill switch back on, restoring what `off` recorded.
-    pub fn kill_switch_on(&self) -> Reply {
-        self.post("on", &Value::Null)
-    }
-
     /// `POST profiles/{name}/lock {forMs?, why?}`: an account out of contention until
     /// unlocked (`for_ms` none) or for a while.
     pub fn lock(&self, name: &str, for_ms: Option<u64>, why: Option<&str>) -> Reply {
@@ -402,6 +396,13 @@ impl Client {
     #[must_use]
     pub fn on(mut self, machine: &str) -> Self {
         self.at = format!("at/{}/", super::js::encode_uri_component(machine));
+        self
+    }
+
+    /// The same calls by somebody who has given the six digits and got `pass` for them.
+    #[must_use]
+    pub fn with_pass(mut self, pass: &str) -> Self {
+        self.pass = format!("X-Cdeck-Pass: {pass}\r\n");
         self
     }
 
@@ -461,12 +462,13 @@ impl Client {
     ) -> Result<Vec<u8>, ApiError> {
         let mut stream = self.open()?;
         let head = format!(
-            "{method} /__cdeck/api/{}{} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+            "{method} /__cdeck/api/{}{} HTTP/1.0\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{headers}{}Connection: close\r\n\r\n",
             self.at,
             path.trim_start_matches('/'),
             self.address.port(),
             self.token,
-            payload.len()
+            payload.len(),
+            self.pass
         );
         stream
             .write_all(head.as_bytes())
@@ -660,8 +662,8 @@ mod tests {
         let client = Client::at(address, "t");
         client.routing_on(true).unwrap();
         client.routing_off().unwrap();
-        client.kill_switch_off().unwrap();
-        client.kill_switch_on().unwrap();
+        client.post("off", &Value::Null).unwrap();
+        client.post("on", &Value::Null).unwrap();
         client.use_account("work").unwrap();
         client.lock("side", Some(3_600_000), Some("busy")).unwrap();
         client.lock("side", None, None).unwrap();

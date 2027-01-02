@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+use super::window::Hand;
 use super::{COPY_MAX, Deck, HELP, Out, osc52};
 use crate::session::ids::SessionId;
 use crate::session::order::What;
@@ -34,6 +35,7 @@ impl Deck {
                 self.rewind(now);
                 Vec::new()
             }
+            "/terminal" => vec![Out::Terminal(Hand::Shell)],
             "/compact" => self.compact(now),
             "/copy" => self.copy(rest, now),
             "/show" => self.show(rest, now),
