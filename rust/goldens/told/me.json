@@ -9,7 +9,8 @@
       "id": "m1",
       "label": "den",
       "key": "c1",
-      "always_on": true
+      "always_on": true,
+      "port": 34317
     }
   ]
 }

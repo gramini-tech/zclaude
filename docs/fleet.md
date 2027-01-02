@@ -149,11 +149,16 @@ the authenticator app (TOTP). It never says them: both sides prove that they kno
 that they are typed. The machine that leads counts the tries for the whole fleet, and digits that were used once let nobody else in. The machine then gives the browser the keys of all
 machines.
 
+When the relay does not answer, a browser that was let in before and runs on a machine of the fleet goes to the daemon of that machine, at `ws://127.0.0.1:<port>/__cdeck/near`, with the same packets and the
+same line inside. The browser has kept the page itself, so the deck goes on while Cloudflare is down. Nobody is let in there: digits are taken through the relay alone, and a key that the fleet does
+not know is hung up on. Chrome asks once whether the page may reach apps on this device. Safari refuses it, so there the deck waits for the relay.
+
 Two machines that cannot dial each other use the same relay, with their usual line inside. They go back to the direct way when that line ends.
 
 | What | Where |
 |---|---|
 | the line and the relay's client in Rust | `rust/src/afar/` |
+| the way to the machine that the browser runs on | `rust/src/afar/near.rs`, `rust/src/link/near.rs` |
 | letting a browser in | `rust/src/link/enter.rs`, `rust/src/fleet/code.rs` |
 
 ## Taking a machine out

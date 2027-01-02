@@ -17,6 +17,8 @@ use crate::session::ids::SessionId;
 use crate::terminal::kept::answers_a_holder;
 use crate::wire::over::is_call;
 
+/// Where a browser opens its socket on the machine that it runs on.
+const NEAR: &str = "/__cdeck/near";
 const WORKERS: &str = "only that session's worker may ask this";
 
 /// Hold the line of a program that shows a ticket: the worker of a session, or the holder of a terminal.
@@ -65,13 +67,17 @@ fn is_own_use(request: &Request<Incoming>, path: &str, own: &SessionId) -> bool 
         && request.uri().query() == Some(&format!("session={own}"))
 }
 
-/// Answer what only a worker asks, or what this one may ask too; every other request goes on.
+/// Answer whoever shows by a key of their own who they are, and not by the router's token: a browser, or
+/// a worker, which may ask about its own session. Every other request goes on.
 pub async fn answer(
     router: &Arc<Router>,
-    request: Request<Incoming>,
+    mut request: Request<Incoming>,
     path: &str,
     worker: Option<SessionId>,
 ) -> ControlFlow<Response<Body>, Request<Incoming>> {
+    if let Some(links) = router.links.as_ref().filter(|_| path == NEAR) {
+        return ControlFlow::Break(links.takes_a_browser_near(router, &mut request));
+    }
     let about = about(router, &request, path);
     let theirs = about.filter(|(_, asked)| asked.worker_of().is_some());
     if let Some((sessions, asked)) = theirs {

@@ -79,6 +79,19 @@ impl Visit {
 }
 
 impl Links {
+    /// The browser that says `hello`, where it was let in.
+    pub(super) fn knows_who_says(&self, hello: &[u8]) -> bool {
+        let asked = self
+            .own_pair()
+            .and_then(|own| Asked::of(&own, BEFORE, hello));
+        asked.is_some_and(|asked| self.has_let_in(&hex(&asked.by)))
+    }
+
+    fn own_pair(&self) -> Option<Pair> {
+        let kept = self.kept()?;
+        Pair::of_seed(kept.store.keys.seed())
+    }
+
     /// Answer whoever begins a line with `hello`, and serve them on it until it ends.
     pub(super) async fn greets_a_browser(
         self: &Arc<Self>,
@@ -87,10 +100,9 @@ impl Links {
         hears: mpsc::Receiver<Bytes>,
         hello: &[u8],
     ) {
-        let own = self
-            .kept()
-            .and_then(|kept| Pair::of_seed(kept.store.keys.seed()));
-        let asked = own.and_then(|own| Asked::of(&own, BEFORE, hello));
+        let asked = self
+            .own_pair()
+            .and_then(|own| Asked::of(&own, BEFORE, hello));
         let Some(asked) = asked else {
             return;
         };

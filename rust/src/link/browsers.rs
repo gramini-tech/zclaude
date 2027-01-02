@@ -84,6 +84,7 @@ impl Links {
                 let is_always_on = is.get("always_on") == Some(&Value::Bool(true));
                 Some(json!({
                     "id": id, "label": member.label, "key": hex(&key), "always_on": is_always_on,
+                    "port": member.port,
                 }))
             });
         let head = &kept.held.head;

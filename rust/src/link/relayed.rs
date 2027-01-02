@@ -21,14 +21,14 @@ use crate::model::time::now_ms;
 use crate::router::server::Router;
 
 /// So many messages wait for the socket before whoever has more waits with them.
-const WAITING: usize = 32;
+pub(super) const WAITING: usize = 32;
 /// So many of one line wait here. Its other end keeps to less.
 const UNREAD: usize = 512;
 /// How much of a machine's line goes in one message.
 const PIECE: usize = 60 << 10;
 
 /// One line, by who is at its other end and its number.
-type At = (Address, u32);
+pub(super) type At = (Address, u32);
 
 /// The socket that stands.
 pub(super) struct Relayed {
@@ -124,7 +124,7 @@ impl Drop for Carried {
 }
 
 impl Relayed {
-    fn new(says: mpsc::Sender<Out>) -> Arc<Self> {
+    pub(super) fn new(says: mpsc::Sender<Out>) -> Arc<Self> {
         Arc::new(Self {
             says,
             lines: Mutex::default(),
@@ -133,7 +133,7 @@ impl Relayed {
     }
 
     /// A line at `at`. `None`: there is one.
-    fn line(self: &Arc<Self>, at: At) -> Option<(Carried, mpsc::Receiver<Bytes>)> {
+    pub(super) fn line(self: &Arc<Self>, at: At) -> Option<(Carried, mpsc::Receiver<Bytes>)> {
         let (gives, hears) = mpsc::channel(UNREAD);
         let mut lines = held(&self.lines);
         if lines.contains_key(&at) {
@@ -146,7 +146,7 @@ impl Relayed {
     }
 
     /// What comes on a line that there is.
-    fn hears(&self, at: At, bytes: Bytes) {
+    pub(super) fn hears(&self, at: At, bytes: Bytes) {
         let mut lines = held(&self.lines);
         let is_heard = lines
             .get(&at)
@@ -166,13 +166,18 @@ impl Relayed {
         }
     }
 
+    /// The other end is gone from that line.
+    pub(super) fn hung_up(&self, at: At) {
+        held(&self.lines).remove(&at);
+    }
+
     fn forgets(&self, who: &Address) {
         held(&self.there).remove(who);
         held(&self.lines).retain(|(other, _), _| other != who);
     }
 
     /// Its lines end with it.
-    fn ends(&self) {
+    pub(super) fn ends(&self) {
         held(&self.lines).clear();
         held(&self.there).clear();
     }
@@ -300,9 +305,7 @@ impl Links {
         let at = (other, line);
         match part {
             Part::Says => relay.hears(at, bytes),
-            Part::Ends => {
-                held(&relay.lines).remove(&at);
-            }
+            Part::Ends => relay.hung_up(at),
             Part::Browser | Part::Machine => {
                 let Some((carried, hears)) = relay.line(at) else {
                     return;

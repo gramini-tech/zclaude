@@ -14,7 +14,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
-use super::machines::{Joined, QUICK, bring_in, is_up};
+use super::machines::{Joined, QUICK, bring_in, dial_itself, is_up};
 use super::told::furnishes;
 use crate::afar::cpace::Given;
 use crate::afar::noise::{Pair, public_of};
@@ -82,33 +82,46 @@ impl Post {
     /// Hold a line to the machine `other` as the browser `own`.
     pub(super) async fn browser(&self, other: &[u8; 32], own: &Pair) -> Browser {
         let address: [u8; 32] = crate::model::cipher::random().unwrap();
-        let (to_me, mut comes) = mpsc::unbounded_channel();
+        let (to_me, comes) = mpsc::unbounded_channel();
         self.ends.lock().unwrap().insert(address.to_vec(), to_me);
         let there = self.end(other).await;
-        let packet = move |part: u8, bytes: &[u8]| {
-            let all = [&address[..], &[0, 0, 0, 1, part], bytes].concat();
-            there.send(Message::Binary(all.into())).is_ok()
-        };
-        let (hello, begun) = begins(other, own.clone(), b"cdeck line 1");
-        packet(BEGINS, &hello);
-        let (says, mut said) = mpsc::channel::<Bytes>(64);
-        let (gives, hears) = mpsc::channel(4096);
-        // Who comes and goes at the relay is told meanwhile.
-        let answer = loop {
-            match comes.recv().await {
-                Some(Message::Binary(answer)) => break answer,
-                Some(_) => {}
-                None => panic!("no answer"),
-            }
-        };
-        let line = begun(&answer[37..]).unwrap();
-        tokio::spawn(async move {
-            while let Some(bytes) = said.recv().await {
-                packet(SAYS, &bytes);
-            }
-        });
-        tokio::spawn(hears_what_is_said(comes, gives));
-        Browser::on(line, says, hears)
+        let line = held_by(own, (address, other), there, comes).await;
+        line.expect("the machine hangs up")
+    }
+}
+
+/// A line of the browser `own` with the machine `other`, over messages that begin with `address`. `None`:
+/// the machine hangs up.
+pub(super) async fn held_by(
+    own: &Pair,
+    (address, other): ([u8; 32], &[u8; 32]),
+    there: mpsc::UnboundedSender<Message>,
+    mut comes: mpsc::UnboundedReceiver<Message>,
+) -> Option<Browser> {
+    let packet = move |part: u8, bytes: &[u8]| {
+        let all = [&address[..], &[0, 0, 0, 1, part], bytes].concat();
+        there.send(Message::Binary(all.into())).is_ok()
+    };
+    let (hello, begun) = begins(other, own.clone(), b"cdeck line 1");
+    packet(BEGINS, &hello);
+    let (says, mut said) = mpsc::channel::<Bytes>(64);
+    let (gives, hears) = mpsc::channel(4096);
+    let line = begun(&answers(&mut comes).await?)?;
+    tokio::spawn(async move {
+        while let Some(bytes) = said.recv().await {
+            packet(SAYS, &bytes);
+        }
+    });
+    tokio::spawn(hears_what_is_said(comes, gives));
+    Some(Browser::on(line, says, hears))
+}
+
+/// What the machine says to a hello. Who comes and goes at the relay is told meanwhile.
+async fn answers(comes: &mut mpsc::UnboundedReceiver<Message>) -> Option<Bytes> {
+    loop {
+        if let Message::Binary(answer) = comes.recv().await? {
+            return (answer[36] == SAYS).then(|| answer.slice(37..));
+        }
     }
 }
 
@@ -444,6 +457,7 @@ async fn a_machine_stands_at_a_real_relay() {
     };
     signs_in_at(&at, place);
     at.fleet(|is| is["relay"]["up"] == true).await;
+    dial_itself(&at);
     writes_files(&at.machine.work());
     furnishes(&at).await;
     at.machine.open("t1", "native").await;

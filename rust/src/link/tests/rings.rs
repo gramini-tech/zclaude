@@ -29,7 +29,7 @@ async fn until(what: &str, is_so: impl Fn() -> bool) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_question_rings_a_closed_browser_once_and_a_dead_address_is_forgotten() {
     let (relay, at, code) = deck_with(model()).await;
-    let (mut page, key) = let_in(&relay, &at, &code).await;
+    let (mut page, key, _) = let_in(&relay, &at, &code).await;
     let (_, signed) = page.call("GET", "browsers/rings", &NOBODY).await;
     let (_, again) = page.call("GET", "browsers/rings", &NOBODY).await;
     assert!(

@@ -67,6 +67,7 @@ mod letters;
 pub mod line;
 mod moves;
 mod murmur;
+mod near;
 mod newcomer;
 mod offsite;
 pub mod own;

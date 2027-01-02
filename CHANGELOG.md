@@ -5,6 +5,7 @@
 - The look "Ask cdeck what is wrong" of a machine types `cdeck self doctor`. It had typed `cdeck doctor`, which Claude Code answers for itself.
 - A session that a machine has no record of is named in words, where the system's own error had come through.
 - A browser at the browser deck can ring while its page is closed: for questions, papers and failures, and if you want for teams that have finished. Whichever machine leads the fleet tells it.
+- When the relay of the browser deck does not answer, a browser on a machine of the fleet that was let in before leads the fleet from that machine itself (Chrome and Firefox).
 - Whoever opens a terminal may choose its id (16 hex digits). Asking twice opens one terminal, and it can be looked at before the answer is there, so it stands on the screen at once.
 - A program that reads sessions over AG-UI no longer gets "something this version cannot show" for what cdeck writes down for itself.
 

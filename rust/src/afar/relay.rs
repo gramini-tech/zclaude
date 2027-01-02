@@ -29,7 +29,7 @@ const ADDRESS: usize = 32;
 /// The longest that one message may be. The relay passes no longer one on.
 const LONGEST: usize = 1 << 20;
 /// The relay answers this one without waking, so it costs nothing.
-const PING: &str = "ping";
+pub(super) const PING: &str = "ping";
 const EVERY: Duration = Duration::from_secs(30);
 /// Nothing was heard for so long: what lies between has forgotten the socket.
 const SILENT: Duration = Duration::from_secs(45);
@@ -75,7 +75,7 @@ impl Packet {
         out.freeze()
     }
 
-    fn of(mut message: Bytes) -> Option<Self> {
+    pub(super) fn of(mut message: Bytes) -> Option<Self> {
         let (other, rest) = message.split_first_chunk::<ADDRESS>()?;
         let ([a, b, c, d, part], _) = rest.split_first_chunk()?;
         let (part, _) = PARTS.iter().find(|(_, byte)| byte == part)?;
@@ -203,17 +203,22 @@ pub async fn dial(address: &str, token: &str, me: &Me<'_>) -> Result<Socket, Ref
     let answer = answer.map_err(away)?.map_err(away)?;
     is_let_in(answer.status())?;
     let stream = answer.upgrade().await.map_err(away)?;
-    let limits = WebSocketConfig::default()
-        .max_message_size(Some(LONGEST))
-        .max_frame_size(Some(LONGEST));
-    let socket = WebSocketStream::from_raw_socket(stream, Role::Client, Some(limits));
+    let socket = WebSocketStream::from_raw_socket(stream, Role::Client, Some(limits()));
     Ok(Socket(socket.await))
 }
 
-fn as_message(out: Out) -> Message {
-    match out {
-        Out::Packet(packet) => Message::Binary(packet.to_bytes()),
-        Out::SignsOut => Message::text("sign-out"),
+pub(super) fn limits() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(LONGEST))
+        .max_frame_size(Some(LONGEST))
+}
+
+impl Out {
+    pub(super) fn to_message(&self) -> Message {
+        match self {
+            Self::Packet(packet) => Message::Binary(packet.to_bytes()),
+            Self::SignsOut => Message::text("sign-out"),
+        }
     }
 }
 
@@ -226,7 +231,7 @@ impl Socket {
         let sends = async {
             loop {
                 let message = tokio::select! {
-                    Some(out) = says.recv() => as_message(out),
+                    Some(out) = says.recv() => out.to_message(),
                     _ = beats.tick() => Message::text(PING),
                 };
                 if let Err(why) = to.send(message).await {

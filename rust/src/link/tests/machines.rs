@@ -240,6 +240,18 @@ impl Joined {
     }
 }
 
+/// Name the daemon's own port to the fleet, and not that of the relay before it.
+pub(super) fn dial_itself(at: &Joined) {
+    let (_, port) = at.machine.url.rsplit_once(':').unwrap();
+    let port = port.parse().unwrap();
+    write_state(&at.home, port);
+    let member = Member {
+        port,
+        ..at.member()
+    };
+    at.write(Kind::Member.of(at.id()), json!(member));
+}
+
 fn claude_file(at: &Joined, name: &str) -> PathBuf {
     let home = at.home.root().parent().unwrap();
     home.join(".claude").join(name)

@@ -102,6 +102,15 @@ pub fn mac_1(key: &[u8], text: &[u8]) -> Vec<u8> {
     hmac::sign(&key, text).as_ref().to_vec()
 }
 
+/// SHA-1, which a web socket is answered with. It keeps nothing secret.
+#[must_use]
+pub fn sha1(text: &[u8]) -> Vec<u8> {
+    use aws_lc_rs::digest;
+    digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, text)
+        .as_ref()
+        .to_vec()
+}
+
 /// HMAC with SHA-512.
 #[must_use]
 pub fn mac_512(key: &[u8], text: &[u8]) -> [u8; 64] {
