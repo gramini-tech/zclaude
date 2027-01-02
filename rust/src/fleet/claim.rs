@@ -1,6 +1,6 @@
 //! Which machine may renew a login. Every machine has the refresh token, so that each can go on
 //! alone; but the company takes it once, and answers a second use by signing everybody out. So the
-//! machines agree beforehand on a file in the owner's Firestore, and Firestore lets exactly one of
+//! machines agree beforehand on a file in the owner's account at Google, and Google lets exactly one of
 //! them make it. Whoever makes the file renews, and leaves the new login in it for the others.
 //!
 //! What may go wrong in between goes by these rules:
@@ -57,7 +57,7 @@ pub enum Came {
     Refused(String),
 }
 
-/// A claim as it lies in Firestore, and how long ago it was made, by Shelf's clock.
+/// A claim as it lies at Google, and how long ago it was made, by Shelf's clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub claim: Claim,
@@ -78,12 +78,12 @@ pub enum Answer {
     Unclear,
 }
 
-/// The store of the fleet in Firestore, and the files of the claims.
+/// The store of the fleet at Google, and the files of the claims.
 pub trait Shelf: Sync {
     /// The login as the store has it, where that is later than this machine's.
     fn look(&self) -> impl Future<Output = Result<Option<Login>, Away>> + Send;
     /// The name of a file that nobody has made yet, and a word that no other attempt has.
-    fn fresh(&self) -> Result<[String; 2], Away>;
+    fn fresh(&self) -> impl Future<Output = Result<[String; 2], Away>> + Send;
     /// Make the file `name`; `false` where it is there already.
     fn make(&self, name: &str, claim: &Claim) -> impl Future<Output = Result<bool, Away>> + Send;
     /// `None`: nobody has made it.
@@ -193,7 +193,7 @@ async fn claimed(
 ) -> Result<Done, Away> {
     // Before the claim: who cannot reach the company has nothing to claim.
     let line = world.reach().await?;
-    let [next, attempt] = world.fresh()?;
+    let [next, attempt] = world.fresh().await?;
     let claim = Claim {
         by: world.me().to_owned(),
         attempt,
@@ -285,7 +285,7 @@ pub(super) async fn refused(world: &impl World, held: &Login, why: String) -> Do
 }
 
 /// Write into its file a login that this machine has and whose file is still empty: it ended, or
-/// Firestore did, in between.
+/// Google did, in between.
 pub async fn file(world: &impl World, held: &Login) -> Result<(), Away> {
     let Some(name) = &held.came_by else {
         return Ok(());

@@ -37,11 +37,13 @@ pub enum Kind {
     Active,
     /// The list of the shared files.
     Files,
-    /// The sign-in to Firestore and to the relay.
+    /// The sign-in to the owner's Google Drive.
+    Drive,
+    /// The sign-in to their browser deck: to its Firestore and to its relay.
     Cloud,
     /// How the store is opened when no machine is left.
     Recovery,
-    /// What opens the files and the chat in Firestore: a new one from each removal of a machine on.
+    /// What opens the files and the chat at Google: a new one from each removal of a machine on.
     Seal,
     /// What makes the six digits that let a browser in.
     Code,
@@ -51,7 +53,7 @@ pub enum Kind {
     Unknown,
 }
 
-const NAMED: [(Kind, &str); 20] = [
+const NAMED: [(Kind, &str); 21] = [
     (Kind::Name, "name"),
     (Kind::Member, "member"),
     (Kind::Gone, "gone"),
@@ -67,6 +69,7 @@ const NAMED: [(Kind, &str); 20] = [
     (Kind::Router, "router"),
     (Kind::Active, "active"),
     (Kind::Files, "files"),
+    (Kind::Drive, "google"),
     (Kind::Cloud, "cloud"),
     (Kind::Recovery, "recovery"),
     (Kind::Seal, "seal"),

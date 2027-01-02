@@ -872,10 +872,8 @@ cdeck fleet                              # which machine leads, who renewed each
 cdeck fleet note lab "ask before you use the graphics card" --shared
 cdeck fleet remove lab                   # cuts a lost machine off; cdeck fleet leave takes this one out
 cdeck fleet key set GH_TOKEN             # a key for the commands of every session; also remove, list
-cdeck fleet cloud deck.example.com       # sign in at your browser deck; the fleet lies in your Firestore, sealed
-cdeck fleet pick deck.example.com        # on a new machine, when none of the others is on
-cdeck fleet code                         # the key for your authenticator app: its digits let a new browser in
-cdeck fleet browsers                     # the browsers that were let in; also remove <name>
+cdeck fleet drive                        # sign in to Google: a sealed copy of the fleet lies in your Drive
+cdeck fleet pick                         # on a new machine, when none of the others is on
 ```
 
 The name is called out on the local network, then the neighbours on Tailscale are asked; `--at <host>` names a machine
@@ -885,9 +883,9 @@ member has and only members can open: an [age](https://age-encryption.org) file,
 
 **An API key or a sign-in is given once, for all of them.** The keys of your accounts and every sign-in, those to Claude too, are in that
 file. `cdeck fleet sign-in` goes through the accounts that need one; the Fleet page of the console shows them all, with the day on which each login ends. A sign-in is good for a few hours and is then renewed with a
-token that works once, so your machines agree on which of them does it, by a file in your Firestore that only one of them can
+token that works once, so your machines agree on which of them does it, by a file in your Google Drive that only one of them can
 make. The machine that leads renews at half the life of a sign-in, any other one that cannot reach it at a quarter: none of them is
-needed for the others to go on. Without `cdeck fleet cloud` only the machine that leads renews.
+needed for the others to go on. Without `cdeck fleet drive` only the machine that leads renews.
 
 **Your accounts are the same on every machine**: which there are, their names and roles, the routes, the account that sessions start on, and those
 of single folders (`~/work` is the same folder everywhere; one that a machine does not have yet waits for it). A change on one is on all
@@ -898,7 +896,7 @@ the file with your accounts is damaged or lost, nothing is removed anywhere.
 
 **What you give Claude Code is the same on every machine too**: your settings, `CLAUDE.md`, agents, commands, rules, skills, hooks, output styles, workflows,
 themes and the memory of your projects, in `~/.claude`, where Claude Code has them. An edit or a deletion is on the others a few seconds after the last
-keystroke. Files go straight from machine to machine; with `cdeck fleet cloud` a sealed copy of them lies in Firestore for when the machine that has one is off. A path under your
+keystroke. Files go straight from machine to machine; with `cdeck fleet drive` a sealed copy of them lies in your Drive for when the machine that has one is off. A path under your
 home folder means the same on each machine, also on Windows, and a login in your settings (`ANTHROPIC_API_KEY` and the like) never leaves it. Where the same file was changed on two
 machines, settings are put together by their keys and a memory's index by its lines; of any other file the later one counts and the other lies beside it
 as `CLAUDE.conflict-lab-20261231093000.md`, which `cdeck fleet` names. A machine that joins brings its files along, one that lost them all gets them back, and when one leaves, what came
@@ -911,8 +909,8 @@ them. An MCP server that you add on one machine is on every one, for Native, for
 Claude Code has for you in every project comes onto that list once, and its file is never written. A program below your home folder has to lie there on each machine. The Fleet page shows both lists.
 A session that runs keeps what it started with.
 
-In Firestore there is one sealed copy of the store, in a project of your own that only you can sign in to. `cdeck fleet pick` opens it with the
-passphrase that you chose with `cdeck fleet cloud`; nobody can reset that. One Google account can hold several fleets.
+In your Google Drive there is one sealed copy of the store, in a folder that only cdeck sees; cdeck can reach nothing else there. `cdeck fleet pick` opens it with the
+passphrase that you chose with `cdeck fleet drive`; nobody can reset that. One Google account can hold several fleets.
 
 [docs/fleet.md](docs/fleet.md) says how it works inside: who leads, how two machines agree on a renewal, what lies on the disk.
 
@@ -1115,7 +1113,7 @@ On macOS the services start when you sign in at the screen. After a restart a Ma
 
 A refresh token works once: whoever spends it gets the next one, and a second one who spends the same token is answered with `invalid_grant`, which signs out
 both ([claude-code#61923](https://github.com/anthropics/claude-code/issues/61923)). So the token that renews is in the fleet's store alone, and no Claude Code gets it. Before a machine
-uses it, it makes the file in Firestore that this renewal is named after, which only one can; without it only the machine that leads renews.
+uses it, it makes the file in your Google Drive that this renewal is named after, which only one can; without it only the machine that leads renews.
 The default login is Claude Code's own: cdeck reads it and never renews it, however close to its end.
 
 An account that an earlier cdeck signed in brings its login along at the first start of the daemon. Where a window is open on it, it keeps that login until the
@@ -1441,7 +1439,7 @@ profile in needs a browser and so a terminal.
 - The launch table (`~/.cdeck/launch.env`) holds the account a `claude` started in each folder runs
   on and, while routing is on, the router's address and admission token. It is readable by you alone
   and is rewritten, never edited.
-- API keys and sign-ins (Claude, ChatGPT, Copilot, Grok, GitLab, MCP servers, Firestore):
+- API keys and sign-ins (Claude, ChatGPT, Copilot, Grok, GitLab, MCP servers, Google Drive):
   `~/.cdeck/fleet/store.age`, an [age](https://age-encryption.org) file sealed to the key of each machine of your fleet. Nothing of it is in a
   Keychain or a credential manager, so commands over ssh work. `~/.cdeck/keys/private` (0600) opens it: whoever can read
   that file has all of them, so encrypt the disk of each machine.
@@ -1481,7 +1479,7 @@ profile in needs a browser and so a terminal.
   is open to commands everywhere, so a command can send what it can read. A project's box with `network = false` closes that on Linux, and `cdeck run --in <image>` does.
 - **A project's `.cdeck/` folder is committed**, so nothing goes into it that holds a secret, a name, a mail address or a
   path of yours. What fails that check stays on the machine.
-- **In your Firestore**, where you turned that on, are the fleet's store, its shared files and the inbox, sealed. Google can read the fleet's name, sizes and times. [The cdeck privacy
+- **In your Google Drive**, where you turned that on, are the fleet's store, its shared files and the inbox, sealed. Google can read sizes and times. [The cdeck privacy
   policy](https://gramini.com/privacy/cdeck) says what sits where. Secrets are masked in every log
   line and error message.
 

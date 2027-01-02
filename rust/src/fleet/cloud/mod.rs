@@ -1,4 +1,4 @@
-//! The fleet's store at Google: files in Firestore, each a document of its own, with pieces beside it
+//! The fleet's files in the Firestore of its browser deck, each a document of its own, with pieces beside it
 //! where it is too large for one. Whoever made a file first is told apart by the store itself.
 //!
 //! ```text
@@ -17,10 +17,11 @@ mod lists;
 mod since;
 mod writing;
 
-use account::{Account, Done, Fault, SignIn};
+use account::{Account, SignIn};
 use document::{Fields, piece_of, whole};
 use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 
+use super::google::{Done, Fault};
 use crate::model::cipher;
 use crate::model::paths::hex;
 
@@ -49,6 +50,9 @@ pub struct Cloud {
     fleet: String,
 }
 
+/// What the name of a claim begins with.
+pub(super) const CLAIMS: &str = "claim-";
+
 /// A name that nobody has given to a file yet.
 ///
 /// # Errors
@@ -57,10 +61,10 @@ pub struct Cloud {
 pub fn fresh(what: For) -> Done<String> {
     let odd = cipher::random::<16>().map_err(|why| Fault::Refused(why.to_string()))?;
     let start = match what {
-        For::File => "file",
-        For::Claim => "claim",
+        For::File => "file-",
+        For::Claim => CLAIMS,
     };
-    Ok(format!("{start}-{}", hex(&odd)))
+    Ok(format!("{start}{}", hex(&odd)))
 }
 
 /// What is in a file, and how long ago it was made, by the clock at Google.

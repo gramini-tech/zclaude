@@ -1,5 +1,5 @@
 //! The files that the machines share, kept the same: what was edited here goes into the list, and
-//! what another machine changed is fetched from it, or from Firestore where none has it.
+//! what another machine changed is fetched from it, or from Google where none has it.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

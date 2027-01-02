@@ -1,9 +1,8 @@
 //! A fleet that is picked up when none of its machines is on, by the key behind its passphrase.
 
-use serde_json::Value;
-
 use super::{Done, STORE, Sealed, Store, Trouble, is_signed, seal};
 use crate::fleet::age;
+use crate::fleet::depot::SignIn;
 use crate::fleet::entries::{Entries, Kind};
 use crate::fleet::keys::Keys;
 use crate::model::time::now_ms;
@@ -36,7 +35,7 @@ impl Store {
         theirs: &Sealed,
         others: &[Sealed],
         by: &Keys,
-        sign_in: Value,
+        sign_in: &SignIn,
     ) -> Done<Sealed> {
         let mut entries = read(theirs, by)?;
         // One that is sealed with an older passphrase has nothing that the newest has not.
@@ -48,7 +47,9 @@ impl Store {
         let me = serde_json::to_value(me.ok_or(Trouble::Stranger)?).ok();
         let now = now_ms();
         entries.put(Kind::Member.of(&*self.keys.id), me, &self.keys.id, now);
-        entries.put(Kind::Cloud.alone(), Some(sign_in), &self.keys.id, now);
+        for (key, value) in sign_in.alone() {
+            entries.put(key, value, &self.keys.id, now);
+        }
         let head = Head {
             term: theirs.head.term + 1,
             version: theirs.head.version + 1,

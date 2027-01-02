@@ -371,7 +371,7 @@ async fn machines_that_cannot_dial_each_other_meet_at_the_relay() {
     let (post, a, b) = tokio::join!(Post::opened(), Joined::new(false), Joined::new(false));
     bring_in(&a, &b).await;
     signs_in(&a, &post);
-    // The second one has to hear of the sign-in some other way the first time, as from Firestore.
+    // The second one has to hear of the sign-in some other way the first time, as from Google.
     signs_in(&b, &post);
     a.sees(&b.id(), is_up).await;
     b.sees(&a.id(), is_up).await;

@@ -253,14 +253,14 @@ function createActions(api, store, confirm, open) {
     keepServer: (body) => form(() => api.post("/fleet/server", body), ["fleet"]),
     /** One step of the sign-in to an MCP server. */
     serverLogin: (body) => form(() => api.post("/mcp/login", body), ["fleet"]),
-    /** One step of the fleet's sign-in to its browser deck, and of picking a fleet up from there. */
-    cloud: (body) => form(() => api.post("/fleet/cloud", body), ["fleet"]),
+    /** One step of the fleet's sign-in at Google, `at` the "drive" or the browser deck ("cloud"), and of picking a fleet up from there. */
+    keepAt: (at, body) => form(() => api.post(`/fleet/${at}`, body), ["fleet"]),
     pick: (body) => form(() => api.post("/fleet/pick", body), store.pageKeys()),
-    cloudOff: (erase) =>
+    keepNoMore: (at, erase) =>
       write(
-        () => api.post("/fleet/cloud", { step: "out", erase }),
+        () => api.post(`/fleet/${at}`, { step: "out", erase }),
         ["fleet"],
-        () => (erase ? "Signed out; what the fleet had in Firestore is erased." : "Signed out."),
+        () => (erase ? "Signed out; what the fleet had there is erased." : "Signed out."),
       ),
     /** The key for codes: made without a body, kept once `{key, code}` shows that the authenticator has it. */
     fleetCode: (body = {}) => form(() => api.post("/fleet/code", body), ["fleet"]),

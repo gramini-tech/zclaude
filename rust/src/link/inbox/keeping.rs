@@ -1,4 +1,4 @@
-//! Keeping the chat: the leader brings it to the owner's Firestore, where a fleet that is picked
+//! Keeping the chat: the leader brings it to the owner's account at Google, where a fleet that is picked
 //! up finds it, and a picture that no machine has comes out of there.
 
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use crate::session::ids::PileId;
 /// How long a leader trusts what it read there: files are lost there without a word.
 const TRUSTED: Duration = Duration::from_hours(24);
 
-/// What this machine knows of the chat in Firestore.
+/// What this machine knows of the chat at Google.
 pub(in crate::link) struct Known {
     index: Arc<Index>,
     read: Instant,
@@ -33,7 +33,7 @@ impl Links {
         self.term_of(&self.me()?)
     }
 
-    /// The leader's part: all of it in Firestore, and here what another one had brought there.
+    /// The leader's part: all of it at Google, and here what another one had brought there.
     pub(in crate::link) async fn brings_talk(&self, offsite: &Offsite) -> Result<(), String> {
         let Some((chat, talk)) = self.talk(offsite) else {
             return Ok(());
@@ -87,7 +87,7 @@ impl Links {
         Ok(index)
     }
 
-    /// Get a picture or a file that no machine has out of Firestore; whether it is there.
+    /// Get a picture or a file that no machine has out of the copy at Google; whether it is there.
     pub(super) async fn fetches_file(&self, chat: &Chat, pile: &PileId) -> bool {
         let Some(offsite) = self.offsite() else {
             return false;
@@ -101,7 +101,7 @@ impl Links {
         };
         let fetched: Result<bool, String> = fetched.await;
         fetched.unwrap_or_else(|why| {
-            tracing::warn!(%pile, %why, "a file of the inbox does not come out of Firestore");
+            tracing::warn!(%pile, %why, "a file of the inbox does not come out of the copy at Google");
             false
         })
     }
@@ -109,7 +109,7 @@ impl Links {
 
 #[cfg(test)]
 impl Links {
-    /// Whether the chat of this machine lies in Firestore, as far as it is said until now.
+    /// Whether the chat of this machine lies at Google, as far as it is said until now.
     pub(in crate::link) fn has_brought_talk(&self) -> bool {
         let chat = self.inbox();
         let folder = self.folder();

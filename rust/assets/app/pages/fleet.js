@@ -135,7 +135,7 @@ function machinesBlock({ fleet, machines }, view, actions, now) {
           if (!(await actions.confirm(removeQuestion(one.label)))) return;
           const removed = await actions.removeMachine(one);
           // It could still reach the fleet's store with the sign-in that it has.
-          if (removed && fleet.cloud) view.cloud.anew = true;
+          if (removed && fleet.copy) view.copy[fleet.copy.at].anew = true;
           actions.changed();
         });
     return [
@@ -305,16 +305,34 @@ function signing(fleet, view, actions, order) {
   return isOurs && flow.result?.ok === false ? notice(refusal(flow.result), "error") : null;
 }
 
-/** Where the browser deck is. */
 const ADDRESS = ["address", "Address of your browser deck"];
 
-function cloudBlock(fleet, view, actions) {
-  const { cloud } = fleet;
-  const draft = view.cloud;
+/** The two places for the fleet's copy, by the word for each in calls. */
+const PLACES = {
+  drive: {
+    title: "Copy in Google Drive",
+    why: "The machine that leads keeps the fleet in your Google Drive, sealed, so that a new machine can pick it up when all others are off, and any machine can renew a login. cdeck sees a folder of its own there and nothing else. Nobody can reset the passphrase: keep it well.",
+    fields: [],
+  },
+  cloud: {
+    title: "Browser deck",
+    why: "A browser deck leads the fleet from anywhere, and keeps its sealed copy in place of Google Drive.",
+    fields: [ADDRESS],
+  },
+};
+const ANEW =
+  "Every sign-in before the new one ends, so that a machine which was taken out can do nothing there. Choose another passphrase with it.";
+
+/** The sign-in of the fleet to the place `at`, or how its copy there stands. */
+function copyBlock(at, fleet, view, actions) {
+  const place = PLACES[at];
+  const copy = fleet.copy?.at === at ? fleet.copy : null;
+  const draft = view.copy[at];
+  const order = (body) => actions.keepAt(at, body);
   const start = async () => {
     const passphrase = draft.passphrase?.trim();
     const address = draft.address?.trim();
-    const begun = await actions.cloud({
+    const begun = await order({
       step: "start",
       ...(address && { address }),
       ...(passphrase && { passphrase }),
@@ -323,53 +341,51 @@ function cloudBlock(fleet, view, actions) {
     draft.error = begun.error;
     if (begun.ok) {
       view.started = begun.reply.startedAtMs;
+      view.signingAt = at;
       Object.assign(draft, { passphrase: "", anew: false });
     }
     actions.changed();
   };
   const asks = draft.anew || !fleet.has_passphrase;
   const fields = [
-    ...(cloud ? [] : [ADDRESS]),
+    ...(copy ? [] : place.fields),
     ...(asks ? [["passphrase", "Passphrase that opens the fleet when no machine is left", "password"]] : []),
   ];
-  const hasEnded = cloud?.has_ended && !draft.anew;
-  const why = draft.anew
-    ? "Every sign-in before the new one ends, so that a machine which was taken out can do nothing there. Choose another passphrase with it."
-    : "Your browser deck leads the fleet from anywhere. The machine that leads keeps the fleet in your Firestore, sealed, so that a new machine can pick it up when all others are off. Nobody can reset the passphrase: keep it well.";
-  const form =
-    !cloud || draft.anew || hasEnded
-      ? [
-          hasEnded
-            ? notice(`Nothing new is kept in Firestore for ${cloud.email}: ${cloud.fault}.`, "error")
-            : el("p", { class: "muted", text: why }),
-          fieldsForm(fields, draft, "Sign in to Google", start),
-          draft.error ? notice(draft.error, "error") : null,
-        ]
-      : [
-          facts([
-            ["Address", cloud.address],
-            ["Google account", cloud.email],
-            ["Kept", cloud.kept_ms ? dateTime(cloud.kept_ms) : ""],
-          ]),
-          cloud.fault ? notice(`Not kept there: ${cloud.fault}.`, "error") : null,
-          buttonRow(
-            button("Sign in anew", () => {
-              draft.anew = true;
-              actions.changed();
-            }),
-            button("Sign out", () => actions.cloudOff(false)),
-            button(
-              "Sign out and erase",
-              async () => {
-                if (await actions.confirm(ERASE_QUESTION)) actions.cloudOff(true);
-              },
-              "danger",
-            ),
-          ),
-        ];
-  const running = signing(fleet, view, actions, actions.cloud);
-  const body = fleet.signing?.state === "waiting" ? [running] : [running, ...form];
-  return section("Browser deck", ...body);
+  const hasEnded = copy?.has_ended && !draft.anew;
+  const form = () => [
+    hasEnded
+      ? notice(`Nothing new is kept in ${copy.called} for ${copy.email}: ${copy.fault}.`, "error")
+      : el("p", { class: "muted", text: draft.anew ? ANEW : place.why }),
+    fieldsForm(fields, draft, "Sign in to Google", start),
+    draft.error ? notice(draft.error, "error") : null,
+  ];
+  const stands = () => [
+    facts([
+      ...(copy.address ? [["Address", copy.address]] : []),
+      ["Google account", copy.email],
+      ["Kept", copy.kept_ms ? dateTime(copy.kept_ms) : ""],
+    ]),
+    copy.fault ? notice(`Not kept there: ${copy.fault}.`, "error") : null,
+    buttonRow(
+      button("Sign in anew", () => {
+        draft.anew = true;
+        actions.changed();
+      }),
+      button("Sign out", () => actions.keepNoMore(at, false)),
+      button(
+        "Sign out and erase",
+        async () => {
+          if (await actions.confirm(ERASE_QUESTION)) actions.keepNoMore(at, true);
+        },
+        "danger",
+      ),
+    ),
+  ];
+  const isHere = (view.signingAt ?? "drive") === at;
+  const running = isHere ? signing(fleet, view, actions, order) : null;
+  if (isHere && fleet.signing?.state === "waiting") return section(place.title, running);
+  const body = !copy || draft.anew || hasEnded ? form() : stands();
+  return section(place.title, running, ...body);
 }
 
 /** Whether this machine can be reached from the browser deck. */
@@ -461,7 +477,8 @@ function pickBlock(fleet, view, actions) {
   const draft = view.pick;
   const order = (body) => actions.pick(body);
   const start = async () => {
-    const begun = await order({ step: "start", address: draft.address?.trim() ?? "" });
+    const address = draft.address?.trim();
+    const begun = await order({ step: "start", ...(address && { address }) });
     draft.error = begun.error;
     if (begun.ok) view.started = begun.reply.startedAtMs;
     actions.changed();
@@ -482,10 +499,10 @@ function pickBlock(fleet, view, actions) {
   if (found?.length === 0) forms.push(el("p", { class: "empty", text: "No fleet is kept there." }));
   const isWaiting = fleet.signing?.state === "waiting";
   return section(
-    "Pick up from Firestore",
-    el("p", { class: "muted", text: "For when no other machine of the fleet is on." }),
+    "Pick up from Google",
+    el("p", { class: "muted", text: "For when no other machine of the fleet is on: its sealed copy in your Google Drive, or at a browser deck." }),
     running,
-    isWaiting || found ? null : fieldsForm([ADDRESS], draft, "Sign in to Google", start),
+    isWaiting || found ? null : fieldsForm([["address", "Address of your browser deck (only where the fleet was kept there)"]], draft, "Sign in to Google", start),
     ...forms,
     draft.error ? notice(draft.error, "error") : null,
   );
@@ -496,7 +513,9 @@ export function createFleetPage(actions) {
     note: null,
     started: null,
     code: { value: "", error: "" },
-    cloud: {},
+    copy: { drive: {}, cloud: {} },
+    /** Where this page began a sign-in. */
+    signingAt: null,
     digits: {},
     join: {},
     pick: {},
@@ -533,9 +552,11 @@ export function createFleetPage(actions) {
         serversBlock(fleet, view, actions),
         isAlone ? joinBlock(view, actions) : null,
         // Both sign in to the same Google by the same flow; picking up ends with the fleets it found.
-        isAlone && !fleet.cloud ? pickBlock(fleet, view, actions) : null,
-        cloudBlock(fleet, view, actions),
-        fleet.cloud ? browsersBlock(fleet, view, actions, now) : null,
+        isAlone && !fleet.copy ? pickBlock(fleet, view, actions) : null,
+        // A fleet is kept in one place: at a browser deck it has no copy in Drive.
+        fleet.copy?.at === "cloud" ? null : copyBlock("drive", fleet, view, actions),
+        copyBlock("cloud", fleet, view, actions),
+        fleet.copy?.at === "cloud" ? browsersBlock(fleet, view, actions, now) : null,
         isAlone ? null : buttonRow(leave),
       );
     },

@@ -334,7 +334,7 @@ function notesFor({ entries, chosen, router, fleet, editorClaude, now }) {
       : "",
     ...unreachable,
     fleet?.fault ? escapeHtml(fleet.fault) : "",
-    fleet?.cloud?.fault ? `The fleet is not kept in Firestore: ${escapeHtml(fleet.cloud.fault)}.` : "",
+    fleet?.copy?.fault ? `The fleet is not kept in ${escapeHtml(fleet.copy.called)}: ${escapeHtml(fleet.copy.fault)}.` : "",
   ];
   const changed = defaultLoginChange(entries, now);
   return [

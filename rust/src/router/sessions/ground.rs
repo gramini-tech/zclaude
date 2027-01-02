@@ -20,8 +20,7 @@ pub(super) use self::bare::leave;
 use self::first::Holds;
 pub use self::place::{Is, Place};
 use super::{Sessions, locked, projects};
-use crate::fleet::cloud::account::SignIn;
-use crate::fleet::entries::Kind;
+use crate::fleet::depot::SignIn;
 use crate::fleet::store::Store;
 use crate::model::api::{ApiError, Reply};
 use crate::model::env::Env;
@@ -206,13 +205,16 @@ impl Maker<'_> {
     fn identity(&self) -> Vec<(String, String)> {
         let sign_in = || {
             let held = Store::of(self.home).ok()?.held().ok()?;
-            held.entries.get::<SignIn>(&Kind::Cloud.alone())
+            SignIn::of(&held.entries)
         };
         let user = ["USER", "USERNAME"]
             .iter()
             .find_map(|name| self.env.get(name));
         let user = user.map_or_else(|| "cdeck".to_owned(), ToString::to_string);
-        let email = sign_in().map_or_else(|| format!("{user}@{}", hostname()), |is| is.email);
+        let email = sign_in().map_or_else(
+            || format!("{user}@{}", hostname()),
+            |is| is.email().to_owned(),
+        );
         ["AUTHOR", "COMMITTER"]
             .iter()
             .flat_map(|who| {

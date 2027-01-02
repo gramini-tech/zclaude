@@ -14,12 +14,13 @@ const OF_AN_ACCOUNT: [Kind; 4] = [Kind::Profile, Kind::Login, Kind::YearToken, K
 const NAMES_AN_ACCOUNT: [Kind; 2] = [Kind::Active, Kind::Pin];
 
 /// Kinds that are about the machines of one fleet, and stay with it.
-const STAYS: [Kind; 8] = [
+const STAYS: [Kind; 9] = [
     Kind::Name,
     Kind::Member,
     Kind::Gone,
     Kind::Note,
     Kind::Files,
+    Kind::Drive,
     Kind::Cloud,
     Kind::Recovery,
     Kind::Seal,

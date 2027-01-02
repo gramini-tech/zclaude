@@ -174,12 +174,14 @@ fn machines(daemon: Option<&dyn Api>, os: &str) -> Option<Value> {
 /// Whether the fleet could be picked up if all its machines were off or lost.
 fn copy(daemon: Option<&dyn Api>) -> Option<Value> {
     let told = daemon?.get("fleet").ok()?;
-    let why = told.pointer("/cloud/fault")?.as_str()?;
-    let has_ended = told.pointer("/cloud/has_ended") == Some(&Value::Bool(true));
+    let why = told.pointer("/copy/fault")?.as_str()?;
+    let has_ended = told.pointer("/copy/has_ended") == Some(&Value::Bool(true));
+    let at = told.pointer("/copy/at").and_then(Value::as_str);
+    let cure = at.filter(|_| has_ended);
     let cure =
-        has_ended.then_some("Sign in to Google again, once for all machines: cdeck fleet cloud");
+        cure.map(|at| format!("Sign in to Google again, once for all machines: cdeck fleet {at}"));
     let detail = format!("nothing new is kept there: {why}");
-    Some(check("firestore", "warn", detail, cure))
+    Some(check("fleet copy", "warn", detail, cure.as_deref()))
 }
 
 pub fn all(home: &Home, probe: &Probe<'_>) -> Vec<Value> {
@@ -242,14 +244,16 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_in_firestore_that_is_not_kept_is_told_with_its_cure() {
-        let seen = |cloud: Value| {
-            let api = move |_: &str, _: &str, _: Option<&Value>| Ok(json!({ "cloud": cloud }));
+    fn a_copy_at_google_that_is_not_kept_is_told_with_its_cure() {
+        let seen = |copied: Value| {
+            let api = move |_: &str, _: &str, _: Option<&Value>| Ok(json!({ "copy": copied }));
             copy(Some(&api))
         };
-        let ended = seen(json!({ "fault": "the sign-in has ended", "has_ended": true })).unwrap();
+        let ended =
+            seen(json!({ "at": "drive", "fault": "the sign-in has ended", "has_ended": true }))
+                .unwrap();
         assert_eq!(ended["status"], "warn");
-        assert!(ended["hint"].as_str().unwrap().contains("fleet cloud"));
+        assert!(ended["hint"].as_str().unwrap().contains("fleet drive"));
         let full = seen(json!({ "fault": "it is full", "has_ended": false })).unwrap();
         assert!(full["detail"].as_str().unwrap().contains("full") && full["hint"].is_null());
         assert!(seen(json!({ "fault": null })).is_none() && seen(Value::Null).is_none());

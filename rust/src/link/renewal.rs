@@ -1,4 +1,4 @@
-//! One login of the fleet that this machine renews: with the claims in Firestore, by which its
+//! One login of the fleet that this machine renews: with the claims at Google, by which its
 //! machines agree on who does it, or as the leader alone.
 
 use std::sync::Arc;
@@ -17,9 +17,9 @@ use crate::fleet::age;
 use crate::fleet::claim::{
     self, Answer, Away, Came, Claim, Company, Done, Found, Machine, Shelf, share_left,
 };
-use crate::fleet::cloud::account::Fault;
-use crate::fleet::cloud::{For, fresh};
+use crate::fleet::cloud::For;
 use crate::fleet::entries::{Key, Login};
+use crate::fleet::google::Fault;
 use crate::fleet::logins;
 use crate::fleet::members::Member;
 use crate::fleet::offsite::Offsite;
@@ -75,7 +75,7 @@ impl At {
         self.links.read_again(&self.router).await;
     }
 
-    /// Without a folder in Firestore there are no claims: the leader renews, and nobody beside it.
+    /// Without a place at Google there are no claims: the leader renews, and nobody beside it.
     pub(super) async fn alone(&self, held: Login) -> Done {
         if self.lineage.reach().await.is_err() {
             return Done::Later;
@@ -109,10 +109,10 @@ impl At {
         Done::Ended(ended)
     }
 
-    /// The login is from before the folder. The file for its renewal is agreed on first, and
+    /// The login is from before `offsite`. The file for its renewal is agreed on first, and
     /// counts once it is in the store there.
-    pub(super) async fn gives_it_a_claim(&self, held: Login) -> Done {
-        if let Ok(claim) = fresh(For::Claim) {
+    pub(super) async fn gives_it_a_claim(&self, offsite: &Offsite, held: Login) -> Done {
+        if let Ok(claim) = offsite.depot.fresh(For::Claim).await {
             let claim = Some(claim);
             self.keep(Login { claim, ..held }).await;
         }
@@ -124,7 +124,7 @@ impl At {
 pub(super) struct World {
     at: At,
     offsite: Arc<Offsite>,
-    /// Whether the last answer of Firestore was one by which the machines cannot agree at all.
+    /// Whether the last answer of Google was one by which the machines cannot agree at all.
     is_of_no_use: AtomicBool,
 }
 
@@ -146,7 +146,7 @@ impl World {
         answer.map_err(|_| Away)
     }
 
-    /// Renew by the claims. Where Firestore answers and lets no machine agree with another, the leader goes
+    /// Renew by the claims. Where Google answers and lets no machine agree with another, the leader goes
     /// on without them before the login ends, unless another machine in reach has a later one. It waits
     /// when nothing answers, and when this machine alone is refused: then the others may be at it.
     pub(super) async fn renewed(self, held: Login) -> Done {
@@ -185,8 +185,8 @@ impl Shelf for World {
         is_agreed.then_some(None).ok_or(Away)
     }
 
-    fn fresh(&self) -> Result<[String; 2], Away> {
-        let name = self.heard(fresh(For::Claim))?;
+    async fn fresh(&self) -> Result<[String; 2], Away> {
+        let name = self.heard(self.offsite.depot.fresh(For::Claim).await)?;
         let attempt = cipher::random::<16>().map_err(|_| Away)?;
         Ok([name, hex(&attempt)])
     }

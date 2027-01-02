@@ -28,7 +28,7 @@ impl Talk<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not take it, or it is not here.
+    /// Google did not take it, or it is not here.
     pub async fn bring_pile(&self, index: &mut Index, piles: &Piles, pile: PileId) -> Done<()> {
         let mut files = Vec::new();
         let mut at = 0;
@@ -51,7 +51,7 @@ impl Talk<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not give it, or the disk did not take it.
+    /// Google did not give it, or the disk did not take it.
     pub async fn fetch(&self, index: &Index, pile: &PileId, piles: &Piles) -> Done<bool> {
         let Some(files) = index.pile(pile) else {
             return Ok(false);
@@ -72,7 +72,7 @@ impl Talk<'_> {
     async fn lies_in(&self, files: &[String], at: &Path) -> Done<()> {
         for file in files {
             let part = self.0.read(file).await?;
-            let part = part.ok_or("a file of the inbox is not in Firestore any more")?;
+            let part = part.ok_or("a file of the inbox is not at Google any more")?;
             let at = at.to_owned();
             let written = pool::blocking(move || lengthens(&at, &part)).await;
             written.map_err(|error| said(&error))?;

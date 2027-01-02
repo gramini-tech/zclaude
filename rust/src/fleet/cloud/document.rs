@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::account::Fault;
+use crate::fleet::google::Fault;
 use crate::model::paths::hex;
 
 /// The longest piece.

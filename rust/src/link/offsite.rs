@@ -1,4 +1,4 @@
-//! The leader keeps the fleet's store in the owner's Firestore, so that a machine which is
+//! The leader keeps the fleet's store in the owner's account at Google, so that a machine which is
 //! alone finds what the others did, and a fleet can be picked up when all its machines are off.
 
 use std::sync::{Arc, PoisonError};
@@ -10,8 +10,9 @@ use tokio::time::Instant;
 use super::inbox::Known;
 use super::share::Kept;
 use super::{Links, pool};
-use crate::fleet::cloud::account::{Fault, SignIn};
-use crate::fleet::entries::{Entries, Kind};
+use crate::fleet::depot::SignIn;
+use crate::fleet::entries::Entries;
+use crate::fleet::google::Fault;
 use crate::fleet::offsite::{Offsite, There};
 use crate::fleet::store::{Sealed, Trouble, version};
 use crate::model::time::now_ms;
@@ -50,10 +51,9 @@ impl Links {
     /// The fleet's folder, where the owner signed in to Google.
     pub(super) fn offsite(&self) -> Option<Arc<Offsite>> {
         let kept = self.kept()?;
-        let sign_in: SignIn = kept.held.entries.get(&Kind::Cloud.alone())?;
+        let sign_in = SignIn::of(&kept.held.entries)?;
         let fleet = kept.held.head.fleet.clone();
-        let is_same =
-            |is: &Arc<Offsite>| *is.cloud.account.sign_in() == sign_in && is.fleet == fleet;
+        let is_same = |is: &Arc<Offsite>| is.is == sign_in && is.fleet == fleet;
         let known = self.folder().is.clone().filter(is_same);
         known.or_else(|| self.opened(sign_in, fleet))
     }
@@ -82,7 +82,7 @@ impl Links {
             return;
         }
         if let Some(why) = &fault {
-            tracing::warn!(%why, "the fleet's store in Firestore");
+            tracing::warn!(%why, "the fleet's store at Google");
         }
         self.folder().fault = fault;
         self.tells_of_the_copy();
@@ -193,5 +193,5 @@ pub(super) async fn looked_into(kept: &Arc<Kept>, there: &[There]) -> Result<Ent
         Ok::<_, Trouble>(all)
     });
     let all = all.await;
-    all.map_err(|why| format!("the fleet's store in Firestore is not taken: {why}"))
+    all.map_err(|why| format!("the fleet's store at Google is not taken: {why}"))
 }

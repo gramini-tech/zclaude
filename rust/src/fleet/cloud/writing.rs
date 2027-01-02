@@ -3,9 +3,8 @@
 use serde_json::{Map, Value, json};
 
 use super::Cloud;
-use super::account::Done;
-use super::ask::missing;
 use super::document::{Cut, text};
+use crate::fleet::google::{Done, Fault};
 
 /// What is among the fields of a file, but for its name. What a write does not name of it goes, as the
 /// bytes of a file that now has pieces.
@@ -80,7 +79,7 @@ impl Cloud {
     /// It was not written; what was before still is there.
     pub async fn write(&self, id: &str, bytes: Vec<u8>) -> Done<()> {
         let before = self.account.document(&self.file(id)).await?;
-        let (before, _) = before.ok_or_else(missing)?;
+        let (before, _) = before.ok_or_else(Fault::missing)?;
         let cut = Cut::of(&bytes);
         let mut writes = self.brings(id, &cut).await?;
         writes.push(Write::Over(self.file(id), cut.head()));

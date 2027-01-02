@@ -8,6 +8,8 @@ The program, its folder, its variables, its services and its extension are calle
 - **Fleets.** Your machines form a fleet with a name: `cdeck fleet home` on each, one yes on a machine that is in it, and six digits that both show. `cdeck fleet add <host>`
   does it over ssh. The deck over all machines rests on that now and needs no sync vault: machines that shared one have to join a fleet once. `cdeck fleet note` tells
   every main agent what it has to know about a machine. `cdeck machines remove` takes a machine out of the fleet.
+- **A sealed copy of the fleet lies in your Google Drive, if you want one**: `cdeck fleet drive`. With it any machine can renew a sign-in while the others are off, and `cdeck fleet pick` brings a new machine into
+  the fleet when none of the others is left. cdeck sees a folder of its own there and nothing else of your Drive. When Drive is full or refuses, the machine that leads goes on renewing by itself.
 - **A fleet can be reached from a browser away from home**, through the browser deck, a hosted page that is in development and not part of this repository. What goes through it is sealed between
   the browser and your machine, and a browser that was never there gives the six digits of your authenticator app once (`cdeck fleet code`); `cdeck fleet browsers` lists those that were let in and
   puts one out. Machines that cannot reach each other use the same way.
@@ -54,7 +56,7 @@ The program, its folder, its variables, its services and its extension are calle
 - A long session opens in half the time: what did not change in its state is no longer worked out again after every event.
 - The questions of a session that has ended are off every list: nobody could answer them any more, and they had stood there as waiting for you.
 - **`cdeck sync` is gone**; `cdeck fleet` does its work, and the console and VS Code have the fleet in its place, with who asks to join, what each machine is for, and
-  its sign-in to Firestore. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
+  its sign-in to Google Drive. `--sso` and `--console` of `cdeck account login` are gone with Claude Code's own sign-in.
 - `cdeck fleet` names who renewed each login, when, and for how long it is good, and which machine has another cdeck. `cdeck self doctor` says whether the disk under those logins is
   encrypted, whether each account's folder goes by the fleet's login, and whether the other machines are in reach.
 - `cdeck stats` counts what your main agents wrote to each other and how the work ended that they handed over; for one session it adds what that one started here.
@@ -73,8 +75,7 @@ The program, its folder, its variables, its services and its extension are calle
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
 - What another program changes in an account while the daemon takes over the fleet's news reaches the other machines too. Before, such a change or
   removal could stay on that one machine for good.
-- Every machine and the doctor say when nothing new is kept in Firestore, and how to cure it. Before, only the machine that leads did.
-- `cdeck fleet cloud <address>` keeps the fleet in the Firestore of your browser deck, sealed, and `cdeck fleet pick <address>` brings it back on a new machine when all others are off.
+- Every machine and the doctor say when nothing new is kept at Google, and how to cure it. Before, only the machine that leads did.
 - **A lead of Native can command its children, without asking their model**: run a shell command there, set tier, effort or mode, fold the
   window with a summary of the lead's, rewind, end. The command passes the child's own checks, and what came of it is the answer.
 - **Main agents of your machines work together.** One of Native sees the others of the fleet and what each machine has free, writes to them, and starts a new
@@ -87,8 +88,8 @@ The program, its folder, its variables, its services and its extension are calle
   session, on every machine of the fleet, with what is unread and what waits for you. Write to Native during a long build and it answers at once, beside the build, with how far that is. A status that you asked for stands under your question, however much the agent has
   done since. What you write or answer for a session on a machine that is off arrives once that is back, from the terminal, the console, a phone or VS Code. Nothing of it leaves the fleet. An agent can show you pictures and
   files there, keep a card up to date, and put a plan before you: you comment on passages and send it back with all of them at once, and each comment shows what became of it. A question
-  names the reason for its recommendation, and an agent takes one back that has settled itself. With `cdeck fleet cloud` all of
-  it lies sealed in your Firestore too, and a new machine that picks the fleet up has the whole chat. The screens for it come later;
+  names the reason for its recommendation, and an agent takes one back that has settled itself. With `cdeck fleet drive` all of
+  it lies sealed in your Google Drive too, and a new machine that picks the fleet up has the whole chat. The screens for it come later;
   [docs/inbox.md](docs/inbox.md) has the calls.
 - **Channels in the inbox, for what belongs to no single session.** What you say in `#all` reaches every main agent with its next request. Agents write what others need to know into `#memory`, and each new
   one begins with its titles; what you should look at when you have time goes to `#user-notes`. `#decisions`, `#papers` and `#trouble` gather your answers, the documents for your review and what stands

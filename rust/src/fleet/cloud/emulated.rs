@@ -3,8 +3,9 @@
 use futures_util::future::join_all;
 use serde_json::json;
 
-use super::account::{Done, Fault, Place, Servers, SignIn, sign_in};
+use super::account::{Place, Servers, SignIn, sign_in};
 use super::{Cloud, For, Listed, fresh};
+use crate::fleet::google::{Done, Fault};
 
 /// Those who get in: each of these has a part of the store to themselves.
 const OWNERS: [&str; 3] = [
@@ -36,7 +37,7 @@ async fn signed_in(email: &str, is_verified: bool) -> SignIn {
 /// The store of one fleet, with a token that is good from now on.
 async fn store(is: &SignIn, fleet: &str) -> Cloud {
     let cloud = Cloud::new(is.clone(), fleet.to_owned()).unwrap();
-    cloud.account.token(None).await.unwrap();
+    cloud.account.signed.token(None).await.unwrap();
     cloud
 }
 

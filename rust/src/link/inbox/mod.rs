@@ -9,7 +9,7 @@
 //! | [`trouble`] | what stands still in the fleet, for its channel |
 //! | [`later`] | what is said to a session whose machine does not answer |
 //! | [`here`] | whether the person is at a screen |
-//! | [`keeping`] | what lies of it in Firestore |
+//! | [`keeping`] | what lies of it at Google |
 //! | [`tidying`] | what this machine lets go |
 //! | [`passing`] | between two machines |
 //! | [`files`] | pictures and files, from where they are to where they are opened |

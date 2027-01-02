@@ -368,20 +368,21 @@ const FLEET: &str = r"Share one set of accounts among your machines
                                   signs in to GitHub with that one. Native hides the value from the
                                   model; Claude Code and other agents run commands themselves, so one
                                   that prints it shows it. `key remove <NAME>`, `key list`
-  cdeck fleet cloud <address>   sign the fleet in at your browser deck. The machine that leads then keeps
-                                  the fleet in Firestore, sealed, and any machine can renew a login.
-                                  You sign in to Google and choose a passphrase
-  cdeck fleet cloud anew        sign in once more and end every sign-in before it, with a new
-                                  passphrase: after a machine was taken out that others could now use
-  cdeck fleet cloud off         take every machine off it; --erase removes the fleet from Firestore too
+  cdeck fleet drive             keep the fleet in your Google Drive, sealed: the machine that leads
+                                  does it, and any machine can then renew a login. You sign in to
+                                  Google and choose a passphrase
+  cdeck fleet drive anew        end that sign-in everywhere and make another, with a new passphrase:
+                                  after a machine was taken out that others could now use
+  cdeck fleet drive off         sign the fleet out of it; --erase removes it from there too
+  cdeck fleet cloud <address>   sign the fleet in at a browser deck, which then keeps it, sealed, in
+                                  place of Drive; `cloud anew` and `cloud off` are as with Drive
   cdeck fleet code              the key for your authenticator, as a picture and as text: with the six
                                   digits that it shows, a browser that was never here is let in.
                                   `code new` replaces it; `code open` lets new browsers in again after
                                   five wrong tries
   cdeck fleet browsers          the browsers that were let in; `browsers remove <name>` puts one out
-  cdeck fleet pick <address> [<name>]
-                                  take a fleet up from there, with its passphrase, when none of its
-                                  machines is on
+  cdeck fleet pick [<name>]     take a fleet up from Google Drive, with its passphrase, when none of
+                                  its machines is on; --at <address>: from a browser deck
   cdeck fleet leave             out of the fleet, with a new key (--yes); the accounts that came
                                   from it go from this machine
 
@@ -397,7 +398,7 @@ const FLEET: &str = r"Share one set of accounts among your machines
   gave Claude Code comes onto the list once.
 
   A sign-in is made once, on any machine, and one of them renews it. All of it lies on each machine
-  sealed to the keys of the fleet's machines, and in your own Firestore only if you say so:
+  sealed to the keys of the fleet's machines, and in your Google Drive only if you say so:
   https://gramini.com/privacy/cdeck
 ";
 

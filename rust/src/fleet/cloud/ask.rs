@@ -1,22 +1,11 @@
 //! Asking Firestore for documents, and changing several at once.
 
-use std::time::SystemTime;
-
-use reqwest::Response;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::account::{Account, Done, Fault, Heard, read};
+use super::account::Account;
 use super::document::Document;
-use crate::model::time::now_ms;
-
-/// What the clock at Google says.
-fn clock_of(answer: &Response) -> Option<i64> {
-    let date = answer.headers().get(http::header::DATE)?.to_str().ok()?;
-    let at = httpdate::parse_http_date(date).ok()?;
-    let since = at.duration_since(SystemTime::UNIX_EPOCH).ok()?;
-    i64::try_from(since.as_millis()).ok()
-}
+use crate::fleet::google::{Done, Fault, Heard, clock_of, read};
 
 impl Account {
     /// The path of all documents, for the store's own use.
@@ -38,7 +27,7 @@ impl Account {
         let at = self.at(path);
         match self.ask(|http| http.get(&at)).await? {
             Heard::Well(answer) => {
-                let now = clock_of(&answer).unwrap_or_else(now_ms);
+                let now = clock_of(&answer);
                 Ok(Some((read(answer).await?, now)))
             }
             Heard::Nothing | Heard::Taken => Ok(None),
@@ -75,12 +64,7 @@ impl Account {
         match self.ask(|http| http.post(&at).json(&body)).await? {
             Heard::Well(_) => Ok(true),
             Heard::Taken => Ok(false),
-            Heard::Nothing => Err(missing()),
+            Heard::Nothing => Err(Fault::missing()),
         }
     }
-}
-
-/// Neither a file to write over, nor a store to write into.
-pub(super) fn missing() -> Fault {
-    Fault::Refused("what was to be changed is not there".to_owned())
 }

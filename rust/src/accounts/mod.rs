@@ -33,6 +33,7 @@ pub mod doctor;
 pub mod follow;
 pub mod fsx;
 pub mod google;
+pub mod google_drive;
 pub mod google_sign_in;
 pub mod http;
 pub mod identity;

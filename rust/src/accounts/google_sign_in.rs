@@ -1,5 +1,6 @@
-//! The owner's sign-in to Google for the fleet: it shows who they are, by name and address, and gives
-//! cdeck nothing else of theirs. The daemon runs it in the browser, as it runs every sign-in of its own.
+//! The owner's sign-in to Google for the fleet: to their browser deck, which learns who they are and gets
+//! nothing else of theirs, or to a folder of cdeck's own in their Drive ([`super::google_drive`]). The daemon
+//! runs it in the browser, as it runs every sign-in of its own.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +13,8 @@ use super::oauth::http::{self, Body, CALL, Request};
 use super::oauth::login::Tokens;
 use super::oauth::refusal::Refusal;
 use super::oauth::{Fault, Options, Port};
-use crate::fleet::cloud::account::{Place, Program};
+use crate::fleet::cloud::account::Place;
+use crate::fleet::google::Program;
 
 const BACK: &str = "/callback";
 const NAME: &str = "Google";
@@ -49,73 +51,86 @@ fn place(address: &str) -> Result<Place, Fault> {
     place.ok_or_else(wrong)
 }
 
-/// What shows who the person is, for the code that the browser came back with.
-fn exchange(program: &Program, flow: &Asked, back: &Callback) -> Result<String, Fault> {
-    let body = Body::form(&[
-        ("grant_type", "authorization_code"),
-        ("code", &back.code),
-        ("redirect_uri", &flow.redirect),
-        ("client_id", &program.client_id),
-        ("client_secret", &program.client_secret),
-        ("code_verifier", &flow.verifier),
-    ]);
-    let answer = http::send(&Request::post_form(&program.token_uri, body), CALL)?;
-    let proof = Tokens::from_reply(&answer).and_then(|tokens| tokens.id_token);
-    proof.ok_or_else(|| {
-        let why = Refusal::of(&answer).text(answer.status);
-        Fault::Again(format!("Google refused the sign-in: {why}"))
-    })
+/// What is asked of Google: the parts of an account, and how it is to ask the person.
+pub(super) struct Asks {
+    pub(super) scope: &'static str,
+    pub(super) how: &'static [(&'static str, &'static str)],
 }
 
-struct Asked {
-    redirect: String,
-    verifier: String,
+/// Who the person is, and no more.
+const WHO: Asks = Asks {
+    scope: "openid email",
+    how: &[("prompt", "select_account")],
+};
+
+/// A sign-in that runs: whether it was given up, and where its address is shown.
+pub(super) struct Running {
+    id: u64,
+    stop: Arc<AtomicBool>,
 }
 
-fn signed_in(
-    program: &Program,
-    cancelled: &dyn Fn() -> bool,
-    show: &dyn Fn(&str),
-) -> Result<String, Fault> {
-    let flow = Flow::start(Port::Free, BACK, NAME)?;
-    let choose = [("prompt", "select_account")];
-    show(&flow.url(
-        &program.auth_uri,
-        &program.client_id,
-        "openid email",
-        &choose,
-    )?);
-    let asked = Asked {
-        redirect: flow.redirect.clone(),
-        verifier: flow.pkce.verifier.clone(),
-    };
-    flow.wait(&Options::default(), cancelled, |back| {
-        exchange(program, &asked, back)
-    })
+impl Running {
+    /// What Google gives `program` for the code that the browser came back with.
+    fn exchange(program: &Program, sent: [&str; 2], back: &Callback) -> Result<Tokens, Fault> {
+        let [redirect, verifier] = sent;
+        let body = Body::form(&[
+            ("grant_type", "authorization_code"),
+            ("code", &back.code),
+            ("redirect_uri", redirect),
+            ("client_id", &program.client_id),
+            ("client_secret", &program.client_secret),
+            ("code_verifier", verifier),
+        ]);
+        let answer = http::send(&Request::post_form(&program.token_uri, body), CALL)?;
+        Tokens::from_reply(&answer).ok_or_else(|| {
+            let why = Refusal::of(&answer).text(answer.status);
+            Fault::Again(format!("Google refused the sign-in: {why}"))
+        })
+    }
+
+    /// Have the person sign in to `program` in the browser.
+    pub(super) fn signs_in(&self, program: &Program, asks: &Asks) -> Result<Tokens, Fault> {
+        let flow = Flow::start(Port::Free, BACK, NAME)?;
+        let url = flow.url(&program.auth_uri, &program.client_id, asks.scope, asks.how)?;
+        login_flow::shown(GOOGLE, self.id, &url, None);
+        let (redirect, verifier) = (flow.redirect.clone(), flow.pkce.verifier.clone());
+        let is_given_up = || self.stop.load(Ordering::Relaxed);
+        flow.wait(&Options::default(), &is_given_up, |back| {
+            Self::exchange(program, [&redirect, &verifier], back)
+        })
+    }
 }
 
-/// Begin a sign-in for the browser deck at `address`; `then` makes of it, and of what shows who the
-/// person is, what [`login_flow::view`] shows as its result.
-pub fn start(
-    address: String,
-    then: impl FnOnce(Place, &str) -> Result<Value, String> + Send + 'static,
+/// Begin a sign-in that goes as `signs_in` says; `then` makes of it what [`login_flow::view`] shows as its
+/// result.
+pub(super) fn start<T>(
+    signs_in: impl FnOnce(&Running) -> Result<T, Fault> + Send + 'static,
+    then: impl FnOnce(T) -> Result<Value, String> + Send + 'static,
 ) -> Value {
     let stop = Arc::new(AtomicBool::new(false));
     let (id, started_at_ms) = login_flow::open(GOOGLE, Arc::clone(&stop));
     std::thread::spawn(move || {
-        let cancelled = || stop.load(Ordering::Relaxed);
-        let show = |url: &str| login_flow::shown(GOOGLE, id, url, None);
-        let signed = place(&address).and_then(|place| {
-            let proof = signed_in(&place.client, &cancelled, &show)?;
-            Ok((place, proof))
-        });
+        let signed = signs_in(&Running { id, stop });
         if login_flow::judging(GOOGLE, id) {
-            let signed = signed.map_err(|why| why.to_string());
-            let done = signed.and_then(|(place, proof)| then(place, &proof));
+            let done = signed.map_err(|why| why.to_string()).and_then(then);
             login_flow::done(GOOGLE, id, done.unwrap_or_else(|why| ended(&why)));
         }
     });
     json!({ "state": "waiting", "startedAtMs": started_at_ms })
+}
+
+/// A sign-in for the browser deck at `address`; `then` goes on with the deck, and what shows who the person is.
+pub fn at_a_deck(
+    address: String,
+    then: impl FnOnce(Place, &str) -> Result<Value, String> + Send + 'static,
+) -> Value {
+    let signs_in = move |running: &Running| {
+        let place = place(&address)?;
+        let proof = running.signs_in(&place.client, &WHO)?.id_token;
+        let none = || Fault::Again("Google did not say who you are. Sign in again.".to_owned());
+        Ok((place, proof.ok_or_else(none)?))
+    };
+    start(signs_in, |(place, proof)| then(place, &proof))
 }
 
 #[cfg(test)]

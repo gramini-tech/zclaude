@@ -151,7 +151,7 @@ impl Scene {
         json!([sign_in, self.given[&sign_in]])
     }
 
-    /// Whether Firestore has it: whoever asks there finds it.
+    /// Whether Google has it: whoever asks there finds it.
     fn is_known(&self, token: &Value) -> bool {
         let in_file = |(claim, _): &(Claim, i64)| match &claim.came {
             Came::Login { sealed, .. } => {
@@ -274,7 +274,7 @@ impl At {
         }
     }
 
-    /// One call to Firestore: slow, unanswered though it was done, or not reached.
+    /// One call to Google: slow, unanswered though it was done, or not reached.
     async fn shelf<T>(&self, call: impl FnOnce(&mut Scene) -> T) -> Result<T, Away> {
         self.passes().await;
         let done = {
@@ -299,10 +299,11 @@ impl Shelf for At {
         self.shelf(|scene| Some(scene.shelf.clone())).await
     }
 
-    fn fresh(&self) -> Result<[String; 2], Away> {
+    fn fresh(&self) -> impl Future<Output = Result<[String; 2], Away>> {
         let mut scene = self.game.scene();
         scene.names += 1;
-        Ok([format!("f{}", scene.names), format!("a{}", scene.names)])
+        let names = [format!("f{}", scene.names), format!("a{}", scene.names)];
+        std::future::ready(Ok(names))
     }
 
     async fn make(&self, name: &str, claim: &Claim) -> Result<bool, Away> {
@@ -486,7 +487,7 @@ impl At {
         all.first() == Some(&self.pc)
     }
 
-    /// The leader keeps the store in Firestore.
+    /// The leader keeps the store at Google.
     async fn uploads(&self) {
         let Ok(Some(there)) = self.look().await else {
             return;

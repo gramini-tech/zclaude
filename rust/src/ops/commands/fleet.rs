@@ -4,24 +4,25 @@
 use serde_json::{Value, json};
 
 use super::{
-    connect, fleet_add, fleet_browsers, fleet_cloud, fleet_code, fleet_join, fleet_keys, fleet_out,
+    connect, fleet_add, fleet_browsers, fleet_code, fleet_join, fleet_keys, fleet_out, fleet_place,
     fleet_show, fleet_sign_in, fleet_there, text,
 };
 use crate::model::cli::{self, CliError, Outcome, Parsed, exit};
 use crate::model::env::Env;
 
 /// Words after `fleet` that are orders, so no fleet can be called so.
-const WAYS: &str = "cdeck fleet [<name> [--at <machine>] | add <ssh host> | accept | refuse | remove <machine> | leave | note <machine> \"...\" [--shared] | cloud [<address> | anew | off [--erase]] | code [new | open] | browsers [remove <name>] | pick <address> [<name>] | sign-in [<account> ...] [--all] | key set|remove <NAME> | key list]";
+const WAYS: &str = "cdeck fleet [<name> [--at <machine>] | add <ssh host> | accept | refuse | remove <machine> | leave | note <machine> \"...\" [--shared] | drive [anew | off [--erase]] | cloud [<address> | anew | off [--erase]] | code [new | open] | browsers [remove <name>] | pick [<name>] [--at <address>] | sign-in [<account> ...] [--all] | key set|remove <NAME> | key list]";
 
 type Order = fn(&Parsed, &Env) -> Outcome;
 
 /// What each order that reads its own words is done by.
-const ORDERS: [(&str, Order); 6] = [
+const ORDERS: [(&str, Order); 7] = [
     ("browsers", fleet_browsers::run),
-    ("cloud", fleet_cloud::cloud),
+    ("drive", fleet_place::drive),
+    ("cloud", fleet_place::cloud),
     ("code", fleet_code::run),
     ("key", fleet_keys::run),
-    ("pick", fleet_cloud::pick),
+    ("pick", fleet_place::pick),
     ("sign-in", fleet_sign_in::run),
 ];
 

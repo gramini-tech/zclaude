@@ -12,6 +12,7 @@ use crate::accounts::company;
 use crate::fleet::claim::{self, Done, share_left};
 use crate::fleet::entries::{Key, Kind, Login, NEVER};
 use crate::fleet::logins::{self, Wanted};
+use crate::fleet::offsite::Offsite;
 use crate::model::pool;
 use crate::model::time::now_ms;
 use crate::router::server::Router;
@@ -132,10 +133,15 @@ impl Links {
     async fn renewed_at(&self, at: At, held: Login) -> Done {
         // A sign-in to Google that has ended serves no machine: it is as if there were no folder.
         let offsite = self.offsite();
-        let offsite = offsite.filter(|offsite| !offsite.cloud.account.has_ended());
-        match (offsite, &held.claim) {
-            (Some(offsite), Some(_)) => World::of(at, offsite).renewed(held).await,
-            (Some(_), None) if self.leads() => at.gives_it_a_claim(held).await,
+        let offsite = offsite.filter(|offsite| !offsite.depot.signed().has_ended());
+        let here = |offsite: &Arc<Offsite>| {
+            let claim = held.claim.as_ref();
+            claim.is_some_and(|claim| offsite.depot.is_for_a_claim(claim))
+        };
+        let has_claim = offsite.as_ref().is_some_and(here);
+        match (offsite, has_claim) {
+            (Some(offsite), true) => World::of(at, offsite).renewed(held).await,
+            (Some(offsite), false) if self.leads() => at.gives_it_a_claim(&offsite, held).await,
             (None, _) if self.leads() => at.alone(held).await,
             // The leader has to go first.
             _ => Done::Later,

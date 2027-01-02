@@ -1,4 +1,4 @@
-//! Which file in Firestore holds what of the chat.
+//! Which file at Google holds what of the chat.
 
 mod changes;
 

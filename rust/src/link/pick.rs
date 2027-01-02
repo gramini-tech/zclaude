@@ -1,4 +1,4 @@
-//! Picking a fleet up from the owner's Firestore when none of its machines is on.
+//! Picking a fleet up from the owner's account at Google when none of its machines is on.
 
 use std::sync::Arc;
 
@@ -6,13 +6,12 @@ use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use super::calls::text;
-use super::cloud::{away, cancel, no_step, opened, paste};
 use super::gate::tell_decks;
 use super::join::others;
 use super::offsite::said;
+use super::signing::{Where, away, cancel, no_step, paste};
 use super::{Links, pool};
-use crate::accounts::google_sign_in;
-use crate::fleet::cloud::account::{Place, SignIn};
+use crate::fleet::depot::SignIn;
 use crate::fleet::keys::Keys;
 use crate::fleet::offsite::{Offsite, There, fleets};
 use crate::fleet::recovery;
@@ -58,8 +57,8 @@ fn chosen(there: &[There]) -> Result<(Sealed, String), ApiError> {
 }
 
 impl Links {
-    /// `POST fleet/pick`: `start` with the `address` of a browser deck, whose sign-in ends with the fleets that are there; `code`,
-    /// `cancel`; `take` with a `fleet` and its `passphrase`.
+    /// `POST fleet/pick`: `start`, in the owner's Drive or with the `address` of a browser deck, whose sign-in
+    /// ends with the fleets that are there; `code`, `cancel`; `take` with a `fleet` and its `passphrase`.
     pub(super) async fn about_picking(
         self: &Arc<Self>,
         router: &Arc<Router>,
@@ -72,7 +71,7 @@ impl Links {
             return Err(ApiError::conflict(why).with_hint("Leave it first: cdeck fleet leave"));
         }
         match text(body, "step") {
-            Some("start") => self.begins_picking(body),
+            Some("start") => Ok(self.begins_picking(body)),
             Some("code") => paste(body),
             Some("cancel") => Ok(cancel()),
             Some("take") => self.picks(router, body).await,
@@ -80,24 +79,16 @@ impl Links {
         }
     }
 
-    fn begins_picking(self: &Arc<Self>, body: &Value) -> Reply {
+    fn begins_picking(self: &Arc<Self>, body: &Value) -> Value {
         let address = text(body, "address").map(ToOwned::to_owned);
-        let address = address
-            .ok_or_else(|| ApiError::invalid("Name the address of your browser deck with it."))?;
         let (links, handle) = (Arc::clone(self), Handle::current());
-        let then = move |place: Place, proof: &str| {
-            let (cloud, all) = handle
-                .block_on(async {
-                    let cloud = opened(place, proof).await?;
-                    let all = fleets(&cloud).await?;
-                    Ok((cloud, all))
-                })
-                .map_err(|fault| said(&fault))?;
-            links.folder().picking = Some(cloud.account.sign_in().clone());
+        let then = move |is: SignIn, _| {
+            let all = handle.block_on(fleets(&is)).map_err(|fault| said(&fault))?;
+            links.folder().picking = Some(is);
             let all: Vec<Value> = newest(&all).into_iter().map(listed).collect();
             Ok(json!({ "ok": true, "fleets": all }))
         };
-        Ok(google_sign_in::start(address, then))
+        self.signs_in(address.map_or(Where::Drive, Where::Deck), Box::new(then))
     }
 
     /// The sign-in that this was begun with, and its folder of the fleet that `body` names.
@@ -115,7 +106,7 @@ impl Links {
         let (newest, locked) = chosen(&there)?;
         let by = unlocked(locked.clone(), body).await?;
         let others: Vec<Sealed> = there.iter().map(|one| one.sealed.clone()).collect();
-        let picked = move |store: &Store| store.picked(&newest, &others, &by, json!(is));
+        let picked = move |store: &Store| store.picked(&newest, &others, &by, &is);
         let picked = self.with_store(router, picked).await;
         let picked = picked.map_err(ApiError::internal)?;
         // The old one is sealed to the old machines alone: unless this one replaces it, it can do

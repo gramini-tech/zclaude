@@ -1,23 +1,21 @@
-//! How the copy in Firestore stands. Only the machine that leads writes there, so it alone knows,
+//! How the copy at Google stands. Only the machine that leads writes there, so it alone knows,
 //! and the others show what it says.
 
 use serde_json::{Value, json};
 
 use super::Links;
 use super::offsite::Folder;
-use crate::fleet::cloud::account::{Account, SignIn};
-use crate::fleet::entries::Kind;
+use crate::fleet::depot::SignIn;
 
 /// The name of the row.
 const COPY: &str = "copy";
 
 impl Folder {
     fn stands(&self) -> Value {
-        let account = self.is.as_ref().map(|is| &is.cloud.account);
         json!({
             "kept_ms": self.kept.map(|(_, at)| at),
             "fault": self.fault,
-            "has_ended": account.is_some_and(Account::has_ended),
+            "has_ended": self.is.as_ref().is_some_and(|is| is.depot.signed().has_ended()),
         })
     }
 }
@@ -30,14 +28,22 @@ impl Links {
         self.news.say(COPY, stands.as_ref());
     }
 
-    /// For the people at a deck: whose Firestore it is, and how it stands there, once that was said.
+    /// For the people at a deck: where it lies and for whom, and how it stands there, once that was said.
+    /// `at` is the word for the place in commands and calls.
     pub(super) fn copy(&self) -> Option<Value> {
-        let sign_in: SignIn = self.kept()?.held.entries.get(&Kind::Cloud.alone())?;
+        let is = self.signed_in()?;
+        let [at, called] = is.words();
+        let address = match &is {
+            SignIn::Cloud(is) => Some(&is.place.address),
+            SignIn::Drive(_) => None,
+        };
         let said = self.leader().and_then(|one| self.news.one(&one, COPY));
         let said = said.unwrap_or_default();
         Some(json!({
-            "email": sign_in.email,
-            "address": sign_in.place.address,
+            "at": at,
+            "called": called,
+            "email": is.email(),
+            "address": address,
             "kept_ms": said.get("kept_ms"),
             "fault": said.get("fault"),
             "has_ended": said.get("has_ended"),

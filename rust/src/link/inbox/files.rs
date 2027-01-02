@@ -1,6 +1,6 @@
 //! The pictures and files of the chat. A machine keeps those that its sessions sent, that were
 //! written on it, and that somebody opened on it; every other one is asked of who has it, or comes
-//! out of the owner's Firestore.
+//! out of the owner's account at Google.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -72,7 +72,7 @@ impl Links {
         self.finds_file(chat, pile).await || self.fetches_file(chat, pile).await
     }
 
-    /// The same without Firestore.
+    /// The same without Google.
     pub(super) async fn finds_file(&self, chat: &Chat, pile: &PileId) -> bool {
         let (piles, of) = (chat.piles(), pile.clone());
         if pool::blocking(move || is_there(&piles, &of)).await {

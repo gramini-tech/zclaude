@@ -85,7 +85,8 @@ impl Links {
             "key" => self.key(router, body).await,
             "server" => self.server(router, body).await,
             "code" => self.about_the_code(router, body).await,
-            "cloud" => self.about_cloud(router, body).await,
+            "drive" => self.about_place(router, false, body).await,
+            "cloud" => self.about_place(router, true, body).await,
             "pick" => self.about_picking(router, body).await,
             _ => Err(ApiError::not_found("no such endpoint")),
         }
@@ -113,7 +114,7 @@ impl Links {
                     ("machines", json!(kept.book.peers.len() + 1)),
                     ("waiting", json!(kept.held.waiting.0.len())),
                     ("knocks", json!(self.knocking())),
-                    ("cloud", json!(self.copy())),
+                    ("copy", json!(self.copy())),
                     ("relay", self.relay()),
                     ("browsers", self.browsers(None)),
                     ("inbox_bytes", json!(self.inbox_bytes())),

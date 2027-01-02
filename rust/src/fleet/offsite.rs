@@ -1,16 +1,17 @@
-//! What the fleet has in the owner's Firestore: its sealed store, so that it can be picked up
+//! What the fleet has at Google, in the owner's own account: its sealed store, so that it can be picked up
 //! when no machine is left, and the claims by which its machines renew logins. One sign-in to
 //! Google holds as many fleets as there are.
 
 use serde_json::{Value, json};
 
 use super::claim::{Claim, Found};
-use super::cloud::account::{Done, Fault, SignIn};
-use super::cloud::{Cloud, For, fresh};
+use super::cloud::For;
+use super::depot::{Depot, SignIn};
+use super::google::{Done, Fault};
 use super::store::Sealed;
 
-const STORE: &str = "store";
-const CLAIM: &str = "claim";
+pub(super) const STORE: &str = "store";
+pub(super) const CLAIM: &str = "claim";
 
 /// What a file holds of all that the fleet's machines share beside the store: how it is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,23 +39,45 @@ pub struct There {
     pub locked: Option<String>,
 }
 
+/// Every store that is in files of that name at `depot`. A file that is none is passed over.
+async fn stores_in(depot: &Depot) -> Done<Vec<There>> {
+    let mut all = Vec::new();
+    for file in depot.named(STORE).await? {
+        let text = depot.read(&file).await?;
+        let read = text.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+        let Some(read) = read else { continue };
+        let locked = read.get("locked").and_then(Value::as_str);
+        let sealed = Sealed::from_text(&read);
+        all.extend(sealed.map(|sealed| There {
+            file,
+            sealed,
+            locked: locked.map(ToOwned::to_owned),
+        }));
+    }
+    Ok(all)
+}
+
 /// Every fleet that whoever signed in has there, with its stores.
 ///
 /// # Errors
 ///
-/// Firestore did not give them all.
-pub async fn fleets(cloud: &Cloud) -> Done<Vec<There>> {
+/// Google did not give them all.
+pub async fn fleets(is: &SignIn) -> Done<Vec<There>> {
+    let depot = Depot::of(is.clone(), String::new())?;
+    let Depot::Cloud(cloud) = &depot else {
+        return stores_in(&depot).await;
+    };
     let mut all = Vec::new();
     for fleet in cloud.all().await? {
-        let is = cloud.account.sign_in().clone();
-        all.extend(Offsite::of(is, fleet.id)?.stores().await?);
+        all.extend(Offsite::of(is.clone(), fleet.id)?.stores().await?);
     }
     Ok(all)
 }
 
 /// One fleet's part of it.
 pub struct Offsite {
-    pub cloud: Cloud,
+    pub depot: Depot,
+    pub is: SignIn,
     /// The fleet's id.
     pub fleet: String,
 }
@@ -64,30 +87,17 @@ impl Offsite {
     ///
     /// This system has no way to the web.
     pub fn of(is: SignIn, fleet: String) -> Done<Self> {
-        let cloud = Cloud::new(is, fleet.clone())?;
-        Ok(Self { cloud, fleet })
+        let depot = Depot::of(is.clone(), fleet.clone())?;
+        Ok(Self { depot, is, fleet })
     }
 
-    /// The fleet's stores there: one, but for two leaders who both made the first one. A file that is
-    /// none is passed over.
+    /// The fleet's stores there: one, but for two leaders who both made the first one.
     ///
     /// # Errors
     ///
-    /// Firestore did not give them.
+    /// Google did not give them.
     pub async fn stores(&self) -> Done<Vec<There>> {
-        let mut all = Vec::new();
-        for file in self.cloud.named(STORE).await? {
-            let text = self.cloud.read(&file).await?;
-            let read = text.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
-            let Some(read) = read else { continue };
-            let locked = read.get("locked").and_then(Value::as_str);
-            let sealed = Sealed::from_text(&read);
-            all.extend(sealed.map(|sealed| There {
-                file,
-                sealed,
-                locked: locked.map(ToOwned::to_owned),
-            }));
-        }
+        let mut all = stores_in(&self.depot).await?;
         all.retain(|there| there.sealed.head.fleet == self.fleet);
         Ok(all)
     }
@@ -104,16 +114,16 @@ impl Offsite {
             .first()
             .is_none_or(|one| one.sealed.head.name != *name)
         {
-            self.cloud.is_called(name).await?;
+            self.depot.is_called(name).await?;
         }
         let Some((first, others)) = there.split_first() else {
-            let id = fresh(For::File)?;
-            let made = self.cloud.make(&id, STORE, text.as_bytes());
+            let id = self.depot.fresh(For::File).await?;
+            let made = self.depot.make(&id, STORE, text.as_bytes());
             return made.await.map(drop);
         };
-        self.cloud.write(&first.file, text.into()).await?;
+        self.depot.write(&first.file, text.into()).await?;
         for other in others {
-            self.cloud.remove(&other.file).await?;
+            self.depot.remove(&other.file).await?;
         }
         Ok(())
     }
@@ -126,21 +136,21 @@ impl Offsite {
     /// Not all of them are gone.
     pub async fn erase(&self) -> Done<()> {
         for there in self.stores().await? {
-            self.cloud.remove(&there.file).await?;
+            self.depot.remove(&there.file).await?;
         }
         for what in Shared::ALL {
-            for file in self.cloud.named(what.0).await? {
-                self.cloud.remove(&file).await?;
+            for file in self.depot.named(what.0).await? {
+                self.depot.remove(&file).await?;
             }
         }
-        self.cloud.is_gone().await
+        self.depot.is_gone().await
     }
 
     /// # Errors
     ///
-    /// Firestore did not say whether it was made.
+    /// Google did not say whether it was made.
     pub async fn claims(&self, name: &str, claim: &Claim) -> Done<bool> {
-        self.cloud
+        self.depot
             .make(name, CLAIM, json!(claim).to_string().as_bytes())
             .await
     }
@@ -149,9 +159,9 @@ impl Offsite {
     ///
     /// # Errors
     ///
-    /// Firestore did not say.
+    /// Google did not say.
     pub async fn claim(&self, name: &str) -> Done<Option<Found>> {
-        let Some((text, age_ms)) = self.cloud.read_aged(name).await? else {
+        let Some((text, age_ms)) = self.depot.read_aged(name).await? else {
             return Ok(None);
         };
         let claim = serde_json::from_slice(&text);
@@ -163,7 +173,7 @@ impl Offsite {
     ///
     /// It was not written.
     pub async fn write(&self, name: &str, claim: &Claim) -> Done<()> {
-        self.cloud
+        self.depot
             .write(name, json!(claim).to_string().into())
             .await
     }

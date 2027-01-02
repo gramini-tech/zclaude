@@ -15,6 +15,7 @@ use super::book::Peer;
 use super::pace::Wait;
 use crate::afar::noise::public_of;
 use crate::afar::relay::{Address, In, Me, Out, Packet, Part, Refused, dial};
+use crate::fleet::depot::Depot;
 use crate::fleet::offsite::Offsite;
 use crate::model::time::now_ms;
 use crate::router::server::Router;
@@ -210,7 +211,8 @@ impl Links {
         let mut wait = Wait::of(self.pace);
         loop {
             renewed.mark_unchanged();
-            let Some(offsite) = self.offsite() else {
+            let at_a_deck = |is: &Arc<Offsite>| matches!(is.depot, Depot::Cloud(_));
+            let Some(offsite) = self.offsite().filter(at_a_deck) else {
                 self.way_is(None, None);
                 let _ = renewed.changed().await;
                 continue;
@@ -243,7 +245,10 @@ impl Links {
 
     async fn on_the_relay(self: &Arc<Self>, offsite: &Offsite, router: &Arc<Router>) -> Refused {
         let away = |why: String| Refused::Away(why);
-        let token = match offsite.cloud.account.token(None).await {
+        let Depot::Cloud(cloud) = &offsite.depot else {
+            return away("the fleet is at no browser deck".to_owned());
+        };
+        let token = match cloud.account.signed.token(None).await {
             Ok(token) => token,
             Err(fault) => return away(fault.to_string()),
         };
@@ -257,7 +262,7 @@ impl Links {
             label: &kept.book.me.is.label,
             fleet: (&head.fleet, &head.name),
         };
-        let address = &offsite.cloud.account.sign_in().place.address;
+        let address = &cloud.account.sign_in().place.address;
         let socket = match dial(address, &token, &me).await {
             Ok(socket) => socket,
             Err(why) => return why,

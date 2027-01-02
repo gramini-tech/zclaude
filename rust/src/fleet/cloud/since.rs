@@ -3,9 +3,9 @@
 use serde_json::json;
 
 use super::Cloud;
-use super::account::{Done, Fault};
 use super::document::count;
 use super::writing::Write;
+use crate::fleet::google::{Done, Fault};
 
 impl Cloud {
     /// Begin the person's part of the store, where there is none yet: every sign-in counts.

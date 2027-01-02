@@ -1,4 +1,4 @@
-//! The chat in the owner's Firestore, for a fleet none of whose machines is on: the lines of the
+//! The chat in the owner's account at Google, for a fleet none of whose machines is on: the lines of the
 //! books in files of up to 4 MB, each picture and file, and for every month a list of what is where.
 //! All of it is sealed to the fleet's machines.
 
@@ -43,7 +43,7 @@ impl Talk<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not give it, or it is not this fleet's.
+    /// Google did not give it, or it is not this fleet's.
     pub async fn index(&self) -> Done<Index> {
         let (volumes, files) = try_join!(self.0.named(Shared::TALK), self.0.named(Shared::TOLD))?;
         let each: Vec<_> = volumes.into_iter().map(|file| self.volume(file)).collect();
@@ -64,12 +64,12 @@ impl Talk<'_> {
         };
         let volume = serde_json::from_slice(&read);
         let mut volume: Volume =
-            volume.map_err(|why| format!("a list of the inbox in Firestore: {why}"))?;
+            volume.map_err(|why| format!("a list of the inbox at Google: {why}"))?;
         volume.file = Some(file);
         Ok(Some(volume))
     }
 
-    /// Take what is not `there` out of `index`, and what it does not name out of Firestore.
+    /// Take what is not `there` out of `index`, and what it does not name out of the copy at Google.
     async fn compares(&self, index: &mut Index, there: BTreeSet<String>) -> Done<()> {
         let named = index.files();
         for file in named.difference(&there) {
@@ -97,7 +97,7 @@ impl Talk<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not take it. `index` has to be read anew then.
+    /// Google did not take it. `index` has to be read anew then.
     pub async fn settles(&self, index: &mut Index) -> Done<()> {
         let changed = std::mem::take(&mut index.changed);
         for month in &changed {

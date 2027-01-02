@@ -14,7 +14,9 @@
 //! | [`knock`] | the digits by which a machine that joins is told from another |
 //! | [`claim`], [`turn`] | which machine may renew a login, and its asking |
 //! | [`logins`] | the logins among them, and who asks for a newer one |
-//! | [`cloud`], [`offsite`] | what of it is in the owner's Firestore |
+//! | [`offsite`], [`depot`] | what of it lies at Google, and the two places for it |
+//! | [`drive`], [`cloud`] | a folder in the owner's Drive, or the Firestore of their browser deck |
+//! | [`google`] | asking there with a lasting sign-in |
 //! | [`code`], [`browsers`] | the six digits that let a browser in, and which were let in |
 //! | [`seal`], [`sealed`] | files there that only the fleet's machines open |
 //! | [`store`] | the same on this machine's disk, sealed |
@@ -27,8 +29,11 @@ pub mod claim;
 pub mod cloud;
 pub mod code;
 pub mod computer;
+pub mod depot;
+pub mod drive;
 pub mod entries;
 mod gone;
+pub mod google;
 pub mod keys;
 pub mod knock;
 pub mod leader;

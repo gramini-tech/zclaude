@@ -1,4 +1,4 @@
-//! Which machine leads: the one that writes the store and Firestore for all. There is no vote, which
+//! Which machine leads: the one that writes the store and its copy at Google for all. There is no vote, which
 //! two machines could not hold: every machine works the same answer out of the same rows. Whoever
 //! leads does only what may be done twice, so two leaders for a while do no harm.
 

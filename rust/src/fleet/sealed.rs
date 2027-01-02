@@ -1,7 +1,7 @@
-//! Files of the fleet in its folder in Firestore that only its machines can open.
+//! Files of the fleet at Google that only its machines can open.
 
-use super::cloud::account::Fault;
-use super::cloud::{For, fresh};
+use super::cloud::For;
+use super::google::Fault;
 use super::offsite::{Offsite, Shared};
 use super::seal::Seal;
 use crate::model::pool;
@@ -25,9 +25,9 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not name them.
+    /// Google did not name them.
     pub async fn named(&self, what: Shared) -> Done<Vec<String>> {
-        let named = self.offsite.cloud.named(what.0).await;
+        let named = self.offsite.depot.named(what.0).await;
         named.map_err(|fault| said(&fault))
     }
 
@@ -35,9 +35,9 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not say.
+    /// Google did not say.
     pub async fn age_ms(&self, file: &str) -> Done<Option<i64>> {
-        let age = self.offsite.cloud.age_ms(file).await;
+        let age = self.offsite.depot.age_ms(file).await;
         age.map_err(|fault| said(&fault))
     }
 
@@ -45,11 +45,11 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not give it, or it does not open.
+    /// Google did not give it, or it does not open.
     pub async fn read(&self, file: &str) -> Done<Option<Vec<u8>>> {
         let Some(read) = self
             .offsite
-            .cloud
+            .depot
             .read(file)
             .await
             .map_err(|fault| said(&fault))?
@@ -59,7 +59,7 @@ impl SealedFiles<'_> {
         let seal = self.seal.clone();
         let opened = pool::blocking(move || seal.open(&read)).await;
         let opened =
-            opened.map_err(|why| format!("a file of the fleet in Firestore does not open: {why}"));
+            opened.map_err(|why| format!("a file of the fleet at Google does not open: {why}"));
         opened.map(Some)
     }
 
@@ -73,11 +73,12 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not take it.
+    /// Google did not take it.
     pub async fn make(&self, what: Shared, plain: Vec<u8>) -> Done<String> {
         let closed = self.closed(plain).await?;
-        let file = fresh(For::File).map_err(|fault| said(&fault))?;
-        let made = self.offsite.cloud.make(&file, what.0, &closed);
+        let file = self.offsite.depot.fresh(For::File).await;
+        let file = file.map_err(|fault| said(&fault))?;
+        let made = self.offsite.depot.make(&file, what.0, &closed);
         made.await.map_err(|fault| said(&fault))?;
         Ok(file)
     }
@@ -86,10 +87,10 @@ impl SealedFiles<'_> {
     ///
     /// # Errors
     ///
-    /// Firestore did not take it; what was before still is there.
+    /// Google did not take it; what was before still is there.
     pub async fn write(&self, file: &str, plain: Vec<u8>) -> Done<()> {
         let closed = self.closed(plain).await?;
-        let written = self.offsite.cloud.write(file, closed).await;
+        let written = self.offsite.depot.write(file, closed).await;
         written.map_err(|fault| said(&fault))
     }
 
@@ -99,7 +100,7 @@ impl SealedFiles<'_> {
     pub async fn remove(&self, files: &[String]) -> Done<()> {
         for file in files {
             self.offsite
-                .cloud
+                .depot
                 .remove(file)
                 .await
                 .map_err(|fault| said(&fault))?;

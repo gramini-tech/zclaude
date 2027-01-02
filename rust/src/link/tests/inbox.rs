@@ -64,7 +64,7 @@ pub(super) fn post<'a>(talk: &'a Value, id: &str) -> &'a Value {
     posts.find(|post| post["id"] == id).unwrap_or(&Value::Null)
 }
 
-pub(super) fn is_answered(id: &'static str) -> impl Fn(&Value) -> bool {
+pub(super) fn is_answered(id: &str) -> impl Fn(&Value) -> bool {
     move |talk| post(talk, id)["about"]["answer"].is_string()
 }
 

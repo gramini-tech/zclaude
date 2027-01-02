@@ -58,7 +58,7 @@ One of the machines leads. Each works out which from the same rows, so there is 
 says goodbye, or was not reached for 30 seconds, the next is a machine without a battery before one with it, then the
 one that joined first. A network in two halves has two leaders until the halves meet. A machine that says goodbye while it leads is not waited for, though its lines may stand for a moment longer.
 
-It does only what may be done twice: it writes the store's versions, keeps the copy in Firestore, and renews logins before anybody else would.
+It does only what may be done twice: it writes the store's versions, keeps the copy at Google, and renews logins before anybody else would.
 
 ## The store
 
@@ -84,7 +84,7 @@ damaged stops the comparison; `hindered` of `GET fleet` says so.
 ## Renewing a login
 
 A refresh token works once, and a second use ends the login everywhere. So each login names the file
-in Firestore that its next renewal has to make, by a random id that is agreed on beforehand; Firestore lets exactly one machine make it. A machine first reads what is there (a
+at Google that its next renewal has to make, by an id that is agreed on beforehand; Google lets exactly one machine make it. A machine first reads what is there (a
 newer login ends the matter), makes the file, opens its connection to the company, and asks only if less than a
 minute has gone since; the new login, with the id for the renewal after it, is sealed into that file and into the store. A machine that finds the file
 made waits for its result, and goes on with a second id that stands in it only when a tenth of the token's life is left and the claim is
@@ -93,7 +93,7 @@ made waits for its result, and goes on with a second id that stands in it only w
 The sign-in itself ends about four weeks after the person made it, whatever is renewed; the company says when. `cdeck fleet` shows it, and from four days before
 (`ends_soon` in `rust/src/accounts/probe.rs`) VS Code asks for a new one and `cdeck fleet sign-in` counts the account among those that need it.
 
-The leader asks at half of a token's life, any other machine when only a quarter is left. So none of them is needed for the others to go on. Without Firestore the leader alone renews; if
+The leader asks at half of a token's life, any other machine when only a quarter is left. So none of them is needed for the others to go on. Without a copy there the leader alone renews; if
 the network then falls in two halves and both renew, that account needs one new sign-in. `fleet/claim_tests.rs` plays five machines that sleep, crash, are cut off or copied, against a
 company that signs everybody out at a second use.
 
@@ -104,29 +104,35 @@ the folder's `.credentials.json`, which it reads where the Keychain is shut, as 
 the sign-in of an MCP server moved everything into the Keychain and deleted the file, and a window open on the same profile said "Not logged in" for half a minute. cdeck
 changes the login in both and leaves what Claude Code keeps beside it, such as those sign-ins. The code is `rust/src/accounts/places.rs`.
 
-## In Firestore
+## In Google Drive
 
-`cdeck fleet cloud <address>` signs the fleet in at the browser deck, once for all machines. From then on the leader keeps one copy of the store in the
-Firestore of that project, gathering changes for 30 seconds. It is also sealed to a key
+`cdeck fleet drive` signs the fleet in to your Google Drive, once for all machines. From then on the leader keeps one copy of the store in a folder that only
+cdeck sees (`drive.appdata`; it can reach no other file of yours), gathering changes for 30 seconds. It is also sealed to a key
 that only the passphrase opens (scrypt), by which a machine that picks the fleet up lets itself in; it then replaces the copy with one that it can open.
+
+The files there are `cdeck-fleet` (the store), `cdeck-claim` (a renewal), and for each fleet `cdeck-files-<id>`, `cdeck-pack-<id>` (the shared files), `cdeck-talk-<id>`
+and `cdeck-told-<id>` (the chat). Drive gives their ids out beforehand and accepts each once. Google can read those names, and how large each file is and when it came, and nothing in them.
+
+A fleet that is connected to a [browser deck](#a-browser) (`cdeck fleet cloud <address>`) is kept in the Firestore of that deck instead. It is kept in one place only, so the sign-in to Drive goes from
+the store with the one that replaces it, and logins get an id for the new place.
 
 ```
 people/{you}                                      since: older sign-ins are refused
-people/{you}/fleets/{fleet}                       its name, readable, so that `cdeck fleet pick` can list it
+people/{you}/fleets/{fleet}                       its name, readable, so that `cdeck fleet pick --at <address>` can list it
 people/{you}/fleets/{fleet}/files/{id}            the store, claims, shared files, the chat: sealed
 people/{you}/fleets/{fleet}/files/{id}/parts/{n}  pieces of 900 KB where one does not fit into a document
 ```
 
-Google can read the fleet's name, and how large each file is and when it came. The code is `rust/src/fleet/cloud`.
+There Google can read the fleet's name too. Everything above these two places goes through `rust/src/fleet/depot.rs`; what is particular to one is in `fleet/drive` and `fleet/cloud`.
 
 Only the leader writes there, so only it knows how the copy stands. It tells the others, and every machine shows the same: kept, or why not. What a fault means for the logins:
 
-| Firestore | Who renews a login |
+| Google | Who renews a login |
 |---|---|
 | is not reached | whoever can, later: another machine may have asked already |
-| takes no more for the day, or what lies there is not read | the leader alone, once a quarter of the token's life is left and no machine in reach has a newer one |
+| takes no more, because the Drive is full or the day's free amount is used up, or what lies there is not read | the leader alone, once a quarter of the token's life is left and no machine in reach has a newer one |
 | refuses this machine, because somebody signed in after it to shut it out | the others; this one waits for the store from one of them |
-| has ended the sign-in for all | the leader alone, until you sign in once more (`cdeck fleet cloud`) |
+| has ended the sign-in for all | the leader alone, until you sign in once more (`cdeck fleet drive`, or `cloud`) |
 
 The shared files and the [inbox](inbox.md) lie there as well, sealed to a key that stands in the store; once a machine was taken out, what is new is sealed to another key.
 
@@ -152,7 +158,7 @@ Two machines that cannot dial each other use the same relay, with their usual li
 
 ## Taking a machine out
 
-Its lines are cut and its key is refused for good. You sign in to Google anew, and the time of that sign-in becomes `since`: Firestore refuses every older one, and the lost machine cannot make a new one, and the relay goes by the same time; the logins that it knew are renewed at once, which ends its copies;
+Its lines are cut and its key is refused for good. You sign in to Google anew. In Drive that ends the old sign-in first, wherever a copy of it is; at a browser deck the time of the new one becomes `since`, and Firestore and the relay refuse every older one. The logins that it knew are renewed at once, which ends its copies;
 you choose another passphrase, and your authenticator gets another key. Browsers that were let in stay, after one more sign-in at Google. What it has read it still knows, so `cdeck fleet` names the API keys that you have to replace.
 
 ## What is on the disk

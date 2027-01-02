@@ -269,10 +269,10 @@ cdeck router route opus work         # the hard turns stay on Claude</code></pre
         </p>
         <pre class="code"><code>cdeck fleet home                     # on each machine: join the fleet of that name, or begin it
 cdeck fleet sign-in                  # sign in to each account once, for all of them
-cdeck fleet cloud deck.example.com   # keep a sealed copy in your own Firestore</code></pre>
+cdeck fleet drive                    # keep a sealed copy in your own Google Drive</code></pre>
         <p>
-          Machines talk to each other directly. A copy outside them exists only where you turn that on, in a Google
-          project of your own, and is sealed before it leaves the machine. No server of anybody else is involved.
+          Machines talk to each other directly. A copy outside them exists only where you turn that on, in your
+          own Google Drive, and is sealed before it leaves the machine. No server of anybody else is involved.
           Details: <code>cdeck help fleet</code>.
         </p>
       </section>
@@ -594,8 +594,8 @@ cdeck fleet cloud deck.example.com   # keep a sealed copy in your own Firestore<
           <summary>What does a fleet keep, and who can read it?</summary>
           <p>
             Accounts, sign-ins, keys, the router's table and folder pins, in one file on each machine that is sealed to
-            the keys of your machines. With a browser deck a sealed copy lies in your own Firestore, where Google can read
-            the fleet's name, sizes and times. A passphrase that you choose opens it when no machine is left.
+            the keys of your machines. Where you turn it on, a sealed copy lies in your own Google Drive, where Google can
+            read sizes and times. A passphrase that you choose opens it when no machine is left.
           </p>
         </details>
 

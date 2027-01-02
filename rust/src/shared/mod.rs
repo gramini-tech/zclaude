@@ -13,7 +13,7 @@
 //! | [`merge`] | one version made of two |
 //! | [`beside`] | the version that lost |
 //! | [`stock`] | contents by their hash |
-//! | [`packs`] | all of it in Firestore |
+//! | [`packs`] | all of it at Google |
 //! | [`known`] | what this machine agreed on, and what came here from the fleet |
 //! | [`steps`], [`give`], [`both`] | doing it |
 //! | [`watch`] | that something was edited |
@@ -45,6 +45,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use crate::fleet::depot::SignIn;
 use crate::fleet::entries::{Entries, Kind};
 use crate::fleet::store::{Held, Store};
 use crate::model::env::Env;
@@ -92,7 +93,7 @@ fn folder(home: &Home) -> PathBuf {
 /// Whether anybody else has the files, or is to have them.
 #[must_use]
 pub fn is_in_common(entries: &Entries) -> bool {
-    entries.members().len() > 1 || entries.0.contains_key(&Kind::Cloud.alone())
+    entries.members().len() > 1 || SignIn::of(entries).is_some()
 }
 
 /// The list that the store names, by its hash.
@@ -105,7 +106,7 @@ pub fn named(entries: &Entries) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Named {
     ByTheStore,
-    /// No machine that is on has that one. This one, by its hash, is what Firestore has, or
+    /// No machine that is on has that one. This one, by its hash, is what Google has, or
     /// there is none; once a machine with the other comes back, they become one.
     Instead(Option<String>),
 }

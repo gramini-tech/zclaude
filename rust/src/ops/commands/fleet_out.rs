@@ -2,8 +2,8 @@
 
 use serde_json::{Value, json};
 
-use super::fleet_cloud::Wanted;
-use super::{connect, fleet_cloud, fleet_code, is_wanted, text};
+use super::fleet_place::{self, Place, Wanted};
+use super::{connect, fleet_code, is_wanted, text};
 use crate::model::api::Client;
 use crate::model::cli::{self, Outcome, Parsed, exit};
 use crate::model::env::Env;
@@ -49,17 +49,19 @@ pub fn remove(parsed: &Parsed, env: &Env, name: &str) -> Outcome {
 /// It could still reach the fleet's store with the sign-in that it has.
 fn ends_its_google(parsed: &Parsed, client: &Client) -> Outcome {
     let fleet = client.get("fleet")?;
-    if !fleet.get("cloud").is_some_and(Value::is_object) {
+    let Some(place) = Place::of(&fleet) else {
         return Ok(exit::OK);
-    }
+    };
+    let has = "It also has the fleet's sign-in to Google.";
     if cli::interactive() {
-        cli::info(
-            "It also has the fleet's sign-in to your browser deck. Sign in once more: that ends every older one.",
-        );
-        return fleet_cloud::keep(parsed, client, Wanted::TheOnly, None);
+        cli::info(&format!(
+            "{has} Sign in once more: that ends every older one."
+        ));
+        return fleet_place::keep(parsed, client, Wanted::TheOnly, place);
     }
-    cli::warn(
-        "It also has the fleet's sign-in to your browser deck. End that: cdeck fleet cloud anew",
-    );
+    cli::warn(&format!(
+        "{has} End that: cdeck fleet {} anew",
+        place.word()
+    ));
     Ok(exit::OK)
 }
