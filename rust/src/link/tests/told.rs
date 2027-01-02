@@ -31,7 +31,7 @@ const FOLDER: &str = "goldens/told";
 const NOBODY: Value = Value::Null;
 /// The first hour of 2026, when the conversation `s1` is held, and the moment that every time of the
 /// test itself is written down as.
-const THEN: u64 = 1_767_225_600_000;
+pub(super) const THEN: u64 = 1_767_225_600_000;
 const NOW: u64 = 1_767_312_000_000;
 
 /// A model that makes a list, and then asks.
@@ -183,36 +183,6 @@ fn holds_a_talk(chat: &Chat) {
         "p5",
         json!({ "what": "sign", "of": "s1#4", "sign": "good" }),
     );
-}
-
-/// So much was said in `s1` before all that, one word every ten minutes, that a page brings it in
-/// several steps. Only the first post names the lighthouse.
-pub(super) fn holds_a_long_talk(chat: &Chat) {
-    const SAID: u64 = 900;
-    let posts = (0..SAID).map(|n| {
-        let words = match n {
-            0 => "The lighthouse has the longest record.".to_owned(),
-            n => format!(
-                "Reading {n}: the height at noon was {}.{} m.",
-                n % 3,
-                n % 10
-            ),
-        };
-        let id = format!("long{n}");
-        let message = message(&id.as_str().into(), Role::User, &[Block::text(words)]);
-        let by = By::You {
-            at: "browser".into(),
-        };
-        let at = THEN - (SAID - n) * 600_000;
-        Post::new(
-            id.as_str().into(),
-            "s1".into(),
-            at,
-            by,
-            What::Message { message },
-        )
-    });
-    chat.post(posts.collect()).unwrap();
 }
 
 /// What of an answer is another one each time: the folder of the test, its ids, the machine that it runs

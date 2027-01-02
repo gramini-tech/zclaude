@@ -9,6 +9,8 @@ mod holds;
 #[cfg(unix)]
 mod inbox;
 #[cfg(unix)]
+mod long;
+#[cfg(unix)]
 mod machines;
 #[cfg(unix)]
 mod moves;

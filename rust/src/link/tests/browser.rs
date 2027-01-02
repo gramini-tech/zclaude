@@ -14,8 +14,9 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
+use super::long::{holds_a_long_talk, holds_a_long_work};
 use super::machines::{Joined, QUICK, bring_in, dial_itself, is_up};
-use super::told::{furnishes, holds_a_long_talk};
+use super::told::furnishes;
 use crate::afar::cpace::Given;
 use crate::afar::noise::{Pair, public_of};
 use crate::afar::testkit::{Browser, begins, proves};
@@ -461,6 +462,7 @@ async fn a_machine_stands_at_a_real_relay() {
     writes_files(&at.machine.work());
     furnishes(&at).await;
     holds_a_long_talk(&at.links().inbox_or().unwrap());
+    holds_a_long_work(&at);
     at.machine.open("t1", "native").await;
     std::fs::write(&says, code.key()).unwrap();
     while std::path::Path::new(&says).exists() {
