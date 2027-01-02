@@ -55,7 +55,9 @@ impl Room {
             Given::Edited(of) => self.is_taken(of) && !self.is_taken(id),
             Given::Answer { interrupt_id, say } => {
                 let question = self.questions.get(interrupt_id);
-                let is_in = |answer: &Answer| !answer.is_late && answer.say == *say;
+                let is_in = |((is_late, _), answer): (&(bool, Rank), &Answer)| {
+                    !is_late && answer.said.say == *say
+                };
                 let is_known = question.is_some_and(|one| one.given.iter().any(is_in));
                 !is_known && !self.is_taken(id)
             }

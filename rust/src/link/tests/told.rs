@@ -126,9 +126,9 @@ fn works(talk: &mut Talk<'_>) {
             "paper": { "kind": "plan", "title": "Export", "path": "plans/export.md", "pile": pile } }));
     }
     talk.logs(json!({ "event": "rang", "text": "", "card": "results",
-        "files": [{ "kind": "table", "columns": ["month", "height"], "rows": [["May", "2.1"]] }] }));
+        "files": [{ "kind": "table", "columns": [{ "label": "month" }, { "label": "height" }], "rows": [["May", "2.1"]] }] }));
     talk.logs(json!({ "event": "rang", "text": "The file is there.",
-        "quotes": [{ "of": { "file": { "path": "src/read.rs" } }, "lines": [3, 4], "text": "fn read()" }] }));
+        "quotes": [{ "of": { "from": "file", "path": "src/read.rs" }, "lines": [3, 4], "text": "fn read()" }] }));
 }
 
 /// Each kind of question, one of them answered.
@@ -391,23 +391,36 @@ async fn what_the_page_is_told_is_what_its_own_tests_read() {
         assert_eq!(status, 200, "{path}: {told}");
         holds(name, &steady.value(&told));
     }
-    holds("news", &steady.value(&hears(&at).await));
+    let more = json!({ "id": "o2", "at": "browser", "text": "Say when it is done" });
+    let yes = json!({ "id": "o3", "at": "phone", "value": { "allow": 0 } });
+    for (name, path, body) in [("news", "s1", more), ("answer", "s1/ask.q2/answer", yes)] {
+        let told = stream(&at, "inbox/events").await;
+        assert_eq!(at.writes(path, body.clone()).await.0, 200);
+        let is_it = |told: &Value| told["post"]["id"] == body["id"];
+        holds(name, &steady.value(&first(told, is_it).await));
+    }
+    let is_state = |told: &Value| told["type"] == "STATE_SNAPSHOT";
+    let told = first(stream(&at, "sessions/t2/ui").await, is_state).await;
+    holds("state", &steady.value(&told["snapshot"]));
 }
 
-/// What is told of a post as it comes.
-async fn hears(at: &Joined) -> Value {
+type Told = futures_util::stream::BoxStream<'static, reqwest::Result<bytes::Bytes>>;
+
+async fn stream(at: &Joined, path: &str) -> Told {
+    let request = at.machine.request("GET", path, TOKEN);
+    Box::pin(request.send().await.unwrap().bytes_stream())
+}
+
+/// The first of what a stream tells that `is_it`.
+async fn first(mut told: Told, is_it: impl Fn(&Value) -> bool) -> Value {
     use futures_util::StreamExt as _;
-    let request = at.machine.request("GET", "inbox/events", TOKEN);
-    let mut told = request.send().await.unwrap().bytes_stream();
-    let more = json!({ "id": "o2", "at": "browser", "text": "Say when it is done" });
-    assert_eq!(at.writes("s1", more).await.0, 200);
     let mut held = String::new();
     let heard = async {
         while let Some(piece) = told.next().await {
             held.push_str(std::str::from_utf8(&piece.unwrap()).unwrap());
             let lines = held.lines().filter_map(|line| line.strip_prefix("data: "));
             let mut whole = lines.filter_map(|line| serde_json::from_str::<Value>(line).ok());
-            if let Some(told) = whole.find(|told| told["post"]["id"] == "o2") {
+            if let Some(told) = whole.find(&is_it) {
                 return told;
             }
         }

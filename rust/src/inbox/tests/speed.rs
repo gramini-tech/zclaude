@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use super::super::chat::Chat;
+use super::super::looks::Stretch;
 use super::super::post::{Post, What};
 use super::super::scribe::message;
 use super::{NOW, written};
@@ -36,7 +37,10 @@ fn a_hundred_thousand_posts_are_listed_in_under_100_ms() {
     let heads = chat.heads(NOW);
     let listing = begun.elapsed();
     let begun = Instant::now();
-    let shown = chat.shown(&"s7".into(), 0, NOW).unwrap().len();
+    let shown = chat
+        .shown(&"s7".into(), &Stretch::default(), NOW)
+        .unwrap()
+        .len();
     let showing = begun.elapsed();
     crate::model::cli::out(&format!(
         "opened in {opening:?}, listed in {listing:?}, {shown} posts shown in {showing:?}, {} bytes",

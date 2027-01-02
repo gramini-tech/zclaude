@@ -1,8 +1,9 @@
 //! The questions of a conversation, and how each of them stands.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use serde::Serialize;
+use serde_json::Value;
 
 use super::waits::Open;
 use super::{Rank, Room, first_line, name_of};
@@ -17,19 +18,14 @@ use crate::session::ids::SessionId;
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Settled {
     Open,
-    Answered {
-        by: String,
-        at_ms: u64,
-        say: String,
-    },
+    Answered(Said),
     Assumed {
         say: String,
     },
     /// Somebody chose otherwise after it was closed.
     Changed {
-        by: String,
-        at_ms: u64,
-        say: String,
+        #[serde(flatten)]
+        now: Said,
         was: String,
     },
     Withdrawn {
@@ -37,21 +33,29 @@ pub enum Settled {
     },
 }
 
+/// What somebody answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Said {
+    pub by: String,
+    pub at_ms: u64,
+    pub say: String,
+    /// The answer itself, in the form that was asked for.
+    pub value: Value,
+}
+
 /// An answer to a question.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone)]
 pub(super) struct Answer {
-    /// The log of the session has it: the others came too late, or changed their mind.
-    pub(super) is_late: bool,
-    pub(super) rank: Rank,
-    pub(super) by: String,
-    pub(super) say: String,
+    pub(super) said: Said,
     pub(super) is_assumed: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Question {
     pub(super) asked: Option<(PostId, u64, Interrupt)>,
-    pub(super) given: BTreeSet<Answer>,
+    /// By whether it is late, and its rank. Late is what the log of the session has not: it came
+    /// after another one, or changed somebody's mind.
+    pub(super) given: BTreeMap<(bool, Rank), Answer>,
     pub(super) withdrawn: Option<String>,
 }
 
@@ -61,30 +65,22 @@ impl Question {
             return Settled::Withdrawn { why: why.clone() };
         }
         // The one that the session heard, else the first.
-        let Some(first) = self.given.first() else {
+        let Some(((is_late, rank), first)) = self.given.first_key_value() else {
             return Settled::Open;
         };
-        let after = |given: &&Answer| given.rank > first.rank && given.say != first.say;
-        let changed = self
-            .given
-            .iter()
-            .filter(after)
-            .max_by_key(|given| &given.rank);
-        match changed.filter(|_| !first.is_late) {
-            Some(changed) => Settled::Changed {
-                by: changed.by.clone(),
-                at_ms: changed.rank.0,
-                say: changed.say.clone(),
-                was: first.say.clone(),
+        let after = |((_, at), one): &(&(bool, Rank), &Answer)| {
+            !is_late && at > rank && one.said.say != first.said.say
+        };
+        let changed = self.given.iter().filter(after);
+        match changed.max_by_key(|((_, at), _)| at) {
+            Some((_, changed)) => Settled::Changed {
+                now: changed.said.clone(),
+                was: first.said.say.clone(),
             },
             None if first.is_assumed => Settled::Assumed {
-                say: first.say.clone(),
+                say: first.said.say.clone(),
             },
-            None => Settled::Answered {
-                by: first.by.clone(),
-                at_ms: first.rank.0,
-                say: first.say.clone(),
-            },
+            None => Settled::Answered(first.said.clone()),
         }
     }
 }
@@ -151,19 +147,22 @@ impl Room {
         }
         if let What::Resume {
             interrupt_id,
+            payload,
             say,
             assumed,
-            ..
         } = &post.what
         {
             let given = Answer {
-                is_late: post.stands.is_none(),
-                rank: rank.clone(),
-                by: name_of(&post.by),
-                say: say.clone(),
+                said: Said {
+                    by: name_of(&post.by),
+                    at_ms: rank.0,
+                    say: say.clone(),
+                    value: payload.clone(),
+                },
                 is_assumed: *assumed,
             };
-            self.question(interrupt_id).given.insert(given);
+            let at = (post.stands.is_none(), rank.clone());
+            self.question(interrupt_id).given.insert(at, given);
         }
     }
 }

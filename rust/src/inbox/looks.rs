@@ -13,6 +13,27 @@ use super::room::heads::{Head, Missed};
 use super::room::looks::{About, Look};
 use super::room::seen::Seen;
 
+/// Which posts of a conversation are asked for; by itself all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stretch {
+    /// Not older than this.
+    pub after_ms: u64,
+    /// Only what came before that post.
+    pub before: Option<PostId>,
+    /// The newest of them, so many.
+    pub most: Option<usize>,
+}
+
+impl Stretch {
+    fn cut<'a>(&self, mut entries: Vec<Entry<'a>>) -> Vec<Entry<'a>> {
+        let is_end = |entry: &Entry<'_>| Some(&entry.seen.id) == self.before.as_ref();
+        let end = entries.iter().position(is_end);
+        entries.truncate(end.unwrap_or(entries.len()));
+        let most = self.most.unwrap_or(entries.len());
+        entries.split_off(entries.len().saturating_sub(most))
+    }
+}
+
 /// One post as it is seen now.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Shown {
@@ -64,26 +85,26 @@ impl Chat {
         missed
     }
 
-    /// The posts of a conversation that are to be seen, from `after` on.
+    /// The posts of a conversation that are to be seen, as far as they are asked for.
     ///
     /// # Errors
     ///
     /// The disk does not give them.
-    pub fn shown(&self, id: &RoomId, after: u64, now: u64) -> io::Result<Vec<Shown>> {
+    pub fn shown(&self, id: &RoomId, of: &Stretch, now: u64) -> io::Result<Vec<Shown>> {
         let books = self.books();
         let own = books.rooms.get(id);
         let entries = if let Some(channel) = Channel::of(id) {
-            books.entries(channel, after)
+            books.entries(channel, of.after_ms)
         } else {
             let seen = own.map(|room| {
-                room.seen(after)
+                room.seen(of.after_ms)
                     .into_iter()
                     .map(|seen| Entry { room, seen })
             });
             seen.into_iter().flatten().collect()
         };
         let mut shown = Vec::new();
-        for entry in &entries {
+        for entry in &of.cut(entries) {
             let Some(post) = books.as_it_is_now(&entry.seen)? else {
                 continue;
             };

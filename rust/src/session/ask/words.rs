@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-use super::{Ask, Field, FieldKind, Want};
+use super::{Ask, Field, FieldKind, Verdict, Want};
 use crate::session::block::Block;
 
 impl Ask {
@@ -51,11 +51,17 @@ impl Ask {
     /// An answer in words: a choice by its label.
     #[must_use]
     pub fn say(&self, answer: &Value) -> String {
-        let fields = match (&self.want, answer.get("deny").and_then(Value::as_str)) {
-            (Want::Form { fields }, None) => fields,
-            (_, Some(why)) => return refused(why),
-            (Want::Run(_), None) => return self.hands(answer).say(),
-            (_, None) => return plain(answer),
+        let why = answer.get("deny").and_then(Value::as_str);
+        why.map_or_else(|| self.say_given(answer), refused)
+    }
+
+    /// The same for an answer that is no refusal.
+    fn say_given(&self, answer: &Value) -> String {
+        let fields = match &self.want {
+            Want::Form { fields } => fields,
+            Want::Run(_) => return self.hands(answer).say(),
+            Want::Permit { .. } => return self.verdict(answer).say(),
+            _ => return plain(answer),
         };
         let words: Vec<String> = fields
             .iter()
@@ -66,6 +72,15 @@ impl Ask {
             })
             .collect();
         words.join("\n")
+    }
+}
+
+impl Verdict {
+    fn say(self) -> String {
+        match self {
+            Self::Allow(grant) => grant.label,
+            Self::Deny(why) => refused(&why),
+        }
     }
 }
 

@@ -17,7 +17,10 @@ fn rows(chat: &Chat) -> Vec<Row> {
 }
 
 fn whole(chat: &Chat, room: &str) -> Value {
-    json!([head(chat, room), chat.shown(&room.into(), 0, NOW).unwrap()])
+    json!([
+        head(chat, room),
+        chat.shown(&room.into(), &Stretch::default(), NOW).unwrap()
+    ])
 }
 
 /// A conversation with something of every kind in it.
@@ -85,11 +88,34 @@ fn two_machines_have_the_same_conversation_in_whatever_order_it_reached_them() {
     posts.reverse();
     two.post(posts).unwrap();
     let mut seen = [&one, &two].map(|chat| {
-        let shown = chat.shown(&"s1".into(), 0, NOW).unwrap();
+        let shown = chat.shown(&"s1".into(), &Stretch::default(), NOW).unwrap();
         (head(chat, "s1"), json!(shown))
     });
     assert_eq!(seen[0].0, seen[1].0);
     assert_eq!(std::mem::take(&mut seen[0].1), seen[1].1);
+}
+
+#[test]
+fn a_long_conversation_is_given_from_its_end_and_further_back_as_it_is_asked_for() {
+    let told = Told::new();
+    for n in 1..=5 {
+        let id = format!("m{n}");
+        told.writes(&id, words(&id, "More"));
+    }
+    let ids = |before: Option<&str>, most: usize| {
+        let of = Stretch {
+            before: before.map(PostId::from),
+            most: Some(most),
+            ..Stretch::default()
+        };
+        let shown = told.chat.shown(&"s1".into(), &of, NOW).unwrap();
+        let ids: Vec<String> = shown.into_iter().map(|one| one.post.id.0).collect();
+        ids.join(" ")
+    };
+    assert_eq!(ids(None, 2), "m4 m5");
+    assert_eq!(ids(Some("m4"), 2), "m2 m3");
+    assert_eq!(ids(Some("m2"), 9), "m1");
+    assert_eq!(ids(Some("m1"), 9), "");
 }
 
 #[test]
@@ -109,7 +135,10 @@ fn what_is_taken_out_is_gone_from_the_disk_of_every_machine() {
         1
     );
     for chat in [&told.chat, &other] {
-        assert_eq!(chat.shown(&"s1".into(), 0, NOW).unwrap(), []);
+        assert_eq!(
+            chat.shown(&"s1".into(), &Stretch::default(), NOW).unwrap(),
+            []
+        );
         for path in chat.paths() {
             let text = std::fs::read_to_string(&path).unwrap();
             assert!(!text.contains("4711"), "{} has it", path.display());
@@ -148,7 +177,7 @@ fn a_daemon_that_starts_again_goes_on_in_a_new_book_and_another_fleet_sees_nothi
     assert_eq!(again.have().len(), 3, "two of its own, one copy");
     drop(again);
     let moved = chat(&dir, "den", "work");
-    let shown = moved.shown(&"s1".into(), 0, NOW).unwrap();
+    let shown = moved.shown(&"s1".into(), &Stretch::default(), NOW).unwrap();
     let ids: Vec<&str> = shown.iter().map(|one| one.post.id.0.as_str()).collect();
     assert_eq!(ids, ["m1", "m2"]);
 }

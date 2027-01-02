@@ -11,6 +11,7 @@ mod speed;
 use serde_json::{Value, json};
 
 use super::chat::Chat;
+use super::looks::Stretch;
 use super::post::{By, Post, PostId, RoomId, What};
 use super::room::looks::{About, Look};
 use super::scribe::{Scribe, message};
@@ -130,7 +131,10 @@ impl Told {
 
     /// The words of all that is to be seen in it.
     fn seen(&self) -> Vec<String> {
-        let shown = self.chat.shown(&"s1".into(), 0, NOW).unwrap();
+        let shown = self
+            .chat
+            .shown(&"s1".into(), &Stretch::default(), NOW)
+            .unwrap();
         shown.iter().map(|one| one.post.say()).collect()
     }
 }

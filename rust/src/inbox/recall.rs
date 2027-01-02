@@ -38,8 +38,8 @@ pub struct Found {
 impl Found {
     fn about(&self) -> String {
         match (&self.about.question, &self.about.became) {
-            (Some(Settled::Answered { say, .. } | Settled::Changed { say, .. }), _) => {
-                format!("The user answered: {say}")
+            (Some(Settled::Answered(said) | Settled::Changed { now: said, .. }), _) => {
+                format!("The user answered: {}", said.say)
             }
             (_, Some((version, How::Done))) => format!("The user approved version {version}."),
             (_, Some((version, How::Not(why)))) => {

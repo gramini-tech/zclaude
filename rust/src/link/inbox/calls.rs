@@ -14,7 +14,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use super::Inbox;
 use super::writing::Written;
 use crate::inbox::chat::Chat;
-use crate::inbox::post::{Post, PostId, RoomId};
+use crate::inbox::looks::Stretch;
+use crate::inbox::post::{Post, PostId, RoomId, What};
 use crate::inbox::room::heads::Head;
 use crate::inbox::search::Wanted;
 use crate::link::Links;
@@ -108,10 +109,20 @@ struct Live {
     new: broadcast::Receiver<Arc<Post>>,
 }
 
+/// The post that `post` says something of: for an answer its question, and for news itself.
+fn about(post: &Post) -> PostId {
+    match &post.what {
+        What::Resume { interrupt_id, .. } | What::Withdrawn { interrupt_id, .. } => {
+            PostId::of_ask(interrupt_id)
+        }
+        what => what.about().unwrap_or(&post.id).clone(),
+    }
+}
+
 /// A post as whoever watches gets it.
 fn told(chat: &Chat, post: &Post) -> Bytes {
-    let about = post.what.about().unwrap_or(&post.id);
-    let known = chat.room(&post.room, |room| room.about(about, now()));
+    let about = about(post);
+    let known = chat.room(&post.room, |room| room.about(&about, now()));
     let head = chat.head(&post.room, now()).map(|(head, _)| head);
     let told = json!({
         "room": post.room, "post": post, "of": about, "about": known, "head": head,
@@ -179,8 +190,12 @@ impl Links {
         let now = now();
         match asked {
             Asked::Room(room) => {
-                let after = number(query, "after");
-                pool::blocking(move || seen(&chat, &room, after, now)).await
+                let of = Stretch {
+                    after_ms: number(query, "after"),
+                    before: text(query, "before").map(PostId),
+                    most: text(query, "most").and_then(|most| most.parse().ok()),
+                };
+                pool::blocking(move || seen(&chat, &room, of, now)).await
             }
             Asked::Search => {
                 let wanted = Wanted {
@@ -234,13 +249,21 @@ impl Links {
     }
 }
 
-/// A conversation: how it stands, and its posts from `after` on.
-fn seen(chat: &Chat, room: &RoomId, after: u64, now: u64) -> Reply {
+/// A conversation: how it stands, its posts as far as they are asked for, and whether there are
+/// `more` before them.
+fn seen(chat: &Chat, room: &RoomId, of: Stretch, now: u64) -> Reply {
     let (head, upto) = chat
         .head(room, now)
         .ok_or_else(|| ApiError::not_found("There is no such conversation."))?;
-    let posts = chat.shown(room, after, now)?;
-    Ok(json!({ "id": room, "head": head, "upto": upto, "posts": posts }))
+    let most = of.most;
+    let one_more = Stretch {
+        most: most.map(|most| most.saturating_add(1)),
+        ..of
+    };
+    let mut posts = chat.shown(room, &one_more, now)?;
+    let over = posts.len().saturating_sub(most.unwrap_or(usize::MAX));
+    let posts = posts.split_off(over);
+    Ok(json!({ "id": room, "head": head, "upto": upto, "posts": posts, "more": over > 0 }))
 }
 
 /// The post `id` and where it stands, for a call that names it.

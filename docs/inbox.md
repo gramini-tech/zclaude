@@ -133,7 +133,7 @@ All are under `/__cdeck/api/` and need a sign-in at this machine.
 | Call | What it does |
 |---|---|
 | `GET inbox` | the conversations, in the order in which they want you: what waits for you first, the longest wait before the others, then unread, pinned, at work, quiet, put away. `open` names what waits: `is` is `question`, `permission`, `run` (a command as root) or `paper` (a plan without your yes; one in a conversation that you put away waits no more) |
-| `GET inbox/{room}?after=` | one of them, from that time on (milliseconds). Each post has `about`: `is` (`unread`, `read`, `edited`, `unlearned`), its answer, signs, how a question stands |
+| `GET inbox/{room}?after=&before=&most=` | one of them: from that time on (milliseconds), only what came before that post, the newest so many; `more` where there are others before them. Each post has `about`: `is` (`unread`, `read`, `edited`, `unlearned`), its answer, signs, how a question stands |
 | `GET inbox/since?at=` | what happened in each since then: said, asked, failed |
 | `GET inbox/search?q=&by=&room=&has=` | posts with all those words; `has` is `question`, `picture`, `file` or `paper` |
 | `GET inbox/events` | each post as it comes, with what is known of the one it is about (`of`, `about`) and its conversation as the list has it (`head`). After `event: again` read anew what you show |
