@@ -160,6 +160,8 @@ pub struct Links {
     /// Places for machines that are not known.
     gate: Semaphore,
     folder: Mutex<offsite::Folder>,
+    /// Whoever holds it is the only one here that writes what is kept at Google, or ends it.
+    writes_offsite: tokio::sync::Mutex<()>,
     way: Mutex<relayed::Way>,
     passes: passes::Passes,
     turns: renew::Turns,
@@ -210,6 +212,7 @@ impl Links {
             reading: tokio::sync::Mutex::default(),
             gate: Semaphore::new(gate::MOST_AT_THE_GATE),
             folder: Mutex::default(),
+            writes_offsite: tokio::sync::Mutex::default(),
             way: Mutex::default(),
             passes: passes::Passes::default(),
             turns: renew::Turns::default(),

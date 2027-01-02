@@ -100,7 +100,8 @@ async fn a_large_answer_waits_until_it_is_used_and_holds_up_no_small_one() {
     page.say(2, ask("/give/3", false)).await;
     // Nothing more of the first comes, for none of it was used.
     let small = page.all_of(&[2]).await;
-    assert_eq!((small[&2].bytes.as_slice(), small.len()), (&[7; 3][..], 1));
+    assert_eq!(small[&2].bytes, [7; 3]);
+    assert!(!page.has_heard_of_others());
     page.say(1, What::More(u32::try_from(WINDOW).unwrap()))
         .await;
     let rest = page.all_of(&[1]).await;

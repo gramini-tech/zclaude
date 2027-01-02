@@ -35,6 +35,11 @@ impl Is {
     }
 }
 
+/// What a file holds. Of a folder each system says something else, and nothing of what is in it.
+fn size_of(known: &Metadata) -> Option<u64> {
+    known.is_file().then_some(known.len())
+}
+
 /// What lies in a folder. Folders come first, and names are in the order of the alphabet.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) struct Lies {
@@ -42,7 +47,9 @@ pub(super) struct Lies {
     #[serde(skip)]
     sorted: String,
     name: String,
-    size: u64,
+    /// Of a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
     /// Where a link leads.
     #[serde(skip_serializing_if = "Option::is_none")]
     out: Option<String>,
@@ -58,7 +65,7 @@ impl Root {
         let (kind, size, out) = if known.is_symlink() {
             self.leads(&entry.path())
         } else {
-            (Is::of(&known), known.len(), None)
+            (Is::of(&known), size_of(&known), None)
         };
         let name = name.to_string_lossy().into_owned();
         Some(Lies {
@@ -72,15 +79,15 @@ impl Root {
     }
 
     /// What a link is: that to which it leads, where that lies in the folder.
-    fn leads(&self, link: &Path) -> (Is, u64, Option<String>) {
+    fn leads(&self, link: &Path) -> (Is, Option<u64>, Option<String>) {
         let to = real(link).ok();
         let known = to.as_ref().filter(|to| to.starts_with(&self.0));
         if let Some(known) = known.and_then(|to| to.metadata().ok()) {
-            return (Is::of(&known), known.len(), None);
+            return (Is::of(&known), size_of(&known), None);
         }
         let to = to.or_else(|| std::fs::read_link(link).ok());
         let to = to.map(|to| to.display().to_string());
-        (Is::Link, 0, to)
+        (Is::Link, None, to)
     }
 
     pub(super) fn tree(&self, at: &str) -> Result<Vec<Lies>, ApiError> {
@@ -117,7 +124,7 @@ mod tests {
         let names_of = ["out", "src", ".gitignore", "Alpha.md", "zed.txt"];
         assert_eq!(names(&all), names_of);
         assert!(all[0].ignored && !all[1].ignored);
-        assert_eq!((all[4].kind, all[4].size), (Is::File, 3));
+        assert_eq!((all[4].kind, all[4].size), (Is::File, Some(3)));
         assert_eq!(
             names(&root.tree("src/Ähnlich und mehr").unwrap()),
             ["a b.rs"]
@@ -146,7 +153,7 @@ mod tests {
         let of = |name: &str| all.iter().find(|one| one.name == name).unwrap();
         assert_eq!((of("out.txt").kind, of("up").kind), (Is::Link, Is::Link));
         assert!(of("out.txt").out.as_ref().unwrap().ends_with("secret"));
-        assert_eq!((of("in.txt").kind, of("in.txt").size), (Is::File, 3));
+        assert_eq!((of("in.txt").kind, of("in.txt").size), (Is::File, Some(3)));
         assert!(root.file("in.txt").is_ok());
         for wrong in ["out.txt", "up/secret", "up"] {
             assert!(root.file(wrong).is_err(), "{wrong}");

@@ -1,7 +1,7 @@
 //! The areas that a log line is filed under.
 
 /// The subsystems a log line can be filed under; a filter naming anything else is reported.
-pub const CATEGORIES: [&str; 42] = [
+pub const CATEGORIES: [&str; 43] = [
     "cli",
     "config",
     "profile",
@@ -44,6 +44,7 @@ pub const CATEGORIES: [&str; 42] = [
     "providers",
     "session",
     "shared",
+    "terminal",
 ];
 
 /// The category an event is filed under, or `None` for another crate's event: a named

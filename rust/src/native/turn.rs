@@ -354,10 +354,9 @@ impl Loop {
         mind: &mut Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
         self.pause.passes(cancel).await;
-        if let Some(end) = self.is_held(cancel, mind).await? {
+        if let Some(end) = self.is_kept(cancel, mind).await? {
             return Ok(Some(end));
         }
-        self.sets_out().await?;
         let (size, room) = (self.size(), self.room());
         let wish = self.wished.now();
         if wish.is_some() || (!mind.has_rolled && self.is_full(size)) {

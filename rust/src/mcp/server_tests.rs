@@ -348,7 +348,7 @@ fn the_fleet_is_a_server_of_three_tools_whose_calls_go_to_the_session_s_door() {
         let list = ask(&mut rig, "tools/list", json!({})).await;
         let names = list["result"]["tools"].as_array().unwrap().iter();
         let names: Vec<&str> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["who", "tell", "start"]);
+        assert_eq!(names, ["who", "tell", "note", "recall", "start"]);
         assert!(list["result"]["tools"][1]["inputSchema"]["properties"]["allow"].is_object());
         let who = ask(&mut rig, "tools/call", call("who")).await;
         assert_eq!(text_of(&who), "den: up {\"a\":1}");

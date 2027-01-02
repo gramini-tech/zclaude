@@ -270,7 +270,8 @@ async fn stopping_a_reply_stops_the_program_and_a_failing_one_ends_the_turn() {
     std::fs::remove_file(rig.dir.path().join("reply-1")).unwrap();
     let content = vec![Block::text("go")];
     rig.order(What::Say { content }).unwrap();
-    while told(&rig).is_empty() {
+    // Stopped before it has counted the prompt, its next start would look for the first reply again.
+    while lines(&rig, "n").is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     rig.order(What::Stop).unwrap();

@@ -79,7 +79,7 @@ impl Page {
                 }
                 typed::Is::Size(size) => {
                     *locked(&self.size) = size;
-                    terminal.is_resized(&self.viewer, size);
+                    terminal.is_resized(Some(&self.viewer), size);
                 }
                 typed::Is::Seen(at) => {
                     self.seen.send_replace(at);

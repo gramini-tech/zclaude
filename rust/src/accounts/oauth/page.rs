@@ -1,7 +1,11 @@
 //! The plain pages that a browser is shown when it comes back from a sign-in.
 
-use std::io::Write as _;
-use std::net::TcpStream;
+use std::io::{Read as _, Write as _};
+use std::net::{Shutdown, TcpStream};
+use std::time::Duration;
+
+/// How long a browser has to take its answer.
+const TAKES: Duration = Duration::from_millis(500);
 
 /// Answer one request with a plain page of this `content`.
 pub fn page(stream: &TcpStream, status: u16, content: &str) {
@@ -12,7 +16,11 @@ pub fn page(stream: &TcpStream, status: u16, content: &str) {
     );
     let mut stream = stream;
     let _ = stream.write_all(text.as_bytes());
-    let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Write);
+    // A connection that is closed over something unread takes the answer with it, on Windows above all.
+    let _ = stream.set_read_timeout(Some(TAKES));
+    let mut rest = [0; 1024];
+    while matches!(stream.read(&mut rest), Ok(1..)) {}
 }
 
 const HEAD: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>cdeck</title><body style=\"font:16px system-ui;max-width:34rem;margin:12vh auto;color:#1a1a1a\">";

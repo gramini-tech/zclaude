@@ -236,6 +236,8 @@ async fn its_size_is_that_of_who_typed_last() {
     let size = |cols| Size { cols, rows: 30 };
     let first = terminal.looked_at(size(90));
     let _second = terminal.looked_at(size(40));
+    let now = locked(&terminal.shown).size.cols;
+    assert_eq!(now, 90, "who comes second makes nothing smaller");
     let mut seen = page(&terminal, "p", 0);
     let keys = |at| Keys {
         at,
@@ -245,9 +247,9 @@ async fn its_size_is_that_of_who_typed_last() {
     seen.until("30 90").await;
     terminal.types("second", keys(0), size(40)).await;
     seen.until("30 40").await;
-    terminal.is_resized("first", size(99));
+    terminal.is_resized(Some("first"), size(99));
     terminal.types("second", keys(1), size(40)).await;
-    terminal.is_resized("second", size(41));
+    terminal.is_resized(Some("second"), size(41));
     terminal.types("second", keys(2), size(41)).await;
     seen.until("30 41").await;
     assert!(!seen.screen.screen().contents().contains("99"));

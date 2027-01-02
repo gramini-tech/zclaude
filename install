@@ -12,9 +12,8 @@
 #   3. Puts the claude shims in (`cdeck setup shims`), unless the kill switch
 #      is off or you removed them yourself.
 #   4. Installs Claude Code with Anthropic's installer if `claude` is missing.
-#   5. Offers the VS Code status bar item and the background token renewal when
-#      there is a terminal to ask on, and installs them without asking when
-#      there is not.
+#   5. Offers the VS Code status bar item when there is a terminal to ask on,
+#      and installs it without asking when there is not.
 #   6. Runs `cdeck setup services --restart`: the daemon, kept running by launchd or systemd,
 #      restarted onto the binary just installed when it was running.
 #

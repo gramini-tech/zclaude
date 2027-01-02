@@ -43,6 +43,22 @@ impl Folder {
     }
 }
 
+/// The place of `sign_in` in `folder`, made once: the relay's line hangs on it, and another one would cut it.
+fn place_of(folder: &mut Folder, sign_in: SignIn, fleet: String) -> Option<Arc<Offsite>> {
+    let is_same = |is: &Arc<Offsite>| is.is == sign_in && is.fleet == fleet;
+    let known = folder.is.clone().filter(is_same);
+    known.or_else(|| opened(folder, sign_in, fleet))
+}
+
+fn opened(folder: &mut Folder, sign_in: SignIn, fleet: String) -> Option<Arc<Offsite>> {
+    let is = Arc::new(Offsite::of(sign_in, fleet).ok()?);
+    *folder = Folder {
+        is: Some(Arc::clone(&is)),
+        ..Folder::default()
+    };
+    Some(is)
+}
+
 impl Links {
     pub(super) fn folder(&self) -> std::sync::MutexGuard<'_, Folder> {
         self.folder.lock().unwrap_or_else(PoisonError::into_inner)
@@ -53,18 +69,7 @@ impl Links {
         let kept = self.kept()?;
         let sign_in = SignIn::of(&kept.held.entries)?;
         let fleet = kept.held.head.fleet.clone();
-        let is_same = |is: &Arc<Offsite>| is.is == sign_in && is.fleet == fleet;
-        let known = self.folder().is.clone().filter(is_same);
-        known.or_else(|| self.opened(sign_in, fleet))
-    }
-
-    fn opened(&self, sign_in: SignIn, fleet: String) -> Option<Arc<Offsite>> {
-        let is = Arc::new(Offsite::of(sign_in, fleet).ok()?);
-        *self.folder() = Folder {
-            is: Some(Arc::clone(&is)),
-            ..Folder::default()
-        };
-        Some(is)
+        place_of(&mut self.folder(), sign_in, fleet)
     }
 
     /// Another machine may have written there while this one was asleep or away.
@@ -111,6 +116,7 @@ impl Links {
     }
 
     async fn brings(self: &Arc<Self>, router: &Arc<Router>) {
+        let _alone = self.writes_offsite.lock().await;
         if let Some(offsite) = self.offsite().filter(|_| self.leads()) {
             let done = async {
                 self.brought(&offsite, router).await?;

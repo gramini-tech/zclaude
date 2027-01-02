@@ -240,6 +240,32 @@ async fn the_end_of_a_command_that_it_asked_for_wakes_the_model_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_comes_while_a_request_is_made_ready_goes_along_whole() {
+    // The hook that hears the first prompt goes on until the rest has come.
+    let waits = "test -e begun || { touch begun; until test -e come; do sleep 0.02; done; }";
+    let hook = json!([{ "hooks": [{ "type": "command", "command": waits }] }]);
+    let settings = json!({ "hooks": { "UserPromptSubmit": hook } });
+    let files = [("claude/settings.json", &settings)];
+    let mut rig = Rig::with(&files, vec![Says::Words("Good.")]);
+    std::fs::write(rig.work.join("note.txt"), "the tide is high").unwrap();
+    let says = |text: &str| What::Say {
+        content: vec![Block::text(text)],
+    };
+    rig.order(says("go")).unwrap();
+    rig.until(|rig| rig.work.join("begun").exists()).await;
+    let command = "echo by-hand $((40 + 2))".to_owned();
+    rig.ordered(What::Run { command }).await.unwrap();
+    let is_shown = |b: &Body| matches!(b, Body::Shown { .. });
+    rig.until(|rig| rig.bodies().iter().any(is_shown)).await;
+    rig.order(says("read @note.txt")).unwrap();
+    std::fs::write(rig.work.join("come"), "").unwrap();
+    rig.quiet(1).await;
+    let first = &rig.requests()[0];
+    assert!(first.contains("by-hand 42"), "{first}");
+    assert!(first.contains("the tide is high"), "{first}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_command_of_ones_own_can_wait_for_the_next_prompt() {
     let settings = json!({ "respondToBashCommands": false });
     let files = [("claude/settings.json", &settings)];

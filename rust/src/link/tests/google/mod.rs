@@ -8,6 +8,7 @@ mod world;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -123,11 +124,19 @@ fn login_at(at: &Joined, key: &Key) -> Login {
     at.store().held().unwrap().entries.get(key).unwrap()
 }
 
-/// A later login than `held` for somebody on `at` whose token was refused.
+/// A later login than `held` for somebody on `at` whose token was refused. There is none as long as `held`
+/// itself is not in its file yet, and each request asks anew.
 async fn asked_for(at: &Joined, key: &Key, held: &Login) -> Login {
-    let (home, key, held) = (at.home.clone(), key.clone(), held.clone());
-    let later = pool::blocking(move || newer(&home, &key, &held)).await;
-    later.expect("a later login")
+    let limit = Instant::now() + Duration::from_secs(15);
+    loop {
+        let (home, key, held) = (at.home.clone(), key.clone(), held.clone());
+        let later = pool::blocking(move || newer(&home, &key, &held)).await;
+        if let Some(later) = later {
+            return later;
+        }
+        assert!(Instant::now() < limit, "no later login");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -177,7 +186,7 @@ async fn a_file_is_kept(world: &Mutex<World>, a: &Joined, b: &Joined) {
         |(name, _): &(String, Vec<u8>)| name == "files" || name.starts_with("cdeck-files-");
     let kept = |world: &World| world.files().iter().any(is_list);
     while !kept(&world.lock().unwrap()) {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -189,7 +198,7 @@ async fn renewed_by_one(a: &Joined, b: &Joined, key: &Key) -> Login {
             async move { links.renew_the_due(&router).await }
         };
         tokio::join!(due(a), due(b));
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let first = login_at(b, key);
     assert_eq!(first, login_at(a, key));
@@ -237,10 +246,10 @@ async fn renews(at: &Joined, key: &Key, times: u64) {
     let renewed = async {
         while login_at(at, key).renewed < times {
             at.links().renew_the_due(&at.router_arc()).await;
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
-    let limit = std::time::Duration::from_secs(20);
+    let limit = Duration::from_secs(20);
     tokio::time::timeout(limit, renewed).await.expect("in time");
 }
 
@@ -290,7 +299,7 @@ async fn a_used_up_day_stops_no_renewal_and_a_machine_that_was_shut_out_never_re
     assert!(!world.lock().unwrap().counts(first));
     for _ in 0..20 {
         other.links().renew_the_due(&other.router_arc()).await;
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(login_at(other, &late).renewed, 0, "the others may be at it");
     let is = other.fleet(|is| is["copy"]["fault"].is_string()).await;
@@ -339,10 +348,10 @@ async fn renewed_without_google(place: Place) {
 async fn brings_its_talk(at: &Joined) {
     let brought = async {
         while !at.links().has_brought_talk() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    let limit = std::time::Duration::from_secs(20);
+    let limit = Duration::from_secs(20);
     tokio::time::timeout(limit, brought).await.expect("in time");
 }
 
@@ -478,9 +487,9 @@ async fn renews_on_either(all: &[&Joined], key: &Key, times: u64) {
             for at in all {
                 at.links().renew_the_due(&at.router_arc()).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
-    let limit = std::time::Duration::from_secs(20);
+    let limit = Duration::from_secs(20);
     tokio::time::timeout(limit, renewed).await.expect("in time");
 }

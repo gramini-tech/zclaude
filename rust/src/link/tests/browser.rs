@@ -92,8 +92,13 @@ impl Post {
         packet(BEGINS, &hello);
         let (says, mut said) = mpsc::channel::<Bytes>(64);
         let (gives, hears) = mpsc::channel(4096);
-        let Some(Message::Binary(answer)) = comes.recv().await else {
-            panic!("no answer")
+        // Who comes and goes at the relay is told meanwhile.
+        let answer = loop {
+            match comes.recv().await {
+                Some(Message::Binary(answer)) => break answer,
+                Some(_) => {}
+                None => panic!("no answer"),
+            }
         };
         let line = begun(&answer[37..]).unwrap();
         tokio::spawn(async move {
@@ -122,11 +127,11 @@ async fn hears_what_is_said(
     }
 }
 
-/// Who dials, once the socket is one.
-async fn opened(stream: &mut TcpStream) -> Vec<u8> {
+/// Who dials, once the socket is one. `None`: they hung up before.
+async fn opened(stream: &mut TcpStream) -> Option<Vec<u8>> {
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
-        head.push(stream.read_u8().await.unwrap());
+        head.push(stream.read_u8().await.ok()?);
     }
     let head = String::from_utf8(head).unwrap();
     assert!(
@@ -137,8 +142,8 @@ async fn opened(stream: &mut TcpStream) -> Vec<u8> {
     let key = unhex(&key[..64]).unwrap();
     let up =
         "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n";
-    stream.write_all(up.as_bytes()).await.unwrap();
-    key
+    stream.write_all(up.as_bytes()).await.ok()?;
+    Some(key)
 }
 
 /// To whom a packet names, under the address of whom it came from.
@@ -149,19 +154,23 @@ fn passes_on(ends: &Ends, from: &[u8], packet: &[u8]) {
     }
 }
 
+/// Who is there, with `key` among them from now on.
+fn hello(ends: &Ends, key: &[u8], gives: &mpsc::UnboundedSender<Message>) -> Message {
+    let mut ends = ends.lock().unwrap();
+    ends.insert(key.to_vec(), gives.clone());
+    let there = ends.keys().map(|key| json!({ "key": hex(key) }));
+    Message::text(json!({ "there": there.collect::<Vec<_>>() }).to_string())
+}
+
 async fn serve(mut stream: TcpStream, ends: Ends, sign_outs: Arc<Mutex<u32>>) {
-    let key = opened(&mut stream).await;
+    let Some(key) = opened(&mut stream).await else {
+        return;
+    };
     let socket = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
     let (mut to, mut from) = socket.split();
     let (gives, mut comes) = mpsc::unbounded_channel();
     Post::tell(&ends, &json!({ "came": { "key": hex(&key) } }));
-    let there: Vec<Value> = {
-        let mut ends = ends.lock().unwrap();
-        ends.insert(key.clone(), gives);
-        ends.keys().map(|key| json!({ "key": hex(key) })).collect()
-    };
-    let hello = Message::text(json!({ "there": there }).to_string());
-    to.send(hello).await.unwrap();
+    let _ = to.send(hello(&ends, &key, &gives)).await;
     loop {
         tokio::select! {
             Some(message) = comes.recv() => {
@@ -179,8 +188,16 @@ async fn serve(mut stream: TcpStream, ends: Ends, sign_outs: Arc<Mutex<u32>>) {
             },
         }
     }
-    ends.lock().unwrap().remove(&key);
-    Post::tell(&ends, &json!({ "gone": hex(&key) }));
+    if has_left(&ends, &key, &gives) {
+        Post::tell(&ends, &json!({ "gone": hex(&key) }));
+    }
+}
+
+/// Whether `key` is gone with this socket: it may have dialled anew before this one was over.
+fn has_left(ends: &Ends, key: &[u8], gives: &mpsc::UnboundedSender<Message>) -> bool {
+    let mut ends = ends.lock().unwrap();
+    let is_this = ends.get(key).is_some_and(|now| now.same_channel(gives));
+    is_this && ends.remove(key).is_some()
 }
 
 /// Sign the fleet of `at` in at the deck `place`.
@@ -195,19 +212,18 @@ fn signs_in_at(at: &Joined, place: Place) {
     at.write(Kind::Cloud.alone(), json!(sign_in));
 }
 
-/// The same at the relay `post`, with a Google that gives tokens and nothing else.
-fn signs_in(at: &Joined, post: &Post) {
+/// The relay `post` as the place of a deck, with a Google that gives tokens and nothing else.
+fn place_at(post: &Post) -> Place {
     let (google, _) = http_server(|seen| match seen.path() {
         "/v1/token" => Answer::ok(&json!({ "id_token": "t", "expires_in": "3600" })),
         _ => Answer::status(503, "{}"),
     });
-    let place: Place = serde_json::from_value(json!({
+    serde_json::from_value(json!({
         "address": post.address, "project": "p", "apiKey": "k",
         "client": { "client_id": "c", "client_secret": "s" },
         "servers": { "store": google, "accounts": google, "tokens": google },
     }))
-    .unwrap();
-    signs_in_at(at, place);
+    .unwrap()
 }
 
 pub(super) fn key_of(at: &Joined) -> [u8; 32] {
@@ -281,7 +297,7 @@ pub(super) async fn deck() -> (Post, Joined, Code) {
 /// The same, where the model at `model` does the work.
 pub(super) async fn deck_with(model: String) -> (Post, Joined, Code) {
     let (post, (at, code)) = tokio::join!(Post::opened(), with_a_code(model));
-    signs_in(&at, &post);
+    signs_in_at(&at, place_at(&post));
     at.fleet(|is| is["relay"]["up"] == true).await;
     (post, at, code)
 }
@@ -370,9 +386,11 @@ async fn five_wrong_tries_shut_the_door_until_a_machine_opens_it() {
 async fn machines_that_cannot_dial_each_other_meet_at_the_relay() {
     let (post, a, b) = tokio::join!(Post::opened(), Joined::new(false), Joined::new(false));
     bring_in(&a, &b).await;
-    signs_in(&a, &post);
-    // The second one has to hear of the sign-in some other way the first time, as from Google.
-    signs_in(&b, &post);
+    // The second one has to hear of the sign-in some other way the first time, as from Google. It is the
+    // same one: with another, one of the two would dial the relay anew once they have met.
+    let place = place_at(&post);
+    signs_in_at(&a, place.clone());
+    signs_in_at(&b, place);
     a.sees(&b.id(), is_up).await;
     b.sees(&a.id(), is_up).await;
     b.machine.open("t1", "native").await;

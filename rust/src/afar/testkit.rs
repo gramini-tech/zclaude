@@ -2,7 +2,7 @@
 
 #![allow(clippy::must_use_candidate, clippy::missing_panics_doc)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -19,6 +19,8 @@ pub struct Browser {
     pub says: mpsc::Sender<Bytes>,
     pub hears: mpsc::Receiver<Bytes>,
     last: u32,
+    /// What came for a call while another one was waited for.
+    aside: VecDeque<Frame>,
 }
 
 /// The first message of the line that the browser `own` begins with `other`, and what answers it.
@@ -65,6 +67,7 @@ impl Browser {
             says,
             hears,
             last: 0,
+            aside: VecDeque::new(),
         }
     }
 
@@ -77,10 +80,38 @@ impl Browser {
         self.says.send(sealed.into()).await.unwrap();
     }
 
+    /// What comes next, of whatever call.
     pub async fn hear(&mut self) -> Frame {
+        match self.aside.pop_front() {
+            Some(frame) => frame,
+            None => self.comes().await,
+        }
+    }
+
+    async fn comes(&mut self) -> Frame {
         let sealed = tokio::time::timeout(Duration::from_secs(5), self.hears.recv());
         let plain = self.line.hears.open(sealed.await.unwrap().unwrap().into());
         Frame::of(plain.unwrap().into()).unwrap()
+    }
+
+    /// Whether something came for a call that was not waited for, and was not taken yet.
+    pub fn has_heard_of_others(&self) -> bool {
+        !self.aside.is_empty()
+    }
+
+    /// What comes next of one of `streams`.
+    async fn hear_of(&mut self, streams: &[u32]) -> Frame {
+        let is_of = |frame: &Frame| streams.contains(&frame.stream);
+        if let Some(at) = self.aside.iter().position(is_of) {
+            return self.aside.remove(at).unwrap();
+        }
+        loop {
+            let frame = self.comes().await;
+            if is_of(&frame) {
+                return frame;
+            }
+            self.aside.push_back(frame);
+        }
     }
 
     /// Hear until each of `streams` is over, using what comes at once.
@@ -88,7 +119,7 @@ impl Browser {
         let mut all: BTreeMap<u32, Got> = BTreeMap::new();
         let is_over = |got: &Got| got.after.is_some() || got.was_cancelled;
         while !streams.iter().all(|n| all.get(n).is_some_and(is_over)) {
-            let Frame { stream, what } = self.hear().await;
+            let Frame { stream, what } = self.hear_of(streams).await;
             let got = all.entry(stream).or_default();
             match what {
                 What::Answer(answer) => got.status = answer.status,

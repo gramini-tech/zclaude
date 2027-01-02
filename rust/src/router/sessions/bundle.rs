@@ -64,6 +64,15 @@ pub struct Packed {
     pub stays: Option<String>,
 }
 
+/// Copy git's list of files with its time. By that git sees which of them it cannot be sure of, as one that
+/// was written again in the same moment; a copy made on Linux would have a time of its own.
+fn is_copied(own: &Path, to: &Path) -> std::io::Result<()> {
+    let since = own.metadata()?.modified()?;
+    std::fs::copy(own, to)?;
+    let to = std::fs::File::options().write(true).open(to)?;
+    to.set_modified(since)
+}
+
 /// A repository, and git as the person has it.
 struct Tree {
     vars: Vec<(std::ffi::OsString, std::ffi::OsString)>,
@@ -119,7 +128,7 @@ impl Tree {
     fn snapshot(&self, list: &Path) -> Result<String, ApiError> {
         if let Some(own) = self.own("index").filter(|own| own.exists()) {
             // It knows which files are as they were.
-            std::fs::copy(own, list)?;
+            is_copied(&own, list)?;
         }
         let aside = [("GIT_INDEX_FILE", list)];
         self.with(&aside, &["add", "--all"], TAKES)?;

@@ -240,6 +240,10 @@ impl Steady {
     fn field(&self, name: &str, value: &Value) -> Value {
         match an_invented_machine().get(name) {
             _ if name == "options" => value.clone(),
+            // Whether a program is installed is another matter on each machine.
+            _ if name == "state" && (value["ready"].is_object() || value["fault"].is_object()) => {
+                json!({ "ready": { "version": "0.8.0", "account": null } })
+            }
             Some(invented) if is_alike(name, value, invented) => invented.clone(),
             _ => self.value(value),
         }
@@ -342,7 +346,10 @@ async fn what_the_page_is_told_is_what_its_own_tests_read() {
     at.machine.read("t2", 0, is("asked")).await;
     let note = json!({ "id": "n1", "at": "browser", "title": "lab has no jq", "text": "Use python there" });
     assert_eq!(page.call("POST", "inbox/memory", &note).await.0, 200);
-    let has_asked = |row: &Value| row["is"]["teams"][0]["now"]["state"] == "waiting";
+    // What a machine is comes apart from what works there.
+    let has_asked = |row: &Value| {
+        row["is"]["teams"][0]["now"]["state"] == "waiting" && row["is"]["cores"].is_u64()
+    };
     at.sees(&at.id(), has_asked).await;
     at.talk("t2", |talk| talk["head"]["open"][0].is_object())
         .await;

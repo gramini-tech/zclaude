@@ -69,12 +69,32 @@ impl Loop {
         self.stand_still(cancel).await
     }
 
-    /// Whatever comes before a request; the turn's end where there is to be none.
-    pub(super) async fn is_held(
+    /// Make a request ready; the turn's end where there is to be none.
+    pub(super) async fn is_kept(
         &mut self,
         cancel: &Cancel,
         mind: &Mind,
     ) -> Result<Option<TurnEnd>, LogError> {
+        loop {
+            let held = self.is_held(cancel, mind).await?;
+            if held.is_some() {
+                return Ok(held);
+            }
+            self.sets_out().await?;
+            // What came while that was told would go along as it stands: without its output, or what is
+            // attached to it.
+            if !self.has_untold() {
+                return Ok(None);
+            }
+        }
+    }
+
+    fn has_untold(&self) -> bool {
+        self.has_run || !self.unread.is_empty()
+    }
+
+    /// Whatever comes before a request; the turn's end where there is to be none.
+    async fn is_held(&mut self, cancel: &Cancel, mind: &Mind) -> Result<Option<TurnEnd>, LogError> {
         if cancel.is_cancelled() || !self.wakes_up(cancel).await? {
             return Ok(Some(TurnEnd::Stopped));
         }

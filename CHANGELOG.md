@@ -73,6 +73,9 @@ The program, its folder, its variables, its services and its extension are calle
   earlier cdeck left open are closed with the next write. Work in a transcript no longer counts as an edit of a shared file there.
 - `CDECK_LOG_CATEGORIES` knows every part of cdeck: what Native, the inbox and eleven others log was filed under `cli`.
 - A sign-in on a Mac no longer loses the browser's answer where that came a moment after its connection.
+- On Windows the browser shows how a sign-in ended, where its connection could be cut before the page was there.
+- What a session on Gemini Flash costs is worked out at Google's prices of today.
+- A command that you ran with `!` and a file that you attached always reach the model. What came in the instant in which Native was putting a request together went along without its output or the file.
 - What another program changes in an account while the daemon takes over the fleet's news reaches the other machines too. Before, such a change or
   removal could stay on that one machine for good.
 - Every machine and the doctor say when nothing new is kept at Google, and how to cure it. Before, only the machine that leads did.

@@ -145,7 +145,6 @@ impl Shown {
 
     /// What of `keys` was not typed yet. `None`: something before them never came.
     fn types(&mut self, viewer: &str, keys: &Keys) -> Option<Vec<u8>> {
-        viewer.clone_into(&mut self.typist);
         self.used = Instant::now();
         let typed = self.typed.entry(viewer.to_owned()).or_default();
         let known = usize::try_from(typed.checked_sub(keys.at)?).ok()?;
@@ -223,7 +222,7 @@ impl Terminal {
     /// Somebody looks. The size is theirs where nobody else does.
     pub(super) fn looked_at(&self, size: Size) -> Looks<'_> {
         self.facts.send_modify(|facts| facts.viewers += 1);
-        self.is_resized("", size);
+        self.is_resized(None, size);
         Looks(self)
     }
 
@@ -236,14 +235,15 @@ impl Terminal {
     }
 
     /// The window of a page has another size. It counts for whoever typed last, or looks alone.
-    pub(super) fn is_resized(&self, viewer: &str, size: Size) {
+    pub(super) fn is_resized(&self, viewer: Option<&str>, size: Size) {
         let is_alone = self.facts.borrow().viewers < 2;
-        let is_theirs = is_alone || locked(&self.shown).typist == viewer;
+        let is_theirs = is_alone || viewer == Some(&*locked(&self.shown).typist);
         is_theirs.then(|| self.has_size(size));
     }
 
     /// Type what was not typed yet. `None`: something before it never came.
     pub(super) async fn types(&self, viewer: &str, keys: Keys, size: Size) -> Option<()> {
+        viewer.clone_into(&mut locked(&self.shown).typist);
         self.has_size(size);
         let turn = self.keys.reserve().await;
         // What counts is settled while it goes to the keyboard, so that nothing is swapped.

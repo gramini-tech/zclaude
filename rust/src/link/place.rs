@@ -11,6 +11,7 @@ use super::{Links, pool};
 use crate::fleet::cloud::Cloud;
 use crate::fleet::depot::{Depot, SignIn};
 use crate::fleet::entries::Kind;
+use crate::fleet::offsite::Offsite;
 use crate::fleet::recovery::{Recovery, SHORTEST};
 use crate::model::api::{ApiError, Reply};
 use crate::router::server::Router;
@@ -34,6 +35,20 @@ struct Wanted {
     recovery: Option<Recovery>,
     /// Every sign-in before it ends.
     is_anew: bool,
+}
+
+/// End the sign-in where it was made, and erase what is there once more with `erases`. What went wrong.
+async fn is_left(offsite: &Offsite, erases: bool) -> Option<String> {
+    let gone = if erases {
+        offsite.erase().await
+    } else {
+        Ok(())
+    };
+    let told = match &offsite.depot {
+        Depot::Drive(drive) => drive.ends().await,
+        Depot::Cloud(_) => Ok(()),
+    };
+    gone.and(told).err().map(|why| why.to_string())
 }
 
 impl Links {
@@ -123,24 +138,23 @@ impl Links {
         self.signs_in(place, Box::new(then))
     }
 
-    /// Sign out: with `erase` what the fleet has there goes first.
+    /// Sign out: with `erase` what the fleet has there goes first, and nothing new comes there meanwhile.
     async fn ends_at(self: &Arc<Self>, router: &Arc<Router>, is_deck: bool, body: &Value) -> Reply {
+        let _alone = self.writes_offsite.lock().await;
         let offsite = self.offsite();
         let is_it = |is: &SignIn| matches!(is, SignIn::Cloud(_)) == is_deck;
         let Some(offsite) = offsite.filter(|offsite| is_it(&offsite.is)) else {
             return Ok(json!({ "was": null }));
         };
-        if body.get("erase") == Some(&json!(true)) {
+        let erases = body.get("erase") == Some(&json!(true));
+        if erases {
             offsite.erase().await.map_err(|fault| away(&fault))?;
         }
         let nothing = offsite.is.alone().map(|(key, _)| (key, None)).to_vec();
         let done = self.change(router, nothing).await;
         done.map_err(ApiError::internal)?;
-        let told = match &offsite.depot {
-            Depot::Drive(drive) => drive.ends().await,
-            Depot::Cloud(_) => Ok(()),
-        };
-        let fault = told.err().map(|why| why.to_string());
+        // A machine that leads may have brought something there before it heard of it.
+        let fault = is_left(&offsite, erases && !self.leads()).await;
         Ok(json!({ "was": offsite.is.email(), "fault": fault }))
     }
 }
