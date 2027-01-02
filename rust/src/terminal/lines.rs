@@ -34,6 +34,14 @@ impl Lines {
         held.get(id)?.says.send(Told { is: Some(is) }).ok()
     }
 
+    /// The terminal that is there for the question `ask`.
+    pub(super) fn of_ask(&self, ask: &str) -> Option<String> {
+        let held = self.held.borrow();
+        let is_its =
+            |(_, line): &(&String, &Line)| line.facts.ask == ask && line.facts.ended.is_none();
+        held.iter().find(is_its).map(|(id, _)| id.clone())
+    }
+
     /// The terminal `id` is as its `line` says.
     pub(super) fn stands(&self, id: &str, line: Line) {
         self.held.send_modify(|held| {

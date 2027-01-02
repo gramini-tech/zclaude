@@ -332,7 +332,7 @@ A rewind of a rewind brings them in again. Cost is counted over all events, sinc
 | `id`, `from`, `title` | `from` is the session that asks; a child's ask reaches its root's inbox       |
 | `about?`              | a ref to what it is about                                                     |
 | `why?`                | blocks: what led to it                                                        |
-| `want`                | `{"kind":"permit","grants"}`, `{"kind":"form","fields"}` or `{"kind":"text"}` |
+| `want`                | `{"kind":"permit","grants"}`, `{"kind":"form","fields"}`, `{"kind":"text"}` or `{"kind":"run","command","folder","files","led_by_files?"}` |
 | `recommended?`        | the team's own choice, as an answer                                           |
 | `undoable`            | the team goes on with `recommended` and marks it `assumed`                    |
 | `stops`               | `"all"`, `"nothing"` or `{"item":id}`: what stands still meanwhile            |
@@ -346,6 +346,10 @@ like and is drawn as it stands, in a fixed width.
 
 Answers: a permission takes `{"allow":n}` (the index of a grant) or `{"deny":"why"}`, and anything else refuses. A form
 takes an object keyed by field `key`; `text` takes a string. A secret is logged as `{"given":true}`.
+
+`run` is a command that wants the rights of root, for the person alone ([An agent's `sudo`](terminals.md#an-agents-sudo)). Each of its `files` is `{"path","text","sum"}`: a file that the command names and
+that agents can write, as it was then. `led_by_files` names a program in it, such as `make`, that does what some file says. It takes `{"command":"…"}`, which asks anew for that command, or `{"deny":"why"}`.
+`{"run":terminal}` says that it runs, and only the daemon gives that answer, for a terminal that it has opened.
 
 ## Blocks and refs
 
@@ -819,7 +823,7 @@ ones, each with `at_ms` and `words`, its `why` as plain text), `open`, `closed`,
 ### Orders
 
 `do` is `say` (`content`: blocks; the order's `id` becomes the item's), `answer` (`ask`, `value`), `stop`, `rewind`
-(`to`), `set` (`values`), `compact` (`keep?`: what the summary must hold), `run` (`command`: the person's own, in Native) or `end`. An order counts when an event says so, and the same `id` twice has one
+(`to`), `set` (`values`), `compact` (`keep?`: what the summary must hold), `run` (`command`: the person's own, in Native) or `end`. `ran` (`command`, `exit`, `printed`), how a command ended that the person ran in a terminal for the session, comes from the daemon and from nobody else. An order counts when an event says so, and the same `id` twice has one
 effect. A refusal is 409 (already answered, or the session has ended), 404 (no such ask) or 400 (a wrong value, or
 something this harness cannot do).
 

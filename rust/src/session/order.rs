@@ -70,6 +70,13 @@ pub enum What {
     Run {
         command: String,
     },
+    /// What the person ran in a terminal for this session has ended. From the daemon alone.
+    Ran {
+        command: String,
+        exit: i32,
+        /// The last of what it printed.
+        printed: String,
+    },
     /// End the session.
     End,
     #[serde(untagged)]
@@ -86,6 +93,17 @@ pub enum For {
 }
 
 impl What {
+    /// Whether it says what only the daemon knows: that a command runs in a terminal of the person's, or
+    /// how it ended there.
+    #[must_use]
+    pub fn is_the_daemons(&self) -> bool {
+        match self {
+            Self::Ran { .. } => true,
+            Self::Answer { value, .. } => value.get("run").is_some(),
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub const fn is_for(&self) -> For {
         match self {
@@ -97,6 +115,7 @@ impl What {
             | Self::Set { .. }
             | Self::Compact { .. }
             | Self::Run { .. }
+            | Self::Ran { .. }
             | Self::End
             | Self::Other(_) => For::Code,
         }
@@ -160,6 +179,11 @@ mod tests {
             What::compact(),
             What::Run {
                 command: "make".into(),
+            },
+            What::Ran {
+                command: "sudo make".into(),
+                exit: 0,
+                printed: "done".into(),
             },
             What::End,
         ] {

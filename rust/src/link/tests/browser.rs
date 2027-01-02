@@ -14,7 +14,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
-use super::machines::{Joined, bring_in, is_up};
+use super::machines::{Joined, QUICK, bring_in, is_up};
 use crate::afar::cpace::Given;
 use crate::afar::noise::{Pair, public_of};
 use crate::afar::testkit::{Browser, begins, proves};
@@ -24,7 +24,7 @@ use crate::fleet::entries::Kind;
 use crate::model::paths::{hex, unhex};
 use crate::model::testkit::{Answer, http_server, web_client};
 use crate::model::time::now_ms;
-use crate::router::tests::deck_contract::TOKEN;
+use crate::router::tests::deck_contract::{TOKEN, model};
 
 const NOBODY: Value = Value::Null;
 const BEGINS: u8 = 0;
@@ -249,8 +249,8 @@ pub(super) async fn tries(page: &mut Browser, other: &[u8; 32], step: u64, digit
 }
 
 /// A machine whose fleet has an authenticator.
-async fn with_a_code() -> (Joined, Code) {
-    let at = Joined::new(true).await;
+async fn with_a_code(model: String) -> (Joined, Code) {
+    let at = Joined::with(model, (true, QUICK), &[]).await;
     at.fleet(|is| is["leader"].is_string()).await;
     let (status, made) = at.order("code", json!({})).await;
     assert_eq!(status, 200, "{made}");
@@ -275,7 +275,12 @@ async fn with_a_code() -> (Joined, Code) {
 
 /// The same, and it is at the relay.
 pub(super) async fn deck() -> (Post, Joined, Code) {
-    let (post, (at, code)) = tokio::join!(Post::opened(), with_a_code());
+    deck_with(model()).await
+}
+
+/// The same, where the model at `model` does the work.
+pub(super) async fn deck_with(model: String) -> (Post, Joined, Code) {
+    let (post, (at, code)) = tokio::join!(Post::opened(), with_a_code(model));
     signs_in(&at, &post);
     at.fleet(|is| is["relay"]["up"] == true).await;
     (post, at, code)
@@ -391,7 +396,7 @@ async fn a_machine_stands_at_a_real_relay() {
     ) else {
         panic!("sh scripts/ui.sh line starts this with a deck");
     };
-    let (at, code) = with_a_code().await;
+    let (at, code) = with_a_code(model()).await;
     let asked = web_client().get(format!("{address}/cdeck.json"));
     let asked = asked.send().await.unwrap();
     let text = asked.text().await.unwrap();

@@ -356,6 +356,12 @@ fn pile_file(cx: &Cx, path: &str) -> Option<PathBuf> {
 pub(crate) mod testkit {
     use super::*;
 
+    /// What `pick` finds in the log of the session of `cx`.
+    pub fn logged<T>(cx: &Cx, pick: impl Fn(crate::session::event::Body) -> Option<T>) -> Vec<T> {
+        let events = cx.journal.events().unwrap().into_iter();
+        events.filter_map(|event| pick(event.body)).collect()
+    }
+
     /// Wait for `work` from a test that is not async itself, or has many calls of it.
     pub fn held<T>(work: impl Future<Output = T>) -> T {
         use tokio::runtime::{Handle, Runtime};

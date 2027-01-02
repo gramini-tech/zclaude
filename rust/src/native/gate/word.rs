@@ -31,6 +31,8 @@ pub(super) enum Word {
     Person {
         why: String,
     },
+    /// The person is to run it themselves.
+    Hands,
     No(String),
 }
 

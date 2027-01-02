@@ -40,12 +40,6 @@ pub fn start_with(home: &Home, router: &mut Router, port: u16) -> Result<()> {
     let program = std::env::current_exe().context("could not find this program")?;
     let daemon = format!("http://127.0.0.1:{port}");
     let feed = Arc::clone(&router.control);
-    router.terminals = Some(Terminals::new(
-        router.token.clone(),
-        kept::spawn_holder(daemon.clone(), program.clone()),
-        Box::new(move |event| feed.events.emit(event)),
-    ));
-    let feed = Arc::clone(&router.control);
     let sessions = Arc::new(Sessions::new(
         home.clone(),
         Env::process(),
@@ -59,6 +53,13 @@ pub fn start_with(home: &Home, router: &mut Router, port: u16) -> Result<()> {
         Arc::clone(&sessions),
     )));
     router.sessions = Some(Arc::clone(&sessions));
+    let feed = Arc::clone(&router.control);
+    router.terminals = Some(Terminals::new(
+        router.token.clone(),
+        kept::spawn_holder(daemon.clone(), program.clone()),
+        Box::new(move |event| feed.events.emit(event)),
+        sessions.told_by_terminals(),
+    ));
     clock::begin(home, &Env::process(), Keeper::Daemon);
     let home = home.clone();
     tokio::spawn(crate::house::start::keep(home, daemon, program, sessions));

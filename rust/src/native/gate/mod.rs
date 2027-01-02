@@ -31,6 +31,7 @@ mod case;
 pub mod check;
 mod fixed;
 pub mod grants;
+mod hands;
 mod hear;
 pub mod hooks;
 pub mod lent;
@@ -245,6 +246,12 @@ impl Gate {
     #[must_use]
     pub const fn asker(&self) -> Option<&Asker> {
         self.asker.as_ref()
+    }
+
+    /// The session has a container of its own.
+    #[must_use]
+    pub const fn is_contained(&self) -> bool {
+        self.start.contained
     }
 
     #[must_use]

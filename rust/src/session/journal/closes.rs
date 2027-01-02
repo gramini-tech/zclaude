@@ -12,7 +12,7 @@ impl Journal {
     /// Close an ask that nobody waits for any more.
     pub fn void(&self, id: &AskId) -> Result<(), LogError> {
         self.closes(id, |ask| match ask.want {
-            Want::Permit { .. } => deny("Nobody waits for this any more."),
+            Want::Permit { .. } | Want::Run(_) => deny("Nobody waits for this any more."),
             _ => Value::Null,
         })
     }

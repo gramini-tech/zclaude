@@ -6,10 +6,12 @@
 //! | [`holder`] | `cdeck terminal-holder`, a program for each terminal, which outlives the daemon |
 //! | [`within`] | `cdeck terminal-run`, the first program in a terminal: it unlocks `sudo` there |
 //! | [`kept`] | the daemon's side: which terminals there are, and the line between each and who looks |
+//! | `opening` | a new one |
 //! | `front` | the programs in a terminal by name, and the end of all of them |
 //! | `drawing` | what was drawn, and what a page that lacks some of it gets |
 //! | `held` | the program in the terminal, what it drew and what was typed |
 //! | `page` | one page that looks: what it types, what it is shown, and how fast |
+//! | [`told`] | what the session hears that asked for a command |
 //! | `lines`, `waiting` | in the daemon: the line of each holder, and who waits for one |
 //!
 //! The daemon passes on what is typed and drawn and keeps none of it.
@@ -20,10 +22,12 @@ mod held;
 pub mod holder;
 pub mod kept;
 mod lines;
+mod opening;
 mod page;
 #[cfg(test)]
 #[cfg(unix)]
 pub(crate) mod testkit;
+pub mod told;
 mod waiting;
 #[cfg(unix)]
 pub mod within;

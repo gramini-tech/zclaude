@@ -40,11 +40,12 @@ mod settings;
 mod table;
 #[cfg(test)]
 mod tests;
+mod untold;
 mod waits;
 
 pub use self::aside::WHY as ASIDE;
-pub use self::runs::{is_told, untold};
 pub use self::table::listed;
+pub use self::untold::{is_told, untold};
 
 /// What an answer consists of, or why there is none.
 type Shown = Result<Vec<Block>, String>;
@@ -163,11 +164,14 @@ impl Commands {
 
     /// Answer `order` if it calls something up.
     pub async fn take(&mut self, order: &Order) -> Result<Left, Refused> {
-        if let What::Run { command } = &order.what {
-            return match order.by {
-                Author::Session { .. } => self.led(order, command).await.map_err(unwritten),
-                _ => Ok(self.runs(order, command)),
-            };
+        if let (What::Run { command }, Author::Session { .. }) = (&order.what, &order.by) {
+            return self.led(order, command).await.map_err(unwritten);
+        }
+        if let Some((line, work)) = runs::wanted(&self.at, order) {
+            if !self.has_had(&line) {
+                self.do_later(&line, work);
+            }
+            return Ok(Left::Nothing);
         }
         let Some(line) = Line::of(order, &self.at.cx.journal) else {
             return Ok(Left::Prompt);
@@ -212,21 +216,6 @@ impl Commands {
             Does::Goal => return set_goal(&at, line).await,
         }
         Ok(Left::Nothing)
-    }
-
-    /// Run what the person typed, beside whatever goes on.
-    fn runs(&mut self, order: &Order, command: &str) -> Left {
-        let line = Line {
-            id: runs::shown_as(order),
-            asked: format!("{}{command}", runs::SHELL),
-            name: String::new(),
-            rest: command.to_owned(),
-        };
-        if !self.has_had(&line) && !line.rest.trim().is_empty() {
-            let at = self.at.clone();
-            self.do_later(&line.clone(), async move { runs::run(&at, &line).await });
-        }
-        Left::Nothing
     }
 
     /// Whether `line` is answered, or about to be.

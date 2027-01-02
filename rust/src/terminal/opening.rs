@@ -1,0 +1,60 @@
+//! A new terminal, from the wish of a person to the line of its holder.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::OptionFuture;
+
+use super::holder::Given;
+use super::kept::{Terminals, fresh, gone, row};
+use super::ticket;
+use crate::model::api::{ApiError, Reply};
+
+/// How long a new terminal may take to come.
+const COMES: Duration = Duration::from_secs(10);
+
+impl Terminals {
+    /// Open one as `given` says, unless there is one already for the question that it is to answer.
+    pub async fn open(self: &Arc<Self>, given: Given) -> Reply {
+        let _alone = self.opens.lock().await;
+        let asked = given.asked.as_ref().map(|asked| &asked.id);
+        let there = asked.and_then(|ask| {
+            let id = self.lines.of_ask(ask)?;
+            Some(row(&id, &self.facts(&id)?))
+        });
+        let new = there.is_none().then(|| self.begin(given));
+        OptionFuture::from(new)
+            .await
+            .unwrap_or_else(|| there.ok_or_else(|| ApiError::internal("the terminal is gone")))
+    }
+
+    /// Open one as `given` says, and wait until it is there.
+    async fn begin(self: &Arc<Self>, given: Given) -> Reply {
+        let id = fresh();
+        tracing::info!(
+            terminal = id,
+            by = given.by,
+            folder = given.folder,
+            "a terminal is opened"
+        );
+        let given = Given {
+            ticket: ticket(&self.key, &id),
+            ..given
+        };
+        let mut held = self.lines.held.subscribe();
+        let mut runs = tokio::spawn((self.spawn)(given));
+        let came = tokio::select! {
+            came = held.wait_for(|held| held.contains_key(&id)) => came.is_ok(),
+            _ = &mut runs => false,
+            () = tokio::time::sleep(COMES) => false,
+        };
+        if !came {
+            let why =
+                "The terminal did not open. `cdeck router status` names the log that says why.";
+            return Err(ApiError::internal(why));
+        }
+        let held = self.lines.held.borrow();
+        let line = held.get(&id).ok_or_else(|| gone(&id))?;
+        Ok(row(&id, &line.facts))
+    }
+}

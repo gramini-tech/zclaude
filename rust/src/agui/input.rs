@@ -83,7 +83,7 @@ impl Resume {
         match (self.status, ask) {
             (Status::Resolved, _) => Some(answer(self.payload.clone())),
             (Status::Cancelled, Some(ask)) => match (&ask.want, &ask.stops) {
-                (Want::Permit { .. }, _) => Some(answer(deny(""))),
+                (Want::Permit { .. } | Want::Run(_), _) => Some(answer(deny(""))),
                 (_, Stops::All) => Some(What::Stop),
                 _ => None,
             },

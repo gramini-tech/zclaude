@@ -40,12 +40,17 @@ async fn answers(
     Ok(looked_at(&all, &given.unwrap(), request).await)
 }
 
+fn terminals(spawn: Box<Spawn>) -> Arc<Terminals> {
+    let tells: Box<Tells> = Box::new(|_| Box::pin(async {}));
+    Terminals::new("key".to_owned(), spawn, Box::new(|_| ()), tells)
+}
+
 /// A daemon at `port`, or anywhere, whose terminals have the `sudo` of `dir`.
 async fn daemon(port: u16, dir: &std::path::Path) -> Daemon {
     let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
     let at = format!("http://{}", listener.local_addr().unwrap());
     let spawn = spawn_here(at.clone(), sudo_in(dir));
-    let all = Terminals::new("key".to_owned(), spawn, Box::new(|_| ()));
+    let all = terminals(spawn);
     let of = Arc::clone(&all);
     let serves = tokio::spawn(async move {
         let mut lines = tokio::task::JoinSet::new();
@@ -162,11 +167,7 @@ async fn what_runs_goes_on_while_the_daemon_is_replaced() {
 
 #[test]
 fn a_ticket_is_for_one_terminal() {
-    let all = Terminals::new(
-        "key".to_owned(),
-        spawn_here(String::new(), "/".into()),
-        Box::new(|_| ()),
-    );
+    let all = terminals(spawn_here(String::new(), "/".into()));
     let right = ticket("key", "t1");
     assert_eq!(all.of_ticket(&right).as_deref(), Some("t1"));
     let others = [

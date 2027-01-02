@@ -1,5 +1,8 @@
 //! What is shown of a command's output: its start says what ran, its end how it went.
 
+use std::io;
+
+use crate::session::block::Block;
 use crate::session::ids::PileId;
 use crate::session::pile::Piles;
 
@@ -24,7 +27,7 @@ pub(super) fn stretch(piles: &Piles, pile: &PileId, part: std::ops::Range<u64>) 
     let len = part.end.saturating_sub(part.start);
     let text = |from: u64, max: usize| {
         let bytes = piles.read(pile, part.start + from, max).unwrap_or_default();
-        crate::model::logger::redact_shown(&clean(&String::from_utf8_lossy(&bytes)))
+        as_read(&String::from_utf8_lossy(&bytes))
     };
     if len <= WHOLE {
         return text(0, usize::try_from(len).unwrap_or(HEAD));
@@ -41,6 +44,30 @@ pub(super) fn stretch(piles: &Piles, pile: &PileId, part: std::ops::Range<u64>) 
     let faults = faults(&text(HEAD as u64, middle.min(LOOKED)));
     let named = if faults.is_empty() { "" } else { ". In it" };
     format!("{head}\n[{left} bytes left out; all of it is #{pile}{named}]\n{faults}{tail}")
+}
+
+/// What a program drew as it is read by others: clean, and its secrets masked.
+#[must_use]
+pub fn as_read(drawn: &str) -> String {
+    crate::model::logger::redact_shown(&clean(drawn))
+}
+
+/// The output of a command that ran elsewhere and ended with `exit`, kept and shown as one of our own.
+pub fn kept_output(piles: &Piles, output: &str, exit: i32) -> io::Result<Vec<Block>> {
+    let pile = piles.keep(output.as_bytes())?;
+    let len = output.len() as u64;
+    let text = Block::Code {
+        text: excerpt(piles, &pile, len),
+        lang: None,
+        at: None,
+    };
+    let output = Block::Output {
+        pile,
+        from: 0,
+        len,
+        exit: Some(exit),
+    };
+    Ok(vec![text, output])
 }
 
 /// The first lines of a text that name a fault, each once.

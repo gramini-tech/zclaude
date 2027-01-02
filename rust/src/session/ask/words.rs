@@ -25,7 +25,7 @@ impl Ask {
         let fields = match &self.want {
             Want::Text => return Some(words.into()),
             Want::Form { fields } => fields.as_slice(),
-            Want::Permit { .. } | Want::Other(_) => return None,
+            Want::Permit { .. } | Want::Run(_) | Want::Other(_) => return None,
         };
         let [field] = fields else { return None };
         let value: Value = match &field.is {
@@ -49,8 +49,8 @@ impl Ask {
     pub fn say(&self, answer: &Value) -> String {
         let fields = match (&self.want, answer.get("deny").and_then(Value::as_str)) {
             (Want::Form { fields }, None) => fields,
-            (_, Some("")) => return "no".to_owned(),
-            (_, Some(why)) => return format!("no: {why}"),
+            (_, Some(why)) => return refused(why),
+            (Want::Run(_), None) => return self.hands(answer).say(),
             (_, None) => return plain(answer),
         };
         let words: Vec<String> = fields
@@ -86,6 +86,13 @@ impl Field {
     fn with(&self, words: &str) -> String {
         let colon = if self.label.ends_with('?') { "" } else { ":" };
         format!("{}{colon} {words}", self.label)
+    }
+}
+
+pub(super) fn refused(why: &str) -> String {
+    match why.trim() {
+        "" => "no".to_owned(),
+        why => format!("no: {why}"),
     }
 }
 

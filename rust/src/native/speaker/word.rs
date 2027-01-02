@@ -220,12 +220,10 @@ mod tests {
     use crate::native::tools::{Cx, testkit};
 
     fn rang(cx: &Cx) -> Vec<Word> {
-        let events = cx.journal.events().unwrap();
-        let rang = events.into_iter().filter_map(|event| match event.body {
+        testkit::logged(cx, |body| match body {
             Body::Rang(word) => Some(word),
             _ => None,
-        });
-        rang.collect()
+        })
     }
 
     fn tell(input: &Value, cx: &Cx) -> bool {

@@ -46,7 +46,7 @@ fn meant(mut what: Map<String, Value>) -> Result<What, String> {
             Err("That is for its model: `tell` or `answer`.".to_owned())
         }
         Ok(What::List { .. }) => Err("What is on its list is said with `list`.".to_owned()),
-        Ok(What::Other(_)) | Err(_) => Err(
+        Ok(What::Ran { .. } | What::Other(_)) | Err(_) => Err(
             "`do` is `run` with `command`, `set` with `values`, `compact`, `rewind`, `stop` or `end`."
                 .to_owned(),
         ),

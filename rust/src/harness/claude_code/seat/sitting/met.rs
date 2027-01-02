@@ -69,9 +69,11 @@ impl Running for Reached {
             // The log refuses what nobody knows.
             What::Answer { .. } | What::Note { .. } | What::Stop | What::Other(_) => Ok(()),
             What::End => cannot("It ends where it runs."),
-            What::Set { .. } | What::Rewind { .. } | What::List { .. } | What::Run { .. } => {
-                cannot("Claude Code does that in its own window.")
-            }
+            What::Set { .. }
+            | What::Rewind { .. }
+            | What::List { .. }
+            | What::Run { .. }
+            | What::Ran { .. } => cannot("Claude Code does that in its own window."),
         }
     }
 

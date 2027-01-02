@@ -70,6 +70,7 @@ impl Case<'_> {
         }
         let (input, refused) = self.without_refused(input, &mut judged)?;
         self.ask(&input, &judged).await?;
+        self.hand_over(&judged).await?;
         Ok(Settled {
             input,
             acts: judged.into_iter().map(|one| one.act).collect(),
@@ -113,6 +114,9 @@ impl Case<'_> {
             let (act, laws) = (one.act.clone(), Arc::clone(&self.laws));
             let held = self.cx.blocking(move |cx| by_opinion(&act, &laws, cx));
             one.word = held.await.unwrap_or(one.word);
+        }
+        if one.refused().is_none() {
+            one.word = self.for_hands(&one.act).unwrap_or(one.word);
         }
         one
     }
@@ -240,6 +244,7 @@ fn changed(act: Act, wanted: Option<&Value>) -> Judged {
     let kept = ["timeout", "run_in_background"].map(|name| (name, name));
     let mut other = Act::run(command, outside.clone()).with(wanted, &kept);
     other.part = act.part;
+    other.can_be_handed = act.can_be_handed;
     Judged {
         act: other,
         word: Word::Yes,

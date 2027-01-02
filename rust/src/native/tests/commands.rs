@@ -205,6 +205,41 @@ async fn a_command_of_ones_own_is_shown_and_the_model_hears_of_it_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_command_that_it_asked_for_wakes_the_model_once() {
+    // Also where it is to say nothing of the person's own commands.
+    let settings = json!({ "respondToBashCommands": false });
+    let files = [("claude/settings.json", &settings)];
+    let mut rig = Rig::with(&files, vec![Says::Words("Good."), Says::Words("Yes.")]);
+    let secret = "a1b2".repeat(10);
+    let ran = What::Ran {
+        command: "sudo install x".to_owned(),
+        exit: 4,
+        printed: format!("\u{1b}[32mhalf of it\u{1b}[0m\r\nBearer {secret}\r\n"),
+    };
+    let order = Order {
+        id: OrderId("t1.ended".into()),
+        by: Author::Owner {
+            at: "a phone".into(),
+        },
+        what: ran,
+    };
+    for _ in 0..2 {
+        let running = rig.running.as_mut().unwrap();
+        assert_eq!(running.command(&order).await, Some(Ok(())));
+    }
+    rig.quiet(1).await;
+    let words = rig.last_words();
+    for told in ["sudo install x", "half of it\\nBearer", "exit 4"] {
+        assert!(words.contains(told), "{told}: {words}");
+    }
+    assert!(!words.contains(&secret) && !words.contains("[32m"));
+    let events = format!("{:?}", rig.bodies());
+    assert!(!events.contains(&secret));
+    rig.say("and?").await;
+    assert_eq!(rig.requests().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_command_of_ones_own_can_wait_for_the_next_prompt() {
     let settings = json!({ "respondToBashCommands": false });
     let files = [("claude/settings.json", &settings)];

@@ -59,6 +59,19 @@ fn words_grant_only_what_they_name() {
 }
 
 #[test]
+fn what_wants_a_terminal_is_shown_whole_and_can_only_be_refused() {
+    let want = json!({ "kind": "run", "command": "sudo a &&\n  b", "folder": "/w" });
+    let ask: Ask = serde_json::from_value(json!({ "id": "a", "from": "s", "title": "Run it?",
+        "want": want }))
+    .unwrap();
+    let shown = asks::words(&ask);
+    assert!(shown.contains("sudo a &&\n  b") && shown.contains("browser deck"));
+    assert!(from_words(&ask, "yes").is_err());
+    assert_eq!(from_words(&ask, "no"), Ok(deny("")));
+    assert_eq!(from_words(&ask, "use b alone"), Ok(deny("use b alone")));
+}
+
+#[test]
 fn words_fill_a_form_and_what_does_not_fit_is_said() {
     let one = |is: &Value, said: &str| {
         let filled = from_words(&form(&[field("x", is)]), said);

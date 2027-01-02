@@ -157,7 +157,7 @@ impl Panel {
             }
             Want::Form { .. } => self.open_field(),
             Want::Text => self.typing = true,
-            Want::Other(_) => {}
+            Want::Run(_) | Want::Other(_) => {}
         }
     }
 

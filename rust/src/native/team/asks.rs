@@ -53,7 +53,7 @@ pub fn is_for_a_session(ask: &Ask) -> bool {
     match &ask.want {
         Want::Form { fields } => fields.iter().all(|f| !matches!(f.is, FieldKind::Secret)),
         Want::Text => true,
-        Want::Permit { .. } | Want::Other(_) => false,
+        Want::Permit { .. } | Want::Run(_) | Want::Other(_) => false,
     }
 }
 

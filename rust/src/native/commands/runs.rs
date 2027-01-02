@@ -3,42 +3,62 @@
 //! next, and answers it unless the settings say `respondToBashCommands: false`. What the session's lead
 //! runs here goes through the gate like a command of the model's own, and wakes nobody.
 
-use std::collections::BTreeSet;
-
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::table::{Row, find, split};
 use super::{At, Line, Shown};
 use crate::model::pool::blocking;
 use crate::native::boot::settings::Settings;
-use crate::native::facts::tell;
 use crate::native::tools::Cx;
 use crate::native::tools::shell::{self, Shell};
-use crate::session::block::{Block, say_all};
-use crate::session::event::{Author, Body, Event, RunEnd};
+use crate::session::block::Block;
+use crate::session::event::{Author, Body, RunEnd};
 use crate::session::ids::ItemId;
-use crate::session::order::Order;
-use crate::session::reading::live;
+use crate::session::order::{Order, What};
 use crate::session::wired::LED;
 
 /// What the ids of their outputs begin with.
-const RAN: &str = "ran.";
+pub(super) const RAN: &str = "ran.";
 /// Before a shell command, as it was asked for.
 pub(super) const SHELL: &str = "! ";
-/// This much of an output is told; `look` has the rest.
-const TOLD_MAX: usize = 16 * 1024;
 /// What the model is asked for.
 const ANSWER: &str = "The user ran a command themselves; its output is above. Say briefly what matters in it, or go on with the work that it was for.";
 
-pub(super) fn shown_as(order: &Order) -> ItemId {
-    ItemId(format!("{RAN}{}", order.id.0))
+/// What an order has to do with a command of the person's: to run it, or to take in how it ended in a
+/// terminal of theirs.
+pub(super) fn wanted(at: &At, order: &Order) -> Option<(Line, BoxFuture<'static, ()>)> {
+    let at = at.clone();
+    match order.what.clone() {
+        What::Run { command } => {
+            let line = line_of(order, &command);
+            let of = line.clone();
+            Some((line, Box::pin(async move { run(&at, &of).await })))
+        }
+        What::Ran {
+            command,
+            exit,
+            printed,
+        } => {
+            let line = line_of(order, &command);
+            let of = line.clone();
+            Some((
+                line,
+                Box::pin(async move { ended(&at, &of, exit, &printed).await }),
+            ))
+        }
+        _ => None,
+    }
 }
 
-/// Whether an answer is the output of a shell command that the person or the session's lead ran, of
-/// which the model is told.
-#[must_use]
-pub fn is_told(id: &ItemId, asked: &str) -> bool {
-    asked.starts_with(SHELL) && [RAN, LED].iter().any(|by| id.0.starts_with(by))
+/// What the person has run, as it is shown.
+fn line_of(order: &Order, command: &str) -> Line {
+    Line {
+        id: ItemId(format!("{RAN}{}", order.id.0)),
+        asked: format!("{SHELL}{command}"),
+        name: String::new(),
+        rest: command.to_owned(),
+    }
 }
 
 /// What the session's lead wants, and the command here that it calls up, if it is one.
@@ -81,11 +101,24 @@ async fn is_answered(at: &At) -> bool {
     blocking(says).await
 }
 
-pub(super) async fn run(at: &At, line: &Line) {
+async fn run(at: &At, line: &Line) {
+    if line.rest.trim().is_empty() {
+        return;
+    }
     let input = json!({ "run": line.rest, "outside": "the user's own command" });
     let done = shell::run(&input, &at.cx).await;
     at.show(line, Ok(done.shown));
     is_answered(at).await.then(|| has_answered(&at.cx));
+}
+
+/// What the person ran in a terminal because the session asked for it has ended. The model waits for
+/// that, whatever the settings say of commands of the person's own.
+async fn ended(at: &At, line: &Line, exit: i32, printed: &str) {
+    let printed = shell::as_read(printed);
+    let keeps = move |cx: &Cx| shell::kept_output(&cx.piles, &printed, exit);
+    let shown = at.cx.blocking(keeps).await;
+    at.show(line, shown.map_err(|error| error.to_string()));
+    has_answered(&at.cx);
 }
 
 /// Have the model say something of it.
@@ -99,37 +132,4 @@ fn has_answered(cx: &Cx) {
         |error| tracing::error!(%error, "the model does not hear of the user's command"),
         |_| cx.jobs.wake(),
     );
-}
-
-/// What others have run here and the model has not heard of.
-pub async fn untold(cx: &Cx) -> Vec<Body> {
-    let events = cx.journal.history().await;
-    events.map_or_else(|_| Vec::new(), |events| untold_in(&live(&events)))
-}
-
-fn untold_in(events: &[&Event]) -> Vec<Body> {
-    let told = events.iter().filter_map(|event| match &event.body {
-        Body::Told { key, .. } if [RAN, LED].iter().any(|by| key.starts_with(by)) => {
-            Some(key.as_str())
-        }
-        _ => None,
-    });
-    let told: BTreeSet<&str> = told.collect();
-    let ran = events.iter().filter_map(|event| match &event.body {
-        Body::Shown { id, asked, blocks } if is_told(id, asked) => Some((id, asked, blocks)),
-        _ => None,
-    });
-    let new = ran.filter(|(id, ..)| !told.contains(id.0.as_str()));
-    let words = new.map(|(id, asked, blocks)| {
-        let output = say_all(blocks);
-        let cut = output.get(..output.floor_char_boundary(TOLD_MAX));
-        let who = if id.0.starts_with(LED) {
-            "The session that started you ran this here"
-        } else {
-            "The user ran this themselves"
-        };
-        let said = format!("{who}: `{}`", asked.trim_start_matches(SHELL));
-        tell(&id.0, json!(true), said, cut.map(str::to_owned))
-    });
-    words.collect()
 }

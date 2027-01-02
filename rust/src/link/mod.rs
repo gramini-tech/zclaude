@@ -279,7 +279,7 @@ impl Links {
         };
         match Asked::of(request.method(), uri.path()) {
             Some(Asked::Order(id)) => self.orders_there((peer, line), uri, id, request).await,
-            _ => shows.dressed(asks(&peer, &line, asked_there(request, uri)).await),
+            _ => shows.dressed(asks(&peer, &line, self.asked_there(request, uri)).await),
         }
     }
 }
@@ -312,18 +312,21 @@ fn there(rest: &str, here: &Uri) -> Result<Uri, http::uri::InvalidUri> {
     format!("http://cdeck/__cdeck/api/{rest}{query}").parse()
 }
 
-fn asked_there(request: Request<Incoming>, uri: Uri) -> Request<Body> {
-    let (head, body) = request.into_parts();
-    let mut asked = Request::new(body.map_err(std::io::Error::other).boxed_unsync());
-    terminals::tell_who(&uri, &head.extensions, &mut asked);
-    *asked.method_mut() = head.method;
-    *asked.uri_mut() = uri;
-    let names = ["content-type", "range", "last-event-id"].map(HeaderName::from_static);
-    let given = |name: HeaderName| head.headers.get(&name).map(|value| (name, value.clone()));
-    asked
-        .headers_mut()
-        .extend(names.into_iter().filter_map(given));
-    asked
+impl Links {
+    /// The request as the other machine is asked it.
+    fn asked_there(&self, request: Request<Incoming>, uri: Uri) -> Request<Body> {
+        let (head, body) = request.into_parts();
+        let mut asked = Request::new(body.map_err(std::io::Error::other).boxed_unsync());
+        terminals::tell_who(self, &uri, &head.extensions, &mut asked);
+        *asked.method_mut() = head.method;
+        *asked.uri_mut() = uri;
+        let names = ["content-type", "range", "last-event-id"].map(HeaderName::from_static);
+        let given = |name: HeaderName| head.headers.get(&name).map(|value| (name, value.clone()));
+        asked
+            .headers_mut()
+            .extend(names.into_iter().filter_map(given));
+        asked
+    }
 }
 
 /// Another machine's answer for a page of this one: its body as it comes, and nothing that a

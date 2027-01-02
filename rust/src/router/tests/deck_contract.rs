@@ -140,16 +140,26 @@ fn only(url: String) -> Snapshot {
 
 /// Its terminals, whose first program is this one again. There are none in these tests on Windows.
 #[cfg(unix)]
-fn terminals(dir: &Path, url: &str) -> Arc<Terminals> {
+fn terminals(dir: &Path, url: &str, sessions: &Arc<Sessions>) -> Arc<Terminals> {
     use crate::terminal::testkit::{spawn_here, sudo_in};
     let spawn = spawn_here(url.to_owned(), sudo_in(dir));
-    Terminals::new(TOKEN.into(), spawn, Box::new(|_| ()))
+    Terminals::new(
+        TOKEN.into(),
+        spawn,
+        Box::new(|_| ()),
+        sessions.told_by_terminals(),
+    )
 }
 
 #[cfg(not(unix))]
-fn terminals(_: &Path, url: &str) -> Arc<Terminals> {
+fn terminals(_: &Path, url: &str, sessions: &Arc<Sessions>) -> Arc<Terminals> {
     let spawn = crate::terminal::kept::spawn_holder(url.to_owned(), "none".into());
-    Terminals::new(TOKEN.into(), spawn, Box::new(|_| ()))
+    Terminals::new(
+        TOKEN.into(),
+        spawn,
+        Box::new(|_| ()),
+        sessions.told_by_terminals(),
+    )
 }
 
 impl Machine {
@@ -185,17 +195,14 @@ impl Machine {
         let control = Arc::new(Control::with_app(Arc::new(areas), &home));
         let feed = Arc::clone(&control);
         let changed = move |event| feed.events.emit(event);
-        let sessions = on_threads(home, url.clone(), env, program, TOKEN, changed);
+        let sessions = on_threads(home.clone(), url.clone(), env, program, TOKEN, changed);
         let mut router = Router::new(TOKEN.into(), "http://127.0.0.1:9");
         router.control = control;
-        router.home = Some(dir.path().join("cdeck"));
+        router.home = Some(home.root().to_owned());
         router.sessions = Some(Arc::clone(&sessions));
-        router.terminals = Some(terminals(dir.path(), &url));
+        router.terminals = Some(terminals(dir.path(), &url, &sessions));
         router.routing.lock().unwrap().snapshot = only(model);
-        router.links = links(
-            &Home::at(dir.path().join("cdeck")),
-            url.rsplit(':').next().unwrap().parse().unwrap(),
-        );
+        router.links = links(&home, url.rsplit(':').next().unwrap().parse().unwrap());
         let router = Arc::new(router);
         if let Some(links) = &router.links {
             tokio::spawn(keeper::keep(Arc::clone(links), Arc::clone(&router)));

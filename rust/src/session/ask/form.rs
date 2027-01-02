@@ -47,7 +47,8 @@ pub fn schema(ask: &Ask) -> Option<Map<String, Value>> {
         Want::Permit { grants } => permit(grants),
         Want::Form { fields } => form(fields),
         Want::Text => json!({ "type": "string" }),
-        Want::Other(_) => return None,
+        // Answered where a terminal can be opened, never by a form.
+        Want::Run(_) | Want::Other(_) => return None,
     };
     schema.as_object().cloned()
 }

@@ -4,17 +4,20 @@
 
 use serde_json::{Map, Value, json};
 
+pub(super) use self::written::from_words;
 use super::updates::{content_of, markdown};
 use crate::session::ask::form::words as words_of;
-use crate::session::ask::{
-    Ask, Choice, Field, FieldKind, Grant, Scope, Verdict, Want, allow, deny,
-};
+use crate::session::ask::{Ask, Field, FieldKind, Grant, Scope, Verdict, Want, allow, deny};
 use crate::session::block::Block;
 use crate::session::ids::SessionId;
+
+mod written;
 
 /// Added to a field's name for an answer in one's own words.
 const OWN: &str = "_own";
 const DENY: &str = "deny";
+/// Where a command that wants a terminal can be run.
+const ELSEWHERE: &str = "Run it from the browser deck, where it gets a terminal. Here you can only say no, with your next message.";
 
 /// How a question is put.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,29 +40,7 @@ pub(super) fn shape(ask: &Ask, session: &SessionId, forms: bool) -> Shape {
             options.push(option(DENY, "Deny", "reject_once"));
             Shape::Permission(permission(ask, session, &options))
         }
-        Want::Form { fields } => {
-            // A secret never goes through an editor's form.
-            let is_open = !fields
-                .iter()
-                .any(|f| matches!(f.is, FieldKind::Secret | FieldKind::Other(_)));
-            if forms && is_open {
-                return Shape::Form(form(ask, session, fields));
-            }
-            if let [field] = fields.as_slice()
-                && let FieldKind::Choice {
-                    options,
-                    many: false,
-                    free: false,
-                } = &field.is
-            {
-                let options: Vec<Value> = options
-                    .iter()
-                    .map(|o| option(&o.value, &o.label, "allow_once"))
-                    .collect();
-                return Shape::Permission(permission(ask, session, &options));
-            }
-            Shape::Words(words(ask))
-        }
+        Want::Form { fields } => shape_of(ask, session, fields, forms),
         Want::Text if forms => {
             let field = Field {
                 key: "text".to_owned(),
@@ -71,8 +52,32 @@ pub(super) fn shape(ask: &Ask, session: &SessionId, forms: bool) -> Shape {
             };
             Shape::Form(form(ask, session, &[field]))
         }
-        Want::Text | Want::Other(_) => Shape::Words(words(ask)),
+        Want::Text | Want::Run(_) | Want::Other(_) => Shape::Words(words(ask)),
     }
+}
+
+fn shape_of(ask: &Ask, session: &SessionId, fields: &[Field], forms: bool) -> Shape {
+    // A secret never goes through an editor's form.
+    let is_open = !fields
+        .iter()
+        .any(|f| matches!(f.is, FieldKind::Secret | FieldKind::Other(_)));
+    if forms && is_open {
+        return Shape::Form(form(ask, session, fields));
+    }
+    if let [field] = fields
+        && let FieldKind::Choice {
+            options,
+            many: false,
+            free: false,
+        } = &field.is
+    {
+        let options: Vec<Value> = options
+            .iter()
+            .map(|o| option(&o.value, &o.label, "allow_once"))
+            .collect();
+        return Shape::Permission(permission(ask, session, &options));
+    }
+    Shape::Words(words(ask))
 }
 
 /// The value that the editor's answer stands for; `None` where it is none.
@@ -98,102 +103,6 @@ pub(super) fn answer(ask: &Ask, result: &Value) -> Option<Value> {
 /// Whether the answer is a refusal, for the mark on the editor's side.
 pub(super) fn is_refused(ask: &Ask, value: &Value) -> bool {
     matches!(ask.want, Want::Permit { .. }) && matches!(ask.verdict(value), Verdict::Deny(_))
-}
-
-/// What the person wrote, as the answer; the error says what was not understood.
-pub(super) fn from_words(ask: &Ask, text: &str) -> Result<Value, String> {
-    let text = text.trim();
-    let value = match &ask.want {
-        Want::Permit { grants } => {
-            let labels: Vec<&str> = grants.iter().map(|g| g.label.as_str()).collect();
-            let granted = nth(text, &labels);
-            if granted.is_none() && text.parse::<usize>().is_ok() {
-                return Err(format!("There is no {text} to choose."));
-            }
-            let granted = granted
-                .or_else(|| is_yes(text).then_some(0))
-                .filter(|n| *n < grants.len());
-            // Everything that is no grant is a refusal, and tells the team why.
-            granted.map_or_else(|| deny(if is_no(text) { "" } else { text }), allow)
-        }
-        Want::Form { fields } => {
-            let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-            let mut values = Map::new();
-            for field in fields {
-                let written = if fields.len() == 1 {
-                    Some(text)
-                } else {
-                    lines.next()
-                };
-                if let Some(written) = written {
-                    values.insert(field.key.clone(), read_one(field, written)?);
-                }
-            }
-            Value::Object(values)
-        }
-        Want::Text => Value::from(text),
-        Want::Other(_) => {
-            return Err("This version of cdeck cannot answer that question.".to_owned());
-        }
-    };
-    ask.check(&value).map(|()| value)
-}
-
-fn is_yes(text: &str) -> bool {
-    ["y", "yes", "ok", "allow"].contains(&text.to_lowercase().as_str())
-}
-
-fn is_no(text: &str) -> bool {
-    ["n", "no", "deny"].contains(&text.to_lowercase().as_str())
-}
-
-/// Which of `labels` is meant, by its number from 1 or its own words.
-fn nth(text: &str, labels: &[&str]) -> Option<usize> {
-    let by_number = text.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-    by_number
-        .filter(|n| *n < labels.len())
-        .or_else(|| labels.iter().position(|l| l.eq_ignore_ascii_case(text)))
-}
-
-fn read_one(field: &Field, text: &str) -> Result<Value, String> {
-    let choice = |options: &[Choice], free: bool, text: &str| {
-        let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
-        nth(text, &labels)
-            .and_then(|n| options.get(n))
-            .map(|o| o.value.clone())
-            .or_else(|| {
-                options
-                    .iter()
-                    .find(|o| o.value == text)
-                    .map(|o| o.value.clone())
-            })
-            .or_else(|| free.then(|| text.to_owned()))
-            .map(Value::from)
-            .ok_or_else(|| format!("“{text}” is none of the choices."))
-    };
-    match &field.is {
-        FieldKind::Choice {
-            options,
-            many: false,
-            free,
-        } => choice(options, *free, text),
-        FieldKind::Choice { options, free, .. } => text
-            .split(',')
-            .map(|one| choice(options, *free, one.trim()))
-            .collect::<Result<Vec<_>, _>>()
-            .map(Value::from),
-        FieldKind::Switch if is_yes(text) => Ok(true.into()),
-        FieldKind::Switch if is_no(text) => Ok(false.into()),
-        FieldKind::Switch => Err("Answer with yes or no.".to_owned()),
-        FieldKind::Number { .. } => serde_json::from_str::<serde_json::Number>(text)
-            .map(Value::from)
-            .map_err(|_| format!("“{text}” is no number.")),
-        FieldKind::Secret => Err(
-            "That is a secret, and a secret is not written into a conversation: answer in `cdeck open`."
-                .to_owned(),
-        ),
-        _ => Ok(text.into()),
-    }
 }
 
 fn option(id: &str, name: &str, kind: &str) -> Value {
@@ -340,6 +249,15 @@ pub(super) fn words(ask: &Ask) -> String {
             });
         }
         Want::Text => out.push_str("\n\nYour next message is the answer."),
+        Want::Run(run) => {
+            let asked = Block::Code {
+                text: run.command.clone(),
+                lang: Some("bash".to_owned()),
+                at: None,
+            };
+            let asked = markdown(&asked, false);
+            out.extend(["\n\n", &asked, "\n\n", ELSEWHERE]);
+        }
         Want::Other(_) => out.push_str("\n\nAnswer it in `cdeck open`."),
     }
     out

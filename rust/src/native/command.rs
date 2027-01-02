@@ -1,6 +1,10 @@
 //! What can be told of a command by reading it. Only a plain command of well-known programs is
 //! judged; anything else counts as one that may do whatever it likes.
 
+mod sudo;
+
+pub use sudo::{Sudo, sudo_in};
+
 /// Programs that only read, whatever they are given.
 const READERS: [&str; 44] = [
     "[",

@@ -8,6 +8,7 @@ use super::block::{Block, Ref, Unknown};
 use super::ids::{AskId, ItemId, SessionId};
 
 pub mod form;
+pub mod run;
 mod words;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +58,8 @@ pub enum Want {
         fields: Vec<Field>,
     },
     Text,
+    /// Run what an agent may not, in a terminal of the person's own. Nobody else can answer it.
+    Run(run::Command),
     #[serde(untagged)]
     Other(Unknown),
 }
@@ -225,6 +228,9 @@ impl Ask {
                 .then_some(())
                 .ok_or_else(|| "the answer is text".to_owned()),
             Want::Form { fields } => check_form(fields, answer),
+            Want::Run(_) => run::Hands::of(answer)
+                .map(|_| ())
+                .ok_or_else(|| "it is run in a terminal, changed or refused".to_owned()),
             Want::Other(_) => Err("this version cannot answer that kind of ask".to_owned()),
         }
     }

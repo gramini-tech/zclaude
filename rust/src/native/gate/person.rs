@@ -21,15 +21,8 @@ impl Case<'_> {
         let (tool, given) = (self.tool, input.clone());
         let shown = self.cx.blocking(move |cx| tool.preview(&given, cx)).await;
         let ask = self.question(&open, shown.map_err(Done::failed)?);
-        notice("permission_prompt", ask.title.clone(), self.cx);
-        match hear(ask.clone(), self.cx).await {
-            Err(error) => Err(Done::failed(error.to_string())),
-            Ok(Answer::Stopped) => Err(Done::stopped()),
-            Ok(Answer::Nobody | Answer::Late) => {
-                Err(denied("nobody answered whether it may be done".to_owned()))
-            }
-            Ok(Answer::Given(answer)) => self.answered(ask.verdict(&answer)),
-        }
+        let answer = answer_to(&ask, self.cx).await?;
+        self.answered(ask.verdict(&answer))
     }
 
     fn answered(&self, verdict: Verdict) -> Result<(), Done> {
@@ -38,10 +31,7 @@ impl Case<'_> {
                 self.gate.grants.add(&grant);
                 Ok(())
             }
-            Verdict::Deny(words) if words.trim().is_empty() => {
-                Err(denied("the user said no".to_owned()))
-            }
-            Verdict::Deny(words) => Err(denied(format!("the user said no: {words}"))),
+            Verdict::Deny(words) => Err(said_no(&words)),
         }
     }
 
@@ -99,6 +89,25 @@ impl Case<'_> {
             )
         }
     }
+}
+
+/// What the person answers; the error is how the call ends without an answer.
+pub(super) async fn answer_to(ask: &Ask, cx: &Cx) -> Result<Value, Done> {
+    notice("permission_prompt", ask.title.clone(), cx);
+    match hear(ask.clone(), cx).await {
+        Err(error) => Err(Done::failed(error.to_string())),
+        Ok(Answer::Stopped) => Err(Done::stopped()),
+        Ok(Answer::Nobody | Answer::Late) => {
+            Err(denied("nobody answered whether it may be done".to_owned()))
+        }
+        Ok(Answer::Given(answer)) => Ok(answer),
+    }
+}
+
+pub(super) fn said_no(words: &str) -> Done {
+    let words = Some(words.trim()).filter(|words| !words.is_empty());
+    let why = words.map_or_else(String::new, |words| format!(": {words}"));
+    denied(format!("the user said no{why}"))
 }
 
 /// Have the hooks that tell the person somewhere else say `message` there. Nothing waits for them.

@@ -30,6 +30,8 @@ pub struct Act {
     pub is_later: bool,
     /// Leave for it is never asked of the person: they have that question already.
     pub is_unasked: bool,
+    /// The person can run it in the agent's place, and the call is answered with that.
+    pub can_be_handed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +60,7 @@ impl Act {
             part: 0,
             is_later: false,
             is_unasked: false,
+            can_be_handed: false,
         }
     }
 

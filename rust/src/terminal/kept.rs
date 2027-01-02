@@ -15,6 +15,7 @@ use tonic::{Request, Response, Status, Streaming};
 use super::holder::{Given, VERB};
 use super::lines::{Line, Lines};
 use super::ticket;
+use super::told::{Word, words};
 use super::waiting::Waiting;
 use crate::model::api::{ApiError, ErrorKind, Reply};
 use crate::model::cipher::{is_same, random};
@@ -28,7 +29,7 @@ use crate::wire::over::{Body, MOST, answered};
 
 /// What the calls of a holder begin with.
 pub const HOLDERS: &str = "/cdeck.Holder/";
-/// How long a new terminal may take to come, and a holder to take up somebody who looks.
+/// How long a holder may take to take up somebody who looks.
 const COMES: Duration = Duration::from_secs(10);
 /// How long a holder may take to answer: `sudo` lets somebody wait who gave a wrong password.
 const ANSWERS: Duration = Duration::from_secs(70);
@@ -36,28 +37,34 @@ const ANSWERS: Duration = Duration::from_secs(70);
 /// How a holder is started, run to its end.
 pub type Spawn = dyn Fn(Given) -> BoxFuture<'static, std::io::Result<()>> + Send + Sync;
 
+/// How a session hears what becomes of a command that it asked for.
+pub type Tells = dyn Fn(Word) -> BoxFuture<'static, ()> + Send + Sync;
+
 /// The terminals of this machine.
 pub struct Terminals {
     /// The router's token, which the tickets are made from.
-    key: String,
-    spawn: Box<Spawn>,
-    lines: Lines,
+    pub(super) key: String,
+    pub(super) spawn: Box<Spawn>,
+    pub(super) lines: Lines,
     waits: Waiting,
+    tells: Box<Tells>,
+    /// Held while one is opened, so that two who answer a question at once get the same.
+    pub(super) opens: tokio::sync::Mutex<()>,
 }
 
 type Flow<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
-fn fresh() -> String {
+pub(super) fn fresh() -> String {
     // The system's randomness failing leaves zeros: the second terminal is then refused as the first.
     hex(&random::<8>().unwrap_or_default())
 }
 
-fn gone(id: &str) -> ApiError {
+pub(super) fn gone(id: &str) -> ApiError {
     ApiError::not_found(format!("There is no terminal {id:?} here any more."))
 }
 
 /// A terminal as surfaces show it.
-fn row(id: &str, facts: &Facts) -> Value {
+pub(super) fn row(id: &str, facts: &Facts) -> Value {
     json!({
         "id": id, "folder": facts.folder, "session": facts.session, "command": facts.command,
         "ask": facts.ask, "by": facts.by, "since_ms": facts.since_ms, "locked": facts.locked,
@@ -72,12 +79,15 @@ impl Terminals {
         key: String,
         spawn: Box<Spawn>,
         changed: Box<dyn Fn(Value) + Send + Sync>,
+        tells: Box<Tells>,
     ) -> Arc<Self> {
         Arc::new(Self {
             key,
             spawn,
             lines: Lines::new(changed),
             waits: Waiting::default(),
+            tells,
+            opens: tokio::sync::Mutex::default(),
         })
     }
 
@@ -95,34 +105,11 @@ impl Terminals {
         json!({ "terminals": rows.collect::<Vec<_>>() })
     }
 
-    /// Open one as `given` says, and wait until it is there.
-    pub async fn open(self: &Arc<Self>, given: Given) -> Reply {
-        let id = fresh();
-        tracing::info!(
-            terminal = id,
-            by = given.by,
-            folder = given.folder,
-            "a terminal is opened"
-        );
-        let given = Given {
-            ticket: ticket(&self.key, &id),
-            ..given
-        };
-        let mut held = self.lines.held.subscribe();
-        let mut runs = tokio::spawn((self.spawn)(given));
-        let came = tokio::select! {
-            came = held.wait_for(|held| held.contains_key(&id)) => came.is_ok(),
-            _ = &mut runs => false,
-            () = tokio::time::sleep(COMES) => false,
-        };
-        if !came {
-            let why =
-                "The terminal did not open. `cdeck router status` names the log that says why.";
-            return Err(ApiError::internal(why));
-        }
+    /// How the terminal `id` is.
+    #[must_use]
+    pub fn facts(&self, id: &str) -> Option<Facts> {
         let held = self.lines.held.borrow();
-        let line = held.get(&id).ok_or_else(|| gone(&id))?;
-        Ok(row(&id, &line.facts))
+        held.get(id).map(|line| line.facts.clone())
     }
 
     /// Say something to the holder of `id`, and wait for what comes of it.
@@ -267,7 +254,7 @@ impl Holding {
     async fn hears(self, mut says: Streaming<Held>) {
         while let Ok(Some(said)) = says.message().await {
             match said.is {
-                Some(held::Is::Facts(facts)) => self.stands(facts),
+                Some(held::Is::Facts(facts)) => self.stands(facts).await,
                 Some(held::Is::Done(done)) => self.answers(done),
                 None => {}
             }
@@ -282,14 +269,18 @@ impl Holding {
     }
 
     /// Its terminal is as `facts` say.
-    fn stands(&self, facts: Facts) {
-        let ended = facts.ended;
+    async fn stands(&self, facts: Facts) {
+        let (ended, was) = (facts.ended, self.at.all.facts(&self.at.id));
+        let words = words(&self.at.id, was.as_ref(), &facts);
         let line = Line {
             number: self.number,
             says: self.to.clone(),
             facts,
         };
         self.at.all.lines.stands(&self.at.id, line);
+        for word in words {
+            (self.at.all.tells)(word).await;
+        }
         if let Some(code) = ended {
             tracing::info!(terminal = self.at.id, code, "a terminal has ended");
             let is = Some(told::Is::Heard(true));

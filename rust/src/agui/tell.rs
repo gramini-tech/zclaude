@@ -171,6 +171,7 @@ type End = Result<Outcome, Fault>;
 pub fn interrupt(ask: &Ask) -> Interrupt {
     let reason = match &ask.want {
         Want::Permit { .. } => "permission",
+        Want::Run(_) => "run",
         Want::Form { .. } | Want::Text => "question",
         Want::Other(_) => "other",
     };

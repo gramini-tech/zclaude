@@ -8,9 +8,10 @@ use crate::model::testkit::{Answer as Reply, http_server};
 use crate::native::boot::testkit::{Scratch, scratch};
 use crate::native::model::Model;
 use crate::native::tools::{self, testkit};
-use crate::session::ask::{allow, deny};
+use crate::session::ask::run::{self, Hands};
+use crate::session::ask::{Ask, Want, allow, deny};
 use crate::session::block::say_all;
-use crate::session::event::{Author, RunEnd};
+use crate::session::event::{Author, Body, RunEnd};
 use crate::session::ids::OrderId;
 use crate::session::order::{Order, What};
 
@@ -75,6 +76,10 @@ impl Rig {
 
     /// Answer each ask that comes.
     fn answer(&self, value: Value) {
+        self.answers(move |_| value.clone());
+    }
+
+    fn answers(&self, answer: impl Fn(&Ask) -> Value + Send + 'static) {
         let (journal, asked) = (Arc::clone(&self.cx.journal), Arc::clone(&self.asked));
         tokio::spawn(async move {
             loop {
@@ -85,7 +90,7 @@ impl Rig {
                         by: Author::Owner { at: "test".into() },
                         what: What::Answer {
                             ask: ask.id.clone(),
-                            value: value.clone(),
+                            value: answer(&ask),
                         },
                     };
                     journal.take(&order).unwrap();
@@ -109,6 +114,84 @@ fn why(done: &Done) -> &str {
         RunEnd::Denied(why) => why,
         other => panic!("{other:?}"),
     }
+}
+
+/// The commands that the person was asked to run.
+fn handed(rig: &Rig) -> Vec<run::Command> {
+    testkit::logged(&rig.cx, |body| match body {
+        Body::Asked(Ask {
+            want: Want::Run(command),
+            ..
+        }) => Some(command),
+        _ => None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_wants_the_rights_of_root_is_for_the_person_in_every_mode() {
+    for mode in [Mode::Ask, Mode::Edits, Mode::Auto, Mode::Bypass] {
+        let rig = Rig::new(&json!({}), mode, None);
+        rig.answer(Hands::Run("t1".into()).answer());
+        let run = json!({ "run": "touch ran && sudo ./fix.sh", "outside": "it is needed" });
+        std::fs::write(rig.at.places.root.join("fix.sh"), "echo fixed").unwrap();
+        let done = rig.call("shell", run).await;
+        assert_eq!(done.how, RunEnd::Ok, "{mode:?}");
+        assert!(say_all(&done.shown).contains("You are told when it ends"));
+        assert!(!rig.has("ran"), "nothing of it has run");
+        let asked = handed(&rig);
+        let [asked] = asked.as_slice() else {
+            panic!("{asked:?}")
+        };
+        assert_eq!(asked.command, "touch ran && sudo ./fix.sh");
+        assert_eq!(asked.files.first().unwrap().text, "echo fixed");
+    }
+    let rig = Rig::new(&json!({}), Mode::Plan, None);
+    let run = json!({ "run": "sudo true" });
+    assert!(why(&rig.call("shell", run).await).contains("plan mode"));
+    let deny = json!({ "permissions": { "deny": ["Bash(sudo:*)"] } });
+    let rig = Rig::new(&deny, Mode::Bypass, None);
+    let run = json!({ "run": "sudo true" });
+    assert!(why(&rig.call("shell", run).await).contains("refuses it"));
+    assert_eq!(rig.asks(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_person_changes_such_a_command_or_says_no() {
+    let rig = Rig::new(&json!({}), Mode::Bypass, None);
+    rig.answers(|ask| {
+        match &ask.want {
+            Want::Run(asked) if asked.command == "sudo one" => Hands::Command("sudo two".into()),
+            _ => Hands::Run("t1".into()),
+        }
+        .answer()
+    });
+    let done = rig.call("shell", json!({ "run": "sudo one" })).await;
+    assert!(say_all(&done.shown).contains("changed to this: `sudo two`"));
+    assert_eq!(rig.asks(), 2);
+    // Leave as it is given for other things is no answer to this.
+    for (answer, says) in [
+        (deny("use brew"), "the user said no: use brew"),
+        (deny(""), "the user said no"),
+    ] {
+        let rig = Rig::new(&json!({}), Mode::Bypass, None);
+        rig.answer(answer);
+        let done = rig.call("shell", json!({ "run": "sudo one" })).await;
+        assert_eq!(why(&done), says);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_is_asked_where_sudo_is_text_or_where_nobody_can_be_root() {
+    let rig = Rig::new(&json!({}), Mode::Bypass, None);
+    rig.answer(Hands::Run("t1".into()).answer());
+    let run = json!({ "run": "echo 'sudo is a word'; touch ran" });
+    assert_eq!(rig.call("shell", run).await.how, RunEnd::Ok);
+    assert!(rig.has("ran"));
+    let mut rig = Rig::new(&json!({}), Mode::Bypass, None);
+    Arc::get_mut(&mut rig.cx.gate).unwrap().start.contained = true;
+    let run = json!({ "run": "sudo true" });
+    assert!(why(&rig.call("shell", run).await).contains("the project's image"));
+    assert_eq!(rig.asks(), 0);
 }
 
 fn create(path: &str) -> Value {

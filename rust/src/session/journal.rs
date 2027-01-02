@@ -214,7 +214,7 @@ impl Journal {
             What::Note { text } => inner.take_note(&order.id, text),
             What::End => inner.write(Body::Closed),
             What::Stop | What::Rewind { .. } | What::Compact { .. } => Ok(Taken::New),
-            What::Run { .. } | What::Other(_) => {
+            What::Run { .. } | What::Ran { .. } | What::Other(_) => {
                 let why = "nothing in this session carries out that order";
                 Err(Refused::Cannot(why.to_owned()))
             }

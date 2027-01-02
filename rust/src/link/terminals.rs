@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use futures_util::TryFutureExt as _;
+use futures_util::future::OptionFuture;
 use http::{Extensions, HeaderName, HeaderValue, Method, Request, Response, Uri};
 use hyper::body::Incoming;
 use serde::Deserialize;
@@ -13,8 +15,9 @@ use super::page::By;
 use crate::model::api::{ApiError, ErrorKind, Reply};
 use crate::model::time::now_ms;
 use crate::router::server::{Body, Router, json_body, said};
-use crate::session::ids::SessionId;
-use crate::terminal::holder::Given;
+use crate::router::sessions::Sessions;
+use crate::session::ids::{AskId, SessionId};
+use crate::terminal::holder::{Asked, Given};
 use crate::terminal::kept::{Terminals, looked_at};
 use crate::wire::over::is_call;
 
@@ -28,13 +31,15 @@ pub(super) fn is_about(rest: &str) -> bool {
     rest.split('/').next() == Some(AREA)
 }
 
-/// Tell another machine who asks it at `uri`, where that is about terminals.
-pub(super) fn tell_who(uri: &Uri, known: &Extensions, to: &mut Request<Body>) {
+/// Tell another machine who asks it at `uri`, where that is about terminals. It is told the name: a
+/// browser that was let in just now may not be known there yet.
+pub(super) fn tell_who(links: &Links, uri: &Uri, known: &Extensions, to: &mut Request<Body>) {
     let about = uri
         .path()
         .strip_prefix("/__cdeck/api/")
         .filter(|rest| is_about(rest));
-    let by = about.and_then(|_| HeaderValue::from_str(&known.get::<By>()?.0).ok());
+    let by = about.and_then(|_| known.get::<By>());
+    let by = by.and_then(|By(key)| HeaderValue::from_bytes(links.name_of(key).as_bytes()).ok());
     if let Some(by) = by {
         to.headers_mut().insert(WHO, by);
     }
@@ -43,7 +48,7 @@ pub(super) fn tell_who(uri: &Uri, known: &Extensions, to: &mut Request<Body>) {
 /// Take another machine's word for who asks. Its line is pinned to its key, and no surface has one.
 pub(super) fn hear_who(request: &mut Request<Incoming>) {
     let by = request.headers_mut().remove(WHO);
-    let by = by.and_then(|by| by.to_str().map(str::to_owned).ok());
+    let by = by.and_then(|by| std::str::from_utf8(by.as_bytes()).map(str::to_owned).ok());
     if let Some(by) = by.filter(|by| !by.is_empty()) {
         request.extensions_mut().insert(By(by));
     }
@@ -60,6 +65,9 @@ fn nobody() -> ApiError {
 struct Wanted {
     session: Option<String>,
     folder: Option<String>,
+    /// The question of the session that it is to answer. What runs is what that says, never what comes
+    /// with the call.
+    ask: Option<String>,
     cols: u32,
     rows: u32,
 }
@@ -98,11 +106,7 @@ impl Links {
         said(match (method, id, what) {
             (Method::GET, "", "") => Ok(all.list()),
             (Method::POST, "", "") => opened(router, all, body, by).await,
-            (Method::POST, id, "unlock") => match serde_json::from_value(body) {
-                Ok(Opens { password }) => all.unlock(id, &password).await,
-                // What was sent is a password: it is not said back.
-                Err(_) => Err(ApiError::invalid("that is no password")),
-            },
+            (Method::POST, id, "unlock") => unlocked(router, all, id, body).await,
             (Method::DELETE, id, "") if !id.is_empty() => all.end(id, &by).await,
             _ => Err(ApiError::not_found("no such endpoint")),
         })
@@ -126,16 +130,61 @@ async fn opened(
         serde_json::from_value(body).map_err(|error| ApiError::invalid(error.to_string()))?;
     let sessions = router.sessions.as_ref();
     let sessions = sessions.ok_or_else(|| ApiError::not_found("There are no sessions here."))?;
+    all.open(given(sessions, wanted, by).await?).await
+}
+
+/// What the holder of a new terminal is given. Of a question of the session's both the command and the
+/// folder are what that says.
+async fn given(sessions: &Arc<Sessions>, wanted: Wanted, by: String) -> Result<Given, ApiError> {
     let session = wanted.session.unwrap_or_default();
-    let of = (!session.is_empty()).then(|| SessionId::from(&*session));
-    let folder = sessions.folder_for(of, wanted.folder).await?;
-    all.open(Given {
+    let of = SessionId::from(&*session);
+    let run = wanted.ask.map(|ask| {
+        let run = sessions.to_run(of.clone(), AskId::from(&*ask), &by);
+        run.map_ok(|run| {
+            (
+                run.folder,
+                Asked {
+                    command: run.command,
+                    id: ask,
+                },
+            )
+        })
+    });
+    let (folder, asked) = OptionFuture::from(run).await.transpose()?.unzip();
+    let of = (!session.is_empty()).then_some(of);
+    let folder = sessions.folder_for(of, folder.or(wanted.folder)).await?;
+    Ok(Given {
         folder: folder.to_string_lossy().into_owned(),
         by,
         cols: wanted.cols,
         rows: wanted.rows,
+        asked,
         session,
         ..Given::default()
     })
-    .await
+}
+
+/// Unlock `sudo` in the terminal `id`. What waits there for that is looked at once more: its files may
+/// be others than they were when it was opened.
+async fn unlocked(
+    router: &Arc<Router>,
+    all: &Arc<Terminals>,
+    id: &str,
+    body: serde_json::Value,
+) -> Reply {
+    // What was sent is a password: it is not said back.
+    let opens = serde_json::from_value(body);
+    let Opens { password } = opens.map_err(|_| ApiError::invalid("that is no password"))?;
+    let facts = all.facts(id).unwrap_or_default();
+    let waits = facts.locked && !facts.ask.is_empty();
+    let sessions = router.sessions.as_ref().filter(|_| waits);
+    let run = sessions.map(|sessions| {
+        let (session, ask) = (SessionId::from(&*facts.session), AskId::from(&*facts.ask));
+        sessions.to_run(session, ask, &facts.by)
+    });
+    let run = OptionFuture::from(run).await.transpose();
+    let ends = run.is_err().then(|| all.end(id, &facts.by));
+    OptionFuture::from(ends).await.transpose()?;
+    run?;
+    all.unlock(id, &password).await
 }

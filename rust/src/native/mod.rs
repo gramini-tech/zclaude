@@ -540,7 +540,7 @@ impl AtWork {
                     .await;
             }
             // It is in the log for the next request, or the commands have taken it.
-            What::Note { .. } | What::Run { .. } => {}
+            What::Note { .. } | What::Run { .. } | What::Ran { .. } => {}
             What::Other(_) => {
                 return Err(Refused::Cannot(
                     "Native does not know that order.".to_owned(),

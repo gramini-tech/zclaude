@@ -133,9 +133,6 @@ src/accounts/zai/oauth.rs parse_callback: cyclomatic = 16.0
 src/accounts/zai/oauth.rs parse_callback: halstead.effort = 93189.2
 src/accounts/zai/oauth.rs parse_callback: nexits = 7.0
 src/acp/asks.rs answer: nexits = 6.0
-src/acp/asks.rs from_words: halstead.effort = 50217.3
-src/acp/asks.rs read_one: halstead.effort = 57699.3
-src/acp/asks.rs shape: halstead.effort = 50727.2
 src/acp/asks.rs words: cognitive = 19.0
 src/acp/bridge.rs Bridge: nom = 57.0
 src/acp/bridge.rs Bridge: wmc = 138.0
@@ -709,7 +706,7 @@ src/native/tools/look/find.rs say_found: cognitive = 16.0
 src/native/tools/look/find.rs search: halstead.effort = 79889.9
 src/native/tools/look/find.rs search: nargs = 6.0
 src/native/tools/look/find.rs with_lines_around: halstead.effort = 53084.4
-src/native/tools/shell.rs SRP_MODULE lines = 361.0
+src/native/tools/shell.rs SRP_MODULE lines = 360.0
 src/native/tools/shell/shown.rs clean: cognitive = 21.0
 src/native/tools/web.rs fetch: nexits = 7.0
 src/native/turn.rs ARCHITECTURE layer native ↛ harness via crate::harness::Live: layer import rule
@@ -1100,8 +1097,8 @@ src/router/tests/command_check.rs fake_claude::<anon@L45>: abc = 67.0
 src/router/tests/command_check.rs fake_claude::<anon@L45>: halstead.effort = 86861.1
 src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule
 src/router/tests/deck_contract.rs ARCHITECTURE layer router ↛ link via crate::link::keeper: layer import rule
-src/router/tests/deck_contract.rs Machine::linked: abc = 55.0
-src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 73197.2
+src/router/tests/deck_contract.rs Machine::linked: abc = 53.2
+src/router/tests/deck_contract.rs Machine::linked: halstead.effort = 70206.1
 src/router/tests/goldens_node.rs row_from: abc = 44.2
 src/router/tests/helpers_route.rs REPEATED_MATCH (unknown)
 src/router/tests/phone.rs ARCHITECTURE layer router ↛ link via crate::link::Links: layer import rule

@@ -24,7 +24,7 @@ agent asks it. Those are no part of the inbox.
 | you say something, on any surface | your message, and that the agent has read it |
 | a turn ends that had read messages of yours | the last words of the turn, under the last of those messages. If there are none: that it was stopped, or ended without a word |
 | a turn fails | what went wrong, as trouble |
-| a question or a request for leave, also of a child | the question, in the conversation of the main agent |
+| a question, a request for leave, or a command for you to run with `sudo`, also of a child | the question, in the conversation of the main agent |
 | an answer, or that the agent went on with its recommendation | the answer |
 | `/btw` | your question and its answer, beside the work |
 | any other command | one line |

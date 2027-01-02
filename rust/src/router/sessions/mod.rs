@@ -6,6 +6,7 @@ mod asked;
 mod children;
 pub mod door;
 mod files;
+mod hands;
 pub mod http;
 mod led;
 pub mod letters;
@@ -357,7 +358,8 @@ impl Sessions {
         by: Author,
         send: Given,
     ) -> Result<Option<Settled>, ApiError> {
-        self.order_within(TAKEN, id, by, send).await
+        self.order_within(TAKEN, id, by, hands::from_outside(send)?)
+            .await
     }
 
     async fn order_within(

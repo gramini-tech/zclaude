@@ -50,8 +50,9 @@ pub(crate) fn spawn_here(daemon: String, sudo: PathBuf) -> Box<Spawn> {
             .chain(of_test.map(OsString::from))
             .chain([sudo.clone().into()]);
         let first = first.collect();
+        let home = sudo.parent().unwrap().to_string_lossy().into_owned();
         Box::pin(async move {
-            let env = Env::from_pairs([("SHELL", "/bin/sh")]);
+            let env = Env::from_pairs([("SHELL", "/bin/sh"), ("HOME", &home)]);
             let held = holds(given, &env, first).await;
             held.map_err(std::io::Error::other)
         })

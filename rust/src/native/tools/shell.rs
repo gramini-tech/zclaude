@@ -15,8 +15,8 @@ use tokio::sync::SetOnce;
 
 pub use self::news::News;
 pub use self::quiet::{Came, quietly};
-pub use self::shown::WHOLE;
 use self::shown::excerpt;
+pub use self::shown::{WHOLE, as_read, kept_output};
 use super::{Cx, Done, Tool, Touch};
 use crate::native::command::{only_answers, only_reads};
 use crate::native::gate::act::Act;
@@ -29,6 +29,7 @@ use crate::session::ids::PileId;
 use crate::session::pile::Piles;
 
 mod grep;
+mod hint;
 mod news;
 mod quiet;
 mod running;
@@ -64,7 +65,7 @@ impl Tool for Shell {
     }
 
     fn about(&self) -> &'static str {
-        "Run a command with bash in the project's folder. A failing part of a pipe fails it. `from` gives it a kept output (#12). One that runs longer than `seconds` (120) goes on in the background, as does one with `background`: you are told when it ends, so do not poll. With `lines` you get each line at once, which ends a `wait`: for one that prints only what you act on. With `screen` it has a terminal whose screen you see, for a program that draws or asks. `job`, its number: `wait` for it up to so many seconds, `stop` it, or type `keys` to its screen (`:wq<enter>`, `<esc>`, `<c-c>`). All end with this session; what is to stay up needs `setsid` or a service. To write outside your folders, say why in `outside`. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless named."
+        "Run a command with bash in the project's folder. A failing part of a pipe fails it. `from` gives it a kept output (#12). One that runs longer than `seconds` (120) goes on in the background, as does one with `background`: you are told when it ends, so do not poll. With `lines` you get each line at once, which ends a `wait`: for one that prints only what you act on. With `screen` it has a terminal whose screen you see, for a program that draws or asks. `job`, its number: `wait` for it up to so many seconds, `stop` it, or type `keys` to its screen (`:wq<enter>`, `<esc>`, `<c-c>`). All end with this session; what is to stay up needs `setsid` or a service. To write outside your folders, say why in `outside`. `sudo` is for the user: they are asked, run it in a terminal, and you are told how it ended. `grep -r` leaves out `.git`, `.venv` and `node_modules` unless named."
     }
 
     fn input(&self) -> Value {
@@ -101,7 +102,10 @@ impl Tool for Shell {
         let Some(run) = input_of.run else {
             return typed.iter().map(|line| Act::run(line, None)).collect();
         };
-        let act = Act::run(&run, input_of.outside);
+        let act = Act {
+            can_be_handed: input_of.from.is_none(),
+            ..Act::run(&run, input_of.outside)
+        };
         let act = act.with(input, &[("background", "run_in_background")]);
         vec![act.within(input_of.seconds)]
     }
@@ -290,9 +294,8 @@ fn stands_now(job: &Job, cx: &Cx) -> Done {
     } else {
         (excerpt(&cx.piles, &job.pile, len), None)
     };
-    let was_hit = !matches!(end, None | Some(End::Exit(0)))
-        && job.is_fenced
-        && cx.gate.laws().fence.was_hit(&text);
+    let has_failed = !matches!(end, None | Some(End::Exit(0))) && job.is_fenced;
+    let hint = has_failed.then(|| hint::of(&text, &cx.gate)).flatten();
     if !text.is_empty() {
         shown.push(Block::Code {
             text,
@@ -303,11 +306,7 @@ fn stands_now(job: &Job, cx: &Cx) -> Done {
     shown.extend(screen);
     let (how, words) = outcome(job, end);
     shown.extend(words.map(Block::text));
-    if was_hit {
-        shown.push(Block::text(
-            "A write outside the folders that commands may write in is refused by the system. If the task needs it, say why in `outside`.",
-        ));
-    }
+    shown.extend(hint.map(Block::text));
     shown.push(Block::Output {
         pile: job.pile.clone(),
         from: 0,
