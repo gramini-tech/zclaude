@@ -848,7 +848,7 @@ setting or a login.
   device key, and removes those old records.
 - An update restarts the sync watch and the keys agent onto the new code (the mini's watch ran 0.5.12
   code after an update to 0.6.0); the router, which would cut open replies, is still left to you.
-- The sign-in page is always served on the network, its VPN name first (`mbp.gramini.lan`), and the
+- The sign-in page is always served on the network, its VPN name first (`desk.example.net`), and the
   terminal prints it first. Whether Claude returns to this machine or shows a code to paste is decided
   by where the browser is, so the VPN address works on this machine too; every row takes a pasted code.
   `--lan` is gone. Every link opens a new tab, and a row whose address has more than one organisation
@@ -905,7 +905,7 @@ setting or a login.
 
 ## 0.5.11
 
-- `zclaude setup` sizes the renewal's name column to the longest profile name; `hoomanely-alt` ran into
+- `zclaude setup` sizes the renewal's name column to the longest profile name; `studio-alternate` ran into
   its state.
 
 ## 0.5.10
@@ -1190,7 +1190,7 @@ answered. `router status` prints which account each session's requests are on an
 answered each class in the last five minutes (a default prompt cache's life), and its JSON carries the
 same as `serving`. The editor extension (0.11.0) reads it: the account answering is the one marked "in
 use" (with "for <account>" when it stands in for another), the starting account shows "now on
-<account>" once its sessions have moved, and the status bar reads `zc gramini → hoomanely-alt`.
+<account>" once its sessions have moved, and the status bar reads `zc work → studio-alternate`.
 
 ### Usage lookups stay inside the endpoint's limits
 
@@ -1701,7 +1701,7 @@ question one pair at a time.
 
 **`CLAUDE_CONFIG_DIR` no longer moves the global slot's config file while
 leaving its Keychain item behind.** Found by running `zclaude renew run` inside
-a `zclaude gramini` session, which is a shell where that variable is set: the
+a `zclaude work` session, which is a shell where that variable is set: the
 capture step read the identity out of `$CLAUDE_CONFIG_DIR/.claude.json` and the
 credential out of `Claude Code-credentials`, decided the pinned profile owned
 the global login, and wrote the global account's credential over that profile's
@@ -1840,7 +1840,7 @@ nobody can explain afterwards.
   are making, which is why nothing rotates without a session that asked for it.
 
 
-A real rotation, watched end to end: `gramini → max`, waiting ninety seconds for
+A real rotation, watched end to end: `work → max`, waiting ninety seconds for
 a quiet moment first, then settling on the new account instead of hopping back.
 The slot was put back afterwards with `zclaude switch`.
 
@@ -1868,7 +1868,7 @@ anything.
   success nor a failure, because they did not happen.
 
 Run against real accounts, the watcher repaired a login on its first cycle.
-`gramini` had been reading `login expired` for two days: Claude Code had rotated
+`work` had been reading `login expired` for two days: Claude Code had rotated
 the token in the slot and the profile's own copy was a generation behind. One
 `captureBack` took the live credential back, and the account went from `dead` to
 5h 27% / week 50% / Fable 73%. That is the rot the plan put a capture in *every*
@@ -1941,15 +1941,15 @@ and the first line of the output says so.
 
 ```
 rotating    no — not built yet. This is what it would do.
-holding     gramini
+holding     work
 leave at    95%
 
   profile   plan                     tightest       capacity
-  gramini   default_claude_max_5x    dead
-  hoomanely default_claude_max_5x     55% weekly    2.00 left
+  work      default_claude_max_5x    dead
+  studio    default_claude_max_5x     55% weekly    2.00 left
   max       default_claude_max_20x     3% weekly    18.40 left
 
-would       switch to max — gramini cannot be used: its login expired
+would       switch to max: work cannot be used: its login expired
 ```
 
 - **Capacity, not percentage.** The plan size comes off the credential, so 3% of
@@ -2102,8 +2102,8 @@ attempt at fixing it was worse, so this is the second.
   ```
      profile    5-hour           week             Fable            resets  sessions
      chinese    ██░░░░░░░░  16%  ███████░░░  71%         –         5d 14h
-   › gramini    █████░░░░░  50%  ███░░░░░░░  31%  █████░░░░░  50%  1h 36m  3 open
-     hoomanely  ░░░░░░░░░░   0%  ██████░░░░  55%  ██████████ 100%  5d 5h
+   › work       █████░░░░░  50%  ███░░░░░░░  31%  █████░░░░░  50%  1h 36m  3 open
+     studio     ░░░░░░░░░░   0%  ██████░░░░  55%  ██████████ 100%  5d 5h
   ```
 
 - **The list keeps the numbers alone.** It is drawn in the editor's UI font,
@@ -2155,7 +2155,7 @@ Extension 0.3.3.
   Claude Code refreshes the token in the slot as it works and the server rotates
   the refresh token into the global Keychain item; the profile's own copy is
   then a generation behind and the server rejects it, which reads as "login
-  expired" and is nothing of the sort. Found on a live machine, where `gramini`
+  expired" and is nothing of the sort. Found on a live machine, where `work`
   held a superseded token while the slot's was good for another eight hours. The
   renewal job now takes the live credential back into the profile that owns the
   account before it judges anything, `profile doctor` reports when that is

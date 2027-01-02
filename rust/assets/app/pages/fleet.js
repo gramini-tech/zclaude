@@ -381,7 +381,7 @@ function copyBlock(at, fleet, view, actions) {
       ),
     ),
   ];
-  const isHere = (view.signingAt ?? "drive") === at;
+  const isHere = (view.signingAt ?? fleet.copy?.at ?? "drive") === at;
   const running = isHere ? signing(fleet, view, actions, order) : null;
   if (isHere && fleet.signing?.state === "waiting") return section(place.title, running);
   const body = !copy || draft.anew || hasEnded ? form() : stands();
