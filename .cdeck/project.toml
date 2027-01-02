@@ -4,7 +4,7 @@ open_list = "tmp/open.md"
 heavy_work = "local"
 
 [git]
-work_branch = "rust"
+work_branch = "main"
 release_branch = "main"
 # A batch is pushed once its test pass is green.
 push = "after-gate"
