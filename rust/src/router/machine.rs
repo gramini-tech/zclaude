@@ -704,16 +704,10 @@ impl Machine {
             .collect()
     }
 
-    /// Read the prices and limits of models.dev again when an account of the provider table is
-    /// here and the kept file is a day old (blocking).
+    /// Read the prices and limits of models.dev again when the kept file is a day old (blocking).
     pub fn refresh_model_facts(&self) {
         let now = crate::model::time::now_js();
-        let wanted = self
-            .registry()
-            .profiles
-            .iter()
-            .any(|p| keyed::row(p.provider.as_str()).is_some());
-        if !wanted || !keyed::models::due(&self.home, now) {
+        if !keyed::models::due(&self.home, now) {
             return;
         }
         let url = self.env.pick("CDECK_MODELS_URL");

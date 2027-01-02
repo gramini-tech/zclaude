@@ -21,6 +21,9 @@ pub struct Gpu {
     pub memory: Option<Room>,
     /// It works in the memory of the machine.
     pub shares: bool,
+    /// How much of the last moment it worked, of 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<u8>,
 }
 
 fn said(program: &str, args: &[&str]) -> Option<String> {
@@ -38,7 +41,7 @@ pub fn read() -> Vec<Gpu> {
         return said.map_or_else(Vec::new, |said| of_profiler(&said));
     }
     let query = [
-        "--query-gpu=memory.total,memory.free,name",
+        "--query-gpu=memory.total,memory.free,utilization.gpu,name",
         "--format=csv,noheader,nounits",
     ];
     let mut all = said("nvidia-smi", &query).map_or_else(Vec::new, |said| of_nvidia(&said));
@@ -46,12 +49,12 @@ pub fn read() -> Vec<Gpu> {
     all
 }
 
-/// A line for each: `49140, 9538, NVIDIA RTX A6000`, in MiB. What the driver cannot say is `[N/A]`.
+/// A line for each: `49140, 9538, 12, NVIDIA RTX A6000`, in MiB and percent. What the driver cannot say is `[N/A]`.
 fn of_nvidia(said: &str) -> Vec<Gpu> {
     let one = |line: &str| {
-        let mut parts = line.splitn(3, ',').map(str::trim);
-        let mut mib = || parts.next().map(|n| n.parse::<u64>().ok());
-        let (total, free) = (mib()?, mib()?);
+        let mut parts = line.splitn(4, ',').map(str::trim);
+        let mut number = || parts.next().map(|n| n.parse::<u64>().ok());
+        let (total, free, busy) = (number()?, number()?, number()?);
         let memory = total.zip(free).map(|(total, free)| Room {
             total: total << 20,
             free: free << 20,
@@ -60,9 +63,14 @@ fn of_nvidia(said: &str) -> Vec<Gpu> {
             name: parts.next()?.to_owned(),
             memory,
             shares: memory.is_none(),
+            busy: busy.and_then(percent),
         })
     };
     said.lines().filter_map(one).collect()
+}
+
+fn percent(of: u64) -> Option<u8> {
+    u8::try_from(of).ok().filter(|of| *of <= 100)
 }
 
 /// AMD's on Linux: files of the driver, in bytes.
@@ -82,6 +90,7 @@ fn of_drm(cards: &Path) -> Vec<Gpu> {
                 free: total.saturating_sub(used),
             }),
             shares: false,
+            busy: number(&device, "gpu_busy_percent").and_then(percent),
         })
     };
     let cards = std::fs::read_dir(cards).into_iter().flatten().flatten();
@@ -109,6 +118,7 @@ fn of_profiler(said: &str) -> Vec<Gpu> {
             name: format!("{name}{}", cores.unwrap_or_default()),
             memory: None,
             shares: true,
+            busy: None,
         })
     };
     all.into_iter().flatten().filter_map(one).collect()
@@ -120,7 +130,7 @@ mod tests {
 
     #[test]
     fn each_makers_word_is_read_and_what_it_does_not_say_is_unknown() {
-        let said = "49140, 9538, NVIDIA RTX A6000\n[N/A], [N/A], NVIDIA GH200\nFailed\n";
+        let said = "49140, 9538, 12, NVIDIA RTX A6000\n[N/A], [N/A], [N/A], NVIDIA GH200\nFailed\n";
         let all = of_nvidia(said);
         let memory = Room {
             total: 49140 << 20,
@@ -129,6 +139,7 @@ mod tests {
         assert_eq!(all[0].memory, Some(memory));
         assert_eq!(all[0].name, "NVIDIA RTX A6000");
         assert_eq!((all[1].memory, all[1].shares, all.len()), (None, true, 2));
+        assert_eq!((all[0].busy, all[1].busy), (Some(12), None));
 
         let mac = r#"{"SPDisplaysDataType":[{"_name":"Apple M5 Pro","sppci_cores":"20"}]}"#;
         let all = of_profiler(mac);

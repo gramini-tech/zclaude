@@ -6,14 +6,18 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod github;
 mod gpu;
 mod lasting;
+mod looks;
+mod wrong;
 
 pub use crate::model::disk::Room as Memory;
 use crate::model::disk::{self, Room};
 use crate::model::kept::Kept;
 pub use gpu::Gpu;
 use lasting::Lasting;
+pub use wrong::{Grade, Wrong, say_who_is_behind};
 
 /// Read again at most this often, whoever asks.
 const KEPT: Duration = Duration::from_secs(10);
@@ -64,13 +68,22 @@ pub fn whole(folder: &Path) -> Whole {
 }
 
 impl Whole {
+    /// What is wrong with it, as far as its own gauges tell.
+    #[must_use]
+    pub fn wrong(&self) -> Vec<Wrong> {
+        let disk = self.disk.and_then(wrong::of_disk);
+        let memory = self.facts.memory.and_then(wrong::of_memory);
+        disk.into_iter().chain(memory).collect()
+    }
+
     /// As the API gives it; `room`: how many more teams it takes.
     #[must_use]
-    pub fn said(&self, room: Option<u64>) -> Value {
+    pub fn said(&self, room: Option<u64>, wrong: &[Wrong]) -> Value {
+        let os = std::env::consts::OS;
         json!({
             "api": super::API,
             "version": env!("CARGO_PKG_VERSION"),
-            "os": std::env::consts::OS,
+            "os": os,
             "arch": std::env::consts::ARCH,
             "cores": self.facts.cores,
             "load": self.facts.load,
@@ -80,7 +93,10 @@ impl Whole {
             "always_on": self.lasting.is_always_on,
             "programs": self.lasting.programs,
             "harnesses": self.lasting.harnesses,
+            "github": self.lasting.github,
             "room": room,
+            "wrong": wrong,
+            "looks": looks::of(os, !self.gpus.is_empty()),
         })
     }
 }
@@ -185,7 +201,7 @@ mod tests {
 
     #[test]
     fn this_machine_can_tell() {
-        let is = whole(Path::new(".")).said(None);
+        let is = whole(Path::new(".")).said(None, &[]);
         for what in ["memory", "disk"] {
             let (total, free) = (is[what]["total"].as_u64(), is[what]["free"].as_u64());
             assert!(total > Some(1 << 20) && free <= total, "{is}");

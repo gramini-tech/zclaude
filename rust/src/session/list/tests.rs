@@ -677,6 +677,94 @@ fn whatever_is_said_in_whatever_order_only_the_table_moves_an_item() {
     }
 }
 
+fn rewritten(text: &str) -> ListChange {
+    ListChange::Set(Changed {
+        text: Some(text.into()),
+        ..Changed::default()
+    })
+}
+
+fn placed(before: &str) -> ListChange {
+    ListChange::Set(Changed {
+        before: Some(before.to_owned().into()),
+        ..Changed::default()
+    })
+}
+
+#[test]
+fn an_item_goes_where_somebody_puts_it_and_waiting_does_not_part_it_from_there() {
+    let mut story = Story::new(None);
+    for (id, rank) in [("i1", 3), ("i2", 3), ("i3", 5), ("i4", 7)] {
+        story.now += 1;
+        story.say(id, add(ranked(rank)));
+    }
+    story.now += 16 * 60_000;
+    story.say_by(me(), "i4", placed("i2"));
+    assert_eq!(story.queue(), ["i1", "i4", "i2", "i3"]);
+    story.say_by(me(), "i3", placed("i2"));
+    assert_eq!(story.queue(), ["i1", "i4", "i3", "i2"]);
+    story.say_by(me(), "i1", placed("last"));
+    assert_eq!(story.queue(), ["i4", "i3", "i2", "i1"]);
+    for _ in 0..6 {
+        story.now += 7 * 60_000;
+        assert_eq!(story.queue(), ["i4", "i3", "i2", "i1"]);
+    }
+    story.say("i5", add(ranked(0)));
+    story.say("i5", ListChange::Cancel { why: "no".into() });
+    story.say_by(
+        me(),
+        "i2",
+        ListChange::Set(Changed {
+            rank: Rank::of(0),
+            ..Changed::default()
+        }),
+    );
+    let refused = |item: &str, before: &str| {
+        story.see(|_, list| {
+            let refused = list.may(&item.into(), &placed(before), Some(&me()));
+            refused.unwrap_err().to_string()
+        })
+    };
+    assert!(refused("i1", "i2").contains("urgent"));
+    assert!(refused("i1", "i1").contains("itself"));
+    assert!(refused("i1", "i5").contains("over"));
+    assert!(refused("i1", "i9").contains("no i9"));
+}
+
+#[test]
+fn what_others_wait_for_counts_for_the_one_that_is_put_before_it() {
+    let mut story = Story::new(None);
+    for (id, rank, needs) in [
+        ("i1", 4, &[][..]),
+        ("i2", 4, &[]),
+        ("i3", 2, &["i2"]),
+        ("i4", 5, &[]),
+    ] {
+        story.now += 1;
+        story.say(id, add(needing(rank, needs)));
+    }
+    assert_eq!(story.queue(), ["i2", "i1", "i4"]);
+    story.say_by(me(), "i4", placed("i2"));
+    assert_eq!(story.queue(), ["i4", "i2", "i1"]);
+    assert_eq!(story.rank("i4"), 2);
+}
+
+#[test]
+fn words_change_until_somebody_works_on_them() {
+    let mut story = Story::new(None);
+    story.say("i1", add(ranked(5)));
+    story.say_by(me(), "i1", rewritten("sort the table"));
+    let text = story.see(|moment, _| moment.rows()[0].text.clone());
+    assert_eq!(text, "sort the table");
+    let last = history(&story.events.iter().collect::<Vec<_>>(), &"i1".into());
+    assert_eq!(last.last().unwrap().said, "i1 is now: sort the table");
+    story.say("i1", ListChange::Start);
+    for change in [rewritten("sort it twice"), rewritten(" ")] {
+        let may = story.see(|_, list| list.may(&"i1".into(), &change, Some(&me())));
+        assert!(may.is_err(), "{change:?}");
+    }
+}
+
 #[test]
 fn a_thousand_items_are_ordered_at_once() {
     let mut story = Story::new(None);
@@ -729,6 +817,8 @@ fn sayable() -> BTreeMap<&'static str, ListChange> {
         ..Changed::default()
     };
     changes.insert("begin anew", ListChange::Set(anew));
+    changes.insert("rewrite", rewritten("another"));
+    changes.insert("place", placed("last"));
     changes
 }
 
@@ -785,6 +875,8 @@ fn the_page_about_the_list_says_what_the_code_does() {
     for (says, item, change) in [
         ("start", plain(), "start"),
         ("set rank, needs, within, hold", plain(), "set rank"),
+        ("say it in other words", plain(), "rewrite"),
+        ("put it before another, or last", plain(), "place"),
         ("set a check where there is none", plain(), "set"),
         (
             "set another check than it was given",

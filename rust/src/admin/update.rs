@@ -10,10 +10,11 @@ use crate::model::api::ApiError;
 use crate::model::env::Env;
 use crate::model::paths::Home;
 use crate::model::store::{Read, read_json, write_json_atomic};
+use crate::model::version;
 use serde_json::json;
 
 use crate::admin::layout::Kind;
-use crate::admin::release::{ReleaseError, Source, compare_versions, fetch_verified};
+use crate::admin::release::{ReleaseError, Source, fetch_verified};
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -146,7 +147,7 @@ pub fn update_binary(
         path: target.to_path_buf(),
         shims: crate::launch::shims::Refreshed::default(),
     };
-    if !force && compare_versions(&latest, current).is_le() {
+    if !force && version::compare(&latest, current).is_le() {
         return Ok(report(Outcome::UpToDate));
     }
     let dir = target.parent().unwrap_or_else(|| Path::new("."));

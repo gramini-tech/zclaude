@@ -23,6 +23,7 @@ pub mod removal;
 mod reports;
 mod resume;
 mod schedule;
+mod served;
 pub mod shelf;
 mod shown;
 pub mod starter;
@@ -319,7 +320,7 @@ impl Sessions {
         }
         let place = log::place_of(&dir);
         let is_live = log::is_live(&dir);
-        let account = shelf::account(&self.home, id.as_str());
+        let account = served::account(&self.home, id.as_str());
         shelf::whole(&self.home, &dir, |glance, chosen| {
             let opened = glance
                 .opened()

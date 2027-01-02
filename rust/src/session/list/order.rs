@@ -1,14 +1,17 @@
 //! Which item is next, and when time alone changes something. It is worked out when somebody asks,
 //! from the items, the children and the clock, so there is nothing to keep in order.
 
-use std::cmp::Reverse;
-
 use super::state::State;
 use super::{Item, List, Owner, Rank, Stage};
 
 /// An item that could be begun rises by one for so much working time. A 5 that nobody takes is
 /// first after an hour, whatever else has come.
 const STEP_MS: u64 = 15 * 60_000;
+
+/// The rank that waiting has given `item`.
+pub(super) fn risen(item: &Item, total_ms: u64) -> Rank {
+    item.add.rank.risen(item.waited.at(total_ms) / STEP_MS)
+}
 
 /// A list as it stands at one moment.
 #[derive(Debug)]
@@ -37,7 +40,7 @@ impl List {
     #[must_use]
     pub fn at(&self, now_ms: u64) -> Moment<'_> {
         let total_ms = self.clock.total_ms() + self.clock.since(now_ms);
-        let risen = |item: &Item| item.add.rank.risen(item.waited.at(total_ms) / STEP_MS);
+        let risen = |item: &Item| risen(item, total_ms);
         let urgent = self.items.iter().enumerate();
         let urgent = urgent.filter(|(_, item)| item.add.rank == Rank::URGENT && item.is_open());
         Moment {
@@ -113,19 +116,10 @@ impl<'a> Moment<'a> {
     /// what waits for a decision or a look, and what is over.
     #[must_use]
     pub fn in_order(&self) -> Vec<(&'a Item, State)> {
-        let items = &self.list.items;
-        let mut behind = vec![0_usize; items.len()];
-        for need in items.iter().filter(|item| item.is_open()) {
-            for need in self.list.open_needs(need) {
-                if let Some(count) = behind.get_mut(need) {
-                    *count += 1;
-                }
-            }
-        }
+        let items = self.list.items.iter();
         let mut all: Vec<_> = items
-            .iter()
             .zip(&self.ranks)
-            .zip(behind)
+            .zip(self.behind())
             .map(|((item, rank), behind)| (item, self.state(item), *rank, behind))
             .collect();
         all.sort_by_key(|(item, state, rank, behind)| {
@@ -136,12 +130,24 @@ impl<'a> Moment<'a> {
                 // What was begun is finished first: going back and forth costs both.
                 item.stage != Stage::Going,
                 *rank,
-                Reverse(*behind),
-                item.added_ms,
+                item.spot.key(*behind),
             )
         });
         let all = all.into_iter();
         all.map(|(item, state, ..)| (item, state)).collect()
+    }
+
+    /// How many open items wait for each.
+    pub(super) fn behind(&self) -> Vec<usize> {
+        let items = &self.list.items;
+        let mut behind = vec![0_usize; items.len()];
+        let open = items.iter().filter(|item| item.is_open());
+        for need in open.flat_map(|item| self.list.open_needs(item)) {
+            if let Some(count) = behind.get_mut(need) {
+                *count += 1;
+            }
+        }
+        behind
     }
 
     /// What this session itself can work on, the first first.

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use super::github;
 use crate::harness::{self, Place};
 use crate::model::env::Env;
 use crate::model::kept::Kept;
@@ -40,6 +41,8 @@ pub struct Lasting {
     pub programs: Vec<&'static str>,
     /// The harnesses that can work here.
     pub harnesses: Vec<&'static str>,
+    /// Under which names it may make a repository on GitHub.
+    pub github: Vec<String>,
 }
 
 impl Lasting {
@@ -58,11 +61,14 @@ fn look() -> Lasting {
     let env = Env::process();
     let has = |name: &&str| shell_env::program(&env, name).is_some();
     let works = |one: &&&dyn harness::Harness| one.ready(Place::Headless, &env).is_ok();
+    // A test reaches nobody outside.
+    let gh = shell_env::program(&env, "gh").filter(|_| !cfg!(test));
     let harnesses = harness::all().iter().filter(works);
     Lasting {
         is_always_on: !has_battery(),
         programs: PROGRAMS.into_iter().filter(has).collect(),
         harnesses: harnesses.map(|one| one.id()).collect(),
+        github: gh.map_or_else(Vec::new, |gh| github::names(&gh)),
     }
 }
 

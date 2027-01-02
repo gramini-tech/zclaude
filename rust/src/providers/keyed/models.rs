@@ -33,20 +33,77 @@ pub const AGENT: &str = "cdeck";
 pub const DAY_MS: f64 = 86_400_000.0;
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
-const VERSION: u32 = 1;
+/// Of the facts that are kept: a file of another one is read again.
+const VERSION: u32 = 2;
 
 /// What models.dev knows of one model. A field it does not know stays empty: unknown is never zero.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Facts {
     pub window: Option<u64>,
     pub output: Option<u64>,
-    /// Dollars per million tokens: in, in from the cache, and out.
+    /// Dollars per million tokens: in, in from the cache, in and kept there, and out.
     pub input_usd: Option<f64>,
     pub cached_usd: Option<f64>,
+    pub written_usd: Option<f64>,
     pub output_usd: Option<f64>,
     pub tools: Option<bool>,
     pub images: Option<bool>,
+    /// What it takes in besides words.
+    pub takes: Option<Vec<Medium>>,
+}
+
+/// What a model may take in besides words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Medium {
+    Image,
+    Pdf,
+    Audio,
+    Video,
+}
+
+/// Tokens by what each costs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Used {
+    pub input: u64,
+    pub cached: u64,
+    /// Kept in the cache for five minutes, or for an hour.
+    pub written: u64,
+    pub written_for_an_hour: u64,
+    pub output: u64,
+}
+
+impl std::ops::AddAssign for Used {
+    fn add_assign(&mut self, other: Self) {
+        self.input += other.input;
+        self.cached += other.cached;
+        self.written += other.written;
+        self.written_for_an_hour += other.written_for_an_hour;
+        self.output += other.output;
+    }
+}
+
+/// What a token that is kept for an hour costs, against one that is not kept.
+const HOUR: f64 = 2.0;
+
+impl Facts {
+    /// What these tokens cost in dollars; `None` without a price. What of the cache has none costs
+    /// what any other token does.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)] // token counts are far below 2^53
+    pub fn cost(&self, used: &Used) -> Option<f64> {
+        let (input, output) = (self.input_usd?, self.output_usd?);
+        let parts = [
+            (used.input, input),
+            (used.cached, self.cached_usd.unwrap_or(input)),
+            (used.written, self.written_usd.unwrap_or(input)),
+            (used.written_for_an_hour, input * HOUR),
+            (used.output, output),
+        ];
+        let costs = parts.iter().map(|(tokens, usd)| *tokens as f64 * usd);
+        Some(costs.sum::<f64>() / 1_000_000.0)
+    }
 }
 
 /// The file as it is kept.
@@ -71,12 +128,12 @@ pub fn under(root: &Path) -> PathBuf {
     root.join("cache").join("models.dev.json")
 }
 
-/// Whether the file is missing or a day old.
+/// Whether the file is missing, a day old, or has not all that is known of a model now.
 #[must_use]
 pub fn due(home: &Home, now_ms: f64) -> bool {
     match read(&path(home)) {
         None => true,
-        Some(file) => now_ms - file.fetched_at >= DAY_MS,
+        Some(file) => file.version != VERSION || now_ms - file.fetched_at >= DAY_MS,
     }
 }
 
@@ -142,7 +199,7 @@ pub fn facts_in(at: &Path, provider: &str, model: &str) -> Facts {
             file.providers
                 .get(provider)
                 .and_then(|models| models.get(model))
-                .copied()
+                .cloned()
         })
         .unwrap_or_default()
 }
@@ -289,6 +346,7 @@ struct SourceModel {
     cost: Option<Value>,
     tool_call: Option<Value>,
     attachment: Option<Value>,
+    modalities: Option<Value>,
 }
 
 impl SourceModel {
@@ -311,10 +369,19 @@ impl SourceModel {
             output: count(self.limit.as_ref().and_then(|limit| limit.get("output"))),
             input_usd: cost(self.cost.as_ref(), "input"),
             cached_usd: cost(self.cost.as_ref(), "cache_read"),
+            written_usd: cost(self.cost.as_ref(), "cache_write"),
             output_usd: cost(self.cost.as_ref(), "output"),
             tools: flag(self.tool_call.as_ref()),
             images: flag(self.attachment.as_ref()),
+            takes: self.takes(),
         }
+    }
+
+    /// Of `text` and what is not known here nothing is said.
+    fn takes(&self) -> Option<Vec<Medium>> {
+        let all = self.modalities.as_ref()?.get("input")?.as_array()?;
+        let known = all.iter().filter_map(|one| Medium::deserialize(one).ok());
+        Some(known.collect())
     }
 }
 
@@ -376,7 +443,7 @@ mod tests {
 
     /// A models.dev file in miniature: the shapes its fields come in.
     const GOOD: &str = r#"{"groq":{"id":"groq","name":"Groq","env":["GROQ_API_KEY"],"npm":"@ai-sdk/groq","api":"https://api.groq.com/openai/v1","doc":"https://groq.com","models":{
-        "llama-x":{"id":"llama-x","name":"Llama X","attachment":true,"reasoning":false,"temperature":true,"tool_call":true,"knowledge":"2025-01-01","release_date":"2026-02-24","limit":{"context":131072,"output":8192},"cost":{"input":0.1,"output":0.1,"cache_read":0.01},"status":"beta"},
+        "llama-x":{"id":"llama-x","name":"Llama X","attachment":true,"reasoning":false,"temperature":true,"tool_call":true,"knowledge":"2025-01-01","release_date":"2026-02-24","modalities":{"input":["text","image","smell"],"output":["text"]},"limit":{"context":131072,"output":8192},"cost":{"input":0.1,"output":0.1,"cache_read":0.01},"status":"beta"},
         "no-tools":{"tool_call":false,"attachment":false,"limit":{"context":0,"output":0}},
         "worded":{"cost":{"input":"0.59","output":"0.79"},"tool_call":"native","attachment":true}}},
     "empty":{"id":"empty","name":"Empty","models":null},

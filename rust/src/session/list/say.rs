@@ -172,6 +172,8 @@ const fn said_of_notice(notice: Notice) -> Option<&'static str> {
 /// What is otherwise with an item: `now 3, needs i1`.
 fn said_of_set(set: &Changed) -> String {
     let mut out = Vec::new();
+    out.extend(set.text.as_ref().map(|text| format!("is now: {text}")));
+    out.extend(set.before.as_ref().map(super::Place::say));
     out.extend(set.rank.map(|rank| format!("now has priority {rank}")));
     out.extend(set.kind.map(|kind| format!("is {kind}")));
     out.extend(

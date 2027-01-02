@@ -1,0 +1,61 @@
+{
+  "rule": "Commands that a person starts to see how a machine does. They only read, and run in the shell that a terminal there opens: the person's own, and PowerShell on Windows. `gpu`: only where there is one.",
+  "looks": [
+    {
+      "id": "processors",
+      "name": "What uses the processors",
+      "icon": "stopwatch",
+      "macos": "ps -Aro pid,pcpu,etime,comm | head -6",
+      "linux": "ps -eo pid,pcpu,etime,args --sort=-pcpu | cut -c1-120 | head -6",
+      "windows": "Get-Process | Sort-Object CPU -Descending | Select-Object -First 6 Id, CPU, StartTime, ProcessName"
+    },
+    {
+      "id": "memory",
+      "name": "What uses the memory",
+      "icon": "stack",
+      "macos": "ps -Amo pid,pmem,rss,comm | head -6",
+      "linux": "ps -eo pid,pmem,rss,args --sort=-rss | cut -c1-120 | head -6",
+      "windows": "Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 6 Id, WorkingSet64, ProcessName"
+    },
+    {
+      "id": "disk",
+      "name": "What fills the disk",
+      "icon": "folder",
+      "macos": "du -xhd 2 ~ 2>/dev/null | sort -rh | head",
+      "linux": "du -xhd 2 ~ 2>/dev/null | sort -rh | head",
+      "windows": "Get-ChildItem ~ -Directory -Force | ForEach-Object { [pscustomobject]@{ GB = [math]::Round((Get-ChildItem $_ -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB, 1); Folder = $_.Name } } | Sort-Object GB -Descending | Select-Object -First 10"
+    },
+    {
+      "id": "gpu",
+      "name": "What the GPU does",
+      "icon": "cube",
+      "gpu": true,
+      "linux": "nvidia-smi",
+      "windows": "nvidia-smi"
+    },
+    {
+      "id": "services",
+      "name": "Services that failed",
+      "icon": "warning",
+      "macos": "launchctl list | awk '$2 != 0'",
+      "linux": "systemctl --failed; systemctl --user --failed",
+      "windows": "Get-Service | Where-Object { $_.StartType -eq 'Automatic' -and $_.Status -ne 'Running' }"
+    },
+    {
+      "id": "log",
+      "name": "Last lines of cdeck's log",
+      "icon": "list-alt",
+      "macos": "tail -n 20 ~/.cdeck/logs/router.log",
+      "linux": "journalctl --user -u cdeck-router -n 20 --no-pager",
+      "windows": "cdeck self log"
+    },
+    {
+      "id": "doctor",
+      "name": "Ask cdeck what is wrong",
+      "icon": "spanner",
+      "macos": "cdeck doctor",
+      "linux": "cdeck doctor",
+      "windows": "cdeck doctor"
+    }
+  ]
+}

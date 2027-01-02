@@ -254,6 +254,7 @@ impl Links {
         for row in &mut all {
             mark(row, leader.as_deref(), kept.as_deref());
         }
+        facts::say_who_is_behind(&mut all);
         // What a surface proposes for a new team.
         let most = start::with_most_room(&all).and_then(|row| row.get("id").cloned());
         json!({ "api": API, "machines": all, "most_room": most, "you": self.you() })

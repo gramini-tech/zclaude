@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 pub use crate::admin::claude::claude_code;
 use crate::admin::layout::{self, Kind};
-use crate::admin::release::{Source, compare_versions, this_asset};
+use crate::admin::release::{Source, this_asset};
 use crate::admin::update::{self, Report, UpdateError};
 
 /// This crate's version, which is the cdeck version.
@@ -30,7 +30,7 @@ pub fn describe(home: &Home, env: &Env, refresh: bool) -> Value {
     json!({
         "version": VERSION,
         "latest": latest,
-        "updateAvailable": latest.as_deref().is_some_and(|l| compare_versions(l, VERSION).is_gt()),
+        "updateAvailable": latest.as_deref().is_some_and(|l| crate::model::version::compare(l, VERSION).is_gt()),
         "install": { "kind": kind.map(Kind::name), "path": exe },
         "asset": this_asset().ok(),
         "platform": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),

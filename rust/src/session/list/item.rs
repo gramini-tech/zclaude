@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 
 use super::change::{Added, Changed, Failure, Hold, How, ListChange, Notice, Rank, Stage};
+use super::place::Spot;
 use super::{Status, WITHIN_MIN};
 use crate::session::event::{Author, Event, Level, Listed};
 use crate::session::ids::{CallId, ItemId, SessionId};
@@ -63,6 +64,7 @@ pub struct Item {
     pub by: Option<Author>,
     pub stage: Stage,
     pub added_ms: u64,
+    pub(super) spot: Spot,
     pub hold: Option<Hold>,
     /// What whoever works on it has said last of how far it is.
     pub status: Option<Status>,
@@ -147,6 +149,7 @@ impl Item {
             by: listed.by.clone(),
             stage: Stage::New,
             added_ms: event.at_ms,
+            spot: Spot::added(event.at_ms),
             hold: None,
             status: None,
             evidence: None,
@@ -203,6 +206,19 @@ impl Item {
             ListChange::Noticed(notice) => self.notice = Some(*notice),
             ListChange::Add(_) | ListChange::Start | ListChange::Other(_) => {}
         }
+    }
+
+    /// Event `seq` has brought it to `stage`.
+    pub(super) fn moves_to(&mut self, stage: Stage, seq: u64) {
+        if stage == self.stage {
+            return;
+        }
+        if self.stage == Stage::Errored {
+            self.attempt = 1;
+        }
+        self.stage = stage;
+        self.notice = None;
+        self.moved = seq;
     }
 
     /// Whose check it has, and whether it was found wanting. That a check fails after later changes

@@ -51,5 +51,6 @@ pub mod testkit;
 pub mod tiers;
 pub mod time;
 pub mod usage;
+pub mod version;
 pub mod view;
 pub mod web;

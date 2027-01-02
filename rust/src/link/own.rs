@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
-use super::{Links, facts};
+use super::Links;
+use super::facts::{self, Wrong};
 use crate::model::paths::Home;
 use crate::model::pool;
 use crate::router::server::Router;
@@ -23,7 +24,7 @@ pub const SESSION: &str = "session/";
 /// How often what is always changing is said again: the room, how long ago a session showed a sign.
 const NOW_AND_THEN: Duration = Duration::from_secs(30);
 /// What of a session changes with each of its events.
-const RESTLESS: [&str; 3] = ["at_ms", "seq", "room"];
+const RESTLESS: [&str; 4] = ["at_ms", "seq", "room", "spent"];
 
 /// The sessions as they were said last, by the names of their rows.
 #[derive(Default)]
@@ -42,8 +43,11 @@ impl Said {
 
 fn without_figures(session: &Value) -> Value {
     let mut session = session.clone();
-    if let Some(now) = session.get_mut("now").and_then(Value::as_object_mut) {
-        now.retain(|key, _| !RESTLESS.contains(&key.as_str()));
+    for of in ["", "/now"] {
+        let fields = session.pointer_mut(of).and_then(Value::as_object_mut);
+        if let Some(fields) = fields {
+            fields.retain(|key, _| !RESTLESS.contains(&key.as_str()));
+        }
     }
     session
 }
@@ -71,14 +75,27 @@ fn are_like(was: &Map<String, Value>, is: &Map<String, Value>) -> bool {
     was.len() == is.len() && is.iter().all(one)
 }
 
+/// So far back a program that was missed is worth a word.
+const LATELY_MS: u64 = 7 * 24 * 3_600_000;
+
+/// What is wrong here; `hindered`: what this machine could not make as the fleet's store has it.
+fn wrong(home: &Home, whole: &facts::Whole, hindered: &[String]) -> Vec<Wrong> {
+    let now = crate::model::time::now_ms().unsigned_abs();
+    let missed = shelf::missed(home, now.saturating_sub(LATELY_MS));
+    let hindered = hindered.iter().map(|why| Wrong::hindered(why));
+    let all = whole.wrong().into_iter().chain(hindered);
+    all.chain(missed.into_iter().map(Wrong::missed)).collect()
+}
+
 /// This machine, and the room that it has.
-pub(super) fn facts_of(home: &Home, router: &Router) -> Value {
+pub(super) fn facts_of(home: &Home, router: &Router, hindered: &[String]) -> Value {
     let whole = facts::whole(home.root());
     let (at_work, waiting) = router
         .sessions
         .as_ref()
         .map_or((0, 0), |sessions| sessions.at_work());
-    whole.said(door::room(at_work, waiting, &whole.facts))
+    let room = door::room(at_work, waiting, &whole.facts);
+    whole.said(room, &wrong(home, &whole, hindered))
 }
 
 /// The sessions here, by the names of their rows.
@@ -106,7 +123,8 @@ impl Links {
         let mut said = Value::Null;
         loop {
             let (home, of) = (self.home.clone(), Arc::clone(router));
-            let is = pool::blocking(move || facts_of(&home, &of)).await;
+            let hindered = self.state().settled.hindered.clone();
+            let is = pool::blocking(move || facts_of(&home, &of, &hindered)).await;
             self.tell_if_moved(&mut said, is);
             self.until_it_moves(&mut events).await;
         }

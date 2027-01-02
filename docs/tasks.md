@@ -134,6 +134,8 @@ A log from before this list reads the same way: `close` as verified, `drop` as c
 | ---------------------------------- | ------------------- | -------------------- | ---------------------- | --- | ----- |
 | start                              | yes                 | yes                  | yes                    | yes | yes   |
 | set rank, needs, within, hold      | yes                 | yes                  | yes                    | yes | yes   |
+| say it in other words              | no                  | yes                  | yes                    | yes | no    |
+| put it before another, or last     | no                  | yes                  | yes                    | yes | no    |
 | set a check where there is none    | yes                 | yes                  | yes                    | yes | no    |
 | set another check than it was given | no                 | yes                  | yes                    | yes | no    |
 | set another check than its own     | yes                 | yes                  | yes                    | yes | no    |
@@ -149,6 +151,9 @@ A log from before this list reads the same way: `close` as verified, `drop` as c
 | cancel what it was given           | no                  | yes                  | yes                    | yes | no    |
 | cancel what has the person's words | no                  | no                   | no                     | yes | no    |
 | give to another                    | no                  | yes                  | yes                    | yes | no    |
+
+The words of an item and its place change only while nobody works on it. One that is put before another takes that one's rank and how
+long it has waited, so the two stay beside each other; it never becomes urgent by that, and nothing goes before an urgent one.
 
 Nobody verifies their own work: cdeck does it by the command, a reader by a fresh look, you by your word. An item with your words
 leaves the list only by words of yours.
@@ -346,3 +351,4 @@ status. The conversation stays behind.
 
 `/list` shows the master list on every surface, and `/list a/i3` all that happened to one item. The console and VS Code have it as a
 panel on the session's page, the deck counts it on each card, and `GET sessions/{id}/list` gives the same rows as JSON.
+With `at=read` they are as the agent had them before its last answer, so a page can show which of your changes it has not read yet.

@@ -15,6 +15,10 @@ The program, its folder, its variables, its services and its extension are calle
 - **A terminal on any machine, and a way for agents to get `sudo` done.** The browser deck opens [your own shell](docs/terminals.md) on every machine of the fleet, and it goes on when you close the page or cdeck
   is updated. When an agent of Native wants to run something with `sudo`, you get a question with the whole command and the files that it names; you run it with your password, change it or refuse, and
   the agent hears how it ended. In a terminal the same question hands your window to the command. `!sudo …` works there now, and `/terminal` opens a shell on the session's machine.
+- **Each machine says what is wrong with it**: memory or disk nearly used up (also a disk that will be full within three days at yesterday's pace), programs that agents
+  looked for and did not find, an older cdeck than the others have, and what it could not bring in step with the fleet. Every session shows what it has cost at list price,
+  its children counted in; for that each daemon fetches the public price list of models.dev once a day.
+- The items of a session's list can be said in other words and put in another order, by you and by whoever leads, until somebody works on them.
 - On macOS the commands of agents can no longer open the terminal windows that you have open.
 - **You are told before a sign-in ends.** Anthropic ends one about four weeks after you made it, and nothing that renews its token puts that off. VS Code says so four days ahead,
   `cdeck fleet` shows how long each has left, and `cdeck fleet sign-in` goes through those that are about to end as well. A code from Anthropic's page that it does not know in the

@@ -11,7 +11,7 @@ use super::ask::Ask;
 use super::block::say_all;
 use super::event::{Author, Body, Event, Fault, Later, Opened, TurnEnd, calls};
 use super::ids::{AskId, CallId, ItemId, SessionId};
-use super::list::{Child, List, Owner, Rank, Stage, State as Stands};
+use super::list::{Child, List, Owner, Rank, Stage, State as Standing};
 
 /// Before the id of a child, in the key of the fact that says what became of it: its outcome while
 /// it is at work, `false` once it was called off.
@@ -22,10 +22,14 @@ pub const TITLE: &str = "title";
 
 mod aside;
 mod asks;
+mod missed;
+mod stands;
 use aside::Aside;
 pub use aside::{HELPERS, ROOM};
 use asks::Asks;
 pub use asks::{Assumed, Open};
+pub use missed::Missed;
+pub use stands::Stands;
 
 /// Something read from a session, one event at a time.
 pub trait Reading: Default {
@@ -126,6 +130,8 @@ pub struct Now {
     pub item: Option<String>,
     /// What whoever works on it has said last of how far it is.
     pub status: Option<String>,
+    /// Since when it stands as it does: in this state, with this to say of its work.
+    pub status_ms: u64,
     /// What the team chose without you, newest last.
     pub assumed: Vec<Assumed>,
     /// The first line of its last reply.
@@ -188,6 +194,7 @@ pub struct Glance {
     /// Its conversation is being folded up.
     folding: bool,
     closed: bool,
+    stands: Stands,
     at_ms: u64,
     seq: u64,
 }
@@ -336,6 +343,62 @@ impl Glance {
     }
 }
 
+impl Glance {
+    /// It is called what a title says, and before there is one, by what was said first.
+    fn names(&mut self, body: &Body) {
+        let is_member = self.opened.as_ref().is_some_and(|o| o.parent.is_some());
+        let first = || match body {
+            Body::Said { by, content, .. }
+                if self.title.is_empty() && (is_member || matches!(by, Author::Owner { .. })) =>
+            {
+                // A member's brief opens with what is to come out of it.
+                let said = say_all(content);
+                Some(title_of(said.strip_prefix(OUTCOME).unwrap_or(&said)))
+            }
+            _ => None,
+        };
+        if let Some(title) = title_in(body).or_else(first) {
+            self.title = title;
+        }
+    }
+
+    /// What it has left for later, and how late each of it came.
+    fn wakes(&mut self, event: &Event) {
+        match &event.body {
+            Body::Later(later) => {
+                self.laters.insert(later.id.clone(), later.clone());
+            }
+            Body::Woke { later, .. } => {
+                self.laters.remove(later);
+                self.woken.remove(later);
+            }
+            Body::Said { id, .. } => {
+                let later = self.laters.remove(id).into_iter();
+                let late = later.map(|later| event.at_ms.saturating_sub(later.due_ms));
+                self.woken.extend(late.map(|late| (id.clone(), late)));
+            }
+            _ => {}
+        }
+    }
+
+    /// The calls that are running, and whether its conversation is being folded up.
+    fn runs(&mut self, body: &Body) {
+        match body {
+            Body::Replied { parts, .. } => {
+                let calls = calls(parts).map(|call| (call.id.clone(), call.name.clone()));
+                self.running.extend(calls);
+            }
+            Body::Ran { call, .. } => {
+                self.running.remove(call);
+            }
+            Body::Ended { .. } => self.running.clear(),
+            Body::Folding { off } => self.folding = !off,
+            Body::Window { .. } => self.folding = false,
+            _ => {}
+        }
+    }
+}
+
 impl Reading for Glance {
     type Out = Now;
 
@@ -350,44 +413,17 @@ impl Reading for Glance {
         self.aside.take(event);
         self.asks.take(event);
         self.rang = Rang::of(event).or_else(|| self.rang.take());
-        if let Some(title) = title_in(&event.body) {
-            self.title = title;
-        }
+        self.names(&event.body);
+        self.wakes(event);
+        self.runs(&event.body);
         match &event.body {
             Body::Opened(opened) => self.opened = Some(opened.clone()),
-            Body::Said { id, by, content } => {
-                let member = self.opened.as_ref().is_some_and(|o| o.parent.is_some());
-                if self.title.is_empty() && (member || matches!(by, Author::Owner { .. })) {
-                    // A member's brief opens with what is to come out of it.
-                    let said = say_all(content);
-                    self.title = title_of(said.strip_prefix(OUTCOME).unwrap_or(&said));
-                }
+            Body::Said { id, .. } => {
                 self.fault = None;
-                if let Some(later) = self.laters.remove(id) {
-                    let late = event.at_ms.saturating_sub(later.due_ms);
-                    self.woken.insert(id.clone(), late);
-                }
                 self.said.push(id.clone());
                 self.said_at = event.seq;
             }
-            Body::Folding { off } => self.folding = !off,
-            Body::Window { .. } => self.folding = false,
-            Body::Replied { parts, .. } => {
-                self.running
-                    .extend(calls(parts).map(|c| (c.id.clone(), c.name.clone())));
-            }
-            Body::Ran { call, .. } => {
-                self.running.remove(call);
-            }
-            Body::Later(later) => {
-                self.laters.insert(later.id.clone(), later.clone());
-            }
-            Body::Woke { later, .. } => {
-                self.laters.remove(later);
-                self.woken.remove(later);
-            }
             Body::Ended { said, how } => {
-                self.running.clear();
                 self.aside.over(said, &mut self.said);
                 self.fault = fault_in(how);
             }
@@ -395,13 +431,14 @@ impl Reading for Glance {
             _ => {}
         }
         self.list.take(event, !self.said.is_empty());
+        self.stands(event);
     }
 
     fn out(&self) -> Now {
         let items = || self.list.items().iter().filter(|i| i.owner != Owner::Team);
         // As of the last event: what time alone changes is asked of the list itself.
         let moment = self.list.at(self.at_ms);
-        let late = |item: &&super::list::Item| moment.state(item) == Stands::TimedOut;
+        let late = |item: &&super::list::Item| moment.state(item) == Standing::TimedOut;
         let is_urgent = |i: &&super::list::Item| i.is_open() && i.add.rank == Rank::URGENT;
         Now {
             state: self.state(),
@@ -414,6 +451,7 @@ impl Reading for Glance {
             late: items().filter(late).count(),
             item: self.list.in_hand().map(|i| i.text().to_owned()),
             status: self.list.in_hand().and_then(super::list::Item::latest),
+            status_ms: self.stands.since_ms(),
             assumed: self.asks.assumed.clone(),
             last: title_of(&self.account.text()),
             room: self.aside.room,

@@ -248,8 +248,20 @@ impl Follower {
         since_ms: u64,
         wanted: impl Fn(&str) -> bool,
     ) -> Vec<Value> {
-        let first = path_of(home, since_ms);
         let mut rows = Vec::new();
+        self.each(home, since_ms, wanted, |row| rows.push(row.clone()));
+        rows
+    }
+
+    /// The same, one after another and none of them kept.
+    pub fn each(
+        &mut self,
+        home: &Path,
+        since_ms: u64,
+        wanted: impl Fn(&str) -> bool,
+        mut take: impl FnMut(&Value),
+    ) {
+        let first = path_of(home, since_ms);
         for day in days(home).into_iter().filter(|day| *day >= first) {
             let from = self.read.entry(day.clone()).or_default();
             let text = match text_from(&day, *from) {
@@ -263,15 +275,11 @@ impl Follower {
             let whole = text.rfind('\n').and_then(|end| text.get(..=end));
             let whole = whole.unwrap_or_default();
             *from += u64::try_from(whole.len()).unwrap_or(u64::MAX);
-            rows.extend(
-                whole
-                    .lines()
-                    .filter(|line| wanted(line))
-                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                    .filter(|row| at_of(row) >= since_ms),
-            );
+            let rows = whole.lines().filter(|line| wanted(line));
+            rows.filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter(|row| at_of(row) >= since_ms)
+                .for_each(|row| take(&row));
         }
-        rows
     }
 }
 

@@ -112,14 +112,7 @@ impl List {
         if let Some(item) = self.items.get_mut(at)
             && let Some(stage) = item.after(listed)
         {
-            if stage != item.stage {
-                if item.stage == Stage::Errored {
-                    item.attempt = 1;
-                }
-                item.stage = stage;
-                item.notice = None;
-                item.moved = event.seq;
-            }
+            item.moves_to(stage, event.seq);
             item.tries += u32::from(listed.change == ListChange::Start);
             if listed.change.begins() {
                 item.before_ms = item.spent.at(total_ms);
@@ -132,6 +125,7 @@ impl List {
             if stage == Stage::Going {
                 self.marks.touched = Some(at);
             }
+            self.put(at, &listed.change);
         }
     }
 

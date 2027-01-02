@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::block::{Block, say_all};
 use super::event::{Author, Body, Event, Later, Listed, Opened, RunEnd, TurnEnd, calls};
 use super::ids::ItemId;
-use super::list::{Added, ListChange};
+use super::list::{Added, Changed, ListChange};
 use super::options::{Chosen, EFFORT, MODE};
 use super::reading::{Glance, live, read};
 
@@ -172,6 +172,13 @@ fn told<'a>(bodies: impl Iterator<Item = &'a Body>) -> Vec<Block> {
             }
             Body::Listed(Listed { item, change, .. }) => match change {
                 ListChange::Add(added) => open.push((item, &added.text)),
+                ListChange::Set(Changed {
+                    text: Some(text), ..
+                }) => {
+                    for (_, was) in open.iter_mut().filter(|(id, _)| *id == item) {
+                        *was = text;
+                    }
+                }
                 ListChange::Start | ListChange::Set(_) | ListChange::Noticed(_) => {}
                 _ => open.retain(|(id, _)| *id != item),
             },

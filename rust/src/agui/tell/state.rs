@@ -64,10 +64,8 @@ impl Told {
 }
 
 fn rows(glance: &Glance, at_ms: u64) -> Value {
-    let moment = glance.list().at(at_ms);
-    let rows = glance.list().items().iter();
-    rows.map(|item| without(json!(moment.row(item)), &["spent_ms"]))
-        .collect()
+    let rows = glance.list().at(at_ms).rows().into_iter();
+    rows.map(|row| without(json!(row), &["spent_ms"])).collect()
 }
 
 fn set(chosen: &Chosen) -> Value {
@@ -79,9 +77,9 @@ fn set(chosen: &Chosen) -> Value {
 }
 
 fn children(glance: &Glance) -> Value {
-    let children = glance.children().iter();
+    let children = glance.workers();
     let children: Map<String, Value> = children
-        .map(|(id, child)| (id.to_string(), json!(child)))
+        .map(|(id, worker)| (id.to_string(), json!(worker)))
         .collect();
     children.into()
 }

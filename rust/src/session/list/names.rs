@@ -47,7 +47,8 @@ impl ListChange {
         match self {
             Self::Add(add) => Self::Add(add.renamed(name)),
             Self::Set(set) => Self::Set(Changed {
-                needs: set.needs.map(|ids| ids.iter().map(name).collect()),
+                needs: set.needs.map(|ids| ids.iter().map(&name).collect()),
+                before: set.before.map(|place| place.renamed(&name)),
                 ..set
             }),
             other => other,

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::Place;
 use crate::model::effort::Effort;
 use crate::model::kinds::Kind;
 use crate::session::block::Unknown;
@@ -168,6 +169,9 @@ impl Added {
 
     /// As `set` has it; what that does not name stays.
     pub(super) fn set(&mut self, set: &Changed) {
+        if let Some(text) = &set.text {
+            self.text.clone_from(text);
+        }
         self.rank = set.rank.unwrap_or(self.rank);
         self.kind = set.kind.or(self.kind);
         self.within_min = set.within_min.or(self.within_min);
@@ -203,6 +207,12 @@ impl Added {
 /// What is said otherwise of an item.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changed {
+    /// What it is, said otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Where it stands from now on, with the rank of what it stands beside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Place>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rank: Option<Rank>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,7 +242,8 @@ pub struct Changed {
 impl Changed {
     /// Whether it says nothing of how the item is done or judged.
     const fn is_order_only(&self) -> bool {
-        self.kind.is_none()
+        self.text.is_none()
+            && self.kind.is_none()
             && self.check.is_none()
             && self.within_min.is_none()
             && self.effort.is_none()

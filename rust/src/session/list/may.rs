@@ -2,7 +2,7 @@
 //! written, so no caller can write one that is not allowed.
 
 use super::product::unsettled;
-use super::{Added, Changed, How, Item, List, ListChange, Owner};
+use super::{Added, Changed, How, Item, List, ListChange, Owner, Stage};
 use crate::model::kinds::Kind;
 use crate::session::event::Author;
 use crate::session::ids::ItemId;
@@ -91,7 +91,30 @@ const fn thinks_as_it_likes(item: &Item, set: &Changed) -> bool {
     set.effort.is_some() && (set.more.is_none() || item.raises > 0)
 }
 
+/// What an item is, and where it stands, is settled by whoever decides what is to be done, before
+/// anybody works on it.
+fn against_rewriting(item: &Item, set: &Changed, who: Who) -> Option<&'static str> {
+    if set.text.is_none() && set.before.is_none() {
+        return None;
+    }
+    if set.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
+        return Some("needs words: cancel it where nothing is to be done");
+    }
+    match who {
+        Who::Holder => Some("keeps its words and its place: who leads you decides them"),
+        Who::Harness => Some("keeps its words and its place: both are decided, not found"),
+        _ if item.stage == Stage::Going => {
+            Some("is being worked on: say in the chat what is to be otherwise")
+        }
+        _ => None,
+    }
+}
+
 fn against_set(item: &Item, set: &Changed, who: Who) -> Option<&'static str> {
+    against_rewriting(item, set, who).or_else(|| against_changing(item, set, who))
+}
+
+fn against_changing(item: &Item, set: &Changed, who: Who) -> Option<&'static str> {
     match who {
         Who::Holder if thinks_as_it_likes(item, set) => Some(
             "keeps its effort: once `more` raises it, and after that whoever leads you decides",
@@ -183,7 +206,7 @@ impl List {
             return Err(Refusal::NotYours { item, why });
         }
         match change {
-            ListChange::Set(set) => self.may_need(id, set.needs.as_deref().unwrap_or_default()),
+            ListChange::Set(set) => self.may_set(id, set),
             _ => Ok(()),
         }
     }
@@ -212,7 +235,7 @@ impl List {
         self.are_known(&add.needs)
     }
 
-    fn may_need(&self, id: &ItemId, needs: &[ItemId]) -> Result<(), Refusal> {
+    pub(super) fn may_need(&self, id: &ItemId, needs: &[ItemId]) -> Result<(), Refusal> {
         self.are_known(needs)?;
         let way = self.circle(id, needs);
         way.map_or(Ok(()), |way| Err(Refusal::Circle { way }))

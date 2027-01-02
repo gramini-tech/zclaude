@@ -996,8 +996,8 @@ src/router/harness.rs VIOLATION logic + calls  in Refused::failed
 src/router/harness.rs answer: halstead.effort = 65827.8
 src/router/ledger.rs Row::to_value: abc = 78.7
 src/router/ledger.rs Row::to_value: halstead.effort = 92827.4
-src/router/machine.rs <file>: loc.ploc = 821.0
-src/router/machine.rs Machine: nom = 22.0
+src/router/machine.rs <file>: loc.ploc = 816.0
+src/router/machine.rs Machine: nom = 21.0
 src/router/machine.rs Machine: nom = 29.0
 src/router/machine.rs Machine: nom = 64.0
 src/router/machine.rs Machine: wmc = 41.0
@@ -1082,7 +1082,6 @@ src/router/sessions/shelf.rs VIOLATION logic + calls  in at_hand
 src/router/sessions/shelf.rs VIOLATION logic + calls  in read_on
 src/router/sessions/shelf.rs VIOLATION logic + calls  in row
 src/router/sessions/shelf.rs VIOLATION logic + calls  in whole
-src/router/sessions/shelf.rs read_on: halstead.effort = 53268.1
 src/router/sessions/testkit.rs on_threads: nargs = 6.0
 src/router/sse.rs Tap: nom = 21.0
 src/router/sse.rs Tap: wmc = 55.0
@@ -1230,9 +1229,6 @@ src/session/log.rs VIOLATION logic + calls  in read
 src/session/log.rs VIOLATION logic + calls  in read_file
 src/session/log.rs Writer::attach: nexits = 8.0
 src/session/log.rs ends: nexits = 7.0
-src/session/reading.rs Glance::take: abc = 41.7
-src/session/reading.rs Glance::take: cyclomatic = 17.0
-src/session/reading.rs Glance::take: halstead.effort = 82117.1
 src/session/retain.rs VIOLATION logic + calls  in prune
 src/session/talk.rs VIOLATION logic + calls  in Talk::open
 src/session/worker.rs ARCHITECTURE layer session ↛ harness via crate::harness::Live: layer import rule

@@ -105,7 +105,7 @@ pub fn is_outdated(packaged: &str, row: &Value) -> bool {
         && row
             .get("version")
             .and_then(Value::as_str)
-            .is_none_or(|v| crate::admin::release::compare_versions(packaged, v).is_gt())
+            .is_none_or(|v| crate::model::version::compare(packaged, v).is_gt())
 }
 
 /// Where each editor stands: `{extension, packaged, editors: [{id, label, bin, state, version?, detail?}]}`.

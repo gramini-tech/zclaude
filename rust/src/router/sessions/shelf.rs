@@ -2,7 +2,7 @@
 //! then on only where it grew; what was read is kept in memory alone, and can be thrown away. A
 //! long log that was never read is shown by its end until it has been.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -10,14 +10,14 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use serde_json::{Value, json};
 
 use super::now_of;
+use super::served::{self, Answered, Spent};
 use crate::harness::seen::Seen;
 use crate::model::env::Env;
 use crate::model::paths::Home;
-use crate::router::ledger::{self, Follower};
 use crate::session::event::{Body, Event};
 use crate::session::log::{self, LogError, Tail};
 use crate::session::options::Chosen;
-use crate::session::reading::{Glance, Reading as _, live};
+use crate::session::reading::{Glance, Missed, Reading as _, live};
 
 /// The most of a log that is read while somebody waits for the list; also the end of a longer one
 /// that is shown meanwhile.
@@ -28,9 +28,28 @@ const AT_ONCE: u64 = 256 * 1024;
 struct Kept {
     glance: Glance,
     chosen: Chosen,
+    missed: Missed,
     /// Events read, and the bytes they take.
     seq: u64,
     at: u64,
+}
+
+impl Kept {
+    fn take(&mut self, home: &Home, mut new: Vec<Event>) {
+        let first = || match &new.first()?.body {
+            Body::Opened(opened) => Some(opened.clone()),
+            _ => None,
+        };
+        if let Some(opened) = self.glance.opened().cloned().or_else(first) {
+            let mut seen = Seen::of(opened, home.clone(), Env::process());
+            new = new.into_iter().map(|event| seen.event(event)).collect();
+        }
+        for event in live(&new) {
+            self.glance.take(event);
+            self.chosen.take(event);
+            self.missed.take(event);
+        }
+    }
 }
 
 /// What was read so far, by the session's folder.
@@ -56,20 +75,7 @@ fn read_on(home: &Home, dir: &Path, kept: &mut Kept) -> Result<(), LogError> {
         *kept = Kept::default();
         return read_on(home, dir, kept);
     }
-    let opened = kept.glance.opened().cloned().or_else(|| {
-        new.first().and_then(|event| match &event.body {
-            Body::Opened(opened) => Some(opened.clone()),
-            _ => None,
-        })
-    });
-    if let Some(opened) = opened {
-        let mut seen = Seen::of(opened, home.clone(), Env::process());
-        new = new.into_iter().map(|event| seen.event(event)).collect();
-    }
-    for event in live(&new) {
-        kept.glance.take(event);
-        kept.chosen.take(event);
-    }
+    kept.take(home, new);
     (kept.seq, kept.at) = (tail.seq(), tail.at());
     Ok(())
 }
@@ -120,7 +126,7 @@ pub fn whole<T>(
 }
 
 /// A session's row, and whether its log is still to be read.
-fn row(home: &Home, dir: &Path, accounts: &HashMap<String, String>) -> Option<(u64, Value, bool)> {
+fn row(home: &Home, dir: &Path, served: &HashMap<String, Answered>) -> Option<(u64, Value, bool)> {
     let size = std::fs::metadata(dir.join(log::LOG)).ok()?.len();
     let mut shelf = SHELF.lock().unwrap_or_else(PoisonError::into_inner);
     let short;
@@ -145,9 +151,11 @@ fn row(home: &Home, dir: &Path, accounts: &HashMap<String, String>) -> Option<(u
     let is_live = log::is_live(dir);
     let now = now_of(glance, dir, is_live);
     let place = log::place_of(dir);
-    let account = accounts.get(opened.id.as_str());
+    let answered = served.get(opened.id.as_str());
     let row = json!({
-        "opened": opened, "now": now, "live": is_live, "place": place, "account": account,
+        "opened": opened, "now": now, "live": is_live, "place": place,
+        "account": answered.and_then(|answered| answered.account.as_ref()),
+        "takes": answered.and_then(|answered| answered.takes(home)),
     });
     Some((now.at_ms, row, is_part))
 }
@@ -191,47 +199,42 @@ fn without_moved(all: Vec<Value>) -> Vec<Value> {
     all.into_iter().filter(|row| !is_over(row)).collect()
 }
 
-/// Whose requests the ledger was asked for last: how far it was read, and the account of each
-/// session's last answer.
-#[derive(Default)]
-struct Served {
-    ledger: Follower,
-    by: HashMap<String, String>,
+/// The programs that commands of the sessions here did not find since `from_ms`, each with how many
+/// sessions missed it. What a container does not have says nothing of its machine.
+#[must_use]
+pub fn missed(home: &Home, from_ms: u64) -> BTreeMap<String, usize> {
+    let shelf = SHELF.lock().unwrap_or_else(PoisonError::into_inner);
+    let here = shelf.iter().filter(|(dir, kept)| {
+        let works_in = kept
+            .glance
+            .opened()
+            .and_then(|opened| opened.image.as_ref());
+        dir.parent() == Some(&home.sessions()) && works_in.is_none()
+    });
+    let mut all = BTreeMap::new();
+    for name in here.flat_map(|(_, kept)| kept.missed.since(from_ms)) {
+        *all.entry(name.to_owned()).or_default() += 1;
+    }
+    all
 }
 
-static SERVED: LazyLock<Mutex<HashMap<PathBuf, Served>>> = LazyLock::new(Mutex::default);
-/// How far back the ledger is read for it.
-const LATELY_MS: u64 = 2 * 24 * 60 * 60 * 1000;
-
-/// The account that answered each session's last request, as far as the ledger tells. The account that
-/// a session was started on is no more than where the router looks first.
-fn accounts(home: &Home) -> HashMap<String, String> {
-    let mut all = SERVED.lock().unwrap_or_else(PoisonError::into_inner);
-    let served = all.entry(home.root().to_owned()).or_default();
-    let since = crate::model::time::now_ms().unsigned_abs();
-    let since = since.saturating_sub(LATELY_MS);
-    let rows = served
-        .ledger
-        .rows(home.root(), since, |line| line.contains("\"team\""));
-    for row in rows {
-        let word = |key: &str| row.get(key).and_then(Value::as_str);
-        let is_turn =
-            row.get("status").and_then(Value::as_u64) == Some(200) && word("why").is_none();
-        let account = match word("via") {
-            Some(ledger::OWN_LOGIN) => word("session"),
-            via => via,
-        };
-        if let (true, Some(team), Some(account)) = (is_turn, ledger::team_of(&row), account) {
-            served.by.insert(team.to_owned(), account.to_owned());
+/// Write down what each of `all` has cost, a main agent with those that it started here.
+fn with_costs(home: &Home, all: &mut [Value], served: &HashMap<String, Answered>) {
+    let word = |row: &Value, at: &str| row.pointer(at).and_then(Value::as_str).map(str::to_owned);
+    let mut costs: HashMap<String, Spent> = HashMap::new();
+    for row in all.iter() {
+        let id = word(row, "/opened/id").unwrap_or_default();
+        let root = word(row, "/opened/root").filter(|root| *root != id);
+        let spent = served.get(&id).and_then(|answered| answered.spent(home));
+        for of in spent.iter().flat_map(|_| [Some(id.clone()), root.clone()]) {
+            let of = of.into_iter().zip(spent);
+            of.for_each(|(of, spent)| *costs.entry(of).or_default() += spent);
         }
     }
-    served.by.clone()
-}
-
-/// The account that answered this session's last request.
-#[must_use]
-pub fn account(home: &Home, id: &str) -> Option<String> {
-    accounts(home).remove(id)
+    for row in all {
+        let id = word(row, "/opened/id").unwrap_or_default();
+        row["spent"] = json!(costs.get(&id));
+    }
 }
 
 /// Every session of this machine, the ones active last first.
@@ -241,11 +244,11 @@ pub fn list(home: &Home) -> Vec<Value> {
         return Vec::new();
     };
     let dirs: Vec<PathBuf> = dirs.flatten().map(|dir| dir.path()).collect();
-    let accounts = accounts(home);
+    let served = served::all(home);
     let mut long = Vec::new();
     let mut all = Vec::new();
     for dir in &dirs {
-        if let Some((at_ms, row, is_part)) = row(home, dir, &accounts) {
+        if let Some((at_ms, row, is_part)) = row(home, dir, &served) {
             all.push((at_ms, row));
             if is_part {
                 long.push(dir.clone());
@@ -258,7 +261,8 @@ pub fn list(home: &Home) -> Vec<Value> {
         .retain(|dir, _| dir.parent() != Some(&home.sessions()) || dirs.contains(dir));
     catch_up(home, long);
     all.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    let all = all.into_iter().map(|(_, row)| row).collect();
+    let mut all: Vec<Value> = all.into_iter().map(|(_, row)| row).collect();
+    with_costs(home, &mut all, &served);
     without_moved(all)
 }
 
@@ -267,6 +271,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::model::testkit::{Answer, http_server};
+    use crate::providers::keyed::models;
+    use crate::router::ledger;
     use crate::session::block::Block;
     use crate::session::event::{Author, Opened};
     use crate::session::log::Writer;
@@ -299,6 +306,57 @@ mod tests {
     }
 
     #[test]
+    fn a_session_is_shown_with_what_it_and_its_children_cost() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, _writer) = opened(dir.path());
+        let child: Opened = serde_json::from_value(json!({
+            "format": 1, "version": "1", "id": "k", "root": "s", "parent": "s", "machine": "here",
+            "cwd": "/work", "harness": "native",
+        }))
+        .unwrap();
+        let _child = Writer::open(&home, child).unwrap();
+        let prices = r#"{"groq":{"id":"groq","models":{"parrot":{
+            "modalities":{"input":["text","image"]},
+            "cost":{"input":1,"output":10,"cache_read":0.5}}}}}"#;
+        let (base, _) = http_server(move |_| Answer::status(200, prices));
+        models::refresh(&home, &format!("{base}/api.json"), 1_000.0).unwrap();
+        let asked = |team: &str, model: &str| {
+            let row = ledger::Row {
+                at: crate::model::time::now_ms().unsigned_abs(),
+                via: Some("side".into()),
+                kind: Some("groq".into()),
+                model: Some(model.into()),
+                team: Some(team.into()),
+                status: 200,
+                usage: Some(ledger::Usage {
+                    input: 1_000_000,
+                    cache_read: 2_000_000,
+                    output: 100_000,
+                    ..ledger::Usage::default()
+                }),
+                ..ledger::Row::default()
+            };
+            ledger::append(home.root(), &row);
+        };
+        let of = |id: &str, field: &str| {
+            let rows = list(&home);
+            let row = rows.iter().find(|row| row["opened"]["id"] == id).unwrap();
+            row[field].clone()
+        };
+        assert_eq!(of("s", "spent"), Value::Null, "it has asked for nothing");
+        asked("k", "parrot");
+        assert_eq!(of("s", "spent"), json!({"usd": 3.0, "more": false}));
+        asked("s", "parrot");
+        asked("s", "unheard-of");
+        assert_eq!(of("s", "spent"), json!({"usd": 6.0, "more": true}));
+        assert_eq!(of("k", "spent"), json!({"usd": 3.0, "more": false}));
+        assert_eq!(
+            (of("k", "takes"), of("s", "takes")),
+            (json!(["image"]), Value::Null)
+        );
+    }
+
+    #[test]
     fn a_session_is_shown_with_the_account_that_answered_it_last() {
         let dir = tempfile::tempdir().unwrap();
         let (home, _writer) = opened(dir.path());
@@ -324,7 +382,7 @@ mod tests {
         );
         assert_eq!(answered("judge", 200, Some("claim check")), "side");
         assert_eq!(answered(ledger::OWN_LOGIN, 200, None), "own");
-        assert_eq!(account(&home, "s").as_deref(), Some("own"));
+        assert_eq!(served::account(&home, "s").as_deref(), Some("own"));
     }
 
     #[test]

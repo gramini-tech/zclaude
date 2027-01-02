@@ -154,7 +154,7 @@ impl Links {
     async fn has_now(&self, router: &Arc<Router>, needs: &Needs) -> Result<(), Status> {
         let (home, of, needs) = (self.home.clone(), Arc::clone(router), needs.clone());
         let lacks = pool::blocking(move || {
-            let mut is = facts_of(&home, &of);
+            let mut is = facts_of(&home, &of, &[]);
             if let Some(is) = is.as_object_mut() {
                 is.insert("teams".to_owned(), shelf::list(&home).into());
             }

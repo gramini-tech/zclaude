@@ -9,19 +9,53 @@ use crate::model::api::{ApiError, Reply};
 use crate::model::time::now_ms;
 use crate::native::team::places::Places;
 use crate::router::placing;
+use crate::session::event::{Body, Event};
 use crate::session::ids::{ItemId, SessionId};
 use crate::session::list::{history, saved};
 use crate::session::log::{self, LogError};
 use crate::session::reading::{Glance, Reading as _, live};
 use crate::wire::made::Child;
 
+/// What `at` says for the list as the agent has it before itself.
+const READ: &str = "read";
+
+/// The last event that the last answer was given on.
+fn read_upto(events: &[&Event]) -> u64 {
+    let upto = events.iter().rev().find_map(|event| match &event.body {
+        Body::Replied { upto, .. } => Some(*upto),
+        _ => None,
+    });
+    upto.unwrap_or_default()
+}
+
 impl Sessions {
-    /// The list of a session in order, or what happened to one item of it.
-    pub fn list(&self, id: &SessionId, item: Option<&str>) -> Reply {
-        match item {
-            Some(item) => self.life_of(id, item),
-            None => self.rows_of(id),
+    /// `GET sessions/{id}/list`: as it is, as it was at event `at`, or as its agent has `read` it
+    /// last; or the life of one item.
+    pub fn list(&self, id: &SessionId, item: Option<&str>, at: Option<&str>) -> Reply {
+        match (item, at) {
+            (Some(item), _) => self.life_of(id, item),
+            (None, Some(at)) => self.rows_at(id, at),
+            (None, None) => self.rows_of(id),
         }
+    }
+
+    fn rows_at(&self, id: &SessionId, at: &str) -> Reply {
+        let events = log::read(&self.home, id, 0)?;
+        let mut events = live(&events);
+        let upto = if at == READ {
+            read_upto(&events)
+        } else {
+            at.parse()
+                .map_err(|_| ApiError::invalid("`at` is the number of an event, or `read`."))?
+        };
+        events.retain(|event| event.seq <= upto);
+        let glance = Glance::of(events.iter().copied());
+        let at_ms = events.last().map_or(0, |event| event.at_ms);
+        Ok(json!({
+            "upto": upto,
+            "at_work": !glance.unanswered().is_empty(),
+            "rows": glance.list().at(at_ms).rows(),
+        }))
     }
 
     fn life_of(&self, id: &SessionId, item: &str) -> Reply {
@@ -73,7 +107,7 @@ mod tests {
     use super::*;
     use crate::model::env::Env;
     use crate::model::paths::Home;
-    use crate::session::event::{Body, Call, Part, Stop};
+    use crate::session::event::{Call, Part, Stop};
     use crate::session::log::{Writer, testkit::opened};
     use futures_util::stream;
     use std::time::Duration;
